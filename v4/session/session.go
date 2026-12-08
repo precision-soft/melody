@@ -207,7 +207,7 @@ func (instance *Session) String(key string) string {
     return stringValue
 }
 
-/* Set stores its own copy, so a caller still writing to the value it handed over cannot race the copy the response path makes. The copy descends maps and slices, what the json storages round-trip; a pointer, a struct holding a map, a channel or a func is kept shared, so a caller who stores such a value owns its synchronisation. */
+/* Set stores its own copy of value under key; see .documentation/package/SESSION.md. */
 func (instance *Session) Set(key string, value any) {
     ownedValue := internal.CopyAnyValue(value)
 
@@ -235,7 +235,7 @@ func (instance *Session) Delete(key string) {
     instance.mutex.Unlock()
 }
 
-/* Clear ends the session, and the ending latches: a later Set puts a value back and marks it modified but cannot make the session live again, so the response path deletes it rather than saving it under its id. A usable session after clearing comes from the manager. A Clear is guaranteed effective only before the handler returns, since the response path decides from one Snapshot. */
+/* Clear ends the session, and the ending latches; see .documentation/package/SESSION.md. */
 func (instance *Session) Clear() {
     instance.mutex.Lock()
     instance.values = make(map[string]any)

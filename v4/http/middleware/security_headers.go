@@ -23,7 +23,7 @@ const (
     DefaultStrictTransportSecurity = "max-age=31536000"
 )
 
-/* SecurityHeadersConfig is the security headers every response carries; the zero value sends X-Content-Type-Options, X-Frame-Options and Referrer-Policy, and Strict-Transport-Security on a request resolved to https. A field left empty takes its default, SecurityHeaderDisabled sends nothing for it, any other text is the header's value; a value holding a control character or blank is refused at construction, naming the field. */
+/* SecurityHeadersConfig is the security headers every response carries; see .documentation/package/HTTP.md. */
 type SecurityHeadersConfig struct {
     /* Disabled sends none of the headers. */
     Disabled bool
@@ -219,11 +219,14 @@ func (instance *SecurityHeaders) Middleware() httpcontract.Middleware {
                 return nil, nextErr
             }
 
-            if nil == response.Headers() {
-                response.SetHeaders(make(nethttp.Header))
+            /* written back through SetHeaders, since a response of the application's own may answer a copy from Headers */
+            headers := response.Headers()
+            if nil == headers {
+                headers = make(nethttp.Header)
             }
 
-            instance.Apply(response.Headers(), request)
+            instance.Apply(headers, request)
+            response.SetHeaders(headers)
 
             return response, nextErr
         }

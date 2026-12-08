@@ -8,13 +8,9 @@ import (
 )
 
 func TestNewToken_PanicsOnNil(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected panic")
-        }
-    }()
-
-    _ = NewToken(nil)
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewToken(nil)
+    }, "can not create a security token from nil")
 }
 
 func TestNewToken_ReturnsSameWhenAlreadyWrapped(t *testing.T) {

@@ -117,6 +117,11 @@ var errReconnectInProgress = errors.New("amqp reconnect already in progress")
 
 var errPublishTimedOut = errors.New("amqp publish did not return within the call timeout")
 
+var errChannelOpenTimedOut = errors.New("amqp channel open was not answered within the call timeout")
+
+/* ErrChannelOpenPending is in the chain of a channel open refused while an earlier open on the same connection is still unanswered; the README states its classification. */
+var ErrChannelOpenPending = errors.New("amqp channel open refused: an earlier open on this connection is still unanswered")
+
 /* the broker refused the message itself, which is no outage */
 var errBrokerVerdict = errors.New("the broker refused the message")
 
@@ -350,7 +355,7 @@ type TransportConfig struct {
     CallTimeout bound.Duration
     /* ConfirmationTimeout bounds the confirmation wait after the write: CallTimeout when left out, at least 1ms and at most CallTimeout; running out fails the send as an infrastructure failure, the broker holding the message or not. */
     ConfirmationTimeout bound.Duration
-    /* DialTimeout bounds a dial the transport runs on its own: the dial a send starts outlives a caller whose context ends first, so the next send finds the connection, and is ended by the close or past this bound: 30s by default, at least 1ms, unlimited refused. A dialer of the provider also keeps the provider's own DialTimeout. */
+    /* DialTimeout bounds a dial the transport runs on its own, 30s by default; see the README. */
     DialTimeout bound.Duration
     /* CloseTimeout bounds each close stretch that cannot observe its signal, the close of an owned connection and of a dial that lands after the close began included: 30s by default, at least 1ms. */
     CloseTimeout bound.Duration
@@ -385,6 +390,8 @@ type Transport struct {
     deadLetterReplayed  func()
     /* deadLetterRepublishing runs before each republish of a replay; nil outside the tests that interrupt one */
     deadLetterRepublishing func()
+    /* answers in place of the replay's ack; nil outside the tests that fail the ack */
+    deadLetterAcking func() error
     headerLimits        melodymessagebus.HeaderLimits
     headerMaxCount      int
     headerMaxBytes      int
@@ -410,6 +417,8 @@ type Transport struct {
     wait sync.WaitGroup
 
     consumeMutex sync.Mutex
+
+    channelOpens channelOpenGate
 
     plaintextDial dialJournalHolder
 }
@@ -1144,7 +1153,7 @@ func (instance *Transport) publishOnce(
     channel, returns, channelConnection, channelErr := instance.ensurePublishChannel(ctx)
     if nil != channelErr {
         /* not a channel fault: a retry meets the same refusal, and the write blocks a connection this transport cannot cut */
-        recoverable := false == exception.ChainIs(channelErr, errPublishTimedOut)
+        recoverable := false == exception.ChainIs(channelErr, errPublishTimedOut) && false == exception.ChainIs(channelErr, errChannelOpenTimedOut) && false == exception.ChainIs(channelErr, ErrChannelOpenPending)
 
         return nil, publishDisposition{channelFaulted: recoverable, furtherAttemptMayRecover: recoverable}, channelErr
     }
@@ -2230,19 +2239,19 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
         return nil, nil, nil, connectErr
     }
 
-    channel, channelErr := connection.Channel()
+    channel, channelErr := instance.openChannelWithin(ctx, connection, func(channel *amqp091.Channel) error {
+        if topologyErr := instance.declareTopology(channel); nil != topologyErr {
+            return topologyErr
+        }
+
+        if confirmErr := channel.Confirm(false); nil != confirmErr {
+            return exception.NewError("amqp confirm mode failed", map[string]any{"queue": instance.queue}, confirmErr)
+        }
+
+        return nil
+    })
     if nil != channelErr {
-        return nil, nil, nil, exception.NewError("amqp channel open failed", map[string]any{"queue": instance.queue}, channelErr)
-    }
-
-    if topologyErr := instance.declareTopology(channel); nil != topologyErr {
-        channel.Close()
-        return nil, nil, nil, topologyErr
-    }
-
-    if confirmErr := channel.Confirm(false); nil != confirmErr {
-        channel.Close()
-        return nil, nil, nil, exception.NewError("amqp confirm mode failed", map[string]any{"queue": instance.queue}, confirmErr)
+        return nil, nil, nil, channelErr
     }
 
     returns := channel.NotifyReturn(make(chan amqp091.Return, instance.publishReturnBuffer))
@@ -2251,7 +2260,7 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
 
     if true == instance.closing {
         instance.mutex.Unlock()
-        channel.Close()
+        instance.closeSurplusChannel(channel)
 
         return nil, nil, nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
@@ -2263,7 +2272,7 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
         instance.mutex.Unlock()
 
         /* closed with the mutex released: the close is a socket RPC */
-        channel.Close()
+        instance.closeSurplusChannel(channel)
 
         return cached, cachedReturns, cachedConnection, nil
     }
@@ -2274,6 +2283,50 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
     instance.mutex.Unlock()
 
     return channel, returns, connection, nil
+}
+
+/* the client's channel calls take no context and wait on a broker that may not be reading the connection */
+func (instance *Transport) openChannelWithin(ctx context.Context, connection *amqp091.Connection, setup func(*amqp091.Channel) error) (*amqp091.Channel, error) {
+    channel, verdict, openErr := instance.channelOpens.openWithin(ctx, instance.callTimeout, connection, func() (*amqp091.Channel, error) {
+        return openReadiedChannel(connection, setup, func(channelErr error) error {
+            return exception.NewError("amqp channel open failed", map[string]any{"queue": instance.queue}, channelErr)
+        })
+    })
+
+    switch verdict {
+    case channelOpenRefused:
+        return nil, exception.NewError("amqp channel open is refused: an earlier open on this connection is still unanswered", map[string]any{"queue": instance.queue}, ErrChannelOpenPending)
+    case channelOpenTimedOut:
+        return nil, exception.NewError("amqp channel open was not answered within the call timeout", map[string]any{"queue": instance.queue, "callTimeout": instance.callTimeout.String()}, errChannelOpenTimedOut)
+    case channelOpenLeft:
+        return nil, exception.NewError("amqp channel open was left by the caller's context", map[string]any{"queue": instance.queue}, openErr)
+    }
+
+    if nil == channel && nil != openErr && nil != ctx.Err() && openErr == context.Cause(ctx) {
+        return nil, exception.NewError("amqp channel open was left by the caller's context", map[string]any{"queue": instance.queue}, openErr)
+    }
+
+    return channel, openErr
+}
+
+/* a broker that does not answer the close is left to the close's own goroutine */
+func (instance *Transport) closeSurplusChannel(channel *amqp091.Channel) {
+    _ = closeChannelsWithin(instance.callTimeout, channel)
+}
+
+func openReadiedChannel(connection *amqp091.Connection, setup func(*amqp091.Channel) error, channelOpenFailed func(error) error) (*amqp091.Channel, error) {
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        return nil, channelOpenFailed(channelErr)
+    }
+
+    if setupErr := setup(channel); nil != setupErr {
+        _ = channel.Close()
+
+        return nil, setupErr
+    }
+
+    return channel, nil
 }
 
 /* the generation is read in the channel's own hold, since a later read could be a newer channel's */
@@ -2297,26 +2350,26 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
         return nil, 0, connectErr
     }
 
-    channel, channelErr := connection.Channel()
+    channel, channelErr := instance.openChannelWithin(ctx, connection, func(channel *amqp091.Channel) error {
+        if topologyErr := instance.declareTopology(channel); nil != topologyErr {
+            return topologyErr
+        }
+
+        if qosErr := channel.Qos(instance.prefetch, 0, false); nil != qosErr {
+            return exception.NewError("amqp qos failed", map[string]any{"queue": instance.queue}, qosErr)
+        }
+
+        return nil
+    })
     if nil != channelErr {
-        return nil, 0, exception.NewError("amqp channel open failed", map[string]any{"queue": instance.queue}, channelErr)
-    }
-
-    if topologyErr := instance.declareTopology(channel); nil != topologyErr {
-        channel.Close()
-        return nil, 0, topologyErr
-    }
-
-    if qosErr := channel.Qos(instance.prefetch, 0, false); nil != qosErr {
-        channel.Close()
-        return nil, 0, exception.NewError("amqp qos failed", map[string]any{"queue": instance.queue}, qosErr)
+        return nil, 0, channelErr
     }
 
     instance.mutex.Lock()
 
     if true == instance.closing {
         instance.mutex.Unlock()
-        channel.Close()
+        instance.closeSurplusChannel(channel)
 
         return nil, 0, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
@@ -2326,7 +2379,7 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
         cachedGeneration := instance.consumeGeneration
         instance.mutex.Unlock()
 
-        channel.Close()
+        instance.closeSurplusChannel(channel)
 
         return cached, cachedGeneration, nil
     }

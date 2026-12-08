@@ -16,7 +16,7 @@ var signalContextExit = os.Exit
 /* signalContextForceExitDebounce is how long after the first signal a second one is absorbed as a duplicate delivery of the same shutdown, a supervisor and a terminal each forwarding one, rather than read as an escalation; tests replace it */
 var signalContextForceExitDebounce = 500 * time.Millisecond
 
-/* NewSignalContext returns a context cancelled by the first SIGINT or SIGTERM. A second one while that shutdown runs prints one line to stderr and exits with 128+signal, running no teardown, since the shutdown it escalates is the one that hung; a second signal within half a second of the first is absorbed as a duplicate delivery. The returned stop function unregisters the notifications, cancels the context and releases the watcher; it is safe to call more than once and concurrently, and a process that outlives the application must call it, or the older watcher reads the next SIGTERM as an escalation. */
+/* NewSignalContext returns a context cancelled by the first SIGINT or SIGTERM; see .documentation/package/APPLICATION.md. */
 func NewSignalContext() (context.Context, context.CancelFunc) {
     signalChannel := make(chan os.Signal, 2)
     signal.Notify(signalChannel, os.Interrupt, syscall.SIGTERM)

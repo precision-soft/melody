@@ -16,7 +16,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* TracingMiddlewareConfig configures NewTracingMiddleware; Propagator extracts the caller's trace context, W3C TraceContext when left out, from a direct peer the serving kernel's ForwardedHeadersPolicy trusts only, melodyhttp.RequestFromTrustedProxy; any other request starts a new trace the sampler decides; the trusted edge strips or overwrites the client's traceparent, tracestate and baggage. */
+/* TracingMiddlewareConfig configures NewTracingMiddleware, W3C TraceContext the default propagator; see the README. */
 type TracingMiddlewareConfig struct {
     Propagator propagation.TextMapPropagator
 

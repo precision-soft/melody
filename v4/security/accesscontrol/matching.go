@@ -1,6 +1,6 @@
 package accesscontrol
 
-/* Matching selects how a rule's path is compared against a request path, from the narrowest reach to the widest: MatchingExact governs one spelling, MatchingSegmentPrefix the path and its descendants under a "/" boundary, MatchingRawPrefix every path that begins with the spelling ("/admin" claims "/administrator"), and MatchingRegex every path the unanchored pattern matches anywhere. The zero value is refused at construction, so a caller never inherits a reach they did not choose. */
+/* Matching selects how a rule's path is compared against a request path; the zero value is refused. */
 type Matching int
 
 const (

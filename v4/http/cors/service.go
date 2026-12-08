@@ -39,7 +39,7 @@ type Config struct {
     /* MaxAge is the seconds a browser may cache a preflight answer, written as Access-Control-Max-Age: 86400 by default, at least 0, which tells the browser to cache nothing, unlimited refused. */
     MaxAge bound.Count
 
-    /* AllowOrigin decides each origin alone, handed the request it came on, whose runtime is the door to the container and the context; a lookup it cannot make answers false, refusing the origin. It runs at each of the request, the middleware and the response doors, the last after the handler, so a lookup reads a store that answers fast or caches per request. */
+    /* AllowOrigin decides each origin alone, handed the request it came on; see .documentation/package/HTTP.md. */
     AllowOrigin func(request httpcontract.Request, origin string) bool
 
     /* SchemelessOriginsAdmitted admits an AllowOrigins entry without a scheme, "example.com" or "*.example.com", which matches that host under any scheme, http included; a credentialed service refuses one all the same. */
@@ -57,7 +57,7 @@ var maxAgeRule = bound.Rule[int]{
     Minimum: 0,
 }
 
-/* NewService builds the service the config grants; a max age the rule refuses panics naming the field, and so does an origin without a scheme, which would admit that host under any scheme, http included, unless SchemelessOriginsAdmitted, and always on a credentialed service. A blank origin entry, an origin list beside AllowOrigin, which answers alone, and AllowOriginAll beside other entries, which it leaves dead, are refused too; nil or empty AllowOrigins grants no origin. */
+/* NewService builds the cors service the config grants, panicking on a config it refuses; see .documentation/package/HTTP.md. */
 func NewService(config Config) *Service {
     maxAge, maxAgeErr := bound.Resolve(config.MaxAge, maxAgeRule)
     if nil != maxAgeErr {

@@ -675,7 +675,7 @@ type csrfProbe struct {
     headers     map[string]string
     body        string
     contentType string
-    bodyReads *atomic.Int64
+    bodyReads   *atomic.Int64
 }
 
 const csrfCappedMaxBodyBytes = 128

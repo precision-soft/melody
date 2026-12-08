@@ -8,7 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* Bound is a manager registry bound to one runtime: every door opens under it. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the registry and binds it at the top of each method. A call that needs another deadline binds again over runtime.WithContext. MigrationDatabase takes its hold through the view, and the hold is released through Registry().CloseMigrationDatabase, which takes no runtime. */
+/* Bound is a manager registry bound to one runtime, a value for one request, run or delivery; see the README. */
 type Bound struct {
     runtimeInstance containercontract.Runtime
     registry        *ManagerRegistry

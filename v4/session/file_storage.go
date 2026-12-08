@@ -51,16 +51,16 @@ type FileStorageConfig struct {
     /* Clock is where every expiry instant is read; nil is the system clock, and the file persists the wall reading. */
     Clock clockcontract.Clock
 
-    /* FileMode is the permission of the session file over a path, set exactly on every snapshot it writes, and the creation mode of the journal, which the process umask narrows: DefaultFileStorageFileMode when left out; permission bits only, the owner's read and write required, any bit of others refused; unused over an open handle. */
+    /* FileMode is the permission of the session file, DefaultFileStorageFileMode when left out; see .documentation/package/SESSION.md. */
     FileMode os.FileMode
 
     /* SupportedFormatVersions is ApplicationConfig.SupportedFormatVersions: a snapshot without the format marker is read only when FormatVersion3 is listed, then rewritten marked; nil is the current version and FormatVersion3. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
-    /* DirectoryMode is the creation mode of every missing directory of the path, which the process umask narrows: DefaultFileStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required, any bit of others refused; an existing directory keeps its own, and it is unused over an open handle. */
+    /* DirectoryMode is the creation mode of every missing directory of the path; see .documentation/package/SESSION.md. */
     DirectoryMode os.FileMode
 
-    /* LockWaitTimeout is how long the construction over a path waits for the path's lock another storage holds, in this process or another, as the process an overlapping restart replaces releases it: 5s when left out, bound.Of(time.Duration(0)) refusing at once, unlimited refused, since a holder that never closes would hold the boot for ever; past it the construction is refused with ErrFileStorageLocked naming this field. Unused over an open handle. */
+    /* LockWaitTimeout is how long the construction waits for the path's lock another storage holds, 5s by default. */
     LockWaitTimeout bound.Duration
 }
 
@@ -378,13 +378,13 @@ type FileStorage struct {
     maxSessions    bound.Resolved[int]
     maxValueBytes  bound.Resolved[int]
     earliestExpiry int64
-    mutex    sync.Mutex
-    path     string
-    file     *os.File
-    ownsFile bool
-    closed   bool
-    clock    clockcontract.Clock
-    logger   loggingcontract.Logger
+    mutex          sync.Mutex
+    path           string
+    file           *os.File
+    ownsFile       bool
+    closed         bool
+    clock          clockcontract.Clock
+    logger         loggingcontract.Logger
 
     journal                *os.File
     journalSize            int64
@@ -402,10 +402,10 @@ type FileStorage struct {
 }
 
 type fileSessionEntry struct {
-    Data       storedValues   `json:"data"`
-    ExpiresAt  int64          `json:"expiresAt"`
-    Account    string         `json:"account,omitempty"`
-    AdmittedAt int64          `json:"admittedAt,omitempty"`
+    Data       storedValues `json:"data"`
+    ExpiresAt  int64        `json:"expiresAt"`
+    Account    string       `json:"account,omitempty"`
+    AdmittedAt int64        `json:"admittedAt,omitempty"`
 }
 
 func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
@@ -1193,6 +1193,15 @@ func writeSessionFileAtomically(path string, snapshot map[string]fileSessionEntr
 }
 
 func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileModes) error {
+    if replaceErr := replaceSessionFileAtomically(path, encoded, modes); nil != replaceErr {
+        return replaceErr
+    }
+
+    return syncSessionDirectory(filepath.Dir(path))
+}
+
+/* durable only once the directory is flushed */
+func replaceSessionFileAtomically(path string, encoded []byte, modes sessionFileModes) error {
     directoryPath := filepath.Dir(path)
     err := os.MkdirAll(directoryPath, modes.directory)
     if nil != err {
@@ -1255,11 +1264,6 @@ func writeSessionBytesAtomically(path string, encoded []byte, modes sessionFileM
         _ = os.Remove(temporaryPath)
 
         return exception.NewError("failed to replace session storage file", nil, exception.MarkInfrastructureFailure(err))
-    }
-
-    /* the rename is durable only once the directory is flushed; the rename already committed the document */
-    if directorySyncErr := syncSessionDirectory(filepath.Dir(path)); nil != directorySyncErr {
-        return directorySyncErr
     }
 
     return nil

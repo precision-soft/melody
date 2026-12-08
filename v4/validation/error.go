@@ -158,7 +158,7 @@ func (instance ValidationErrors) HasErrors() bool {
     return false
 }
 
-/* IsRuleWiringErrorCode reports whether a code names a mistake in the declaration rather than the value: an unknown rule, a refused parameter set, an unreadable tag, or a pattern that does not compile. Such a record belongs at error, and its context names the developer's typo, material for the operator rather than the client. The refusal itself stays a field error, since the validator fails closed on a rule it cannot honour. */
+/* IsRuleWiringErrorCode reports whether a code names a mistake in the declaration rather than the value. */
 func IsRuleWiringErrorCode(code string) bool {
     switch code {
     case ErrorUnknownRule, ErrorInvalidRuleSyntax, ConstraintRegexErrorInvalidPattern:

@@ -37,7 +37,7 @@ type GlobalConfig struct {
     Csrf security.CsrfConfig
 }
 
-/* FirewallCsrfConfig is how one firewall checks for forgery: Mode, HeaderName and FieldName left empty and TrustedOrigins left nil inherit GlobalConfig.Csrf field by field, an empty non-nil TrustedOrigins trusting none. TokenPath is the literal path the firewall answers its session's csrf token on, to GET, "" serving none; TokenName is its route name, security.<firewall>.csrfToken when left out. The token door spends from the login door's limiter, since it mints a session for a cookie-less client; a TokenPath on a firewall without a login door is refused unless TokenUnmetered declares that a limiter in front of the application meters it, and TokenUnmetered is refused without a TokenPath or next to a login door that declares a Limiter. */
+/* FirewallCsrfConfig is how one firewall checks for forgery; see .documentation/package/SECURITY.md. */
 type FirewallCsrfConfig struct {
     Mode           security.CsrfMode
     HeaderName     string
@@ -140,7 +140,7 @@ func (instance *Builder) SetGlobal(config GlobalConfig) *Builder {
     return instance
 }
 
-/* AddFirewall declares a firewall under its name, matched by the matcher, authenticating through the token source; an empty name, a nil matcher or token source, a nil rule, a duplicate name, an unknown merge strategy, a typed nil in the override and a partial login configuration are refused at the call, naming the firewall. */
+/* AddFirewall declares a firewall under its name, refusing an incomplete declaration at the call; see .documentation/package/SECURITY.md. */
 func (instance *Builder) AddFirewall(
     name string,
     matcher securitycontract.Matcher,

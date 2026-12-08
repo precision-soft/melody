@@ -5,7 +5,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* BindSet declares how the scalar arguments of the scanned constructors are filled: an argument whose type is not a service is bound by name to a configuration parameter. A bind declared on a package applies to the constructors under it, one declared on the set everywhere; the generator reports a bind that never matched an argument. */
+/* BindSet declares how the scalar arguments of the scanned constructors are filled; see .documentation/package/WIRING.md. */
 func NewBindSet() *BindSet {
     return &BindSet{
         packages:        make([]*PackageBinding, 0),

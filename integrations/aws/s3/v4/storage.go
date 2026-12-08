@@ -44,7 +44,7 @@ func normalizeObjectKey(key string) (string, error) {
 
 /* StorageConfig declares the storage's bounds. A limit outside its rule is refused at NewStorage, and at the module's registration, naming the field. */
 type StorageConfig struct {
-    /* PutSpoolLimit is what a Put may hold in memory: a body that cannot seek, declared at or below it, is spooled and sized in full before the upload, while a larger one is streamed under an over-read check that cuts the upload off. 16 MiB by default, minio's part size, at least 1, unlimited refused, since it is a memory bound. A body at or below 16 MiB goes up as one request and a larger one, or one of unknown size, as a multipart upload this storage drives, whatever the limit. */
+    /* PutSpoolLimit is what a Put may hold in memory, 16 MiB by default; see the README. */
     PutSpoolLimit bound.Count
 
     /* MultipartAbortTimeout bounds the detached abort of the multipart upload a failed Put started: 10s by default, at least 1ms, unlimited refused. */
@@ -53,7 +53,7 @@ type StorageConfig struct {
     /* OperationTimeout bounds each Stat, Delete and PresignedUrl and the module's bucket check: 30s by default, at least 1ms, unlimited admitted. Put and Get stream a body of any size and stay under the caller's context. */
     OperationTimeout bound.Duration
 
-    /* UnknownSizePartSize is the part size of a Put whose size is negative, unknown: the buffer one such put holds, and a tenth of a thousandth of the largest object it can write, s3 taking ten thousand parts. 16 MiB by default, 5 MiB, the smallest part s3 takes, to 5 GiB, the largest, unlimited refused. A body of a known size is parted at 16 MiB, raised in whole MiB so it fits ten thousand parts. */
+    /* UnknownSizePartSize is the part size of a Put of unknown size, 16 MiB by default; see the README. */
     UnknownSizePartSize bound.Count
 }
 
@@ -433,12 +433,13 @@ func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, siz
 
 /* sizeCheckedReader stops one byte short once the body holds more than declared, and refuses a body ending before it, so the bucket commits nothing at the key */
 type sizeCheckedReader struct {
-    key        string
-    size       int64
-    source     *bufio.Reader
-    remaining  int64
-    emptyReads int
-    rejected   atomic.Bool
+    key         string
+    size        int64
+    source      *bufio.Reader
+    remaining   int64
+    emptyReads  int
+    rejected    atomic.Bool
+    lastByteErr error
 }
 
 func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
@@ -501,11 +502,20 @@ func (instance *sizeCheckedReader) guardLastByte() error {
         return peekErr
     }
 
+    /* bufio hands this error over once, so it is kept for endOfBody rather than lost behind the last byte */
+    if nil != peekErr && false == exception.ChainIs(peekErr, io.EOF) {
+        instance.lastByteErr = peekErr
+    }
+
     return nil
 }
 
 /* a failed probe is surfaced rather than read as io.EOF, which would fabricate an exact-match verdict */
 func (instance *sizeCheckedReader) endOfBody() error {
+    if nil != instance.lastByteErr {
+        return instance.lastByteErr
+    }
+
     peeked, peekErr := instance.source.Peek(1)
     if 0 < len(peeked) {
         return instance.reject()

@@ -33,7 +33,7 @@ func NewKernelRequestEvent(
     }
 }
 
-/* KernelRequestEvent is how a kernel.request listener ends a request before its handler: with a response, its own rendering, or with a refusal, which the kernel renders through kernel.exception so an application's listener decides its body. A listener that does both is a bug, refused by name at the second door, and the kernel answers it fail-closed. */
+/* KernelRequestEvent is how a kernel.request listener ends a request before its handler; see .documentation/package/HTTP.md. */
 type KernelRequestEvent struct {
     afterFailureDoor
 
@@ -89,7 +89,7 @@ func (instance *KernelRequestEvent) SetResponse(response httpcontract.Response) 
     instance.response = normalizedEventResponse(response)
 }
 
-/* Refuse ends the request with the error and the dispatch: the handler never runs and the kernel raises the error through kernel.exception. The first refusal is the decision, so a later one is ignored; a listener running after a failure refuses only through ListenerConfig.Failure.ReplacesResponseAfterFailure, its refusal replacing the decision standing. A nil or typed-nil error is refused by name, since reading it as no refusal would serve a request the caller meant to refuse. */
+/* Refuse ends the request with the error before its handler, the first refusal deciding; see .documentation/package/HTTP.md. */
 func (instance *KernelRequestEvent) Refuse(err error) {
     if true == exception.IsNil(err) {
         instance.decisionRefused = true

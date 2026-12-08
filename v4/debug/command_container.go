@@ -568,12 +568,13 @@ func resolveErrorContextJson(resolveErr error, options output.Options) string {
     normalizedContext := (any)(nil)
     normalizeUnmarshalErr := json.Unmarshal(normalizedContextBytes, &normalizedContext)
     if nil != normalizeUnmarshalErr {
-        fallbackString := fmt.Sprintf("%s", normalizedContextBytes)
+        fallbackString := internal.RedactUrlUserInfoInText(fmt.Sprintf("%s", normalizedContextBytes))
 
         return truncateErrorContextForFormat(fallbackString, options)
     }
 
-    sanitizedContext := sanitizeErrorContextValueTracked(normalizedContext, map[errorContextVisitKey]struct{}{}, 0, keepNoiseKeys)
+    /* the string leaves are redacted before the marshal and the cut, so a cut cannot hide a secret from the redactor and the json still parses */
+    sanitizedContext := redactErrorContextStringLeaves(sanitizeErrorContextValueTracked(normalizedContext, map[errorContextVisitKey]struct{}{}, 0, keepNoiseKeys))
 
     contextJsonBytes, marshalErr := json.Marshal(sanitizedContext)
     if nil != marshalErr {
@@ -605,7 +606,7 @@ func emptyErrorContextJsonForFormat(options output.Options) string {
 
 /* unrepresentableErrorContextForFormat answers a context json.Marshal refuses in the format's grammar: in json an object carrying the rendering under a key, so the field always parses; in the table the bare rendering. */
 func unrepresentableErrorContextForFormat(contextValue any, options output.Options) string {
-    rendered := fmt.Sprintf("%v", contextValue)
+    rendered := internal.RedactUrlUserInfoInText(fmt.Sprintf("%v", contextValue))
 
     if output.FormatTable == options.Format {
         return truncateErrorContextForFormat(rendered, options)
@@ -621,6 +622,29 @@ func unrepresentableErrorContextForFormat(contextValue any, options output.Optio
     }
 
     return string(rawBytes)
+}
+
+func redactErrorContextStringLeaves(value any) any {
+    switch typed := value.(type) {
+    case string:
+        return internal.RedactUrlUserInfoInText(typed)
+    case map[string]any:
+        redacted := make(map[string]any, len(typed))
+        for key, itemValue := range typed {
+            redacted[key] = redactErrorContextStringLeaves(itemValue)
+        }
+
+        return redacted
+    case []any:
+        redacted := make([]any, 0, len(typed))
+        for _, itemValue := range typed {
+            redacted = append(redacted, redactErrorContextStringLeaves(itemValue))
+        }
+
+        return redacted
+    default:
+        return value
+    }
 }
 
 /* empty rather than nil, so the field is an array on every row */
@@ -749,7 +773,7 @@ func (instance *ContainerCommand) populateServiceList(
         if nil != getErr {
             errorString = providerErrorText(getErr)
             errorCauseChain = redactedCauseChain(normalizeErrorCauseChain(resolveErrorCauseChain(getErr)))
-            errorContextJson = internal.RedactUrlUserInfoInText(resolveErrorContextJson(getErr, options))
+            errorContextJson = resolveErrorContextJson(getErr, options)
         }
 
         if nil != serviceInstance {
@@ -1380,7 +1404,7 @@ func (instance *ContainerCommand) populateSingleService(
     if nil != getErr {
         errorString = providerErrorText(getErr)
         errorCauseChain = redactedCauseChain(normalizeErrorCauseChain(resolveErrorCauseChain(getErr)))
-        errorContextJson = internal.RedactUrlUserInfoInText(resolveErrorContextJson(getErr, options))
+        errorContextJson = resolveErrorContextJson(getErr, options)
 
         /* a registered service that fails to build is a wiring error, not notFound; a registration of either lifetime counts as present */
         errorCode := "debug.buildFailed"

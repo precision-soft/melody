@@ -123,7 +123,7 @@ func NewFileServer(config Config) *FileServer {
     }
 }
 
-/* VerifyConfig judges what NewFileServer would refuse of the doors that touch no file: the range, the precompressed and the compressed cache configuration, a cache directory inside the public directory included, so an application refuses them at boot rather than when its static middleware is built. It answers the refusal NewFileServer would panic with. */
+/* VerifyConfig judges at boot what NewFileServer would refuse of the doors that touch no file. */
 func VerifyConfig(config Config) (verifyErr error) {
     defer func() {
         recoveredValue := recover()
@@ -382,6 +382,18 @@ func (instance *FileServer) resolveAndOpen(
     } else {
         /* the matchers in front compare the raw path, so a folded target would serve a file behind a url access control never saw */
         canonicalPath := strings.TrimSuffix(instance.config.stripPrefix, "/") + cleanedPath
+
+        /* a directory url is an ordinary miss the router serves, not a folded path */
+        if canonicalPath+"/" == routedPath {
+            logger.Debug(
+                "static serve directory path",
+                loggingcontract.Context{
+                    "path": routedPath,
+                },
+            )
+
+            return nil, false
+        }
 
         if canonicalPath != routedPath {
             logger.Warning(

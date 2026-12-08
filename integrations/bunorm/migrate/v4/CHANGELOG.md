@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `command_rollback.go`: a rollback whose un-mark failed and whose migrations table cannot be read afterwards reports the group under `rolledBackPossiblyStillRecorded` with a warning not to roll back again before checking the table, where it reported nothing and the next `db:rollback` ran the same `Down` again.
 - `context.go`: a migration context inherits `CommandConfig.CreateTemplatePath` from the base config handed to `RegisterContextCommands` unless it sets its own, as it inherits `UnlockTimeout`, where its `db:<name>:create` wrote bun's template.
 - `base_command.go`: every command constructor, `NewInitializeCommand`, `NewMigrateCommand`, `NewRollbackCommand`, `NewStatusCommand`, `NewUnlockCommand` and `NewCreateCommand`, refuses a nil migration set with a panic at construction, as `RegisterCommands` does, where the command failed only at its invocation.
 - `README.md`: the stable json keys list `data.migrations.rolledBackStillRecorded` and `data.migrations.rollbackGroup`, and say a block with no entry is absent rather than `[]`.
@@ -56,3 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod`: `golang.org/x/sys` is raised from `v0.41.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement, and `github.com/joho/godotenv`, which the module's build needs with the workspace off, is listed.
+
+### Documentation
+
+- `README.md`: what a migration context inherits from the base config, and that it never inherits the base manager pin; the GoDoc keeps one short line. The readme also states how `RunQueries` runs and stops, and the GoDoc of `RunQueries`, `RunnerOptions` and the register doors keeps one short line.

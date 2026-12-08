@@ -21,7 +21,7 @@ type JwtKey struct {
     PublicKey  crypto.PublicKey
 }
 
-/* JwtKeySet supplies the keys a token is verified with, under the request's runtime. No key says the token's key is not known and refuses the token; an error says the set could not be asked, and the validator answers it as an infrastructure failure. Several keys are tried in the order answered, each only under the algorithm it names. */
+/* JwtKeySet supplies the keys a token is verified with, under the request's runtime; see .documentation/package/SECURITY.md. */
 type JwtKeySet interface {
     VerificationKeys(runtimeInstance containercontract.Runtime, query JwtKeyQuery) ([]JwtKey, error)
 }

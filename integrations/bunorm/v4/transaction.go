@@ -18,7 +18,7 @@ type TransactionOptions struct {
     ReadOnly  bool
 }
 
-/* RunInTransaction runs unitOfWork in a transaction begun on database under the runtime's context, the transaction carried by the runtime the unit receives: it commits when the unit answers nil and rolls back on an error or a panic, the panic raised again after the rollback and a failed rollback joined to the unit's error. A database is recognised by its connection pool, the *sql.DB under it, so a clone such as WithNamedArg's, a second *bun.DB over the same pool and a transaction bound by hand through audit.WithDatabase are the same database. Under a runtime that already carries a transaction of the same database the call joins it, with no begin and no commit, the outer call deciding; a joined call asking another isolation, or read-only of a writable transaction, is refused, unless the transaction was bound by hand, whose options are not known. A transaction of another database is not joined: this one begins its own. A runtime kept past the unit that bound it refuses a new unit with ErrUnitOfWorkEnded; a transaction bound by hand has no unit to mark it ended, so a call under it after its commit or rollback joins and every statement fails with sql.ErrTxDone. */
+/* RunInTransaction runs unitOfWork in a transaction carried by its runtime, joining one of the same database; see the README. */
 func RunInTransaction(
     runtimeInstance containercontract.Runtime,
     database *bun.DB,
@@ -118,7 +118,7 @@ func refuseJoinedOptions(outer sql.TxOptions, asked TransactionOptions) error {
     return nil
 }
 
-/* Executor answers the transaction the runtime carries for database, else database itself: what a repository queries through, so a call inside a unit of work rides the unit's connection instead of waiting on the pool for a second one. For another *bun.DB over the transaction's pool, a hand-bound transaction's included, it answers a handle whose queries that database builds and runs on the transaction: its named arguments apply to every query and its query hooks to the builders and ExecContext, raw QueryContext and QueryRowContext firing no hook of either database, and its BeginTx and RunInTx are refused, a nested unit being RunInTransaction. Under a runtime kept past its unit it still answers the ended transaction, so every statement fails with sql.ErrTxDone. */
+/* Executor answers the transaction the runtime carries for database, else database itself. */
 func Executor(runtimeInstance containercontract.Runtime, database *bun.DB) bun.IDB {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "bunorm.Executor"); nil != nilErr {
         exception.Panic(exception.FromError(nilErr))

@@ -555,6 +555,26 @@ func TestRouter_Handle_RefusesAnUnusableRequirement(t *testing.T) {
     NewRouter().Handle("/items/:id/*rest...", routeRegistryTestHandler(), RouteOptions{Requirements: map[string]string{"id": "[0-9]+", "rest": ".*"}})
 }
 
+func TestRouter_Handle_RefusesAnEmptyDefaultOrAttributeKey(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        NewRouter().Handle("/items/:id", routeRegistryTestHandler(), RouteOptions{Defaults: map[string]string{"": "1"}})
+    }, "route default key may not be empty")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        NewRouter().Handle("/items/:id", routeRegistryTestHandler(), RouteOptions{Attributes: map[string]any{"": "value"}})
+    }, "route attribute key may not be empty")
+}
+
+func TestRouter_Handle_RefusesAZoneAttributeThatIsNotAString(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        NewRouter().Handle(
+            "/typo",
+            routeRegistryTestHandler(),
+            RouteOptions{Name: "typo", Methods: []string{nethttp.MethodGet}, Attributes: map[string]any{RouteAttributeExpose: true, RouteAttributeZone: 1}},
+        )
+    }, "route zone attribute must be a string")
+}
+
 func TestRouter_AllowHeaderRespectsMethodPolicy(t *testing.T) {
     newGetOnlyKernel := func() *Kernel {
         router := NewRouter()

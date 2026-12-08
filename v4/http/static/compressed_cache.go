@@ -25,7 +25,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* CompressedCacheConfig is the on-disk gzip cache of a file with no precompressed sibling, each entry named by the digest of the source's bytes, read again once the source's size, modification time or, where the platform reports one, inode change time moves, so an entry is never served for a source rewritten under the same size and time; a sibling keeps priority. */
+/* CompressedCacheConfig is the on-disk gzip cache of a file with no precompressed sibling; see .documentation/package/HTTP.md. */
 type CompressedCacheConfig struct {
     /* Enabled keeps the cache; off by default. */
     Enabled bool

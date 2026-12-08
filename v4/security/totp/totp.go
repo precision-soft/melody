@@ -150,7 +150,7 @@ func ValidateSecret(secret string, options Options) error {
     return decodeErr
 }
 
-/* Verify reports whether code is a valid TOTP for secret at the config's clock, accepting codes within the configured skew on either side; a config outside its ranges is answered as the error. Whitespace anywhere in the submitted code is stripped before the constant-time comparison, since authenticator apps display "123 456" and a digit code never contains whitespace. */
+/* Verify reports whether code is a valid TOTP for secret at the config's clock; see .documentation/package/SECURITY.md. */
 func Verify(secret string, code string, options Options) (bool, error) {
     resolved, resolveErr := options.Resolve()
     if nil != resolveErr {

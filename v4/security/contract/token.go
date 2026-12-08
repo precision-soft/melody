@@ -17,12 +17,12 @@ type Token interface {
     Attributes() map[string]any
 }
 
-/* AuthenticationUnavailable is implemented by the token a source or an Authenticator answers when a credential was presented and the store or remote its check stands on could not answer. The token is not authenticated: on a route that requires authentication the firewall answers 503 with Retry-After instead of its entry point, on a public route the request is served as anonymous. */
+/* AuthenticationUnavailable marks the token answered when a presented credential could not be checked. */
 type AuthenticationUnavailable interface {
     AuthenticationUnavailableCause() error
 }
 
-/* CredentialRefused is implemented by the token a source answers when a bearer credential was presented and refused by its checks, an expired, mis-signed or unknown token. The token is not authenticated; its 401 challenges with error="invalid_token" when the firewall's challenge is a Bearer one, as RFC 6750 asks. */
+/* CredentialRefused marks the token answered for a presented bearer credential its checks refused. */
 type CredentialRefused interface {
     CredentialRefused() bool
 }

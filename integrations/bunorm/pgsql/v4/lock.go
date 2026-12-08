@@ -17,7 +17,7 @@ import (
 
 /* LockerConfig is what a locker declares beyond its database; its zero value is the default. */
 type LockerConfig struct {
-    /* ReleaseTimeout bounds the locker's own round trips, each on a context of its own: the release, the orphan release of a failed acquire and the liveness probe. 5s by default, at least 1ms, unlimited refused, since a release that never ends holds the pinned connection and the lock with it. A release handed a runtime whose context carries an earlier deadline, still ahead, ends at that one, and a release that fails gives the session up, which frees the lock. */
+    /* ReleaseTimeout bounds the locker's own round trips, 5s by default; see the README. */
     ReleaseTimeout bound.Duration
 }
 
@@ -27,7 +27,7 @@ var lockerReleaseTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* NewLocker returns a lockcontract.Locker backed by PostgreSQL session advisory locks (pg_try_advisory_lock / pg_advisory_unlock). A session advisory lock has no expiry: it is held by the backend session that took it until it is explicitly released or that session ends; a session lock is no lease, so it does not answer SharedLeaseLocker. Each lock therefore pins a dedicated *sql.Conn for its lifetime so the lock stays bound to one backend session, and every release runs on a context without the caller's cancellation so a canceled request context can never strand a held lock on a connection that is returning to the pool. A ReleaseTimeout outside its rule and a nil database panic, the former naming the field. */
+/* NewLocker returns a lockcontract.Locker backed by PostgreSQL session advisory locks; see the README. */
 func NewLocker(database *bun.DB, config LockerConfig) *Locker {
     return newLocker(database, mustResolveLockerReleaseTimeout(config))
 }
@@ -59,7 +59,7 @@ func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract
     }
 }
 
-/* Locker holds the source of its database, a handle fixed at construction or a factory resolved once at the first acquire, and the release timeout. An advisory lock lives in postgres, on the connection that took it, so one Locker serves concurrent callers with no lock of its own beyond the one that memoizes the factory. */
+/* Locker takes PostgreSQL session advisory locks over its database; see the README. */
 type Locker struct {
     source         *databaseSource
     releaseTimeout time.Duration
@@ -127,7 +127,7 @@ func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
     if nil != queryErr {
         /* the lock may be taken server-side before Scan failed, so it is released before the connection returns to the pool */
         orphanCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
-        _ = releaseLockedConnection(orphanCtx, connection, instance.keyHigh, instance.keyLow)
+        releaseOrphanedConnection(orphanCtx, connection, instance.keyHigh, instance.keyLow)
         cancel()
 
         return false, exception.NewError("pgsql lock acquire failed", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, queryErr)
@@ -248,6 +248,25 @@ func releaseLockedConnection(releaseCtx context.Context, connection *sql.Conn, k
     }
 
     return connection.Close()
+}
+
+/* unlocked only when held, so the server warns of nothing; keys parenthesised since -1::oid reads as a minus on an oid */
+func releaseOrphanedConnection(releaseCtx context.Context, connection *sql.Conn, keyHigh int32, keyLow int32) {
+    released := false
+
+    unlockErr := connection.QueryRowContext(
+        releaseCtx,
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2 AND granted) THEN pg_advisory_unlock($1, $2) ELSE false END",
+        keyHigh,
+        keyLow,
+    ).Scan(&released)
+    if nil != unlockErr {
+        discardConnection(connection)
+
+        return
+    }
+
+    _ = connection.Close()
 }
 
 /* discardConnection marks the driver connection bad so database/sql closes it instead of returning it to the pool. Ending the PostgreSQL session releases any session advisory lock the connection still holds, which is what makes a still-locked connection safe to abandon rather than reuse. */

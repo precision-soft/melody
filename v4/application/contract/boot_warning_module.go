@@ -52,7 +52,7 @@ type BootWarningModule interface {
     RegisterBootWarnings(registrar BootWarningRegistrar)
 }
 
-/* HttpRouteBootWarningRegistrar is handed to a module once the security configuration is compiled and every module registered its routes. A warning is added only under a code the module declared in RegisterBootWarnings, so MELODY_BOOT_WARNINGS_IGNORED judges it the same way; PathCoverage answers what the compiled security configuration states about a path. */
+/* HttpRouteBootWarningRegistrar is handed to a module once the routes and the security configuration are compiled. */
 type HttpRouteBootWarningRegistrar interface {
     AddBootWarning(warning BootWarning)
 

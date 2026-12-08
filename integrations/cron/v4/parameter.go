@@ -8,16 +8,16 @@ import (
 )
 
 const (
-    ParameterUser                 = "melody.cron.user"
-    ParameterLogsDirectory        = "melody.cron.logs_directory"
-    ParameterBinary               = "melody.cron.binary"
-    ParameterDestinationFile      = "melody.cron.destination_file"
-    ParameterHeartbeatPath        = "melody.cron.heartbeat.path"
-    ParameterHeartbeatEnabled     = "melody.cron.heartbeat.enabled"
-    ParameterTemplate             = "melody.cron.template"
-    ParameterImage                = "melody.cron.k8s.image"
-    ParameterNamespace            = "melody.cron.k8s.namespace"
-    ParameterRestartPolicy        = "melody.cron.k8s.restart_policy"
+    ParameterUser             = "melody.cron.user"
+    ParameterLogsDirectory    = "melody.cron.logs_directory"
+    ParameterBinary           = "melody.cron.binary"
+    ParameterDestinationFile  = "melody.cron.destination_file"
+    ParameterHeartbeatPath    = "melody.cron.heartbeat.path"
+    ParameterHeartbeatEnabled = "melody.cron.heartbeat.enabled"
+    ParameterTemplate         = "melody.cron.template"
+    ParameterImage            = "melody.cron.k8s.image"
+    ParameterNamespace        = "melody.cron.k8s.namespace"
+    ParameterRestartPolicy    = "melody.cron.k8s.restart_policy"
 )
 
 const (

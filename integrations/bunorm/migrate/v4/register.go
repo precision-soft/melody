@@ -6,7 +6,7 @@ import (
     "github.com/uptrace/bun/migrate"
 )
 
-/* RegisterCommands builds the migration command family for one migration set. A nil set is refused rather than answered with no commands: the caller believes it registered the family and finds out at invocation time, as "unknown command", far from the wiring that caused it. The module gates its own optional set before calling here, so a binary that registers only migration contexts never reaches this refusal. */
+/* RegisterCommands builds the migration command family for one migration set, refusing a nil set; see the README. */
 func RegisterCommands(
     migrations *migrate.Migrations,
     config CommandConfig,
@@ -25,7 +25,7 @@ func RegisterCommands(
     }
 }
 
-/* RegisterContextCommands builds one command family per migration context — db:<name>:migrate, db:<name>:rollback, ... — each pinned to its context's registry manager, so a binary with several databases registers the module once instead of once per context. Zero-value fields of baseConfig and of each context's Command resolve as documented on ContextConfig. */
+/* RegisterContextCommands builds one command family per migration context; see the README. */
 func RegisterContextCommands(
     contexts []ContextConfig,
     baseConfig CommandConfig,

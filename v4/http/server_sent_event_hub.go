@@ -33,7 +33,7 @@ type ServerSentEventHubConfig struct {
     /* MaxSubscribersPerTopic caps the subscribers of one topic: unlimited when left out, at least 1; a subscription past it answers ErrServerSentEventHubFull. */
     MaxSubscribersPerTopic bound.Count
 
-    /* Overflow is what a subscriber whose channel is full meets: ServerSentEventOverflowDrop when left out, the event dropped for it alone; ServerSentEventOverflowDisconnect closes its channel instead, so its client reconnects and resumes from Last-Event-ID. A subscription's own Overflow wins; any other value is refused. */
+    /* Overflow is what a subscriber whose channel is full meets, ServerSentEventOverflowDrop when left out. */
     Overflow ServerSentEventOverflow
 
     /* Logger is the journal the hub files its own failures into: a failed backplane publish, a subscriber's first dropped event, a subscriber disconnected on overflow; nil is the emergency logger, a typed nil is refused. */
@@ -319,7 +319,7 @@ func (instance *ServerSentEventHub) SetBackplane(backplane ServerSentEventBackpl
         exception.Panic(
             exception.NewError(
                 "the server-sent event hub is handed a nil backplane",
-                exceptioncontract.Context{"door": "ServerSentEventHub.ClearBackplane"},
+                exceptioncontract.Context{"door": "ServerSentEventHub.SetBackplane", "clearDoor": "ServerSentEventHub.ClearBackplane"},
                 nil,
             ),
         )
@@ -363,7 +363,7 @@ func (instance *ServerSentEventHub) ClearBackplane(clearContext context.Context)
     return clearErr
 }
 
-/* ClearBackplaneIfCurrent clears the backplane handed only while it is still the one installed, waiting as ClearBackplane does; a hub carrying another backplane, or none, is left as it is and nil is answered, so closing a replaced backplane never uninstalls its successor. A shipped backplane's CloseWithContext clears itself through it. */
+/* ClearBackplaneIfCurrent clears the backplane handed only while it is still the one installed. */
 func (instance *ServerSentEventHub) ClearBackplaneIfCurrent(clearContext context.Context, backplane ServerSentEventBackplane) error {
     if nil == clearContext {
         return exception.NewError("the clear context is nil", exceptioncontract.Context{"door": "ServerSentEventHub.ClearBackplaneIfCurrent"}, nil)

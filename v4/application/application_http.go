@@ -30,7 +30,7 @@ import (
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
-/* RegisterHttpRoute queues one of the application's own routes with what the options declare, as Router.Handle registers one, empty Methods answering every method; the lists and the maps are copied here, so the value can be reused before the boot registers it. The queue drains before any module's RegisterHttpRoutes runs, so a root route wins the registration-order tie-break against a module route. */
+/* RegisterHttpRoute queues one of the application's own routes; see .documentation/package/APPLICATION.md. */
 func (instance *Application) RegisterHttpRoute(
     pattern string,
     handler httpcontract.Handler,
@@ -83,7 +83,7 @@ func (instance *Application) RegisterHttpMiddlewareFactories(factories []middlew
     instance.httpMiddlewares.forModule(internal.EnvironmentKeyOwnerApplication).Use(applicationcontract.MiddlewareRegistration{Factories: factories})
 }
 
-/* RegisterHttpHandlerDecorator adds an outermost wrapper around the nethttp.Handler the http kernel produces. Decorators observe the full request lifecycle — including security denials and other kernel.request short-circuits that never reach the middlewares — which is where observability wrappers belong. The first registered decorator is the outermost. */
+/* RegisterHttpHandlerDecorator adds an outermost wrapper around the handler the http kernel produces, the first registered outermost. */
 func (instance *Application) RegisterHttpHandlerDecorator(decorator applicationcontract.HttpHandlerDecorator) {
     if true == instance.registrationClosed() {
         exception.Panic(exception.NewError("may not register http handler decorators after boot", nil, nil))
@@ -113,7 +113,7 @@ func (instance *Application) decorateHttpHandler(httpHandler nethttp.Handler) (n
     return httpHandler, nil
 }
 
-/* OnHttpShutdown registers a callback that runs as soon as the http server begins shutting down, before it waits for connections to drain, handed the shutdown's context, which carries the shutdown deadline and is done when its budget ends. It is how an application unwinds handlers the server cannot: `http.Server.Shutdown` neither cancels the contexts of in-flight requests nor tracks hijacked connections, so a Server-Sent Events stream or a websocket blocks the whole shutdown timeout and is then cut mid-flight. Closing the hub those handlers select on releases them at once. */
+/* OnHttpShutdown registers a callback run as the http server begins shutting down; see .documentation/package/APPLICATION.md. */
 func (instance *Application) OnHttpShutdown(hook func(shutdownContext context.Context)) {
     if true == instance.registrationClosed() {
         exception.Panic(exception.NewError("may not register http shutdown hooks after boot", nil, nil))
@@ -176,7 +176,7 @@ func (instance *Application) servedHttpKernel() *http.Kernel {
     return instance.httpKernel
 }
 
-/* HttpHandler boots the application and answers the handler it serves under a server of the caller's, the one Run serves with: the pipeline, the decorators and the http kernel's configuration, with the configuration and the openapi registry marked serving and the boot warnings written. A .env Run refuses is refused here too, and a refused boot is returned as the error, the application closed, where Boot exits the process. The handler, or the refusal, is built once and answered on every call. It is refused in cli mode and once Run started, and Run is refused once the handler is out; a refused build or a panicking decorator hands nothing out and leaves the application unclaimed. The server's owner calls BeginHttpShutdown as its server begins shutting down and CloseWithContext once it stopped. */
+/* HttpHandler boots the application and answers the handler it serves under a server of the caller's; see .documentation/package/APPLICATION.md. */
 func (instance *Application) HttpHandler() (nethttp.Handler, error) {
     instance.httpHandlerMutex.Lock()
     defer instance.httpHandlerMutex.Unlock()
@@ -315,7 +315,7 @@ func (instance *Application) answerRefusedBoot(recoveredValue any) error {
     return refusal
 }
 
-/* BeginHttpShutdown starts the OnHttpShutdown hooks of a handed-out handler, each handed shutdownContext, once, and returns without waiting for them: the server's owner calls it just before its server's Shutdown, which neither cancels an in-flight request nor drains a hijacked connection. An application that runs its own server, or handed nothing out, starts nothing. */
+/* BeginHttpShutdown starts the OnHttpShutdown hooks of a handed-out handler once, without waiting for them. */
 func (instance *Application) BeginHttpShutdown(shutdownContext context.Context) error {
     if true == exception.IsNil(shutdownContext) {
         return exception.NewError("the shutdown context is nil", exceptioncontract.Context{"door": "Application.BeginHttpShutdown"}, nil)

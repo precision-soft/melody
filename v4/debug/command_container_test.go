@@ -2451,3 +2451,37 @@ func TestContainerCommand_TheListingAndTheBuildSweepWindowAndOrderByName(t *test
         }
     }
 }
+
+func TestResolveErrorContextJson_AUrlCrossingTheTableCutIsRedactedBeforeTheCut(t *testing.T) {
+    contextErr := exception.NewError(
+        "dial failed",
+        exceptioncontract.Context{"endpoint": strings.Repeat("a", 190) + " postgres://appuser:longsecretvalue@db/app"},
+        nil,
+    )
+
+    for _, verbosityLevel := range []int{0, 1, 2, 3} {
+        result := resolveErrorContextJson(contextErr, output.Options{Format: output.FormatTable, VerbosityLevel: verbosityLevel})
+        if true == strings.Contains(result, "appuser") || true == strings.Contains(result, "longsec") {
+            t.Fatalf("verbosity %d: expected the user information redacted before the cut, got %q", verbosityLevel, result)
+        }
+    }
+}
+
+func TestResolveErrorContextJson_AnUnquotedPasswordValueKeepsTheJsonParsing(t *testing.T) {
+    contextErr := exception.NewError(
+        "dial failed",
+        exceptioncontract.Context{"host": "db", "note": "connect refused password=hunter2"},
+        nil,
+    )
+
+    result := resolveErrorContextJson(contextErr, output.Options{Format: output.FormatJson})
+
+    parsed := map[string]any{}
+    if unmarshalErr := json.Unmarshal([]byte(result), &parsed); nil != unmarshalErr {
+        t.Fatalf("expected the context json to parse, got %v for %q", unmarshalErr, result)
+    }
+
+    if true == strings.Contains(result, "hunter2") || "db" != parsed["host"] || false == strings.Contains(fmt.Sprintf("%v", parsed["note"]), "password=") {
+        t.Fatalf("expected the password value redacted and the rest kept, got %q", result)
+    }
+}

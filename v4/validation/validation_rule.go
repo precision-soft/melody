@@ -217,14 +217,13 @@ func hasBalancedBrackets(valueString string) bool {
     return 0 == parenDepth && 0 == curlyDepth && false == classScanner.inClass
 }
 
+/* a quote is a literal character here as in hasBalancedBrackets, so a value is taken as written and a quoted comma splits, the half without '=' refused */
 func splitByCommaOutsideRegexMeta(valueString string) []string {
     var parts []string
 
     current := strings.Builder{}
     parenDepth := 0
     curlyDepth := 0
-    isInSingleQuote := false
-    isInDoubleQuote := false
     wasEscaped := false
     classScanner := charClassScanner{}
 
@@ -242,62 +241,44 @@ func splitByCommaOutsideRegexMeta(valueString string) []string {
             continue
         }
 
-        if '"' == character && false == classScanner.inClass {
-            if false == isInSingleQuote {
-                isInDoubleQuote = false == isInDoubleQuote
+        if true == classScanner.step(character) {
+            current.WriteRune(character)
+            continue
+        }
+
+        if '{' == character {
+            curlyDepth++
+            current.WriteRune(character)
+            continue
+        }
+
+        if '}' == character {
+            if 0 < curlyDepth {
+                curlyDepth--
             }
             current.WriteRune(character)
             continue
         }
 
-        if '\'' == character && false == classScanner.inClass {
-            if false == isInDoubleQuote {
-                isInSingleQuote = false == isInSingleQuote
+        if '(' == character {
+            parenDepth++
+            current.WriteRune(character)
+            continue
+        }
+
+        if ')' == character {
+            if 0 < parenDepth {
+                parenDepth--
             }
             current.WriteRune(character)
             continue
         }
 
-        if false == isInSingleQuote && false == isInDoubleQuote {
-            if true == classScanner.step(character) {
-                current.WriteRune(character)
+        if ',' == character {
+            if 0 == curlyDepth && 0 == parenDepth {
+                parts = append(parts, current.String())
+                current.Reset()
                 continue
-            }
-
-            if '{' == character {
-                curlyDepth++
-                current.WriteRune(character)
-                continue
-            }
-
-            if '}' == character {
-                if 0 < curlyDepth {
-                    curlyDepth--
-                }
-                current.WriteRune(character)
-                continue
-            }
-
-            if '(' == character {
-                parenDepth++
-                current.WriteRune(character)
-                continue
-            }
-
-            if ')' == character {
-                if 0 < parenDepth {
-                    parenDepth--
-                }
-                current.WriteRune(character)
-                continue
-            }
-
-            if ',' == character {
-                if 0 == curlyDepth && 0 == parenDepth {
-                    parts = append(parts, current.String())
-                    current.Reset()
-                    continue
-                }
             }
         }
 

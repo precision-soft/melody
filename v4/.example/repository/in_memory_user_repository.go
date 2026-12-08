@@ -334,7 +334,7 @@ func (instance *inMemoryUserRepository) DeletedAccountRecorded(runtimeInstance m
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
 
-    _, deleted := instance.deletedIds[strings.TrimSpace(id)]
+    _, deleted := instance.deletedIds[id]
 
     return deleted, nil
 }

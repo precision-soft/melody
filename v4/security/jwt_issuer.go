@@ -57,7 +57,7 @@ type JwtIssueOptions struct {
     /* Claims are written beside the registered ones; a claim named iat, nbf, exp, iss, aud, revocation_generation or the issuer's SubjectClaim is refused. */
     Claims map[string]any
 
-    /* RevocationGeneration is written under JwtClaimRevocationGeneration when set: the generation the token's user and device stand at, read from the store the validator's JwtConfig.RevocationGenerationStore names through RevocationGeneration before the issue, so a RevokeAll landing between the read and the signature revokes the token; nil writes no claim, which a validator under a store refuses. */
+    /* RevocationGeneration is written under JwtClaimRevocationGeneration when set; see .documentation/package/SECURITY.md. */
     RevocationGeneration *securitycontract.RevocationGeneration
 
     /* Ttl replaces the issuer's for this token: absent is the issuer's, at least 1s, unlimited refused. */
@@ -104,7 +104,7 @@ type JwtIssuer struct {
     clock        clockcontract.Clock
 }
 
-/* Issue signs a token for the subject with the source's current key, its header carrying alg, typ and the key's kid. A source that could not answer is returned marked as an infrastructure failure; a key its algorithm refuses, a missing subject, a registered claim among the caller's and a ttl its rule refuses are errors naming what they refuse. */
+/* Issue signs a token for the subject with the source's current key; see .documentation/package/SECURITY.md. */
 func (instance *JwtIssuer) Issue(runtimeInstance containercontract.Runtime, options JwtIssueOptions) (string, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.JwtIssuer.Issue"); nil != runtimeErr {
         return "", runtimeErr

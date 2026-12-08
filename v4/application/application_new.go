@@ -29,7 +29,7 @@ import (
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
-/* ApplicationConfig is what an application is built from. A field left out takes its default: no embedded env files, no embedded public files, the framework's http server and http kernel, and the framework defaults of the limits, a 10s teardown budget and 1,024 container creation waiters. Each limit is the application's own default for the configuration key of the same name, MELODY_TEARDOWN_TIMEOUT and MELODY_CONTAINER_CREATION_WAITERS: the field is the default of its kernel.* parameter, which reads that key unless ParameterOverrides rewrites the parameter. */
+/* ApplicationConfig is what an application is built from; see .documentation/package/APPLICATION.md. */
 type ApplicationConfig struct {
     /* Version is the application's own version; empty is undeclared, <unknown> in a table and --version, "" in json. */
     Version string
@@ -39,26 +39,26 @@ type ApplicationConfig struct {
     EnvironmentMaxLineBytes bound.Count
     /* PublicFiles is the embedded filesystem the file server serves under melody_static_embedded. */
     PublicFiles fs.FS
-    /* HttpPublicUrl is the public base an absolute url is generated behind, the default of MELODY_HTTP_PUBLIC_URL, which wins when a deployment sets it: an http or https url with a host name and no user info, query, fragment or empty, "." or ".." path segment, its path joined before every route's; Http().PublicUrl() answers the key, then this field; empty is none. */
+    /* HttpPublicUrl is the public base an absolute url is generated behind, the default of MELODY_HTTP_PUBLIC_URL. */
     HttpPublicUrl string
     /* HttpServer is the http server Run listens with; the zero value is the framework's. */
     HttpServer HttpServerConfig
-    /* HttpKernel is what the http kernel is built with, its one source; the zero value is the framework's. UnavailableRetryAfter, SessionPolicy.EmptyOnOutage and SessionCookiePolicy.Secure are the defaults of MELODY_HTTP_UNAVAILABLE_RETRY_AFTER, MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE and MELODY_HTTP_SESSION_COOKIE_SECURE, which win when a deployment sets them, the session keys only hardening (MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE admits false alone, MELODY_HTTP_SESSION_COOKIE_SECURE always alone); Middlewares is refused, the application's own going through RegisterHttpMiddlewares. */
+    /* HttpKernel is what the http kernel is built with, its one source; see .documentation/package/APPLICATION.md. */
     HttpKernel http.KernelConfig
     /* TeardownTimeout budgets the whole ordered teardown of a clean stop: at least 1ms, unlimited admitted for a supervisor that grants no deadline. */
     TeardownTimeout bound.Duration
     /* ScopeTeardownTimeout bounds the close of a request's, a command's, a message's and a cron run's scope: 3s when left out, at least 1ms, unlimited admitted for no term. */
     ScopeTeardownTimeout bound.Duration
 
-    /* Namespace is the application namespace, the default of MELODY_NAMESPACE, which wins when a deployment sets it: every store family is handed it and derives its default names from it, melody when left out; 1 to 32 characters of a-z, 0-9, _ and -, beginning and ending with a letter or a digit, refused naming the field otherwise. Kernel().Namespace() answers the resolved value. */
+    /* Namespace is the application namespace, the default of MELODY_NAMESPACE, melody when left out. */
     Namespace string
 
-    /* SupportedFormatVersions is the format versions of the payloads the framework wrote, a session snapshot, a signed internal request or a server-sent event on a backplane, that it reads back. The framework writes serializercontract.FormatVersionCurrent under the _melody key and reads a marked payload by its exact keys; a payload without the marker was written by the third major and is translated when FormatVersion3 is listed, with a warning at most once a minute per payload kind, and refused otherwise. Nil is the current version and FormatVersion3, an empty list the current version alone; the current version is always supported, and a version no translator reads or one declared twice refuses NewApplication naming the field. []serializercontract.FormatVersion{serializercontract.FormatVersion4} refuses every payload of the third major. Kernel().SupportedFormatVersions() answers the resolved value. */
+    /* SupportedFormatVersions is the format versions of the framework's payloads it reads back; see .documentation/package/APPLICATION.md. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
     /* ContainerCreationWaiters bounds the resolutions that may wait on one in-flight creation: 1,024 when left out, at least 1, unlimited admitted. */
     ContainerCreationWaiters bound.Count
-    /* ContainerTeardownSequential closes the container's services one after the other instead of in waves, for services whose Close methods touch shared external state the container cannot see; the field is the default of kernel.container_teardown_sequential, which reads MELODY_CONTAINER_TEARDOWN_SEQUENTIAL unless overridden. */
+    /* ContainerTeardownSequential closes the container's services one after the other instead of in waves. */
     ContainerTeardownSequential bool
     /* ContainerTeardownWalk bounds the walk that infers the container's teardown edges, handed to ContainerConfig.TeardownWalk: 12 deep, 256 fields or elements, 65,536 items when left out, unlimited refused, refused naming the ContainerConfig field; only an ended item budget is written at close. */
     ContainerTeardownWalk container.TeardownWalkConfig
@@ -68,13 +68,13 @@ type ApplicationConfig struct {
     /* CliErrorCauseChainDepth bounds the causes a failed command's [error] line carries, handed to cli.RootConfig.ErrorCauseChainDepth: 8 when left out, at least 0, unlimited refused, refused naming the RootConfig field. */
     CliErrorCauseChainDepth bound.Count
 
-    /* EnvironmentKeys are the .env keys the application owns, outside the MELODY_ namespace, each with the default, rule, secret mark, retired spellings and refusals of a module's key. They are declared when the application is built, before any parameter is read. A key in the MELODY_ namespace is refused. */
+    /* EnvironmentKeys are the .env keys the application owns, outside the MELODY_ namespace; see .documentation/package/CONFIG.md. */
     EnvironmentKeys []configcontract.EnvironmentKey
 
-    /* SecretNamePatterns mark as a credential every parameter and environment key whose name one of them matches, the framework's and the application's, at its registration, the mark carried to the parameters reading it like an explicit one. A pattern is a case-insensitive glob over the words of a name, its runs of letters split at _, ., -, a digit and a camelCase boundary and read a second time with an acronym split before its last capital, a * standing for any number of whole words: *_DSN matches APP_AMQP_DSN and app.amqp.dsn, *TOKEN* matches myAPIToken. Nil is config.DefaultSecretNamePatterns(), an empty list marks nothing by name; a malformed pattern refuses NewApplication naming its index. Application.MarkParameterPublic exempts a false positive. */
+    /* SecretNamePatterns mark as a credential every parameter and environment key whose name one of them matches; see .documentation/package/CONFIG.md. */
     SecretNamePatterns []string
 
-    /* Events is what the application declares on the framework's own events, by event name: kernel.request, kernel.controller, kernel.response, kernel.terminate, kernel.exception, the six security.* events and http.request.profile. The application declares all twelve through EventDispatcher.DeclareEvent when it is built, each with the framework's own tags followed by the TagsToRunAfterFailure given here and under the dispatcher's rules, so a later DeclareEvent on one of those names is refused as already declared. A name that is not a framework event refuses the application by name, and a tag the dispatcher refuses is answered naming this field; an application event is declared through EventDispatcher.DeclareEvent. */
+    /* Events is what the application declares on the framework's own events, by event name. */
     Events map[string]eventcontract.EventConfig
 
     /* DebugCommandsEnabled registers the debug:* commands beyond debug:router, which dump the container, the parameters, the listeners and the middlewares, in every environment; false registers them under MELODY_ENV=dev only. debug:parameters --reveal stays refused outside dev. */
@@ -92,19 +92,19 @@ type ApplicationConfig struct {
     /* StaticPrecompressed is which precompressed siblings the built-in file server serves, its static.Config.Precompressed; the zero value serves <file>.br and <file>.gz, Disabled none. */
     StaticPrecompressed static.PrecompressedConfig
 
-    /* StaticCompressedCache is the built-in file server's on-disk gzip cache, its static.Config.CompressedCache, off by default; a relative Directory is anchored at the project directory, and one missing or unwritable at boot writes the boot warning http.static.compressedCacheUnavailable in http mode. */
+    /* StaticCompressedCache is the built-in file server's on-disk gzip cache, off by default; see .documentation/package/APPLICATION.md. */
     StaticCompressedCache static.CompressedCacheConfig
 
     /* MessageBus is what the framework hands the melody:messagebus:consume command it registers. */
     MessageBus MessageBusConfig
 
-    /* RuntimeFlags is the mode and the role the process runs as, from NewRuntimeFlags or ParseRuntimeFlags, for a process whose arguments are not the application's, a test binary or a host; nil reads them from Arguments, os.Args when Arguments is nil. A mode other than http or cli, or a role other than web, worker or all, refuses NewApplication naming the field. */
+    /* RuntimeFlags is the mode and the role the process runs as, read from Arguments when nil. */
     RuntimeFlags *RuntimeFlags
 
-    /* Arguments are the process arguments, the program name first, that a cli run dispatches, for a host whose os.Args are not the application's; their --mode and --role are stripped as os.Args' are, os.Args is neither read nor rewritten, and with RuntimeFlags nil the flags are parsed from them. nil reads os.Args. */
+    /* Arguments are the process arguments a cli run dispatches, os.Args when nil. */
     Arguments []string
 
-    /* ParameterOverrides rewrites, by parameter name, the template of a framework (kernel.*) parameter or of a parameter a module's key feeds: "%env(APP_Y)%", "%app.param%", a literal, or any mix. The override is the parameter's one source: the key that would feed it is not read, and a .env artifact that still sets that key refuses the boot naming the override, unless the override itself reads it. kernel.environment and kernel.project_directory are refused. An override of a kernel.* parameter is resolved when the application is built, so it reads keys, literals and other kernel.* parameters only; a name no framework or module key feeds refuses the boot. */
+    /* ParameterOverrides rewrites, by parameter name, the template of a kernel or module parameter; see .documentation/package/CONFIG.md. */
     ParameterOverrides map[string]string
 }
 

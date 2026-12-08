@@ -9,7 +9,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* RecorderConfig declares what a recorder is built with beside its storage: Registry, the entity registry, a registry over DefaultTable when nil; OwnsStorage, whether CloseWithContext closes the storage too, for a composition root that builds both by hand, false on the container path where the storage is a service the container closes itself, since a recorder that closed it too would close it twice; Logger, the dead-letter logger a failed save is journaled through before its error is answered, the emergency logger when nil, a typed nil refused. */
+/* RecorderConfig declares the recorder's registry, storage ownership and dead-letter logger; see the README. */
 type RecorderConfig struct {
     Registry    *Registry
     OwnsStorage bool
@@ -67,7 +67,7 @@ func (instance *Recorder) Registry() *Registry {
     return instance.registry
 }
 
-/* CloseWithContext hands the teardown's deadline to the storage this recorder owns (RecorderConfig.OwnsStorage), when the storage can be closed at all; a recorder that does not own its storage answers nil so the container can close the storage service itself without a double close. The recorder spends no time of its own. */
+/* CloseWithContext closes the storage this recorder owns, nil when it owns none; see the README. */
 func (instance *Recorder) CloseWithContext(closeContext context.Context) error {
     if false == instance.ownsStorage {
         return nil

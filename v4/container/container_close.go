@@ -39,7 +39,7 @@ func (instance *container) IsClosed() bool {
     return instance.isClosed
 }
 
-/* VerifyDeclaredTeardownDependencies refuses the first declared teardown dependency that names no container service: a name or a type nothing registered, a scoped service, or a type more than one service is registered under. The waves close at once every service no edge orders, so a declaration that names nothing would put the two services it meant to order in one wave; the application calls it once its modules registered their services, and Close runs it again first. A name registered and never built is admitted, and so is an optional declaration naming nothing. Under ContainerConfig.TeardownSequential it answers nil; a closed container refuses it. */
+/* VerifyDeclaredTeardownDependencies refuses the first declared teardown dependency that names no container service. */
 func (instance *container) VerifyDeclaredTeardownDependencies() error {
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
@@ -288,7 +288,7 @@ func (instance *container) resolutionsRefused() bool {
     return instance.teardownFinished
 }
 
-/* CloseWithContext tears the container down exactly once, under the caller's deadline, handed to every service that can observe one; a concurrent or repeated call blocks until the first teardown finishes and returns its error. A service whose own close calls back into CloseWithContext deadlocks the shutdown, so a service that closes defensively asks IsClosed first, which is true for the whole teardown. The deadline bounds the teardown as a whole, so each service sees what is left of it. A teardown that runs past it keeps a record of the budget, what it spent, the closers running at the deadline and those reached after it; the record travels in the error of a failed teardown and through TeardownDeadlineOverrun after a clean one, and is never a failure itself. A context with no deadline sets no term. */
+/* CloseWithContext tears the container down exactly once, under the caller's deadline; see .documentation/package/CONTAINER.md. */
 func (instance *container) CloseWithContext(closeContext context.Context) error {
     /* refused before the once, which a panic inside the teardown would consume, leaving a later Close answering nil with nothing closed */
     if true == exception.IsNil(closeContext) {
@@ -1149,6 +1149,25 @@ func typeCarriesOnlyPlainClose(serviceType reflect.Type) bool {
     return true == serviceType.Implements(plainCloserType) && false == serviceType.Implements(contextCloserType)
 }
 
+/* the container holds such a value unaddressable, so its pointer methods are never reached */
+func typeHidesItsCloseDoorBehindThePointer(serviceType reflect.Type) bool {
+    if nil == serviceType || reflect.Interface == serviceType.Kind() || reflect.Pointer == serviceType.Kind() {
+        return false
+    }
+
+    if true == serviceType.Implements(plainCloserType) || true == serviceType.Implements(contextCloserType) {
+        return false
+    }
+
+    pointerType := reflect.PointerTo(serviceType)
+
+    return true == pointerType.Implements(plainCloserType) || true == pointerType.Implements(contextCloserType)
+}
+
+func typeCloseDoorRefused(serviceType reflect.Type) bool {
+    return true == typeCarriesOnlyPlainClose(serviceType) || true == typeHidesItsCloseDoorBehindThePointer(serviceType)
+}
+
 func valueCarriesOnlyPlainClose(value any) bool {
     if nil == value {
         return false
@@ -1157,21 +1176,31 @@ func valueCarriesOnlyPlainClose(value any) bool {
     _, carriesPlainClose := value.(plainCloser)
     _, carriesContextClose := value.(containercontract.ContextCloser)
 
-    return true == carriesPlainClose && false == carriesContextClose
+    if true == carriesPlainClose && false == carriesContextClose {
+        return true
+    }
+
+    return false == carriesPlainClose && false == carriesContextClose && true == typeHidesItsCloseDoorBehindThePointer(reflect.TypeOf(value))
 }
 
-func newCloseDoorRequiredError(message string, serviceName string, serviceType reflect.Type) error {
-    serviceTypeString := ""
+func newCloseDoorRequiredError(subject string, serviceName string, serviceType reflect.Type) error {
+    errorContext := map[string]any{
+        "serviceName": serviceName,
+        "serviceType": "",
+    }
     if nil != serviceType {
-        serviceTypeString = serviceType.String()
+        errorContext["serviceType"] = serviceType.String()
+    }
+
+    message := subject + " carries Close without CloseWithContext"
+    if true == typeHidesItsCloseDoorBehindThePointer(serviceType) {
+        message = subject + " carries its close door on the pointer receiver only, so register the pointer type"
+        errorContext["pointerType"] = reflect.PointerTo(serviceType).String()
     }
 
     return exception.NewError(
         message,
-        map[string]any{
-            "serviceName": serviceName,
-            "serviceType": serviceTypeString,
-        },
+        errorContext,
         ErrCloseDoorRequired,
     )
 }
@@ -1187,9 +1216,32 @@ func closeOnlyValueRefused(value any, closer *declaredCloser) bool {
 
 /* refuseCloseOnlyValue is the refusal of a built value closeOnlyValueRefused answers: its Close is called once, contained, so it does not leak, and the failure of that close travels with the refusal. */
 func refuseCloseOnlyValue(serviceName string, value any, stackLimit bound.Resolved[int]) error {
-    refusal := newCloseDoorRequiredError("the service's value carries Close without CloseWithContext", serviceName, reflect.TypeOf(value))
+    refusal := newCloseDoorRequiredError("the service's value", serviceName, reflect.TypeOf(value))
 
-    return refusalWithCloseFailure(refusal, containedClose(value.(plainCloser).Close, stackLimit))
+    return refusalWithCloseFailure(refusal, containedClose(plainCloseOfRefusedValue(value), stackLimit))
+}
+
+/* an addressable copy reaches a pointer-only door, so the refused value does not leak */
+func plainCloseOfRefusedValue(value any) func() error {
+    if closer, carriesPlainClose := value.(plainCloser); true == carriesPlainClose {
+        return closer.Close
+    }
+
+    addressableCopy := reflect.New(reflect.TypeOf(value))
+    addressableCopy.Elem().Set(reflect.ValueOf(value))
+
+    switch typed := addressableCopy.Interface().(type) {
+    case containercontract.ContextCloser:
+        return func() error {
+            return typed.CloseWithContext(context.Background())
+        }
+    case plainCloser:
+        return typed.Close
+    default:
+        return func() error {
+            return nil
+        }
+    }
 }
 
 /* declaredCloser is a registration's declared Closer with the type it takes, nil where the registration named none */
@@ -1782,13 +1834,33 @@ func stronglyConnectedRings(nodes map[string]struct{}, adjacency map[string]map[
     return rings
 }
 
-/* DeclareTeardownDependency declares, after the registration, that a registered service closes before the named container services: RegisterOptions.TeardownDependencyNames for a registration whose author is not the one who knows the edge, such as the framework joining a service the application registered to one of its own. The rules of the field hold: the declaring service is a container registration, an empty name and its own name are refused, under the waves a scoped name is refused at once and a name nothing registered by VerifyDeclaredTeardownDependencies and at Close; nil declares nothing. A closed container refuses it. */
+/* SealBootDeclarations refuses, from now on, the declarations the boot would never build or verify, with ErrBootDeclarationsSealed. */
+func (instance *container) SealBootDeclarations() {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.bootDeclarationsSealed = true
+}
+
+func registrationDeclaresForTheBoot(options containercontract.RegisterOptions) bool {
+    return true == options.BuiltAtBoot ||
+        0 < len(options.TeardownDependencyNames) ||
+        0 < len(options.TeardownDependencyTypes) ||
+        0 < len(options.OptionalTeardownDependencyNames) ||
+        0 < len(options.OptionalTeardownDependencyTypes)
+}
+
+/* DeclareTeardownDependency declares, after the registration, that a registered service closes before the named container services. */
 func (instance *container) DeclareTeardownDependency(serviceName string, dependencyNames []string) error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
     if true == instance.isClosed {
         return exception.NewError("container is closed", exceptioncontract.Context{"door": "DeclareTeardownDependency"}, ErrContainerClosed)
+    }
+
+    if true == instance.bootDeclarationsSealed {
+        return exception.NewError("a teardown dependency is declared after the boot verified the declarations", exceptioncontract.Context{"serviceName": serviceName, "door": "DeclareTeardownDependency"}, ErrBootDeclarationsSealed)
     }
 
     if _, registered := instance.providers[serviceName]; false == registered {

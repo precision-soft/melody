@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -24,7 +25,7 @@ type Builder struct {
     definitions []*HttpMiddlewareDefinition
 }
 
-/* Add appends the definitions in order, copying each one's lists, since the builder reads them at every Build and Describe; a definition with an empty Name, or an EnabledEnvironments entry no configuration admits, which would leave the middleware off everywhere, is refused with a panic naming its position in definitions. */
+/* Add appends the definitions in order, refusing an unusable one by its position; see .documentation/package/HTTP.md. */
 func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
     for position, definition := range definitions {
         if "" == definition.Name {
@@ -41,7 +42,7 @@ func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
         }
 
         for _, environment := range definition.EnabledEnvironments {
-            if false == slices.Contains(supportedEnvironments, environment) {
+            if false == slices.Contains(internal.SupportedEnvironments(), environment) {
                 exception.Panic(
                     exception.NewError(
                         "middleware definition names an environment no configuration admits",
@@ -50,7 +51,7 @@ func (instance *Builder) Add(definitions []HttpMiddlewareDefinition) {
                             "middlewareName": definition.Name,
                             "position":       position,
                             "environment":    environment,
-                            "supported":      supportedEnvironments,
+                            "supported":      internal.SupportedEnvironments(),
                         },
                         nil,
                     ),
@@ -396,18 +397,10 @@ func validateReferenceGating(definitions []*HttpMiddlewareDefinition, group stri
 
     byName := make(map[string][]*HttpMiddlewareDefinition)
     for _, definition := range definitions {
-        if "" == definition.Name {
-            continue
-        }
-
         byName[definition.Name] = append(byName[definition.Name], definition)
     }
 
     for _, definition := range definitions {
-        if "" == definition.Name {
-            continue
-        }
-
         for _, referencedName := range referencedNames(definition) {
             targets, exists := byName[referencedName]
             if false == exists {
@@ -450,9 +443,6 @@ func definitionsEnabledForGroup(definitions []*HttpMiddlewareDefinition, group s
 
     return enabled
 }
-
-/* supportedEnvironments lists every value config.validateEnvironment admits, copied to keep the pipeline free of the config package; TestSupportedEnvironments_MatchesTheConfigurationPackage fails if they diverge. */
-var supportedEnvironments = []string{"dev", "prod"}
 
 /* referencedNames lists the definitions this one orders itself against, in edge order, so the first unsatisfiable reference reported is stable. */
 func referencedNames(definition *HttpMiddlewareDefinition) []string {
@@ -521,7 +511,7 @@ func unionOfDeclaredSets(definitions []*HttpMiddlewareDefinition) []string {
         }
     }
 
-    for _, environment := range supportedEnvironments {
+    for _, environment := range internal.SupportedEnvironments() {
         if false == seen[environment] {
             return merged
         }
@@ -603,10 +593,6 @@ func orderDefinitions(definitions []*HttpMiddlewareDefinition) ([]*HttpMiddlewar
     missingReferences := make([]string, 0)
 
     for _, definition := range definitions {
-        if "" == definition.Name {
-            continue
-        }
-
         if existingNode, exists := nodes[definition.Name]; true == exists {
             existingNode.duplicates = append(existingNode.duplicates, definition)
             continue
@@ -644,10 +630,6 @@ func orderDefinitions(definitions []*HttpMiddlewareDefinition) ([]*HttpMiddlewar
     }
 
     for _, definition := range definitions {
-        if "" == definition.Name {
-            continue
-        }
-
         for _, afterName := range definition.After {
             if "" == afterName {
                 continue
@@ -676,7 +658,7 @@ func orderDefinitions(definitions []*HttpMiddlewareDefinition) ([]*HttpMiddlewar
             rightPriority := ready[right].definition.Priority
 
             if leftPriority != rightPriority {
-                return leftPriority < rightPriority
+                return leftPriority > rightPriority
             }
 
             return ready[left].order < ready[right].order
@@ -719,7 +701,7 @@ func orderDefinitions(definitions []*HttpMiddlewareDefinition) ([]*HttpMiddlewar
         result = append(result, definitions...)
 
         sort.SliceStable(result, func(left int, right int) bool {
-            return result[left].Priority < result[right].Priority
+            return result[left].Priority > result[right].Priority
         })
     }
 

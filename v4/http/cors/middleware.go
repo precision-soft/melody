@@ -9,7 +9,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* Middleware decorates the handler path: it answers a preflight and applies the response headers inside the middleware chain. A response a listener produced never enters the chain, and a preflight to a protected path is refused before it is built; RegisterListeners covers both. A nil service is refused. */
+/* Middleware answers a preflight and applies the cors headers inside the middleware chain; see .documentation/package/HTTP.md. */
 func Middleware(service *Service) httpcontract.Middleware {
     requireService(service, "cors.Middleware")
 

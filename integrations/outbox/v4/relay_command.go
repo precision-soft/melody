@@ -29,7 +29,7 @@ const (
 
 /* RelayCommandConfig configures the melody:outbox:relay command's run loop. The poll interval, the idle backoff and the batch limit stay the run's flags. */
 type RelayCommandConfig struct {
-    /* ErrorBackoff is the delay between RunOnce retries after consecutive failures: Initial left out is the run's poll interval, capped at Max, doubled after every failure, capped at 1m, unlimited refused, since a persistent repository outage must neither tight-loop the relay nor push the retry horizon out for good. */
+    /* ErrorBackoff is the delay between RunOnce retries after consecutive failures; see the README. */
     ErrorBackoff bound.Backoff
 }
 

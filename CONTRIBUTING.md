@@ -127,7 +127,7 @@ go vet -tags "melody_env_embedded melody_static_embedded" ./...
 
 Go has no hard per-process memory limit (`GOMEMLIMIT` only steers the garbage collector), so the dev stack sets limits of its own, each overridable in `.dev/docker/.env.local`:
 
-- every `go test` binary in a `dev*` container runs under [`.dev/test-exec.sh`](./.dev/test-exec.sh), set through `GOFLAGS=-exec=…`, and is killed with `memory limit exceeded: <package>` above `MELODY_TEST_MEMORY_LIMIT` resident (default `6G`, `0` turns the watch off). This is the equivalent of PHP's `memory_limit`;
+- every `go test` binary in a `dev*` container runs under [`.dev/test-exec.sh`](./.dev/test-exec.sh), set through `GOFLAGS=-exec=…`, and is killed with `memory limit exceeded: <package>` above `MELODY_TEST_MEMORY_LIMIT` resident (default `6G`, `0` turns the watch off; a number without a `K`, `M`, `G` or `T` suffix is in bytes, and one between 1 and 1023 is refused, since it would read as no limit). This is the equivalent of PHP's `memory_limit`;
 - each `dev*` container is capped at `DEV_MEMORY_LIMIT` (default `40g`), so a whole run that grows past it is killed inside the container before the host's desktop session;
 - the `localstack` container is capped at `LOCALSTACK_MEMORY_LIMIT` (default `4g`, swap included), since its resident memory grows with the objects the live S3 tests leave behind.
 

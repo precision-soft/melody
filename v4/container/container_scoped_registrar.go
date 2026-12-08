@@ -123,8 +123,8 @@ func (instance *container) registerScoped(
         )
     }
 
-    if true == typeCarriesOnlyPlainClose(serviceType) {
-        return newCloseDoorRequiredError("the scoped service's type carries Close without CloseWithContext", serviceName, serviceType)
+    if true == typeCloseDoorRefused(serviceType) {
+        return newCloseDoorRequiredError("the scoped service's type", serviceName, serviceType)
     }
 
     instance.mutex.Lock()
@@ -286,7 +286,7 @@ func (instance *container) scopedTypeRegistrationBlocksLocked(canonicalType refl
     return "", false
 }
 
-/* scopePlanForNewScope yields the plan a new scope is bound to; after boot it is one atomic load, and the container mutex is never taken on the request path. */
+/* after boot one atomic load, so binding a scope to its plan takes no container mutex */
 func (instance *container) scopePlanForNewScope() *scopePlan {
     plan := instance.scopePlanPointer.Load()
     if nil != plan {

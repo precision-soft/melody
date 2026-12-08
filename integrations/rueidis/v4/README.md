@@ -45,6 +45,8 @@ if err != nil {
 client, err := connection.ClientWithRuntime(runtimeInstance)
 ```
 
+The provider holds only the client, timeout and retry tuning and the journal the retry reports in; the address, user and password reach it through `ConnectionParameters` at open time. Handed the values rather than the configuration keys, it knows no key and names no credential, so it carries no marking door: arming the framework's credential redaction is the application's call, through the registrar's `RegisterSecretParameter` for a parameter it declares or `MarkParameterSecret` for one melody registered from the `.env` artifacts, the mark propagating to every parameter whose template reads the secret.
+
 Configuration, every field left out being the documented default:
 
 - [`ClientConfig`](./client_config.go) — client name, DB selection, TLS, the dial and write deadlines, the boot ping (`BootPingTimeout`, `BootPingDisabled`), the lazy dial (`LazyDial`, below) and the client-side cache (`ClientSideCacheEnabled`, `ClientSideCacheBytes`). The zero value pings on start and keeps the client-side cache off, so a partial literal is the safe default plus the change; a cache budget set while the cache is not enabled is refused, naming both fields.
@@ -63,7 +65,7 @@ Every component of this package takes its client through the connection per call
 
 `rueidis.Client.Close` returns nothing, so the raw client cannot join the container's ordered teardown — which closes a value through `CloseWithContext(context.Context) error` or through a closer its registration declared in `RegisterOptions.Closer`, and nothing else; the raw client carries neither. `Open` answers the [`Connection`](./connection.go) that owns the client, whose `CloseWithContext` is the one close: once, the deadline answered as an error. [`NewConnection(client, namespace)`](./connection.go) wraps a client built elsewhere in the same shape, a nil client or a malformed namespace panicking naming the argument; `connection.Namespace()` answers the namespace. Commands through `connection.ClientWithRuntime(runtimeInstance)` are safe while the owner keeps the lifecycle; closing the raw client oneself loses the ordered teardown, the idempotent close and the deadline answer.
 [`ModuleConfig.Connection`](./module.go) registers the owner's factory as the connection service. Every client-backed service of
-this package — the locker, the token store, the cache backend — resolves the connection as its dependency, so the teardown closes the connection after them; a run that resolves no connection leaves nothing to close. Every value in this package that could close a client it merely borrows — the cache backend, the rate limiter — deliberately declines to.
+this package — the locker, the token store, the cache backend — resolves the connection as its dependency, so the teardown closes the connection after them; a run that resolves no connection leaves nothing to close. Every value in this package that could close a client it merely borrows — the cache backend, the rate limiter — deliberately declines to. The client's close takes no context, so it runs on a goroutine of its own and the wait for it ends at the deadline, answering the deadline's error while the close finishes on its own; every later call waits on that same close.
 
 ### Connection retry
 
@@ -104,7 +106,7 @@ Every attempt is reported in the journal `ProviderConfig.Logger` names: a warnin
 ## Distributed lock
 
 [`NewLocker(connection, LockerConfig)`](./lock.go) returns a `lock/contract.Locker`; `CreateLock(name, lockcontract.CreateLockOptions{Ttl: ttl})` returns a `lock/contract.Lock` backed by a Redis key `<namespace>:lock:<name>` with a TTL, and an error for a ttl it refuses. The ttl is a `bound.Duration` resolved through `lockcontract.ResolveLeaseTtl` at `CreateLock` and `lockcontract.ResolveLeaseRefreshTtl` at `Refresh(runtime, lockcontract.RefreshOptions{Ttl: ttl})`: 30s when left out at `CreateLock`, the lock's own ttl when left out at `Refresh`, at least 1ms, and `bound.UnlimitedDuration()` refused, naming `CreateLockOptions.Ttl` or `RefreshOptions.Ttl`, since a key with no expiry would strand the lock forever when its holder died. `Acquire` is a non-blocking try (returns `(false, nil)` when another holder owns the key), `Release` deletes the key only if still owned, and `Refresh` extends the TTL, returning a "lock is no longer held" error if the lease was lost. The locker answers
-`lockcontract.SharedLeaseLocker`: a lease lives in Redis under its key, reached by every replica of the namespace.
+`lockcontract.SharedLeaseLocker`: a lease lives in Redis under its key, reached by every replica of the namespace. A handle holding no lease releases without a round trip, and a release drops its claim only once the store answered, since a release whose round trip never landed leaves the lease standing under a token only that handle can name.
 
 Every door is one Lua round trip on the caller's runtime context, capped at the locker's call timeout; the framework's `RunExclusive` and `LeaderGate` renew under deadlines of their own, a tighter one winning, and release under no deadline of theirs, so the call timeout bounds the release.
 

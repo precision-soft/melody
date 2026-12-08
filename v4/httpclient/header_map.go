@@ -21,13 +21,7 @@ func canonicalizeHeaderMap(headers map[string]string) (map[string]string, *excep
         canonicalKey := canonicalHeaderKey(key)
 
         if true == transportWrittenHeaderNames[canonicalKey] {
-            return nil, exception.NewError(
-                "the header is written by the transport, which drops the value given",
-                exceptioncontract.Context{
-                    "header": canonicalKey,
-                },
-                nil,
-            )
+            return nil, refuseTransportWrittenHeader(canonicalKey)
         }
 
         occupiedRawKey, occupied := rawKeysByCanonicalKey[canonicalKey]
@@ -59,6 +53,16 @@ var transportWrittenHeaderNames = map[string]bool{
     "Content-Length":    true,
     "Transfer-Encoding": true,
     "Trailer":           true,
+}
+
+func refuseTransportWrittenHeader(canonicalKey string) *exception.Error {
+    return exception.NewError(
+        "the header is written by the transport, which drops the value given",
+        exceptioncontract.Context{
+            "header": canonicalKey,
+        },
+        nil,
+    )
 }
 
 func withHeaderNames(base map[string]bool, names []string) map[string]bool {

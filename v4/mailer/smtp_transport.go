@@ -88,6 +88,16 @@ func NewSmtpTransport(address string, config SmtpConfig) *SmtpTransport {
         )
     }
 
+    if "" != config.Password && "" == config.Username {
+        exception.Panic(
+            exception.NewError(
+                "smtp password is set without a username, so no send would authenticate",
+                exceptioncontract.Context{"field": "SmtpConfig.Password", "conflictsWith": "SmtpConfig.Username"},
+                nil,
+            ),
+        )
+    }
+
     if true == config.AllowPlaintext && true == config.ImplicitTls {
         exception.Panic(
             exception.NewError(
@@ -134,7 +144,7 @@ type SmtpConfig struct {
     Password              string
     /* AllowPlaintext lets a relay that does not offer STARTTLS receive the message in clear; left out, such a relay refuses the send. */
     AllowPlaintext        bool
-    /* RequireAuthentication refuses at construction a config without a Username or a Password, so a deployment whose credentials did not reach it fails at boot instead of sending without them; every send then authenticates, failing closed on a server that does not advertise AUTH. A Username alone already authenticates every send. */
+    /* RequireAuthentication refuses at construction a config without a Username or a Password. */
     RequireAuthentication bool
     ImplicitTls           bool
     TlsConfig             *tls.Config
@@ -145,10 +155,10 @@ type SmtpConfig struct {
     /* DialTimeout bounds the tcp connect, the tls handshake and the server's opening greeting; 30s when left out, at least 1ms, unlimited refused. */
     DialTimeout bound.Duration
 
-    /* Timeout bounds every step of the session after the greeting (hello, auth, mail, rcpt, data, each chunk of the payload write, quit) by re-arming a per-step deadline; the STARTTLS upgrade is one step. The payload is written in chunks with the deadline re-armed per chunk, so a slow but live link completes while a stalled peer fails within one Timeout. The resolved DialTimeout when left out, at least 1ms, unlimited refused. */
+    /* Timeout bounds every step of the session after the greeting, the resolved DialTimeout by default. */
     Timeout bound.Duration
 
-    /* DataTerminationTimeout bounds the server's acknowledgment of the message-ending dot, which a relay delays while it scans content and RFC 5321 allows up to ten minutes; failing it early would invite a retry of a message the relay may have queued. Four times the resolved Timeout, raised to at least two minutes, when left out; at least 1ms, unlimited refused. */
+    /* DataTerminationTimeout bounds the server's acknowledgment of the message-ending dot; see .documentation/package/MAILER.md. */
     DataTerminationTimeout bound.Duration
 }
 

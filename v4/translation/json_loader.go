@@ -50,7 +50,8 @@ func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcon
         }
 
         name := entry.Name()
-        if false == strings.HasSuffix(name, ".json") {
+        /* the suffix in any case, so a catalog spelled .JSON is refused below rather than skipped with its messages */
+        if false == strings.HasSuffix(strings.ToLower(name), ".json") {
             continue
         }
 
@@ -139,6 +140,10 @@ func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcon
 }
 
 func parseCatalogFileName(name string) (string, string, bool) {
+    if false == strings.HasSuffix(name, ".json") {
+        return "", "", false
+    }
+
     base := strings.TrimSuffix(name, ".json")
 
     lastDot := strings.LastIndexByte(base, '.')

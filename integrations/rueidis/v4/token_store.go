@@ -477,7 +477,7 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
     return nil
 }
 
-/* DeleteByUser reclaims what a revocation made unusable; it is not the revocation itself. SSCAN may miss a member added while the walk runs, so a token issued during the call survives it — RevokeAll is what ends a user's sessions. A walk the store or the caller's context cut answers what it removed before beside the error. */
+/* DeleteByUser reclaims what a revocation made unusable; RevokeAll is the revocation; see the README. */
 func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.Runtime, userIdentifier string) (int, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.DeleteByUser"); nil != runtimeErr {
         return 0, runtimeErr
@@ -842,7 +842,7 @@ func (instance *RedisTokenStore) RevokeAll(
     return generation, nil
 }
 
-/* RevocationGeneration reads the user's counter, the device's under a DeviceIdentifier, and the hash's incarnation, creating the incarnation when the hash holds none and making the hash persistent, for an identifier a write accepts: a stateless token stamped with it is refused once the hash is lost and recreated. */
+/* RevocationGeneration reads the user's or the device's counter and the hash's incarnation; see the README. */
 func (instance *RedisTokenStore) RevocationGeneration(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,

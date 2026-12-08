@@ -1,6 +1,6 @@
 package contract
 
-/* PathClaimer is a firewall matcher whose reach is known at boot. Implement it only when the matcher selects by the path alone: ClaimsPath answers, for a request path as the router spells it, what Matches answers for every request on that path, since the boot refuses a door and judges a path's cover by it. A matcher that also reads the host, the method or a header is no PathClaimer. */
+/* PathClaimer is a firewall matcher whose reach is known at boot, selecting by the path alone. */
 type PathClaimer interface {
     ClaimsPath(path string) bool
 }
@@ -17,7 +17,7 @@ const (
     PathCoverageUnknown
 )
 
-/* PathCoverage is the verdict and what decided it. Firewall names the firewall whose control decides, empty when the global control does; for PathCoverageUnknown it names the first firewall whose matcher is no PathClaimer. RuleIndex is the deciding rule's index in that control and RulePublicAccess whether it is PUBLIC_ACCESS, both meaningful only when RuleMatched. */
+/* PathCoverage is the boot verdict on a path's cover and what decided it; see .documentation/package/SECURITY.md. */
 type PathCoverage struct {
     Verdict          PathCoverageVerdict
     Firewall         string

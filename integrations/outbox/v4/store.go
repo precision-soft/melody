@@ -47,7 +47,7 @@ type StoreConfig struct {
 
     Headers melodymessagebus.HeaderLimitsConfig
 
-    /* MaintenanceBatchTimeout bounds one batch of a RequeueDead or PruneSent pass, its select and its statement, which run detached from the run's cancellation, and the pass's first read of its highest id, which the run's cancellation ends too: 30s when left out, at least 1ms, bound.UnlimitedDuration() leaving a batch bounded by the database alone. */
+    /* MaintenanceBatchTimeout bounds one batch of a RequeueDead or PruneSent pass, 30s by default; see the README. */
     MaintenanceBatchTimeout bound.Duration
 }
 

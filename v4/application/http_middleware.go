@@ -19,11 +19,11 @@ const (
     MiddlewareGroupHttp = "http"
 
     /* MiddlewarePrioritySecurityHeaders puts the security headers outside the static file server, so a served file carries them too. */
-    MiddlewarePrioritySecurityHeaders = -2000
+    MiddlewarePrioritySecurityHeaders = 2000
     MiddlewareNameSecurityHeaders     = "security_headers"
 
-    /* MiddlewarePriorityStatic puts the static file server outermost: a request for an existing file is answered before anything registered through Use; a middleware that must see static requests registers below this priority. */
-    MiddlewarePriorityStatic = -1000
+    /* MiddlewarePriorityStatic puts the static file server outermost: a request for an existing file is answered before anything registered through Use; a middleware that must see static requests registers above this priority. */
+    MiddlewarePriorityStatic = 1000
     MiddlewareNameStatic     = "static"
 
     /* MiddlewarePriorityDefault is the priority a MiddlewareRegistration that leaves Priority out registers at. */

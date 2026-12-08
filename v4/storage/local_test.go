@@ -12,6 +12,7 @@ import (
     "path/filepath"
     goruntime "runtime"
     "strings"
+    "sync"
     "testing"
 
     "time"
@@ -721,6 +722,8 @@ func TestNewLocalStorage_RefusesAFieldOutsideItsRuleByName(t *testing.T) {
         "sweep batch unlimited": {LocalStorageConfig{SweepBatchSize: bound.UnlimitedCount()}, "LocalStorageConfig.SweepBatchSize"},
         "swept directories zero":      {LocalStorageConfig{MaxSweptDirectories: bound.Of(0)}, "LocalStorageConfig.MaxSweptDirectories"},
         "swept directories unlimited": {LocalStorageConfig{MaxSweptDirectories: bound.UnlimitedCount()}, "LocalStorageConfig.MaxSweptDirectories"},
+        "lock wait negative":          {LocalStorageConfig{LockWaitTimeout: bound.Of(-time.Second)}, "LocalStorageConfig.LockWaitTimeout"},
+        "lock wait unlimited":         {LocalStorageConfig{LockWaitTimeout: bound.UnlimitedDuration()}, "LocalStorageConfig.LockWaitTimeout"},
     }
 
     for name, testCase := range cases {
@@ -1871,5 +1874,32 @@ func TestLocalStorage_ARefusedKeyIsNamedCutWithItsControlCharactersEscaped(t *te
 
     if true == strings.ContainsAny(named, "\x1b\n") {
         t.Fatalf("expected the control characters escaped, got %q", named[:40])
+    }
+}
+
+func TestLocalStorage_ConcurrentPutsOfOneKeyKeepTheObjectBesideItsOwnContentType(t *testing.T) {
+    local := NewLocalStorage(t.TempDir(), LocalStorageConfig{})
+    runtimeInstance := testRuntime()
+
+    contentTypeBySize := map[int64]string{1: "text/one", 2: "text/two"}
+
+    for round := 0; 300 > round; round++ {
+        waitGroup := sync.WaitGroup{}
+        for size, contentType := range contentTypeBySize {
+            waitGroup.Add(1)
+            go func(size int64, contentType string) {
+                defer waitGroup.Done()
+
+                if putErr := local.Put(runtimeInstance, "labels/awb-1.txt", strings.NewReader(strings.Repeat("x", int(size))), size, storagecontract.PutOptions{ContentType: contentType}); nil != putErr {
+                    t.Errorf("put: %v", putErr)
+                }
+            }(size, contentType)
+        }
+        waitGroup.Wait()
+
+        objectInfo, statErr := local.Stat(runtimeInstance, "labels/awb-1.txt", storagecontract.StatOptions{})
+        if nil != statErr || contentTypeBySize[objectInfo.Size] != objectInfo.ContentType {
+            t.Fatalf("round %d: expected the content type of the stored %d bytes, got %q (%v)", round, objectInfo.Size, objectInfo.ContentType, statErr)
+        }
     }
 }

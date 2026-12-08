@@ -12,7 +12,7 @@ import (
 /* DefaultRolePrefix is the prefix a role attribute carries when RoleVoterConfig.RolePrefix is left out. */
 const DefaultRolePrefix = "ROLE_"
 
-/* RoleVoterConfig scopes the voter. RolePrefix is what an attribute begins with for the voter to judge it, DefaultRolePrefix when left out; any other attribute is left to the other voters. EveryAttributeSupported judges every attribute, the third major's voter, which denies an attribute no role names and so vetoes a custom voter's attribute under the unanimous and consensus strategies. */
+/* RoleVoterConfig scopes the role voter to the attributes it judges; see .documentation/package/SECURITY.md. */
 type RoleVoterConfig struct {
     RolePrefix              string
     EveryAttributeSupported bool

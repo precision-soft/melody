@@ -1077,7 +1077,9 @@ func serveDoorUnderRequestContext(t *testing.T, requestContext context.Context, 
 
     request := httptest.NewRequest(method, target, strings.NewReader("")).WithContext(requestContext)
     request.Header.Set("Accept", "application/json")
-    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: cookieValue})
+    if "" != cookieValue {
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: cookieValue})
+    }
 
     recorder := httptest.NewRecorder()
     fixture.kernel.httpKernel.ServeHttp(serviceContainer).ServeHTTP(recorder, request)
@@ -1133,35 +1135,39 @@ func (instance *doorFixture) errorRecords() int {
 }
 
 func TestLoginDoor_ASessionOutageIsRefusedBeforeTheAuthenticator(t *testing.T) {
-    authenticator := &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
+    for caseName, cookieValue := range map[string]string{"stored session": doorSessionCookieValue, "no session cookie": ""} {
+        t.Run(caseName, func(t *testing.T) {
+            authenticator := &doorAuthenticator{token: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}
 
-    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
-        config.LoginAuthenticator = authenticator
-        config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
-    })
+            fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+                config.LoginAuthenticator = authenticator
+                config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
+            })
 
-    recorded := fixture.refusals()
+            recorded := fixture.refusals()
 
-    recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, doorLoginPath, func(manager sessioncontract.Manager) sessioncontract.Manager {
-        return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
-    })
+            recorder := serveDoorWithCookie(t, fixture, nethttp.MethodPost, doorLoginPath, cookieValue, func(manager sessioncontract.Manager) sessioncontract.Manager {
+                return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
+            })
 
-    if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") {
-        t.Fatalf("expected 503 with the firewall's Retry-After, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
-    }
+            if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") {
+                t.Fatalf("expected 503 with the firewall's Retry-After, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
+            }
 
-    requireSessionUnavailableRefusal(t, recorded)
+            requireSessionUnavailableRefusal(t, recorded)
 
-    if 0 != authenticator.calls || 0 != fixture.login.calls || 0 != *fixture.failures || 0 != *fixture.successes {
-        t.Fatalf("expected neither the authenticator, the handler nor a sign-in event, got %d authenticator calls, %d handler calls, %d failures, %d successes", authenticator.calls, fixture.login.calls, *fixture.failures, *fixture.successes)
-    }
+            if 0 != authenticator.calls || 0 != fixture.login.calls || 0 != *fixture.failures || 0 != *fixture.successes {
+                t.Fatalf("expected neither the authenticator, the handler nor a sign-in event, got %d authenticator calls, %d handler calls, %d failures, %d successes", authenticator.calls, fixture.login.calls, *fixture.failures, *fixture.successes)
+            }
 
-    if 1 != fixture.errorRecords() {
-        t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
-    }
+            if 1 != fixture.errorRecords() {
+                t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
+            }
 
-    if "" != recorder.Header().Get("Set-Cookie") {
-        t.Fatalf("expected no session cookie on the refused sign-in, got %q", recorder.Header().Get("Set-Cookie"))
+            if "" != recorder.Header().Get("Set-Cookie") {
+                t.Fatalf("expected no session cookie on the refused sign-in, got %q", recorder.Header().Get("Set-Cookie"))
+            }
+        })
     }
 }
 
@@ -1244,32 +1250,36 @@ func TestLoginDoor_ARotationTheClientsHangupCutIsRecordedAtWarning(t *testing.T)
 }
 
 func TestLogoutDoor_ASessionOutageIsRefusedBeforeTheHandler(t *testing.T) {
-    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
-        config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
-    })
+    for caseName, cookieValue := range map[string]string{"stored session": doorSessionCookieValue, "no session cookie": ""} {
+        t.Run(caseName, func(t *testing.T) {
+            fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+                config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
+            })
 
-    recorded := fixture.refusals()
+            recorded := fixture.refusals()
 
-    recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, doorLogoutPath, func(manager sessioncontract.Manager) sessioncontract.Manager {
-        return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
-    })
+            recorder := serveDoorWithCookie(t, fixture, nethttp.MethodPost, doorLogoutPath, cookieValue, func(manager sessioncontract.Manager) sessioncontract.Manager {
+                return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
+            })
 
-    if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") {
-        t.Fatalf("expected 503 with the firewall's Retry-After, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
-    }
+            if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") {
+                t.Fatalf("expected 503 with the firewall's Retry-After, got %d %q", recorder.Code, recorder.Header().Get("Retry-After"))
+            }
 
-    requireSessionUnavailableRefusal(t, recorded)
+            requireSessionUnavailableRefusal(t, recorded)
 
-    if 0 != fixture.logout.calls {
-        t.Fatalf("expected the sign-out handler not to run, got %d calls", fixture.logout.calls)
-    }
+            if 0 != fixture.logout.calls {
+                t.Fatalf("expected the sign-out handler not to run, got %d calls", fixture.logout.calls)
+            }
 
-    if 1 != fixture.errorRecords() {
-        t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
-    }
+            if 1 != fixture.errorRecords() {
+                t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
+            }
 
-    if "" != recorder.Header().Get("Set-Cookie") {
-        t.Fatalf("expected no expiring cookie for a session that could not be ended, got %q", recorder.Header().Get("Set-Cookie"))
+            if "" != recorder.Header().Get("Set-Cookie") {
+                t.Fatalf("expected no expiring cookie for a session that could not be ended, got %q", recorder.Header().Get("Set-Cookie"))
+            }
+        })
     }
 }
 
@@ -1493,24 +1503,28 @@ func TestLogoutDoor_EmptyOnOutageRefusesTheSignOutBeforeTheHandler(t *testing.T)
 }
 
 func TestLoginDoor_WithoutAnAuthenticatorASessionOutageIsRefusedBeforeTheHandler(t *testing.T) {
-    fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
-        config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
-    })
+    for caseName, cookieValue := range map[string]string{"stored session": doorSessionCookieValue, "no session cookie": ""} {
+        t.Run(caseName, func(t *testing.T) {
+            fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+                config.UnavailableRetryAfter = bound.Of(doorFirewallRetryAfter)
+            })
 
-    recorded := fixture.refusals()
+            recorded := fixture.refusals()
 
-    recorder := serveDoorOverSessionManager(t, fixture, nethttp.MethodPost, doorLoginPath, func(manager sessioncontract.Manager) sessioncontract.Manager {
-        return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
-    })
+            recorder := serveDoorWithCookie(t, fixture, nethttp.MethodPost, doorLoginPath, cookieValue, func(manager sessioncontract.Manager) sessioncontract.Manager {
+                return &loadFailingSessionManager{Manager: manager, err: exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil))}
+            })
 
-    if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") || 0 != fixture.login.calls {
-        t.Fatalf("expected 503 with the firewall's Retry-After before the handler, got %d %q, %d calls", recorder.Code, recorder.Header().Get("Retry-After"), fixture.login.calls)
-    }
+            if nethttp.StatusServiceUnavailable != recorder.Code || "9" != recorder.Header().Get("Retry-After") || 0 != fixture.login.calls {
+                t.Fatalf("expected 503 with the firewall's Retry-After before the handler, got %d %q, %d calls", recorder.Code, recorder.Header().Get("Retry-After"), fixture.login.calls)
+            }
 
-    requireSessionUnavailableRefusal(t, recorded)
+            requireSessionUnavailableRefusal(t, recorded)
 
-    if 1 != fixture.errorRecords() {
-        t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
+            if 1 != fixture.errorRecords() {
+                t.Fatalf("expected one error record for the outage, got %d", fixture.errorRecords())
+            }
+        })
     }
 }
 

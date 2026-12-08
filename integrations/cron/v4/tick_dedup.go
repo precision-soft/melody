@@ -25,21 +25,21 @@ import (
     "github.com/precision-soft/melody/v4/logging"
 )
 
-/* TickDedupConfig declares how the runner keeps one tick of an entry to one replica. Before it runs a due entry the runner acquires a lock named after the entry and the minute, and keeps it past the command's end, so a replica evaluating that minute later skips it. The zero value is the default: on, the application's locker, a five minute window, a tick not run when the locker cannot be reached. */
+/* TickDedupConfig declares how the runner keeps one tick of an entry to one replica; see the README. */
 type TickDedupConfig struct {
     /* Disabled turns the dedup off for every entry: each replica runs every due entry, as a runner with no locker does. */
     Disabled bool
 
-    /* Locker holds the markers: the application's service.lock.locker when left out. With neither, the runner deduplicates nothing and Run says so in one warning, TickDedupNoLockerBootWarningName. A lease locker, the rueidis one, is the fit: a session locker, the mysql and pgsql ones, pins one connection per held tick and loses the marker with its process; over a locker that does not answer lockcontract.SharedLeaseLocker Run says so in one warning, TickDedupLockerNotSharedLeaseBootWarningName, and over one that cannot be asked in TickDedupLockerAskFailedBootWarningName. A typed nil is refused. */
+    /* Locker holds the tick markers, the application's service.lock.locker when left out. */
     Locker lockcontract.Locker
 
-    /* KeyPrefix opens every marker's name, followed by the command name, a digest of the command name, the schedule and the arguments, and the tick's unix minute: the application namespace and ":cron:tick:" when left out, melody:cron:tick: under the default namespace. A prefix holding whitespace or a control character is refused. */
+    /* KeyPrefix opens every tick marker's name, the application namespace and ":cron:tick:" when left out. */
     KeyPrefix string
 
-    /* Window is how far apart two replicas may evaluate one tick and still be deduplicated, the clock skew and the wake latency between them: 5m by default, at least 1s, unlimited refused, since a marker that never lapses is a lease no locker admits. A marker is held for it, and for it plus RunnerConfig.ClockJumpResetThreshold when the entry pins a minute and an hour, since such an entry is also evaluated in catch-up. */
+    /* Window is how far apart two replicas may evaluate one tick and still be deduplicated, 5m by default; see the README. */
     Window bound.Duration
 
-    /* FailureMode is what a due entry does when the locker cannot be reached: TickDedupFailureSkip when left out, the tick not run and reported as that run's failure under ErrTickDedupUnavailable; TickDedupFailureRun runs it on every replica that could not ask, with a warning. Any other value is refused (ErrUnknownTickDedupFailureMode). */
+    /* FailureMode is what a due entry does when the locker cannot be reached, TickDedupFailureSkip when left out. */
     FailureMode TickDedupFailureMode
 
     /* CallTimeout bounds each acquire and each release the runner issues: 5s by default, at least 1ms, unlimited refused, since a store that never answers would hold the tick's goroutine. An acquire it ends is a locker failure. */
@@ -309,7 +309,7 @@ func (instance *RunnerCommand) hasDedupedEntry() bool {
 /* TickDedupNoLockerBootWarningName is the code of the warning Run writes when the tick dedup has no locker, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
 const TickDedupNoLockerBootWarningName = "cron.tickDedup.noLocker"
 
-/* TickDedupLockerNotSharedLeaseBootWarningName is the code of the warning Run writes when the tick dedup's locker does not answer lockcontract.SharedLeaseLocker, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
+/* TickDedupLockerNotSharedLeaseBootWarningName is the code of the warning Run writes over a locker without shared leases. */
 const TickDedupLockerNotSharedLeaseBootWarningName = "cron.tickDedup.lockerNotSharedLease"
 
 /* TickDedupLockerAskFailedBootWarningName is the code of the warning Run writes when the tick dedup's locker cannot be asked whether its leases are shared, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */

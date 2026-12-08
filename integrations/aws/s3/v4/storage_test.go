@@ -1107,6 +1107,33 @@ func TestSizeCheckedReader_SurfacesAProbeFailureAtTheBoundaryInsteadOfFabricatin
     }
 }
 
+/* as a MaxBytesReader capped at the declared size answers a longer body */
+type lastByteBesideFaultReader struct {
+    payload []byte
+    fault   error
+    served  bool
+}
+
+func (instance *lastByteBesideFaultReader) Read(buffer []byte) (int, error) {
+    if true == instance.served {
+        return 0, io.EOF
+    }
+
+    instance.served = true
+
+    return copy(buffer, instance.payload), instance.fault
+}
+
+func TestSizeCheckedReader_SurfacesAFaultArrivingBesideTheLastDeclaredByte(t *testing.T) {
+    fault := errors.New("http: request body too large")
+    reader := newSizeCheckedReader(context.Background(), "key", &lastByteBesideFaultReader{payload: []byte("abcd"), fault: fault}, 4)
+
+    _, readErr := io.ReadAll(reader)
+    if nil == readErr || false == errors.Is(readErr, fault) {
+        t.Fatalf("expected the fault beside the last declared byte to surface rather than read as an exact match, got %v", readErr)
+    }
+}
+
 func TestStorage_RefusesAParentSegmentAtEveryDoorBeforeTouchingTheBucket(t *testing.T) {
     recorder := newRecordingObjectServer(t)
     store := recorder.newStorage(t)

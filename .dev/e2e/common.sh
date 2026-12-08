@@ -136,6 +136,11 @@ e2e_hold_journal_rotation() {
         sh -c "mkdir -p '${EXAMPLE_DIRECTORY_V3_STRING}/var/log' && touch '${EXAMPLE_DIRECTORY_V3_STRING}/var/log/.rotation-hold'" </dev/null
 }
 
+# the pid file outlives a container restart, the pid namespace does not: the recorded pid is signalled only while it is
+# still the holder's sleep, never a process that reused the number
+E2E_ROTATION_HOLD_SLEEP_STRING="sleep 7200"
+E2E_ROTATION_HOLD_RELEASE_STRING='HOLD_PID=$(cat .rotation-hold.pid 2>/dev/null); case "${HOLD_PID}" in ""|*[!0-9]*) ;; *) [ "$(tr "\000" " " 2>/dev/null < "/proc/${HOLD_PID}/cmdline")" = "'"${E2E_ROTATION_HOLD_SLEEP_STRING}"' " ] && kill "${HOLD_PID}" 2>/dev/null ;; esac'
+
 # the fourth major's writers rotate the example's journal themselves under its lock file and postpone a rotation while
 # another holds that lock, so a run reading that journal holds it from its start to its end: one holder process in the
 # dev service, its pid beside the journal, released by the run's EXIT trap and bounded by its own sleep should the run
@@ -146,10 +151,10 @@ e2e_hold_v4_journal_rotation() {
 
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
         cd '${LOG_DIRECTORY_STRING}' 2>/dev/null || exit 0
-        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        ${E2E_ROTATION_HOLD_RELEASE_STRING}
         rm -f .rotation-hold.pid
         [ -f dev.log.lock ] || exit 0
-        nohup sh -c 'exec 9<>dev.log.lock && flock 9 && echo \$\$ > .rotation-hold.pid && exec sleep 7200' >/dev/null 2>&1 &
+        nohup sh -c 'exec 9<>dev.log.lock && flock 9 && echo \$\$ > .rotation-hold.pid && exec ${E2E_ROTATION_HOLD_SLEEP_STRING}' >/dev/null 2>&1 &
         for _ in \$(seq 1 50); do
             [ -s .rotation-hold.pid ] && exit 0
             sleep 0.1
@@ -160,7 +165,7 @@ e2e_hold_v4_journal_rotation() {
 e2e_release_v4_journal_rotation() {
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" sh -c "
         cd '${EXAMPLE_DIRECTORY_V4_STRING}/var/log' 2>/dev/null || exit 0
-        [ -f .rotation-hold.pid ] && kill \$(cat .rotation-hold.pid) 2>/dev/null
+        ${E2E_ROTATION_HOLD_RELEASE_STRING}
         rm -f .rotation-hold.pid" </dev/null
 }
 

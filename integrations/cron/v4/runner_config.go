@@ -11,9 +11,9 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* RunnerConfig declares the in-process runner. Commands are the registered commands the configuration schedules by name, an entry naming a command absent from the list refused at construction. Dialect is the day-of-month / day-of-week rule, crontab when left out, any other value than the two constants refused. Timeout and ShutdownTimeout are what an entry that names none of its own runs under. */
+/* RunnerConfig declares the in-process runner; see the README. */
 type RunnerConfig struct {
-    /* Dialect selects the day-of-month / day-of-week rule. The zero value and RunnerDialectCrontab follow vixie crond, where a star-based day field, plain or stepped, is unrestricted and the day fields combine with and; RunnerDialectKubernetes follows the robfig scheduler behind the k8s template, where only the plain or unit-stepped wildcard, alone or in a list, is unrestricted and a wildcard stepped above one combines with or. Two restricted day fields combine with or in both. */
+    /* Dialect selects how the runner combines the day-of-month and day-of-week fields, crontab when left out; see the README. */
     Dialect RunnerDialect
 
     /* Commands are the registered commands the configuration schedules by name; a command wrapped in lock.NewExclusiveCommand is serialised against its own overlapping runs, while one tick per replica is TickDedup's. */
@@ -22,13 +22,13 @@ type RunnerConfig struct {
     /* OutputCaptureLimit is what one run may write into the journal, so a job printing a row per record cannot write its whole result set into one log line: 64 KiB by default, at least 1, unlimited refused. */
     OutputCaptureLimit bound.Count
 
-    /* ClockJumpResetThreshold is the vixie-cron bound on wall-clock reconciliation: a jump smaller than this is resolved minute by minute, one of at least this much in either direction re-anchors the minute chain without catch-up. 3h by default, at least 2m, since at one minute every ordinary tick would re-anchor, in whole minutes, the unit the algorithm counts in, and unlimited refused, since a chain that never re-anchors catches up every minute of any jump. */
+    /* ClockJumpResetThreshold is the wall-clock jump from which the runner re-anchors without catch-up, 3h by default; see the README. */
     ClockJumpResetThreshold bound.Duration
 
     /* Timeout bounds one run of an entry that names no timeout of its own: 1h by default, at least 1ms, unlimited admitted for runs no deadline should end. A deadline cancels the command's context and is not a kill. */
     Timeout bound.Duration
 
-    /* ShutdownTimeout is how long the command of an entry that names no window of its own is given to unwind after its context was cancelled, by its deadline or by the shutdown, before the runner stops waiting and closes the run's container scope under it: 5m by default, at least 1ms, unlimited refused, since an abandon that never comes is the leak the window ends. */
+    /* ShutdownTimeout is how long a cancelled command is given to unwind, 5m by default; see the README. */
     ShutdownTimeout bound.Duration
 
     /* ScopeCloseTimeout bounds the wait on the close of a run's container scope, so a scoped service whose close ignores its context cannot hold the shutdown wait forever: container.DefaultScopeTeardownTimeout, 3s, by default, at least 1ms, unlimited refused. */
@@ -40,7 +40,7 @@ type RunnerConfig struct {
     /* EntryUserIgnored admits an entry naming EntryConfig.User, run in-process as the process user while the generated manifests run it as the configured one; left false, such an entry is refused at construction like the other manifest-only fields. */
     EntryUserIgnored bool
 
-    /* ArgumentsUnredacted writes an entry's arguments whole into the runner's journal line and documents; left false, the value of an argument whose flag name matches a default secret name pattern, --password=... or --api-token ... for instance, is written as <redacted>. The command still receives them whole. */
+    /* ArgumentsUnredacted writes an entry's arguments whole into the runner's journal and documents. */
     ArgumentsUnredacted bool
 }
 

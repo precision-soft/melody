@@ -9,7 +9,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* PathCoverage states at boot whether an access rule decides the path, read the way a request on it is decided: the first firewall whose matcher claims it, its access control, or the global one outside every firewall or when the firewall holds none. A PUBLIC_ACCESS rule decides the path only when it names it: the fallback the compiler asks every control to end with, a rule over every path or over the firewall's whole prefix, judges no path in particular. A firewall's own Rules are not read. The path is a request path; a missing leading slash is added, as the router adds it. A nil configuration, an application that declares no security, leaves every path uncovered. */
+/* PathCoverage states at boot whether an access rule decides the path. */
 func (instance *CompiledConfiguration) PathCoverage(path string) securitycontract.PathCoverage {
     if false == strings.HasPrefix(path, "/") {
         path = "/" + path

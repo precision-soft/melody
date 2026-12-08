@@ -22,7 +22,7 @@ import (
 /* maxNestedValidationDepth is the default of ValidatorConfig.MaxNestingDepth, which bounds the recursive descent so a deeply nested payload cannot overflow the stack; reaching it is a validation error, never a pass, since the tags below were not enforced. */
 const maxNestedValidationDepth = 64
 
-/* maxNestingDepthCeiling is the ceiling of ValidatorConfig.MaxNestingDepth, the nesting encoding/json itself decodes, so a deeper walk is never one a decoded body reaches and the stack stays bounded. */
+/* the nesting encoding/json itself decodes, so the stack stays bounded */
 const maxNestingDepthCeiling = 10000
 
 /* maxRenderedMapKeyLength is the default of ValidatorConfig.MaxRenderedMapKeyLength, which bounds the bytes of a map key an error path spells. A key is chosen by the client and sits in the path of every element beneath it, so an unbounded key puts a full copy of itself into every rule's field name and every recorded error. 128 bytes keeps whole every key an application ordinarily indexes by (a UUID, a 64-byte hex digest, a slug, a header or locale name), and bounds n errors under a longer key at n times the bound. */
@@ -300,7 +300,7 @@ func (instance *validationWalk) recall(key validationMemoKey, walkedPath *valida
     return errors, true
 }
 
-/* ValidatorConfig bounds one Validate answer, which a client shapes through the body it sends; the zero value is the framework's. The answer past MaxErrors or MaxAnswerBytes closes with one entry of the code errorLimitExceeded. Every field is at least 1 and refuses unlimited, since each bounds what a client chooses. */
+/* ValidatorConfig bounds one Validate answer; see .documentation/package/VALIDATION.md. */
 type ValidatorConfig struct {
     /* MaxErrors is how many entries one answer holds; 1000 when left out. */
     MaxErrors bound.Count
@@ -311,7 +311,7 @@ type ValidatorConfig struct {
     /* MaxAnswerBytes is the bytes an answer's paths and messages spell together; 512 KiB when left out. */
     MaxAnswerBytes bound.Count
 
-    /* MaxNestingDepth is how deep the walk descends before the rest is one validation error, never a pass; 64 when left out, at most 10000, the nesting encoding/json decodes. */
+    /* MaxNestingDepth is how many payload levels the walk descends before the rest is one validation error, never a pass, a pointer or an interface holding a value costing none; 64 when left out, at most 10000, the nesting encoding/json decodes. */
     MaxNestingDepth bound.Count
 
     /* MaxRenderedMapKeyLength is the bytes of a map key an error path spells, cut past it; 128 when left out. */
@@ -399,7 +399,7 @@ func (instance *Validator) initializeConstraints() {
     })
 }
 
-/* Validator holds the registry of named constraints and the constraints a parameterized rule built. The registry is read and written under mutex, so a constraint registered while values are validated is safe; the built constraints are kept in a sync.Map whose entries never go stale, since a registered name never changes constraint. */
+/* Validator holds the registry of named constraints and the constraints a parameterized rule built. */
 type Validator struct {
     mutex           sync.RWMutex
     constraintsOnce sync.Once
@@ -556,7 +556,8 @@ func (instance *Validator) validateReflected(value reflect.Value, path *validati
         return errors
     }
 
-    if walk.limits.maxNestingDepth < depth {
+    /* an indirection holding a value hands the cut's question to that value, asked at the same depth */
+    if walk.limits.maxNestingDepth < depth && false == unwrapsAtTheSameDepth(value) {
         if false == typeCanCarryValidationTag(value.Type()) {
             return errors
         }
@@ -570,7 +571,7 @@ func (instance *Validator) validateReflected(value reflect.Value, path *validati
             return errors
         }
 
-        return instance.validateReflected(value.Elem(), path, depth+1, walk)
+        return instance.validateReflected(value.Elem(), path, indirectionDepth(value, depth), walk)
     case reflect.Ptr:
         if true == value.IsNil() {
             return errors
@@ -589,7 +590,7 @@ func (instance *Validator) validateReflected(value reflect.Value, path *validati
 
         walk.onPath[reference] = true
 
-        walked := instance.validateReflected(value.Elem(), path, depth+1, walk)
+        walked := instance.validateReflected(value.Elem(), path, indirectionDepth(value, depth), walk)
 
         delete(walk.onPath, reference)
 
@@ -622,18 +623,18 @@ func nestingDepthExceededError(path *validationPath, maxDepth int) *ValidationEr
     )
 }
 
-/* memberReachesTheCut reports whether walking a member at the depth would end in an entry of the depth cut: it unwraps interfaces and pointers as validateReflected does, each a level deeper, and asks the cut's own question once past the walk's nesting depth. A sequence or a map then reports the cut once under its own path, since the client chooses how many members it holds. */
+/* a sequence or a map reports the cut once under its own path, since the client chooses how many members it holds */
 func memberReachesTheCut(value reflect.Value, depth int, walk *validationWalk) bool {
     for {
         if false == value.IsValid() || true == holdsNoValidationMember(value) {
             return false
         }
 
-        if walk.limits.maxNestingDepth < depth {
+        if walk.limits.maxNestingDepth < depth && false == unwrapsAtTheSameDepth(value) {
             return typeCanCarryValidationTag(value.Type())
         }
 
-        if reflect.Interface != value.Kind() && reflect.Ptr != value.Kind() {
+        if false == isIndirection(value) {
             return false
         }
 
@@ -642,9 +643,26 @@ func memberReachesTheCut(value reflect.Value, depth int, walk *validationWalk) b
             return false
         }
 
+        depth = indirectionDepth(value, depth)
         value = value.Elem()
-        depth = depth + 1
     }
+}
+
+func indirectionDepth(indirection reflect.Value, depth int) int {
+    if true == unwrapsAtTheSameDepth(indirection) {
+        return depth
+    }
+
+    return depth + 1
+}
+
+/* a held value costs no level and a held indirection one, so a chain of them still reaches the cut */
+func unwrapsAtTheSameDepth(value reflect.Value) bool {
+    return true == isIndirection(value) && false == value.IsNil() && false == isIndirection(value.Elem())
+}
+
+func isIndirection(value reflect.Value) bool {
+    return reflect.Interface == value.Kind() || reflect.Ptr == value.Kind()
 }
 
 func holdsNoValidationMember(value reflect.Value) bool {
@@ -988,7 +1006,7 @@ type declarationFault struct {
     cause string
 }
 
-/* VerifyType reads the validate tags of the fields Validate walks for a value of the type, through pointers, sequences, map values and embeds, each type once, and refuses a tag no value can pass: an unreadable tag, an unknown rule, a parameter set its constraint refuses, a constraint reporting a declaration error. An interface member is not followed, since what it holds is chosen per value. Pure: no runtime, no I/O; a constraint registered after the call is not seen. */
+/* VerifyType refuses a validate tag of the type that no value can pass; see .documentation/package/VALIDATION.md. */
 func (instance *Validator) VerifyType(targetType reflect.Type) error {
     if nil == targetType {
         return nil

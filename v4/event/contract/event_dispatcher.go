@@ -22,7 +22,7 @@ type ListenerConfig struct {
     /* Name is what inspection and the journal call the listener; empty takes the function's qualified name. */
     Name string `json:"name"`
 
-    /* Tags name what the listener is, in its event owner's vocabulary. An event that declares one of them in EventConfig.TagsToRunAfterFailure runs this listener after a listener ahead of it failed; on an event that declares none, tags change nothing. A tag is non-empty, carries no whitespace or control character and appears once. */
+    /* Tags name what the listener is, in its event owner's vocabulary; see .documentation/package/EVENT.md. */
     Tags []string `json:"tags"`
 
     /* Failure is what the listener declares about a dispatch that ends early. */
@@ -34,7 +34,7 @@ type ListenerFailureConfig struct {
     /* Required makes a dispatch that ends before this listener ran, by a stop or by a listener's failure, answer a RequiredListenerSkippedError, so a caller such as the http kernel fails closed. */
     Required bool `json:"required"`
 
-    /* MaySkipRequiredListeners lets this listener stop the dispatch ahead of required listeners without the refusal, by StopPropagation or by answering a payload that stops on its answer, the http kernel's kernel.request, kernel.controller and kernel.exception payloads among them; it is not read when the listener failed. */
+    /* MaySkipRequiredListeners lets this listener stop the dispatch ahead of required listeners without the refusal. */
     MaySkipRequiredListeners bool `json:"maySkipRequiredListeners"`
 
     /* ReplacesResponseAfterFailure lets this listener, run after a failure through its tags, replace the response of a payload that guards it; without it the write is ignored; either way the kernel warns naming the listener. */
@@ -43,7 +43,7 @@ type ListenerFailureConfig struct {
 
 /* EventConfig is what the owner of an event name declares about its dispatch; the zero value declares nothing: the first failure ends the dispatch and no listener behind it runs. */
 type EventConfig struct {
-    /* TagsToRunAfterFailure are the listener tags that still run once a listener failed: every listener behind the failed one carrying at least one of them runs, in priority order, reads the failure through event.PriorFailureOf and has its own failure joined to it. A deliberate stop runs none of them. */
+    /* TagsToRunAfterFailure are the listener tags that still run once a listener failed; see .documentation/package/EVENT.md. */
     TagsToRunAfterFailure []string `json:"tagsToRunAfterFailure"`
 }
 
@@ -55,7 +55,7 @@ type EventDispatcher interface {
 
     RemoveListener(registration ListenerRegistration) bool
 
-    /* DeclareEvent records what the owner of the event name declares. An event is declared once: a second declaration of the name is refused by name, whatever it carries, so two owners cannot disagree in silence. Listeners may be registered before or after it; a dispatch reads the declaration standing when it starts. */
+    /* DeclareEvent records what the owner of the event name declares, once per name. */
     DeclareEvent(eventName string, config EventConfig)
 
     /* AddSubscriber installs every listener the subscriber declares and answers the registration that owns them; hold it to remove them. A value subscriber is installable, and one subscriber installed twice is two installations. */

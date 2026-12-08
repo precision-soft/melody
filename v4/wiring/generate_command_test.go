@@ -778,6 +778,16 @@ func TestGenerateCommand_ReadsTheContainmentThroughSymlinks(t *testing.T) {
         t.Fatalf("expected an out path inside a directory scanned through a link refused, got %v", runErr)
     }
 
+    /* the directories below the link do not exist yet, so the nearest existing ancestor is the one resolved */
+    _, runErr = runGenerateCommand(t, linkedOutProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("generated", "deeper", "deepest", "wiring_gen.go"))
+    if nil == runErr || false == strings.Contains(runErr.Error(), "the output path lies inside a scanned package directory") {
+        t.Fatalf("expected an out path under not yet created directories behind a link refused, got %v", runErr)
+    }
+
+    if _, statErr := os.Stat(filepath.Join(linkedOutProject, "app", "deeper")); false == errors.Is(statErr, os.ErrNotExist) {
+        t.Fatalf("expected nothing created inside the scanned directory, got %v", statErr)
+    }
+
     siblingProject := newCommandFixtureProject(t)
     if _, runErr = runGenerateCommand(t, siblingProject, appBindSet(), GenerateConfig{}, "--out", filepath.Join("wiring", "wiring_gen.go")); nil != runErr && true == strings.Contains(runErr.Error(), "lies inside a scanned package directory") {
         t.Fatalf("expected an out path beside the scanned directory accepted, got %v", runErr)
@@ -933,5 +943,26 @@ func TestGenerateCommand_TheTargetFlagsAreNoLongerParsed(t *testing.T) {
         if false == flagNames[kept] {
             t.Fatalf("expected --%s kept", kept)
         }
+    }
+}
+
+func TestResolvedForContainment_KeepsTheComponentsBelowTheNearestExistingAncestorInOrder(t *testing.T) {
+    projectDirectory := t.TempDir()
+    if mkdirErr := os.MkdirAll(filepath.Join(projectDirectory, "real"), 0o755); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+    if linkErr := os.Symlink(filepath.Join(projectDirectory, "real"), filepath.Join(projectDirectory, "link")); nil != linkErr {
+        t.Fatalf("symlink: %v", linkErr)
+    }
+
+    resolvedProject, resolveErr := filepath.EvalSymlinks(projectDirectory)
+    if nil != resolveErr {
+        t.Fatalf("resolve: %v", resolveErr)
+    }
+
+    resolved := resolvedForContainment(filepath.Join(projectDirectory, "link", "first", "second", "wiring_gen.go"))
+    expected := filepath.Join(resolvedProject, "real", "first", "second", "wiring_gen.go")
+    if expected != resolved {
+        t.Fatalf("expected %q, got %q", expected, resolved)
     }
 }

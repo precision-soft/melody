@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "os"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -463,5 +464,11 @@ func TestKernelConfiguration_AMalformedRotationKeyRefusesTheBootNamingTheKey(t *
         if testCase.key != exception.LogContext(configurationErr, exception.LogContextOptions{})["environmentKey"] {
             t.Fatalf("%s=%q: expected the refusal to name the key, got %v", testCase.key, testCase.value, exception.LogContext(configurationErr, exception.LogContextOptions{}))
         }
+    }
+}
+
+func TestValidateEnvironment_TheSharedListIsExactlyTheEnvironmentConstants(t *testing.T) {
+    if supported := internal.SupportedEnvironments(); false == slices.Equal([]string{EnvironmentDevelopment, EnvironmentProduction}, supported) {
+        t.Fatalf("the environments config admits and the middleware pipeline reads diverge from the constants: %v", supported)
     }
 }

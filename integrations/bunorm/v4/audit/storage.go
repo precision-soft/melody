@@ -14,12 +14,12 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* Storage persists audit entries. Save writes the entries to the table in one call, all or none where the storage can promise it; nil or empty is a no-op. A storage that can ride the caller's transaction declares TransactionRider. Save takes the context of the recording, which carries the transaction, never a runtime. */
+/* Storage persists audit entries under the context of the recording; see the README. */
 type Storage interface {
     Save(ctx context.Context, table string, entries []Entry) error
 }
 
-/* WithDatabase binds a database or transaction handle onto the context, so a Recorder writes its entry through it, atomic with the caller's data change; the binding is honoured unconditionally. A unit of bunorm.RunInTransaction needs no binding, and a transaction bound here is joined by bunorm.RunInTransaction and answered by bunorm.Executor for a database over its connection pool. */
+/* WithDatabase binds a database or transaction handle onto the context for the audit writes; see the README. */
 func WithDatabase(ctx context.Context, database bun.IDB) context.Context {
     if true == exception.IsNil(database) {
         exception.Panic(exception.NewError("audit context database handle is nil", nil, nil))
@@ -39,27 +39,35 @@ func databaseFromContext(ctx context.Context, fallback bun.IDB) bun.IDB {
     }
 
     fallbackDatabase, isDatabase := fallback.(*bun.DB)
+    if false == isDatabase {
+        return bound.Handle
+    }
 
-    /* the binding is atomicity, not routing: a storage over another database keeps writing to its own */
+    /* the binding is atomicity, not routing: a binding over the storage's own pool wins at any nesting depth, and a caller-made one is honoured only when none is */
+    var callerMade *transactioncontext.Binding
     for ; nil != bound; bound = bound.Outer {
-        if true == isDatabase && nil != bound.Pool && fallbackDatabase.DB == bound.Pool {
+        if nil != bound.Pool && fallbackDatabase.DB == bound.Pool {
             return transactioncontext.ExecutorFor(bound, fallbackDatabase)
         }
 
-        if nil == bound.Origin || false == isDatabase {
-            return bound.Handle
+        if nil == bound.Origin && nil == callerMade {
+            callerMade = bound
         }
+    }
+
+    if nil != callerMade {
+        return callerMade.Handle
     }
 
     return fallback
 }
 
-/* TransactionRider is the question AsyncStorage asks its delegate about a bound transaction: whether the delegate's save would write through it. A delegate that does not answer is taken as one that cannot, and its entries are queued. A Storage that decorates another one, for metrics, tracing or retries, answers by forwarding the question to the storage it wraps, so a decorated BunStorage still rides the transaction. */
+/* TransactionRider answers whether a storage's save would write through the bound transaction; see the README. */
 type TransactionRider interface {
     RidesTransactionOf(origin *bun.DB) bool
 }
 
-/* RidesTransactionOf answers what databaseFromContext decides: a caller-made binding, which carries no origin, is honoured unconditionally, and a tracker-made one only over the connection pool this storage writes to */
+/* RidesTransactionOf answers what databaseFromContext decides: a caller-made binding, which carries no origin, is ridden, and a tracker-made one only over the connection pool this storage writes to */
 func (instance *BunStorage) RidesTransactionOf(origin *bun.DB) bool {
     return nil == origin || origin.DB == instance.database.DB
 }
@@ -177,7 +185,7 @@ func newFileEntry(entry Entry) (fileEntry, error) {
     }, nil
 }
 
-/* Save appends the entries as json lines and syncs the file once per batch. A context already cancelled is refused before the file is opened, so an AsyncStorage that cancels its worker gets the remaining entries back as dead-letters; an open or write already parked in the kernel is not interrupted. A failure after the first entry leaves the entries before it appended, so a failed batch is not retried whole. */
+/* Save appends the entries as json lines and syncs the file once per batch; see the README. */
 func (instance *FileStorage) Save(ctx context.Context, table string, entries []Entry) error {
     if 0 == len(entries) {
         return nil

@@ -27,7 +27,7 @@ func NewUnavailableSession(cause error) *UnavailableSession {
     }
 }
 
-/* UnavailableSession keeps what the request writes to it for the request alone: the manager refuses to save or rotate it and the response path persists nothing of it, so the client keeps its cookie and finds its session when the storage answers again. Its id is empty, so no stored entry is addressed through it. */
+/* UnavailableSession keeps what the request writes to it for the request alone; see .documentation/package/SESSION.md. */
 type UnavailableSession struct {
     values *Session
     cause  error

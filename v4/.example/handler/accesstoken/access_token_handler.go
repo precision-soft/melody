@@ -140,9 +140,14 @@ func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyh
 
     /* a counter is kept for every identifier revoked, so one no account ever held is refused before the store keeps it; a deleted account is admitted, its tokens outliving a deletion whose revocation failed */
     userRepository := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope())
-    _, accountFound, accountErr := userRepository.FindById(runtimeInstance, body.UserIdentifier)
+    account, accountFound, accountErr := userRepository.FindById(runtimeInstance, body.UserIdentifier)
     if nil != accountErr {
         return nil, accountErr
+    }
+
+    /* the counter is raised under the spelling every token carries, so a row a collation matched under another spelling names no account */
+    if true == accountFound && (nil == account || body.UserIdentifier != account.Id) {
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "userIdentifier names no account"), nil
     }
 
     accountDeleted := false

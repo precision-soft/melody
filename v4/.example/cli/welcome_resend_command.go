@@ -3,7 +3,9 @@ package cli
 import (
     "context"
     "crypto/rand"
+    "crypto/sha256"
     "encoding/hex"
+    "encoding/json"
     "errors"
     "fmt"
     "strconv"
@@ -161,15 +163,16 @@ func (instance *WelcomeResendCommand) Run(
                 }
 
                 /* the queue may hand it straight back to this run, which would loop on it until its timeout */
-                if true == handedBack[messageId] {
+                handedBackKey := handedBackKeyOf(envelopeInstance)
+                if true == handedBack[handedBackKey] {
                     return exception.NewError(
                         WelcomeResendCommandName+" was handed back again a message of another producer its handler refuses",
-                        exceptioncontract.Context{"messageId": messageId, "consumed": consumed, "dispatched": len(messages)},
+                        exceptioncontract.Context{"messageId": messageId, "messageType": fmt.Sprintf("%T", envelopeInstance.Message()), "handedBackKey": handedBackKey, "consumed": consumed, "dispatched": len(messages)},
                         consumeErr,
                     )
                 }
 
-                handedBack[messageId] = true
+                handedBack[handedBackKey] = true
                 _, _ = fmt.Fprintln(writer, "handed back a message of another producer its handler refused:", consumeErr.Error())
 
                 continue
@@ -291,3 +294,20 @@ func welcomeResendClosedStream(
 }
 
 var _ melodyclicontract.Command = (*WelcomeResendCommand)(nil)
+
+/* an unstamped message has no id to tell it from another, so it is keyed on its type and content */
+func handedBackKeyOf(envelopeInstance melodymessagebuscontract.Envelope) string {
+    if messageId, stamped := melodymessagebus.MessageId(envelopeInstance); true == stamped {
+        return "id:" + messageId
+    }
+
+    message := envelopeInstance.Message()
+    encoded, encodeErr := json.Marshal(message)
+    if nil != encodeErr {
+        encoded = []byte(fmt.Sprintf("%#v", message))
+    }
+
+    digest := sha256.Sum256(append([]byte(fmt.Sprintf("%T\x00", message)), encoded...))
+
+    return "content:" + hex.EncodeToString(digest[:])
+}

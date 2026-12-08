@@ -8,20 +8,17 @@ import (
 )
 
 func TestStaticHmacSecretProvider_RejectsSecretReusedAcrossApplications(t *testing.T) {
-    defer func() {
-        if recovered := recover(); nil == recovered {
-            t.Fatal("expected a panic when the same secret is registered for two different applications")
-        }
-    }()
-
     shared := []byte("shared-secret-value-across-apps-1")
-    NewStaticHmacSecretProvider(HmacKeyRing{
-        CurrentKeyId: "key-a",
-        Keys: map[string]HmacKey{
-            "key-a": {Application: "app-a", Secret: shared},
-            "key-b": {Application: "app-b", Secret: shared},
-        },
-    })
+
+    testhelper.AssertPanicsWithError(t, func() {
+        NewStaticHmacSecretProvider(HmacKeyRing{
+            CurrentKeyId: "key-a",
+            Keys: map[string]HmacKey{
+                "key-a": {Application: "app-a", Secret: shared},
+                "key-b": {Application: "app-b", Secret: shared},
+            },
+        })
+    }, "hmac secret is reused across applications")
 }
 
 func TestStaticHmacSecretProvider_AllowsMultipleKeysForOneApplication(t *testing.T) {

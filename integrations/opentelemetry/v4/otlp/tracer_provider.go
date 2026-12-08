@@ -36,7 +36,7 @@ var batchTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* Config describes how to export spans to an OTLP collector; the collector's endpoint is NewTracerProvider's argument. Protocol is grpc when empty; ServiceName is melody when empty; Sampling samples every trace when left out; Headers are the only headers the exporter sends and Insecure alone chooses plain text over tls, the exporter's OTEL_EXPORTER_OTLP_* endpoint, insecure and headers keys, OTEL_TRACES_SAMPLER(_ARG) and OTEL_BSP_SCHEDULE_DELAY ignored under IgnoredEnvironmentBootWarningName. BatchTimeout is the batch span processor's flush interval: 5s by default, at least 1ms, unlimited refused, since an unflushed batch is never exported. */
+/* Config describes how to export spans to an OTLP collector; see the README. */
 type Config struct {
     Protocol       string
     ServiceName    string
@@ -47,7 +47,7 @@ type Config struct {
     BatchTimeout   bound.Duration
 }
 
-/* String and Format keep Headers out of every rendering fmt routes through this value's methods, Headers reduced to its count, since it is an exported field that carries the collector auth token. Format answers %#v and the numeric verbs too, and value receivers make a Config and a pointer to it redact alike. %p and %w never reach Format, and a Config held in an unexported field of another struct is walked by reflection with no method called. */
+/* String and Format render the config with Headers reduced to its count; see the README. */
 func (instance Config) String() string {
     return fmt.Sprintf(
         "otlp.Config{Protocol:%q, ServiceName:%q, ServiceVersion:%q, Sampling:%v, Insecure:%v, BatchTimeout:%v, Headers:[redacted %d]}",
@@ -65,7 +65,7 @@ func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
 }
 
-/* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter of endpoint, host:port without a scheme, for example "otel-collector:4317", under the runtime's context; a nil runtime, a runtime whose context is already done, an empty endpoint, a sampling or a batch timeout outside its rule is answered as the error, naming the field. The caller owns its lifecycle and runs Shutdown on exit to flush pending spans; the Module in this package does so by registering it as a container-managed service. An Insecure export to a collector off this machine is written in the runtime's journal under InsecureCollectorBootWarningName, an OTEL_EXPORTER_OTLP_* key it ignores under IgnoredEnvironmentBootWarningName, the Module writing them as boot warnings instead. */
+/* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter of endpoint; the caller owns its Shutdown. */
 func NewTracerProvider(runtimeInstance containercontract.Runtime, endpoint string, config Config) (*sdktrace.TracerProvider, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "otlp.NewTracerProvider"); nil != runtimeErr {
         return nil, runtimeErr

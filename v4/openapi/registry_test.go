@@ -238,3 +238,40 @@ func TestRegistry_DescribeSecuritySchemeRefusesASchemeTheDocumentCouldNotCarry(t
         DescribeSecurityScheme("key", SecurityScheme{Type: SecuritySchemeTypeApiKey, Name: "X-Api-Key", In: SecuritySchemeInHeader}).
         DescribeSecurityScheme("bearer", SecurityScheme{Type: SecuritySchemeTypeHttp, Scheme: "bearer", BearerFormat: "JWT"})
 }
+
+func TestRegistry_DescribeSecuritySchemeIsRefusedUnderAnEmptyNameAndOnceServing(t *testing.T) {
+    testhelper.AssertPanicsWithError(
+        t,
+        func() {
+            NewRegistry().DescribeSecurityScheme("", SecurityScheme{Type: SecuritySchemeTypeHttp, Scheme: "bearer"})
+        },
+        "an openapi security scheme is described under an empty name",
+    )
+
+    registry := NewRegistry()
+    registry.MarkServing(openapiseam.NewToken())
+
+    testhelper.AssertPanicsWithError(
+        t,
+        func() {
+            registry.DescribeSecurityScheme("bearer", SecurityScheme{Type: SecuritySchemeTypeHttp, Scheme: "bearer"})
+        },
+        "may not describe a security scheme after the application started serving",
+    )
+
+    if _, described := registry.SecurityScheme("bearer"); true == described {
+        t.Fatal("expected the refused scheme to have written nothing")
+    }
+}
+
+func TestRegistry_DescribeCopiesTheSecurityRequirements(t *testing.T) {
+    requirements := []SecurityRequirement{{"bearer": {"read"}}}
+    registry := NewRegistry().Describe("thing.read", Descriptor{Security: requirements})
+
+    requirements[0]["bearer"][0] = "x"
+
+    descriptor, _ := registry.Get("thing.read")
+    if "read" != descriptor.Security[0]["bearer"][0] {
+        t.Fatalf("expected the stored requirement detached from the caller's, got %v", descriptor.Security)
+    }
+}

@@ -40,7 +40,7 @@ func SetCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     response.SetHeaders(headers)
 }
 
-/* DeleteCookie writes the expiring counterpart of the cookie, read by its Name, Path and Domain, as SetCookie writes the cookie itself: an empty Path reads as "/", and a cookie set with a Domain is matched by the browser on that domain alone, so the deletion must name it. The __Secure- and __Host- prefixes are honoured from the name, Secure for both and path "/" with no domain for __Host-, since the browser rejects a deletion without them, and a Partitioned cookie is deleted Partitioned, Secure and SameSite=None, the browser keeping it in its partition otherwise and ignoring a cross-site deletion that is not SameSite=None; Secure is kept as set. A nil cookie and an empty name are refused. The deletion carries no value, MaxAge -1 and HttpOnly, and reads no other field of the cookie. */
+/* DeleteCookie writes the expiring counterpart of the cookie its Name, Path and Domain name; the contract is in .documentation/package/HTTP.md. */
 func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     if nil == cookie {
         exception.Panic(

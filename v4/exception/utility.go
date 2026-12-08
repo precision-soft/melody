@@ -17,7 +17,7 @@ type LogContextOptions struct {
 /* DefaultCauseChainDepth is the cause chain depth every framework writer of a cause chain takes when its field is left out: LogContextOptions, the loggers and the cli error line. */
 const DefaultCauseChainDepth = 8
 
-/* LogContext assembles the loggable context of an error: its message under "error", the context of the nearest ContextProvider in its chain, the cause chain walked from the error's own wrap link to the configured depth, and the configured extra merged on top; a nil or typed-nil error answers a copy of the extra. A negative depth panics naming the field, before the error is read. */
+/* LogContext assembles the loggable context of an error; see .documentation/package/EXCEPTION.md. */
 func LogContext(err error, options LogContextOptions) exceptioncontract.Context {
     causeChainDepth := resolveLogContextCauseChainDepth(options.CauseChainDepth)
 
@@ -218,7 +218,7 @@ func markContained(alreadyLoggedValue exceptioncontract.AlreadyLogged) {
     alreadyLoggedValue.MarkAsLogged()
 }
 
-/* Logged answers an error that reports itself already logged. A chain carrying an AlreadyLogged implementer is marked in place and returned unchanged; one carrying none is wrapped in a marked melody error that keeps it as its cause. The wrap happens only when the chain's nearest AlreadyLogged implementer does not report the mark, which a melody HttpException standing nearest always does; the wrap keeps the chain as its cause, so the resolved status cannot change either way. */
+/* Logged answers an error that reports itself already logged, marked in place or wrapped; see .documentation/package/EXCEPTION.md. */
 func Logged(err error) error {
     if true == IsNil(err) {
         return err

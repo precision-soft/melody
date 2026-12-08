@@ -18,7 +18,7 @@ type ManagerConfig struct {
     FallbackLocales []string
 }
 
-/* NewManager keeps every catalog of a locale, in the order given, and a lookup asks them in that order until one answers, since a locale is assembled from several sources. Every locale, a catalog's, a fallback and the one a lookup asks, is matched in BCP 47 case, so ro-ro finds the catalog of ro-RO; two catalogs spelling one locale differently are refused, naming both spellings. A nil catalog, or one whose Locale is empty and so could never be found, is refused; once a catalog is handed, so are an empty FallbackLocales and a fallback locale that is empty or that no catalog carries. */
+/* NewManager keeps every catalog of a locale and asks them in order; see .documentation/package/TRANSLATION.md. */
 func NewManager(config ManagerConfig) *Manager {
     catalogs := config.Catalogs
     fallbackLocales := config.FallbackLocales

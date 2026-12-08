@@ -31,12 +31,11 @@ type LeaderGateConfig struct {
     /* RefreshInterval is the renewal cadence while leading: half the ttl by default, 15s under a session-style lock; at least 1ms, and at most half the ttl, since a slower cadence lets the lease lapse before its first renewal; unlimited refused. */
     RefreshInterval bound.Duration
 
-    /* MaxConsecutiveRefreshFailures is how many renewals in a row may fail before the gate leaves its term: 3 by default, at least 1, unlimited leaving the lease clock alone, refused beside an unlimited ttl. */
+    /* MaxConsecutiveRefreshFailures is how many renewals in a row may fail before the gate leaves its term, 3 by default. */
     MaxConsecutiveRefreshFailures bound.Count
 
     /* MaxCampaignBackoff caps the doubling pause between campaigns that could not ask the store who leads, so a persistent outage neither tight-loops the gate nor pushes re-election out indefinitely: 1m by default, never below RetryInterval, at least 1ms, unlimited refused. */
     MaxCampaignBackoff bound.Duration
-
 
     /* StopRenewalLimit is how long after the stop the lease is still renewed while OnElected winds down, so no peer is elected meanwhile: 30s by default, never below RefreshInterval, unlimited renewing until the hook returns. */
     StopRenewalLimit bound.Duration
@@ -47,7 +46,7 @@ type LeaderGateConfig struct {
     /* OnLost runs once leadership is lost to a failed renewal or a panic of OnElected, never on a clean shutdown; left nil, the gate logs the lost term. */
     OnLost func(runtimeInstance containercontract.Runtime, cause error)
 
-    /* OnCampaignError runs on the Run goroutine for every campaign that could not ask the store who leads; the gate then backs off and campaigns again. Left nil, the gate logs each failed campaign, since an outage and a misconfiguration both look like a deployment that elects no leader. Wiring the hook replaces that record. */
+    /* OnCampaignError runs on the Run goroutine for every campaign that could not ask the store, a log when nil. */
     OnCampaignError func(runtimeInstance containercontract.Runtime, cause error)
 }
 
@@ -291,6 +290,9 @@ func (instance *LeaderGate) Run(runtimeInstance containercontract.Runtime) error
         acquired := false
         if nil == acquireErr {
             acquired, acquireErr = lock.Acquire(runtimeInstance)
+            if nil != acquireErr {
+                releaseAfterFailedAcquire(runtimeInstance, lock)
+            }
         }
         if nil != acquireErr {
             /* a shutdown cancels the context the backend is called with, so a campaign failing with the cancellation is the stop itself, not a store outage */

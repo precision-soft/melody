@@ -60,7 +60,7 @@ func (instance *UnavailableToken) AuthenticationUnavailableCause() error {
     return instance.cause
 }
 
-/* AuthenticationUnavailableCause answers the cause a token carrying securitycontract.AuthenticationUnavailable holds; a token that carries it with a nil cause answers ErrAuthenticationUnavailable, since it still says its check did not run; any other token, a nil or a typed nil one, answers false. */
+/* AuthenticationUnavailableCause answers the cause an unavailable token holds; see .documentation/package/SECURITY.md. */
 func AuthenticationUnavailableCause(token securitycontract.Token) (error, bool) {
     if true == exception.IsNil(token) {
         return nil, false

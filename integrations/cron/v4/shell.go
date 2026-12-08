@@ -6,7 +6,7 @@ import (
 
 const shellMetacharacters = " \t\n'\"$`;&|()<>\\*?[]{}~#"
 
-/* ShellQuoteIfNeeded renders token as one shell word: unchanged without a shell metacharacter, single-quoted with an embedded quote escaped when it has one, and '' when empty. A custom dialect that ends in a shell command line quotes every token through it or JoinShellTokens, since a raw space splits an argument and ; or | is read by the shell. */
+/* ShellQuoteIfNeeded renders token as one shell word; see the README. */
 func ShellQuoteIfNeeded(token string) string {
     if "" == token {
         return "''"

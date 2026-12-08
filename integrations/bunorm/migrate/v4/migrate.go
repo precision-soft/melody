@@ -18,7 +18,7 @@ type Query struct {
     Sql  string
 }
 
-/* RunnerOptions shapes the per-query lines a migration prints: Writer, the run's own writer when left out — the posture the migrate command put on the context, else standard output; NoColor, true to print without colour, false to follow the run's posture. The zero value prints as the command prints. */
+/* RunnerOptions shapes the per-query lines a migration prints; see the README. */
 type RunnerOptions struct {
     Writer  io.Writer
     NoColor bool
@@ -60,7 +60,7 @@ func runnerOptionsFromContext(ctx context.Context) (RunnerOptions, bool) {
     return option, present
 }
 
-/* RunQueries executes the queries in order, printing each under the direction and the migration's name, and stops at the first failure naming the step. The posture is the option's where set, the command's otherwise: a migration passes on the context it is given, which carries the command's writer and colour, and one that drops it prints to standard output. It takes that context, never a runtime, since its caller is a bun migration function, whose signature is bun's. */
+/* RunQueries executes the queries in order and stops at the first failure, naming the step; see the README. */
 func RunQueries(ctx context.Context, database *bun.DB, direction string, migrationName string, queries []Query, options RunnerOptions) error {
     commandOption, _ := runnerOptionsFromContext(ctx)
 

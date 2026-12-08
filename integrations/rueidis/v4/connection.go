@@ -13,7 +13,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* NewConnection wraps a client in the closer shape the container's teardown recognises: rueidis.Client.Close returns nothing, so the raw client cannot join the ordered shutdown, and the cache backend and the rate limiter decline to close a client they borrow. Register the Connection as the service that owns the client and resolve the client through it, so the container closes the one owner, once, in dependency order. The namespace is the application's, every component built over the connection deriving its default key, channel and prefix from it: a nil client or a namespace outside config.ValidateNamespace panics naming the argument. */
+/* NewConnection wraps a client in the closer shape the container's teardown recognises; see the README. */
 func NewConnection(client rueidis.Client, namespace string) *Connection {
     if true == exception.IsNil(client) {
         exception.Panic(exception.NewError("redis client is nil", exceptioncontract.Context{"argument": "client"}, nil))
@@ -78,7 +78,7 @@ type dialAttempt struct {
     err    error
 }
 
-/* ClientWithRuntime answers the owned client for commands, safe while the owner keeps the lifecycle; closing it oneself loses the ordered teardown, the idempotent close and the deadline answer. A connection opened under ClientConfig.LazyDial dials here, at the first call: one dial runs at a time under the connection's own lifetime, each caller waits for it under its own context, and a failed dial is answered to its waiters while the next call dials again. A closed connection is refused. */
+/* ClientWithRuntime answers the owned client for commands, dialling a lazy connection at the first call; see the README. */
 func (instance *Connection) ClientWithRuntime(runtimeInstance containercontract.Runtime) (rueidis.Client, error) {
     if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Connection.ClientWithRuntime"); nil != refusal {
         return nil, refusal
@@ -201,7 +201,7 @@ func (instance *Connection) Namespace() string {
     return instance.namespace
 }
 
-/* CloseWithContext closes the wrapped client exactly once. The client's close takes no context, so it runs on a goroutine of its own and the wait for it ends at the deadline, answering the deadline's error while the close finishes on its own; every later call waits on that same close, the idempotency the container's teardown and a defer-happy caller both lean on. A lazy connection never dialled dials nothing here; a dial in flight is ended, its retry wait included, and waited for under the same deadline. */
+/* CloseWithContext closes the wrapped client exactly once, the wait bounded by the caller's deadline; see the README. */
 func (instance *Connection) CloseWithContext(closeContext context.Context) error {
     instance.closeOnce.Do(func() {
         instance.mutex.Lock()

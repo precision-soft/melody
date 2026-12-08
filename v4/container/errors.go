@@ -95,10 +95,13 @@ var ErrContainerClosed = errors.New("container is closed")
 /* ErrCreationWaitersExceeded is the cause of a resolution's refusal when ContainerConfig.CreationWaiters resolutions already wait on the creation it would wait on. */
 var ErrCreationWaitersExceeded = errors.New("too many resolutions are waiting on the service's creation")
 
-/* ErrCircularDependency is the cause of every refusal that would close a ring of dependencies: a provider resolving what resolves it — on one chain, across concurrent creations, or through a Lazy handle or a retained resolver after its owner was built — and a declared teardown dependency closing a ring with the edges already recorded. */
+/* ErrCircularDependency is the cause of every refusal that would close a ring of dependencies. */
 var ErrCircularDependency = errors.New("circular service dependency")
 
-/* ErrCloseDoorRequired is the cause of a refusal for a service carrying Close and not CloseWithContext with no registration Closer: the teardown hands every close its remaining budget, which a plain Close cannot take. */
+/* ErrBootDeclarationsSealed is the cause of a refusal for a registration with BuiltAtBoot or a teardown dependency, or a DeclareTeardownDependency, made after SealBootDeclarations: the boot already read the declarations and would never build or verify it. */
+var ErrBootDeclarationsSealed = errors.New("the boot declarations are sealed")
+
+/* ErrCloseDoorRequired is the cause of a refusal for a service that closes without taking the teardown's context. */
 var ErrCloseDoorRequired = errors.New("a service that closes must take the teardown's context")
 
 /* ErrLazyHandleNameNotRegistered is the cause of a VerifyLazyNames refusal for a Lazy or LazyByType handle whose name or type no container registration answers. */

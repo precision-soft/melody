@@ -8,7 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
 )
 
-/* Manager is the door to the sessions of one storage: every operation but SlidingExpiry, SetSessionTtl, StorageTimeout and CloseWithContext takes the runtime it runs under first, a nil runtime, a typed nil and one carrying no context refused first, and a done context answers an error carrying it, marked with exception.MarkInfrastructureFailure. */
+/* Manager is the door to the sessions of one storage; see .documentation/package/SESSION.md. */
 type Manager interface {
     /* Session answers the stored session, nil when the id names none; a storage error keeps the mark the storage gave it, a store that could not answer marked with exception.MarkInfrastructureFailure and a refusal unmarked. */
     Session(runtimeInstance containercontract.Runtime, sessionId string) (Session, error)
@@ -21,7 +21,7 @@ type Manager interface {
 
     DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error
 
-    /* TouchSession admits a session that owes its admission, sliding expiry on or off, and with sliding on moves the stored expiry, answering whether it moved it; it moves nothing with sliding off, for a minted, modified, cleared or unavailable session, for an id deleted or rotated away, and never past the session's absolute lifetime or the end a lowered maximum gave it at load. */
+    /* TouchSession admits a session that owes its admission and slides its expiry; see .documentation/package/SESSION.md. */
     TouchSession(runtimeInstance containercontract.Runtime, session Session) (bool, error)
 
     /* SlidingExpiry answers whether TouchSession moves the stored expiry; the kernel calls TouchSession also for a session that owes its admission, session.AdmissionOwed. */

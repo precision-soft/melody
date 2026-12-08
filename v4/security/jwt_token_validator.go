@@ -153,10 +153,10 @@ type JwtConfig struct {
     /* Clock is the clock the time claims are verified against; nil uses the system clock. Inject a frozen clock for deterministic tests. */
     Clock clockcontract.Clock
 
-    /* RevocationGenerationStore, when set, reads the current revocation generation of the token's user and device and refuses a token whose JwtClaimRevocationGeneration claim, written by JwtIssuer from JwtIssueOptions.RevocationGeneration, differs from it, its incarnation included, so a token stamped before the store lost its counters is refused, an absent or malformed claim included; no clock takes part, so a token issued right after a RevokeAll is honoured whatever the issuer's clock read. nil reads no generation; a typed nil is refused. Tokens issued per device pair it with DeviceClaim, the claim the issuer writes the device the generation was read for under: without it the validator reads the user's generation alone, a device's RevokeAll does not reach a token, and a token carrying a device generation is refused naming DeviceClaim. */
+    /* RevocationGenerationStore, when set, refuses a token stamped under a revocation generation its account has left. */
     RevocationGenerationStore securitycontract.RevocationGenerationStore
 
-    /* Leeway widens the exp, nbf and iat checks by this much, and the future checks of nbf and iat tolerate one second more, the resolution of a whole-second claim: 5s when left out, bound.Of(time.Duration(0)) for strict, at most 5m, since a wider skew is a misconfigured clock rather than drift, unlimited refused. */
+    /* Leeway widens the exp, nbf and iat checks, 5s by default; see .documentation/package/SECURITY.md. */
     Leeway             bound.Duration
     AllowWithoutExpiry bool
 

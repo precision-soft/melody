@@ -2027,6 +2027,11 @@ func TestManager_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
         _, regenerateErr := manager.RegenerateSession(refused, nil)
         refusals = append(refusals, regenerateErr)
 
+        _, touchErr := manager.TouchSession(refused, nil)
+        refusals = append(refusals, touchErr)
+
+        refusals = append(refusals, manager.AdmitSession(refused, nil, "u-1"))
+
         for index, refusal := range refusals {
             requireErrorMessage(t, refusal, refusedRuntimeMessage)
 
@@ -2696,8 +2701,9 @@ func TestManager_EveryDoorRefusesARuntimeWithoutAScope(t *testing.T) {
     _, sessionErr := manager.Session(scopeless, "malformed")
     _, newErr := manager.NewSession(scopeless)
     _, regenerateErr := manager.RegenerateSession(scopeless, nil)
+    _, touchErr := manager.TouchSession(scopeless, nil)
 
-    for _, refusal := range []error{sessionErr, newErr, manager.SaveSession(scopeless, nil), manager.DeleteSession(scopeless, "malformed"), regenerateErr} {
+    for _, refusal := range []error{sessionErr, newErr, manager.SaveSession(scopeless, nil), manager.DeleteSession(scopeless, "malformed"), regenerateErr, touchErr, manager.AdmitSession(scopeless, nil, "u-1")} {
         requireErrorMessage(t, refusal, "the runtime carries no scope")
     }
 
@@ -5555,6 +5561,60 @@ func TestManager_SaveSession_AFailedSaveOfARotationKeepsThePlaceToFree(t *testin
     }
 
     requireVisitorRefusedAsFull(t, manager, false)
+}
+
+func TestManager_TouchAndAdmitSession_RefuseANilAndAnUnavailableSession(t *testing.T) {
+    storage := &storageCallCountingStorage{}
+    manager := NewManager(storage, ManagerConfig{SlidingExpiry: true})
+    unavailable := NewUnavailableSession(exception.MarkInfrastructureFailure(errors.New("session store is down")))
+
+    _, touchNilErr := manager.TouchSession(sessionRuntime(), nil)
+    requireErrorMessage(t, touchNilErr, "session is nil in touch session")
+
+    var typedNil *Session
+    requireErrorMessage(t, manager.AdmitSession(sessionRuntime(), typedNil, "u-1"), "session is nil in admit session")
+
+    if wrote, touchErr := manager.TouchSession(sessionRuntime(), unavailable); true == wrote || nil != touchErr {
+        t.Fatalf("expected an unavailable session left untouched without an error, got %v %v", wrote, touchErr)
+    }
+
+    admitErr := manager.AdmitSession(sessionRuntime(), unavailable, "u-1")
+    requireErrorMessage(t, admitErr, "the session is unavailable, its storage could not answer")
+
+    if false == exception.IsInfrastructureFailure(admitErr) || "AdmitSession" != exception.FromError(admitErr).Context()["door"] {
+        t.Fatalf("expected the unavailable admission marked as an outage and refused at its own door, got %v", admitErr)
+    }
+
+    if 0 != storage.loadCalls+storage.saveCalls+storage.deleteCalls {
+        t.Fatalf("expected no storage call, got %d loads, %d saves and %d deletes", storage.loadCalls, storage.saveCalls, storage.deleteCalls)
+    }
+}
+
+func TestManager_AdmitSession_OfASessionTheManagerDidNotBuildSavesAndAdmitsIt(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+
+    older := &foreignSession{id: generateSessionId(), values: map[string]any{"k": "older"}, modified: true}
+    if admitErr := manager.AdmitSession(sessionRuntime(), older, "u-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), older.Id())) {
+        t.Fatal("expected the foreign session saved by its admission")
+    }
+
+    newer := &foreignSession{id: generateSessionId(), values: map[string]any{"k": "newer"}, modified: true}
+    if admitErr := manager.AdmitSession(sessionRuntime(), newer, "u-1"); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if nil != mustSession(manager.Session(sessionRuntime(), older.Id())) {
+        t.Fatal("expected the older foreign session ended past the cap, so its admission indexed it")
+    }
+
+    if nil == mustSession(manager.Session(sessionRuntime(), newer.Id())) {
+        t.Fatal("expected the newer foreign session kept")
+    }
 }
 
 func TestManager_AdmitSession_OfAClearedSessionIsRefusedAsDeleted(t *testing.T) {

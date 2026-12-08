@@ -44,7 +44,7 @@ func ConsumeBusFromResolver(ctx context.Context, resolver containercontract.Reso
     return container.FromResolver[messagebuscontract.Bus](ctx, resolver, ServiceBus)
 }
 
-/* RegisterTransports registers the named transports the consume command resolves at run time, which is enough for the framework to expose melody:messagebus:consume. It also registers a TransportsCloser as a dependency of the map, since the ordered teardown closes what answers CloseWithContext and a map answers nothing, so the transports close after every consumer that depends on them. */
+/* RegisterTransports registers the named transports the consume command resolves at run time. */
 func RegisterTransports(registrar ServiceRegistrar, transports map[string]messagebuscontract.Transport) {
     /* a nil or typed-nil entry is refused at boot, as RouteType refuses one; the closer's own nil branch covers an entry written into the map after this call */
     for name, transport := range transports {

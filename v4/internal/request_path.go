@@ -27,7 +27,12 @@ func RequestRawPathIsStale(requestUrl *url.URL) bool {
 
 /* RequestPathCarriesLiteralEncodedSeparator reports whether a segment of the path as sent decodes to a literal "%2F": such a segment ("%252F") shares its routed spelling with a separator encoded inside a segment, which RequestPathAsRouted always spells "%2F", so a binding compared on the routed spelling cannot tell the two requests apart. */
 func RequestPathCarriesLiteralEncodedSeparator(requestUrl *url.URL) bool {
-    for _, segment := range strings.Split(RequestPathAsSent(requestUrl), "/") {
+    return EscapedPathCarriesLiteralEncodedSeparator(RequestPathAsSent(requestUrl))
+}
+
+/* EscapedPathCarriesLiteralEncodedSeparator reads an escaped path, without its query, as RequestPathCarriesLiteralEncodedSeparator reads the path as sent. */
+func EscapedPathCarriesLiteralEncodedSeparator(escapedPath string) bool {
+    for _, segment := range strings.Split(escapedPath, "/") {
         unescapedSegment, _ := url.PathUnescape(segment)
 
         if true == strings.Contains(unescapedSegment, "%2F") {

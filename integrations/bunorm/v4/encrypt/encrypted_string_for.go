@@ -10,20 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* EncryptedStringFor is EncryptedString bound to the named cipher selected by the CipherReference marker R, so a multi-context binary keeps one key compartment per context:
-
-    type CrmCipher struct{}
-
-    func (instance CrmCipher) CipherName() string {
-        return "crm"
-    }
-
-    type Customer struct {
-        Iban encrypt.EncryptedStringFor[CrmCipher] `bun:"iban"`
-    }
-
-Install the compartment by registering the encrypt module with a context named "crm" and its Cipher. Each named cipher owns its KeyProvider: key rotation inside the compartment keeps working through the key id embedded in the ciphertext, and a column of one compartment cannot decrypt another's as long as each provider holds keys of its own, since the name is not bound into the ciphertext. A marker that is also a SealBindingReference binds its column's seals to a label, which is; the README's "Binding a seal to its column" section says how.
-*/
+/* EncryptedStringFor is EncryptedString bound to the named cipher its CipherReference marker R selects; see the README. */
 type EncryptedStringFor[R CipherReference] string
 
 func (instance EncryptedStringFor[R]) encryptedColumn() {}

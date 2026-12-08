@@ -6,7 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* HmacSecretProvider resolves the shared secret for the internal-auth HMAC source. CurrentKeyId names the key a signer uses now, Secret looks up the secret for a presented key id, and ApplicationForKeyId names the one application a key id is issued to. Several resolvable keys allow a rotation without a gap. Every door takes the caller's runtime first: the request's on the verifying side, and on the signing side the boot runtime the signer was built under and the caller's runtime at Sign. A nil runtime is refused. An answer of false says the key id is not known and refuses the envelope; an error says the provider could not answer, and is never used for an unknown key: the verifier answers it as unavailable, the signer returns it marked with exception.MarkInfrastructureFailure. */
+/* HmacSecretProvider resolves the shared secret for the internal-auth HMAC source; see .documentation/package/SECURITY.md. */
 type HmacSecretProvider interface {
     CurrentKeyId(runtimeInstance containercontract.Runtime) (string, error)
 

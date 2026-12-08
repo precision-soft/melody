@@ -26,7 +26,7 @@ func (instance Limit[T]) MarshalText() ([]byte, error) {
     return []byte{}, nil
 }
 
-/* UnmarshalText trims the surrounding whitespace, then reads the empty text as absent, "unlimited" as unlimited, and otherwise a value: a duration in time.ParseDuration's form, a count as strconv.Atoi reads it. Any other text is refused. The value is judged against the field's minimum when the component resolves it, not here. */
+/* UnmarshalText reads the empty text as absent, unlimited as unlimited and otherwise a value. */
 func (instance *Limit[T]) UnmarshalText(text []byte) error {
     trimmed := strings.TrimSpace(string(text))
 

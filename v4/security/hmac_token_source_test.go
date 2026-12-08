@@ -50,14 +50,14 @@ func hmacTestApplications() *StaticHmacApplicationRegistry {
 
 func hmacTestSource(guard securitycontract.NonceGuard) *HmacTokenSource {
     return NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   guard,
+        NonceGuard: guard,
     })
 }
 
 func hmacStrictTestSource(guard securitycontract.NonceGuard) *HmacTokenSource {
     return NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   guard,
-        Leeway:       strictLeeway,
+        NonceGuard: guard,
+        Leeway:     strictLeeway,
     })
 }
 
@@ -384,6 +384,26 @@ func TestHmacTokenSource_RejectsEnvelopeTooCloseToExpiryForReplayGuard(t *testin
 
     if guardErr := source.guardNonce(testRuntime(), "key-current", envelope); nil == guardErr {
         t.Fatal("expected an envelope past its guardable window to be rejected")
+    }
+}
+
+func TestHmacTokenSource_AValidlySignedEnvelopeWithoutANonceOrAnExpiryIsRefused(t *testing.T) {
+    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+
+    withoutNonce := craftHmacHeaderValueWithNonce(t, "key-current", []byte("current-shared-secret-value-0001"), "wms-service", "GET", "/internal/ping", nil, "")
+
+    if token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, withoutNonce)); true == token.IsAuthenticated() {
+        t.Fatal("expected an envelope without a nonce refused, since every such envelope would share one replay key")
+    }
+
+    nonceErr := source.guardNonce(testRuntime(), "key-current", hmacEnvelope{ExpiresAt: time.Now().Add(time.Minute).Unix()})
+    if nil == nonceErr || "internal-auth envelope is missing a nonce" != exception.FromError(nonceErr).Message() {
+        t.Fatalf("expected the missing nonce named, got %v", nonceErr)
+    }
+
+    windowErr := source.verifyTimeWindow(hmacEnvelope{Nonce: "n-1", IssuedAt: time.Now().Unix()}, time.Now())
+    if nil == windowErr || "internal-auth envelope is missing an expiry" != exception.FromError(windowErr).Message() {
+        t.Fatalf("expected the missing expiry named, got %v", windowErr)
     }
 }
 

@@ -1,7 +1,7 @@
 package security
 
 import (
-    "errors"
+    nethttp "net/http"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/event"
@@ -154,22 +154,23 @@ func (instance *AuthenticatorTokenSource) Resolve(runtimeInstance containercontr
             failureErr = lockedRefusal
         }
 
+        failureStatus := nethttp.StatusUnauthorized
+        if nil != lockedRefusal {
+            failureStatus = nethttp.StatusTooManyRequests
+        }
+
         eventDispatcher := event.EventDispatcherMustFromRuntime(runtimeInstance)
         _, eventSecurityLoginFailureErr := eventDispatcher.DispatchName(
             runtimeInstance,
             securitycontract.EventSecurityLoginFailure,
             NewLoginFailureEvent(request, failureErr),
         )
-        if nil != eventSecurityLoginFailureErr {
-            /* the rejection is kept beside the dispatch error, so the record says which login failed */
-            return nil, exception.NewError(
-                "security login failure event dispatch failed",
-                exceptioncontract.Context{
-                    "dispatchError": eventSecurityLoginFailureErr.Error(),
-                },
-                errors.Join(failureErr, eventSecurityLoginFailureErr),
-            )
-        }
+        fileLoginFailureDispatchError(
+            runtimeInstance,
+            eventSecurityLoginFailureErr,
+            failureStatus,
+            exceptioncontract.Context{"tokenSourceName": instance.Name()},
+        )
 
         if nil != lockedRefusal {
             return nil, lockedRefusal

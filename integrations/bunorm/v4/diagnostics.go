@@ -42,7 +42,7 @@ func newRegistryLogger(logger loggingcontract.Logger) *registryLogger {
     return &registryLogger{Logger: logger}
 }
 
-/* RouteDiagnostics sends bun's own diagnostic channel, which reports declaration mistakes such as an unknown struct tag option, to the application's journal as warning records. Bun's logger is set once for the process, to a forwarder whose destination each routing on a different logger replaces, so a rebuilt application takes the channel back; a routing on the logger already installed changes nothing, and a nil or typed-nil logger routes nothing. The mysql dialect's server-version line goes through the standard library's default logger and is not reached; see the mysql readme. */
+/* RouteDiagnostics sends bun's diagnostic channel to logger as warning records; see the README. */
 func RouteDiagnostics(logger loggingcontract.Logger) {
     routeDiagnosticsTo(logger)
 }
@@ -82,7 +82,7 @@ func newDiagnosticsTarget(logger loggingcontract.Logger) *diagnosticsTarget {
     }
 }
 
-/* ResetDiagnostics hands bun's diagnostic channel back to standard error, whoever routed it, so a teardown writes nothing into a journal that is closing and a process hosting melody can take the channel for its own logger. Calling it when nothing is routed changes nothing. A registry's own teardown does not call it: the registry retires its logger and hands the channel back only when the live routing is that logger's, so one registry closing does not take the channel from another. */
+/* ResetDiagnostics hands bun's diagnostic channel back to standard error; see the README. */
 func ResetDiagnostics() {
     /* under the lock every other writer of the target takes, so the reset lands wholly before or after a routing or a hand-back made beside it; it stays unconditional, a routing landing just before it handed back too */
     bunDiagnosticsRouting.Lock()

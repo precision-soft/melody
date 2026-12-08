@@ -27,10 +27,10 @@ type TableSpecification struct {
 
     Deterministic bool
 
-    /* Randomize, read by a re-encryption alone, re-seals with a random nonce a deterministic seal already under the target key, the door that leaves a searchable column; without it a value already under the target key is left as it is, whatever its mode, so a repeated or resumed rotation keeps the column searchable. Set with Deterministic, or for an encryption or a decryption, it is refused before the run's first query, naming the field. */
+    /* Randomize re-seals a deterministic seal already under the target key with a random nonce; see the README. */
     Randomize bool
 
-    /* SealBindings names, per column, the binding its seals are opened and written under; a column left out is unbound. A key that is not one of Columns, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64} and any binding over a cipher implemented outside the package are refused before the run's first query, naming the field. */
+    /* SealBindings names, per column, the binding its seals are opened and written under; see the README. */
     SealBindings map[string]ColumnSealBinding
 }
 
@@ -172,7 +172,7 @@ func (instance *Migrator) judged(ctx context.Context, specification TableSpecifi
     return pinned, resolved, release, nil
 }
 
-/* MigrateEncrypt runs EnsureColumnCapacity before the first write, so a programmatic caller gets the width check the command runs. Over a column TableSpecification.SealBindings binds, a value without the marker is sealed under the binding and a seal without one is re-sealed under it, its key and mode kept, so the run brings the column to the form its bound type writes. */
+/* MigrateEncrypt seals the columns of specification, checking their width first; see the README. */
 func (instance *Migrator) MigrateEncrypt(runtimeInstance containercontract.Runtime, specification TableSpecification) (int, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "encrypt.Migrator.MigrateEncrypt"); nil != nilErr {
         return 0, nilErr
@@ -270,7 +270,7 @@ func (instance *Migrator) migrateReencrypt(ctx context.Context, specification Ta
     return stats, runErr
 }
 
-/* MigrateDecrypt stops the run on a row whose stored value is of a seal format this build does not read, whatever the cipher's Decrypt answers for it, and on a row whose decrypted value is itself marker-shaped: written bare, such a value would be read as a seal by a column type that still decrypts. A bound column is opened under its binding. */
+/* MigrateDecrypt writes the columns of specification back as plaintext; see the README. */
 func (instance *Migrator) MigrateDecrypt(runtimeInstance containercontract.Runtime, specification TableSpecification) (int, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "encrypt.Migrator.MigrateDecrypt"); nil != nilErr {
         return 0, nilErr
@@ -435,15 +435,13 @@ func (instance *Migrator) reencryptBoundTransform(specification TableSpecificati
             return sealer.sealBoundValueWithKeyId(opened.plaintext, targetKeyId, binding, true)
         }
 
-        if formatGcmV2 == opened.format && targetKeyId == opened.keyId {
-            if false == opened.deterministic || false == specification.Randomize {
-                return value, nil
-            }
+        sameKey := targetKeyId == opened.keyId
 
-            return sealer.sealBoundValueWithKeyId(opened.plaintext, targetKeyId, binding, false)
+        if formatGcmV2 == opened.format && true == sameKey && (false == opened.deterministic || false == specification.Randomize) {
+            return value, nil
         }
 
-        return sealer.sealBoundValueWithKeyId(opened.plaintext, targetKeyId, binding, opened.deterministic)
+        return sealer.sealBoundValueWithKeyId(opened.plaintext, targetKeyId, binding, true == opened.deterministic && (false == sameKey || false == specification.Randomize))
     }
 }
 
@@ -660,7 +658,7 @@ func (instance *Migrator) reencryptTransform(specification TableSpecification, t
     }
 }
 
-/* EnsureColumnCapacity refuses a migration whose ciphertext could not fit back into the column it is read from. Under a non-strict sql_mode an overflowing UPDATE succeeds with a truncated ciphertext that never authenticates again, so the requirement is set before the first row by sealing a probe as long as the longest value not yet sealed, with the cipher the run uses. It cannot bound a longer value written concurrently, and a key rotation is covered by EnsureColumnCapacityForReencrypt. */
+/* EnsureColumnCapacity refuses a migration whose ciphertext could not fit back into its column; see the README. */
 func (instance *Migrator) EnsureColumnCapacity(runtimeInstance containercontract.Runtime, specification TableSpecification) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "encrypt.Migrator.EnsureColumnCapacity"); nil != nilErr {
         return nilErr
@@ -676,7 +674,7 @@ func (instance *Migrator) EnsureColumnCapacity(runtimeInstance containercontract
     return scoped.ensureColumnCapacity(ctx, resolved, "")
 }
 
-/* EnsureColumnCapacityForReencrypt is EnsureColumnCapacity for a key rotation, which rewrites values already sealed: re-sealing under another key id changes each stored length by the difference between the two ids. The widest result comes from one aggregate over the column, and the plaintext still in it is sized under the target key id. */
+/* EnsureColumnCapacityForReencrypt is EnsureColumnCapacity for a key rotation; see the README. */
 func (instance *Migrator) EnsureColumnCapacityForReencrypt(runtimeInstance containercontract.Runtime, specification TableSpecification, targetKeyId string) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "encrypt.Migrator.EnsureColumnCapacityForReencrypt"); nil != nilErr {
         return nilErr
@@ -900,7 +898,7 @@ type migrateStats struct {
     rows                int
     boundFromUnbound    int
     sealedFromPlaintext int
-    specification TableSpecification
+    specification       TableSpecification
 }
 
 func (instance *Migrator) run(ctx context.Context, specification TableSpecification, batchSize int, transform func(string, string) (string, error)) (migrateStats, error) {

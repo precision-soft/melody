@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `lock.go`: the release after a failed `pg_try_advisory_lock` unlocks only when the session holds the lock and returns a session that answers to the pool, where a healthy session that never took the lock was discarded after a server warning; the check parenthesises the key halves before their casts, since the driver writes a negative half inline and `-1::oid` reads as a minus applied to an oid, which refused the statement and discarded the session for every name with a negative half.
 - `OpenForMigration` refuses a typed-nil logger naming `pgsql.Provider.OpenForMigration.logger`, where the refusal named the `Open` it delegates to.
 - `ProviderConfig.TlsConfig` reaches the connector as a copy per open, the host filled in as its `ServerName` when it verifies and names none, where a configuration carrying only roots or a client certificate failed every open (`either ServerName or InsecureSkipVerify must be specified`) and a post-build hook changing the session changed the caller's shared configuration under every pool.
 - `database_source.go`: the acquires waiting on a lock database factory that panicked receive the panic value in their refusal's context and, an error value, as its cause, where they received `pgsql lock database factory panicked` alone; a factory that leaves its goroutine through Go's Goexit refuses them with `pgsql lock database factory left its goroutine without returning` and lets the goroutine leave, where it told them it panicked with `<nil>` and raised a nil-panic error.
@@ -62,3 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `go.mod`: `golang.org/x/crypto` v0.52.0 and `go.opentelemetry.io/otel` v1.41.0, past the versions the advisories name. None of them reached code this module calls.
 - `go.mod`: `golang.org/x/crypto` is raised from `v0.52.0` to `v0.59.0`, the first tagged version that fixes GO-2026-6303, GO-2026-5932, GO-2026-6354 and GO-2026-6355, and `go.opentelemetry.io/otel` with `otel/trace` from `v1.41.0` to `v1.47.0`, the one that fixes GO-2026-5158, GO-2026-6974 and GO-2026-6975; both versions require go 1.26, which the module now declares, and `golang.org/x/sys`, `golang.org/x/text` and `golang.org/x/sync` follow to `v0.50.0`, `v0.44.0` and `v0.25.0`, the versions they require. The module-level vulnerability baseline holds no row of this module.
+
+### Documentation
+
+- `README.md`: `NewLocker`'s refusals of a nil database and an out-of-rule `ReleaseTimeout`; the GoDoc keeps one short line. The readme also documents `IsDuplicateKey`, and the GoDoc of the module, provider, timeout and lock declarations keeps one short line.

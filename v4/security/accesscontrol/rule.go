@@ -72,7 +72,7 @@ func (instance Rule) Matching() Matching {
     return MatchingRawPrefix
 }
 
-/* NewRule builds a rule with the matching mode named at the call site. An unspecified mode is refused, since the reach is what an access control rule is for. The path is written as the router reads it, decoded, with %2F for a separator inside a segment: a percent escape other than %2F claims only a resource whose name holds the percent sign literally. A declared path holding one is refused when the security configuration is compiled, naming the entry. */
+/* NewRule builds a rule with the matching mode named at the call site; see .documentation/package/SECURITY.md. */
 func NewRule(path string, matching Matching, config RuleConfig) Rule {
     switch matching {
     case MatchingExact:
@@ -100,7 +100,7 @@ func NewRule(path string, matching Matching, config RuleConfig) Rule {
     return Rule{}
 }
 
-/* NewExactRule builds a rule that governs one spelling and nothing beneath it: "/admin" claims "/admin" and refuses to speak for "/admin/panel". A trailing slash is folded away, so "/admin/" and "/admin" declare the same rule. The path is written as the router reads it, decoded, with %2F for a separator inside a segment: a percent escape other than %2F claims only a resource whose name holds the percent sign literally. A declared path holding one is refused when the security configuration is compiled, naming the entry. */
+/* NewExactRule builds a rule that governs one spelling and nothing beneath it; see .documentation/package/SECURITY.md. */
 func NewExactRule(path string, config RuleConfig) Rule {
     normalizedPath := strings.TrimSpace(path)
     if "" == normalizedPath {
@@ -123,7 +123,7 @@ func NewExactRule(path string, config RuleConfig) Rule {
     }
 }
 
-/* NewSegmentPrefixRule builds a rule bounded to a path segment: "/admin" governs "/admin" and "/admin/panel" but not "/administrator". An empty path is refused rather than made a catch-all; a global rule declares "/", which NewControl refuses beside a regex rule. The path is written as the router reads it, decoded, with %2F for a separator inside a segment: a percent escape other than %2F claims only a resource whose name holds the percent sign literally. A declared path holding one is refused when the security configuration is compiled, naming the entry. */
+/* NewSegmentPrefixRule builds a rule bounded to a path segment; see .documentation/package/SECURITY.md. */
 func NewSegmentPrefixRule(path string, config RuleConfig) Rule {
     normalizedPrefix := normalizePathPrefix(path)
     if "" == normalizedPrefix {
@@ -143,7 +143,7 @@ func NewSegmentPrefixRule(path string, config RuleConfig) Rule {
     }
 }
 
-/* NewRawPrefixRule builds a rule that reaches across segment boundaries: "/admin" governs "/administrator" and "/admin-tools" as readily as "/admin/panel". PUBLIC_ACCESS is refused on it, since a raw public rule, being the longest match, would shadow a bounded denial. A trailing slash is refused, since a raw reach cannot express the segment boundary it spells: "/api/" would claim "/api-internal". Reach for NewSegmentPrefixRule unless the cross-segment reach is what the rule means. The path is written as the router reads it, decoded, with %2F for a separator inside a segment: a percent escape other than %2F claims only a resource whose name holds the percent sign literally. A declared path holding one is refused when the security configuration is compiled, naming the entry. */
+/* NewRawPrefixRule builds a rule that reaches across segment boundaries; see .documentation/package/SECURITY.md. */
 func NewRawPrefixRule(path string, config RuleConfig) Rule {
     refusePublicAccess(config.Attributes, "a raw prefix rule; use a segment prefix, exact, or regex rule")
 
@@ -167,7 +167,7 @@ func NewRawPrefixRule(path string, config RuleConfig) Rule {
     }
 }
 
-/* NewRegexRule builds a rule that matches when the pattern is found anywhere in the canonicalized request path: it is compiled unanchored, so "/public" matches "/admin/public-notes"; write "^/public(/|$)" to bound it to the /public tree. Regex rules match after exact and prefix rules, and among themselves the first registered that matches wins. */
+/* NewRegexRule builds a rule matching an unanchored pattern anywhere in the canonicalized path; see .documentation/package/SECURITY.md. */
 func NewRegexRule(pattern string, config RuleConfig) Rule {
     normalizedPattern := strings.TrimSpace(pattern)
     if "" == normalizedPattern {

@@ -38,7 +38,7 @@ func TestAcquireGzipWriter_APooledWriterEncodesTheSameBytesAlike(t *testing.T) {
         t.Fatalf("expected two encodings of the same bytes alike")
     }
 
-    /* the pool may drop a writer, under the race detector on purpose: the check runs once a released writer comes back */
+    /* the race detector drops a quarter of the puts on purpose, so a hundred attempts all missing means the release stopped pooling */
     for attempt := 0; attempt < 100; attempt++ {
         named, _ := AcquireGzipWriter(io.Discard, gzip.BestCompression)
         named.Name = "named"
@@ -60,5 +60,5 @@ func TestAcquireGzipWriter_APooledWriterEncodesTheSameBytesAlike(t *testing.T) {
         return
     }
 
-    t.Skip("the pool handed no released writer back")
+    t.Fatalf("expected the pool to hand a released writer back within 100 attempts")
 }

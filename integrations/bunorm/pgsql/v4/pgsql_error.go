@@ -14,7 +14,7 @@ type sqlStateReporter interface {
     SQLState() string
 }
 
-/* IsDuplicateKey answers on the typed SQLSTATE alone — 23505, unique_violation — read through whichever of the two driver shapes the chain carries. A rendered message is no identity: any error whose text happens to contain those digits (a quoted value, a constraint name) would pass a substring probe, while a driver error wrapped in an exception whose message hides its cause would fail one; errors.As sees through the wrapping either way. */
+/* IsDuplicateKey answers whether the chain carries the SQLSTATE 23505, unique_violation; see the README. */
 func IsDuplicateKey(err error) bool {
     return "23505" == sqlStateOf(err)
 }
@@ -34,7 +34,7 @@ func sqlStateOf(err error) string {
     return ""
 }
 
-/* IsConnectionFailure answers the SQLSTATE a PostgreSQL server gives a session it ends or refuses, the connection exception class 08 and admin_shutdown, crash_shutdown and cannot_connect_now (57P01, 57P02, 57P03), for a read/write splitter to verify the replica; pgdriver answers these on the failing query itself rather than a bad connection. */
+/* IsConnectionFailure answers the SQLSTATE of a session the server ended or refused, class 08 and 57P01 to 57P03. */
 func (instance *Provider) IsConnectionFailure(err error) bool {
     sqlState := sqlStateOf(err)
     if 5 != len(sqlState) {

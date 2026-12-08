@@ -87,11 +87,11 @@ var backendCallTimeoutRule = bound.Rule[time.Duration]{
 }
 
 type resolvedBackend struct {
-    prefix         string
-    scanCount      int
-    deleteBatch    int
-    maxKeyLength   int
-    callTimeout    time.Duration
+    prefix       string
+    scanCount    int
+    deleteBatch  int
+    maxKeyLength int
+    callTimeout  time.Duration
 }
 
 func resolveBackendConfig(config BackendConfig) (resolvedBackend, error) {
@@ -119,11 +119,11 @@ func resolveBackendConfig(config BackendConfig) (resolvedBackend, error) {
     prefix := config.Prefix
 
     return resolvedBackend{
-        prefix:         prefix,
-        scanCount:      scanCount.Value,
-        deleteBatch:    deleteBatch.Value,
-        maxKeyLength:   maxKeyLength.Value,
-        callTimeout:    callTimeout.Value,
+        prefix:       prefix,
+        scanCount:    scanCount.Value,
+        deleteBatch:  deleteBatch.Value,
+        maxKeyLength: maxKeyLength.Value,
+        callTimeout:  callTimeout.Value,
     }, nil
 }
 
@@ -152,23 +152,23 @@ func newBackendFromResolved(connection *melodyrueidis.Connection, resolved resol
     }
 
     return &Backend{
-        connection:     connection,
-        prefix:         prefix,
-        scanCount:      resolved.scanCount,
-        deleteBatch:    resolved.deleteBatch,
-        maxKeyLength:   resolved.maxKeyLength,
-        callTimeout:    resolved.callTimeout,
+        connection:   connection,
+        prefix:       prefix,
+        scanCount:    resolved.scanCount,
+        deleteBatch:  resolved.deleteBatch,
+        maxKeyLength: resolved.maxKeyLength,
+        callTimeout:  resolved.callTimeout,
     }
 }
 
 type Backend struct {
-    connection     *melodyrueidis.Connection
-    prefix         string
-    scanCount      int
-    deleteBatch    int
-    maxKeyLength   int
-    callTimeout    time.Duration
-    closed         atomic.Bool
+    connection   *melodyrueidis.Connection
+    prefix       string
+    scanCount    int
+    deleteBatch  int
+    maxKeyLength int
+    callTimeout  time.Duration
+    closed       atomic.Bool
 }
 
 type roundTripContext func() (context.Context, context.CancelFunc, func(error) error)

@@ -13,7 +13,7 @@ type RouteManifest struct {
     Routes []RouteManifestEntry `json:"routes"`
 }
 
-/* RouteManifestEntry carries every field the matcher discriminates on that a generated url has to satisfy: host, schemes, locales and priority beside the pattern. Requirements are published as declared and unanchored; the router matches each as ^(?:...)$, so a consumer validating with them anchors them itself. */
+/* RouteManifestEntry carries every field a generated url has to satisfy; see .documentation/package/HTTP.md. */
 type RouteManifestEntry struct {
     Name         string            `json:"name"`
     Pattern      string            `json:"pattern"`

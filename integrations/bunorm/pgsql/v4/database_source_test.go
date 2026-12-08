@@ -73,7 +73,7 @@ func TestDatabaseSource_AnAcquireWaitingOnAnotherOpenLeavesWithItsOwnContextAndT
         sharedDone <- sharedErr
     }()
 
-    awaitDatabaseSourceWaiters(t, source, 2)
+    awaitDatabaseSourceWaiters(t, 1)
     close(release)
 
     if leaderErr := <-leaderDone; nil == leaderErr {
@@ -127,7 +127,7 @@ func TestDatabaseSource_AWaiterDoesNotTakeTheCancellationOfTheAcquireThatOpenedF
         waiterDone <- waiterErr
     }()
 
-    awaitDatabaseSourceWaiters(t, source, 1)
+    awaitDatabaseSourceWaiters(t, 1)
     cancelLeader()
 
     if leaderErr := <-leaderDone; false == errors.Is(leaderErr, context.Canceled) {
@@ -139,19 +139,14 @@ func TestDatabaseSource_AWaiterDoesNotTakeTheCancellationOfTheAcquireThatOpenedF
     }
 }
 
-/* awaitDatabaseSourceWaiters waits until the open in flight counts the waiters, so the release follows them and no late acquire becomes a second leader */
-func awaitDatabaseSourceWaiters(t *testing.T, source *databaseSource, waiters int) {
+/* read off the goroutine stacks, so no late acquire becomes a second leader */
+func awaitDatabaseSourceWaiters(t *testing.T, waiters int) {
     t.Helper()
 
+    stackBuffer := make([]byte, 1<<20)
     deadline := time.Now().Add(5 * time.Second)
     for {
-        source.mutex.Lock()
-        joined := 0
-        if nil != source.inFlight {
-            joined = source.inFlight.waiters
-        }
-        source.mutex.Unlock()
-
+        joined := strings.Count(string(stackBuffer[:goruntime.Stack(stackBuffer, true)]), ".(*databaseSource).awaitResolution(")
         if waiters <= joined {
             return
         }
@@ -191,7 +186,7 @@ func TestDatabaseSource_AWaiterOfAPanickingFactoryReceivesThePanicValueAsTheCaus
         waiterDone <- waiterErr
     }()
 
-    awaitDatabaseSourceWaiters(t, source, 1)
+    awaitDatabaseSourceWaiters(t, 1)
     close(release)
 
     if recovered := <-leaderPanic; driverPanic != recovered {
@@ -232,7 +227,7 @@ func TestDatabaseSource_AWaiterOfAFactoryLeavingThroughGoexitIsRefusedWithoutAPa
         waiterDone <- waiterErr
     }()
 
-    awaitDatabaseSourceWaiters(t, source, 1)
+    awaitDatabaseSourceWaiters(t, 1)
     close(release)
 
     if recovered := <-leaderPanic; nil != recovered {

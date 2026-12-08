@@ -182,32 +182,9 @@ func (instance *Store) Enroll(
     issuer string,
     replacesFactor bool,
 ) (string, string, []string, error) {
-    secret, secretErr := totp.GenerateSecret()
-    if nil != secretErr {
-        return "", "", nil, secretErr
-    }
-
-    uri, uriErr := totp.OtpauthUri(issuer, userIdentifier, secret, totp.Options{})
-    if nil != uriErr {
-        return "", "", nil, uriErr
-    }
-
-    recoveryCodes, recoveryErr := totp.GenerateRecoveryCodes(0)
-    if nil != recoveryErr {
-        return "", "", nil, recoveryErr
-    }
-
-    encodedCodes, marshalErr := json.Marshal(recoveryCodes)
-    if nil != marshalErr {
-        return "", "", nil, marshalErr
-    }
-
-    pending := &PendingEnrollment{
-        UserIdentifier: userIdentifier,
-        Secret:         melodyencrypt.EncryptedStringFor[PendingSecretColumn](secret),
-        RecoveryCodes:  melodyencrypt.EncryptedStringFor[PendingRecoveryCodesColumn](encodedCodes),
-        ReplacesFactor: replacesFactor,
-        CreatedAt:      instance.clock.Now().UTC(),
+    pending, secret, uri, recoveryCodes, buildErr := instance.newPendingEnrollment(userIdentifier, issuer, replacesFactor)
+    if nil != buildErr {
+        return "", "", nil, buildErr
     }
 
     if _, purgeErr := instance.database.NewDelete().Model((*PendingEnrollment)(nil)).Where("created_at <= ?", instance.pendingCutoff()).Exec(ctx); nil != purgeErr {
@@ -219,6 +196,86 @@ func (instance *Store) Enroll(
     }
 
     return secret, uri, recoveryCodes, nil
+}
+
+/* EnrollReplacingWithRecoveryCode redeems recoveryCode and persists the replacing PENDING enrollment in one transaction, so a refused write leaves the code unspent; it answers false and writes nothing when the code is not one of the account's. */
+func (instance *Store) EnrollReplacingWithRecoveryCode(
+    runtimeInstance melodycontainercontract.Runtime,
+    userIdentifier string,
+    issuer string,
+    recoveryCode string,
+) (string, string, []string, bool, error) {
+    pending, secret, uri, recoveryCodes, buildErr := instance.newPendingEnrollment(userIdentifier, issuer, true)
+    if nil != buildErr {
+        return "", "", nil, false, buildErr
+    }
+
+    if _, purgeErr := instance.database.NewDelete().Model((*PendingEnrollment)(nil)).Where("created_at <= ?", instance.pendingCutoff()).Exec(runtimeInstance.Context()); nil != purgeErr {
+        return "", "", nil, false, purgeErr
+    }
+
+    redeemed := false
+    txErr := melodybunorm.RunInTransaction(
+        runtimeInstance,
+        instance.database,
+        melodybunorm.TransactionOptions{},
+        func(transactionRuntime melodycontainercontract.Runtime) error {
+            var redeemErr error
+            redeemed, redeemErr = instance.redeemRecoveryCodeWithin(transactionRuntime, userIdentifier, recoveryCode)
+            if nil != redeemErr || false == redeemed {
+                return redeemErr
+            }
+
+            _, insertErr := enrollmentUpsert(melodybunorm.Executor(transactionRuntime, instance.database), pending).Set("replaces_factor = VALUES(replaces_factor)").Exec(transactionRuntime.Context())
+
+            return insertErr
+        },
+    )
+    if nil != txErr {
+        return "", "", nil, false, txErr
+    }
+
+    if false == redeemed {
+        return "", "", nil, false, nil
+    }
+
+    return secret, uri, recoveryCodes, true, nil
+}
+
+func (instance *Store) newPendingEnrollment(
+    userIdentifier string,
+    issuer string,
+    replacesFactor bool,
+) (*PendingEnrollment, string, string, []string, error) {
+    secret, secretErr := totp.GenerateSecret()
+    if nil != secretErr {
+        return nil, "", "", nil, secretErr
+    }
+
+    uri, uriErr := totp.OtpauthUri(issuer, userIdentifier, secret, totp.Options{})
+    if nil != uriErr {
+        return nil, "", "", nil, uriErr
+    }
+
+    recoveryCodes, recoveryErr := totp.GenerateRecoveryCodes(0)
+    if nil != recoveryErr {
+        return nil, "", "", nil, recoveryErr
+    }
+
+    encodedCodes, marshalErr := json.Marshal(recoveryCodes)
+    if nil != marshalErr {
+        return nil, "", "", nil, marshalErr
+    }
+
+    pending := &PendingEnrollment{
+        UserIdentifier: userIdentifier,
+        Secret:         melodyencrypt.EncryptedStringFor[PendingSecretColumn](secret),
+        RecoveryCodes:  melodyencrypt.EncryptedStringFor[PendingRecoveryCodesColumn](encodedCodes),
+        ReplacesFactor: replacesFactor,
+        CreatedAt:      instance.clock.Now().UTC(),
+    }
+
+    return pending, secret, uri, recoveryCodes, nil
 }
 
 /* FindPendingSecret answers the secret of the user's pending enrollment still within its lifetime, for the confirmation to verify a code against */
@@ -469,61 +526,10 @@ func (instance *Store) RedeemRecoveryCode(
         instance.database,
         melodybunorm.TransactionOptions{},
         func(transactionRuntime melodycontainercontract.Runtime) error {
-            ctx := transactionRuntime.Context()
-            tx := melodybunorm.Executor(transactionRuntime, instance.database)
+            var redeemErr error
+            redeemed, redeemErr = instance.redeemRecoveryCodeWithin(transactionRuntime, userIdentifier, code)
 
-            enrollment := &Enrollment{}
-
-            selectErr := tx.NewSelect().
-                Model(enrollment).
-                Where("user_identifier = ?", userIdentifier).
-                For("UPDATE").
-                Limit(1).
-                Scan(ctx)
-            if nil != selectErr {
-                if true == errors.Is(selectErr, sql.ErrNoRows) {
-                    return nil
-                }
-
-                return selectErr
-            }
-
-            var codes []string
-            if unmarshalErr := json.Unmarshal([]byte(enrollment.RecoveryCodes), &codes); nil != unmarshalErr {
-                return unmarshalErr
-            }
-
-            remaining := make([]string, 0, len(codes))
-            for _, candidate := range codes {
-                if true == recoveryCodeMatches(candidate, code) {
-                    redeemed = true
-
-                    continue
-                }
-
-                remaining = append(remaining, candidate)
-            }
-
-            if false == redeemed {
-                return nil
-            }
-
-            encodedCodes, marshalErr := json.Marshal(remaining)
-            if nil != marshalErr {
-                return marshalErr
-            }
-
-            enrollment.RecoveryCodes = melodyencrypt.EncryptedStringFor[RecoveryCodesColumn](encodedCodes)
-
-            if _, updateErr := tx.NewUpdate().
-                Model(enrollment).
-                Column("recovery_codes").
-                WherePK().
-                Exec(ctx); nil != updateErr {
-                return updateErr
-            }
-
-            return instance.record(transactionRuntime, userIdentifier, ChangeRecoveryCodeRedeemed)
+            return redeemErr
         },
     )
     if nil != txErr {
@@ -531,6 +537,73 @@ func (instance *Store) RedeemRecoveryCode(
     }
 
     return redeemed, nil
+}
+
+func (instance *Store) redeemRecoveryCodeWithin(
+    transactionRuntime melodycontainercontract.Runtime,
+    userIdentifier string,
+    code string,
+) (bool, error) {
+    if "" == code {
+        return false, nil
+    }
+
+    ctx := transactionRuntime.Context()
+    tx := melodybunorm.Executor(transactionRuntime, instance.database)
+
+    enrollment := &Enrollment{}
+
+    selectErr := tx.NewSelect().
+        Model(enrollment).
+        Where("user_identifier = ?", userIdentifier).
+        For("UPDATE").
+        Limit(1).
+        Scan(ctx)
+    if nil != selectErr {
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return false, nil
+        }
+
+        return false, selectErr
+    }
+
+    var codes []string
+    if unmarshalErr := json.Unmarshal([]byte(enrollment.RecoveryCodes), &codes); nil != unmarshalErr {
+        return false, unmarshalErr
+    }
+
+    redeemed := false
+    remaining := make([]string, 0, len(codes))
+    for _, candidate := range codes {
+        if true == recoveryCodeMatches(candidate, code) {
+            redeemed = true
+
+            continue
+        }
+
+        remaining = append(remaining, candidate)
+    }
+
+    if false == redeemed {
+        return false, nil
+    }
+
+    encodedCodes, marshalErr := json.Marshal(remaining)
+    if nil != marshalErr {
+        return false, marshalErr
+    }
+
+    enrollment.RecoveryCodes = melodyencrypt.EncryptedStringFor[RecoveryCodesColumn](encodedCodes)
+
+    if _, updateErr := tx.NewUpdate().
+        Model(enrollment).
+        Column("recovery_codes").
+        WherePK().
+        Exec(ctx); nil != updateErr {
+        return false, updateErr
+    }
+
+    return true, instance.record(transactionRuntime, userIdentifier, ChangeRecoveryCodeRedeemed)
 }
 
 var _ melodysecuritycontract.TwoFactorEnrollmentStore = (*Store)(nil)

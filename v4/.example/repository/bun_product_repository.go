@@ -394,7 +394,7 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
             return deleteErr
         }
 
-        if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, nil); nil != recordErr {
+        if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, row); nil != recordErr {
             return recordErr
         }
 

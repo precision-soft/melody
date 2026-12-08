@@ -67,6 +67,17 @@ func TestNewSmtpTransport_RefusesRequireAuthenticationWithoutAUsername(t *testin
     NewSmtpTransport("smtp.example.com:587", SmtpConfig{RequireAuthentication: true})
 }
 
+func TestNewSmtpTransport_RefusesAPasswordWithoutAUsername(t *testing.T) {
+    defer func() {
+        refusal, isRefusal := recover().(*exception.Error)
+        if false == isRefusal || "SmtpConfig.Password" != refusal.Context()["field"] || "SmtpConfig.Username" != refusal.Context()["conflictsWith"] {
+            t.Fatalf("expected a password without a username refused at construction naming both fields, got %v", refusal)
+        }
+    }()
+
+    NewSmtpTransport("smtp.example.com:587", SmtpConfig{Password: "secret"})
+}
+
 func TestNewSmtpTransport_RefusesRequireAuthenticationWithoutAPassword(t *testing.T) {
     func() {
         defer func() {

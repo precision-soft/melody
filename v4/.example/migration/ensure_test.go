@@ -377,8 +377,25 @@ func TestResetDropsTheSchemaAndTheBookkeepingThenAppliesTheSchemaAgain(t *testin
     queries := recorder.recordedQueries()
 
     schemaDropIndex := indexOfQueryContaining(queries, "DROP TABLE IF EXISTS `melody_example_v4_category`")
-    bookkeepingDropIndex := indexOfQueryContaining(queries, "DROP TABLE IF EXISTS bun_migrations")
+    /* bun renders the bookkeeping's truncation as a DELETE on a dialect without TRUNCATE */
+    bookkeepingDropIndex := max(indexOfQueryContaining(queries, "TRUNCATE TABLE bun_migrations"), indexOfQueryContaining(queries, "DELETE FROM bun_migrations"))
     schemaCreateIndex := indexOfQueryContaining(queries, "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`")
+
+    lockIndex, unlockIndex := -1, -1
+    for position, query := range queries {
+        if -1 == lockIndex && true == isMigrationLockInsert(query) {
+            lockIndex = position
+        }
+        if true == isMigrationLockDelete(query) {
+            unlockIndex = position
+        }
+    }
+    if 0 > lockIndex || lockIndex > schemaDropIndex || unlockIndex < schemaCreateIndex {
+        t.Fatalf("expected the reset to hold the migration lock from before the drop to after the create (%d, %d), recorded: %v", lockIndex, unlockIndex, queries)
+    }
+    if 0 <= indexOfQueryContaining(queries, "DROP TABLE IF EXISTS bun_migration_locks") {
+        t.Fatalf("expected the reset to keep the lock table and the lock it holds, recorded: %v", queries)
+    }
 
     if 0 > schemaDropIndex || 0 > bookkeepingDropIndex || 0 > schemaCreateIndex {
         t.Fatalf(
@@ -396,6 +413,61 @@ func TestResetDropsTheSchemaAndTheBookkeepingThenAppliesTheSchemaAgain(t *testin
 
     if bookkeepingDropIndex > schemaCreateIndex {
         t.Fatalf("expected the schema to be created after the bookkeeping went, recorded: %v", queries)
+    }
+}
+
+func TestResetRefusesWhileAnotherProcessHoldsTheMigrationLockAndDropsNothing(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    previousWindow := migrationLockRetryWindow
+    migrationLockRetryWindow = 0
+    defer func() {
+        migrationLockRetryWindow = previousWindow
+    }()
+
+    lockHeld := lockRowExists()
+    recorder.execHook = func(query string) error {
+        if true == isMigrationLockInsert(query) {
+            return lockHeld
+        }
+
+        return nil
+    }
+
+    resetErr := Reset(context.Background(), database)
+    if false == errors.Is(resetErr, lockHeld) {
+        t.Fatalf("expected the held lock to refuse the reset, got %v", resetErr)
+    }
+
+    var refusal *exception.Error
+    if false == errors.As(resetErr, &refusal) || migrationUnlockCommand != refusal.Context()["unlockCommand"] {
+        t.Fatalf("expected the refusal to name the unlock command, got %v", resetErr)
+    }
+
+    if 0 <= indexOfQueryContaining(recorder.recordedQueries(), "DROP TABLE") {
+        t.Fatalf("expected nothing dropped beside the lock holder, recorded: %v", recorder.recordedQueries())
+    }
+}
+
+func TestMigrateWhileLockedReportsTheUnlockFailureBesideTheMigrationFailure(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    createRefused := errors.New("create refused")
+    unlockRefused := errors.New("unlock refused")
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "CREATE TABLE IF NOT EXISTS `melody_example_v4") {
+            return createRefused
+        }
+        if true == isMigrationLockDelete(query) {
+            return unlockRefused
+        }
+
+        return nil
+    }
+
+    ensureErr := EnsureMigrated(context.Background(), database)
+    if false == errors.Is(ensureErr, createRefused) || false == errors.Is(ensureErr, unlockRefused) {
+        t.Fatalf("expected both the migration's and the unlock's failure reported, got %v", ensureErr)
     }
 }
 

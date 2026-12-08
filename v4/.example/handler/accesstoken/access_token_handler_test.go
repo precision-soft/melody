@@ -11,6 +11,7 @@ import (
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/repository"
     melodybound "github.com/precision-soft/melody/v4/bound"
@@ -481,6 +482,42 @@ func TestRevokeUserHandler_RefusesAnIdentifierNamingNoAccountAndKeepsNoCounterFo
     })
     if nethttp.StatusOK != status {
         t.Fatalf("expected an existing account's tokens revoked with 200, got %d", status)
+    }
+}
+
+/* as a PAD SPACE collation, which finds an account under a spelling with trailing spaces */
+type paddingUserRepository struct {
+    repository.UserRepository
+}
+
+func (instance paddingUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.User, bool, error) {
+    return instance.UserRepository.FindById(runtimeInstance, strings.TrimRight(id, " "))
+}
+
+func TestRevokeUserHandler_RefusesARowMatchedUnderAnotherSpellingAndRaisesNoCounter(t *testing.T) {
+    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != repositoryErr {
+        t.Fatalf("build the user repository: %v", repositoryErr)
+    }
+
+    tokenStore := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
+    status := callAccessTokenDoor(t, accessTokenDoorCall{
+        handler:        melodyhttp.JsonHandler(RevokeUser, melodyhttp.JsonHandlerConfig{}),
+        path:           "/access-token/revoke/user/",
+        body:           `{"userIdentifier":"user-2 "}`,
+        userIdentifier: "user-1",
+        tokenStore:     tokenStore,
+        userRepository: paddingUserRepository{UserRepository: userRepository},
+    })
+    if nethttp.StatusBadRequest != status {
+        t.Fatalf("expected a padded spelling refused with 400, got %d", status)
+    }
+
+    for _, spelling := range []string{"user-2 ", "user-2"} {
+        generation, generationErr := tokenStore.RevocationGeneration(accessTokenTestRuntime(), spelling, melodysecuritycontract.RevocationOptions{})
+        if nil != generationErr || 0 != generation.User {
+            t.Fatalf("expected no counter raised under %q, got %+v %v", spelling, generation, generationErr)
+        }
     }
 }
 

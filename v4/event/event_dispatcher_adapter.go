@@ -31,8 +31,9 @@ func NewEventDispatcherAdapter(
     }
 }
 
-/* EventDispatcherAdapter keeps its listener records under mutex and its subscriber installations in a bookkeeping of its own, whose ids are this adapter's; the wrapped dispatcher issues its own for the same listeners. The bookkeeping's locks are taken after mutex, never before it. */
+/* EventDispatcherAdapter wraps an EventDispatcher, its listener registrations and subscriber ids its own, apart from those the wrapped dispatcher issues for the same listeners. */
 type EventDispatcherAdapter struct {
+    /* lock order: the subscriber bookkeeping's subscriberMutex, then mutex, which its installer and remover take while it is held, then the bookkeeping's mutex */
     mutex                 sync.RWMutex
     eventDispatcher       eventcontract.EventDispatcher
     listenerRegistrations map[string][]adapterListenerRegistration
@@ -166,7 +167,7 @@ func (instance *EventDispatcherAdapter) InstallFloorListener(
     return registration, true
 }
 
-/* RegisteredEvents reports a point-in-time view, which a concurrent registration or removal is observed mid-step in; dispatch never depends on it. It lists what was registered or declared through the adapter, a listener added directly on the wrapped dispatcher being live but absent here; a declaration is read from the wrapped dispatcher, which dispatch reads it from, so an event declared there directly is reported too, with the listeners registered through the adapter. */
+/* RegisteredEvents reports a point-in-time view of what was registered or declared through the adapter. */
 func (instance *EventDispatcherAdapter) RegisteredEvents() []eventcontract.RegisteredEvent {
     /* read before the adapter's lock, so a wrapped adapter's own lock is never taken under this one */
     wrappedDeclarations := make(map[string][]string)

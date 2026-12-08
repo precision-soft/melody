@@ -6,7 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
 )
 
-/* ReconnectConfig is the backoff a transport or a backplane re-dials and re-subscribes with after its connection drops. Each field left out is the parent's: the provider's for a component the provider built, the package default for one built directly, and the package default for the provider itself. */
+/* ReconnectConfig is the backoff a transport or a backplane re-dials and re-subscribes with; see the README. */
 type ReconnectConfig struct {
     /* Backoff is the wait before each re-dial: 1s first, doubled after every attempt, capped at 30s by default; an unlimited cap is refused, since a consumer that never re-subscribes stops for good, and a Factor below 1, since it decays the wait into a reconnect storm. */
     Backoff bound.Backoff

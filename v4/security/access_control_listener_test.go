@@ -1806,6 +1806,68 @@ func TestAccessControlListener_AFailedDeniedDispatchForAnOutageIsTheListenersErr
     }
 }
 
+func TestAccessControlListener_AFailedDeniedDispatchIsTheListenersErrorOnEveryDenial(t *testing.T) {
+    for name, securityContextOf := range map[string]func(firewall *CompiledFirewall) *SecurityContext{
+        "no security context":      func(firewall *CompiledFirewall) *SecurityContext { return nil },
+        "nil token":                func(firewall *CompiledFirewall) *SecurityContext { return NewSecurityContext(firewall, nil) },
+        "unavailable token":        func(firewall *CompiledFirewall) *SecurityContext { return NewSecurityContext(firewall, NewUnavailableToken(decisionStoreErr)) },
+        "token not authenticated":  func(firewall *CompiledFirewall) *SecurityContext { return NewSecurityContext(firewall, NewAnonymousToken()) },
+        "decision without handler": func(firewall *CompiledFirewall) *SecurityContext { return NewSecurityContext(firewall, NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)) },
+    } {
+        t.Run(name, func(t *testing.T) {
+            kernel := newTestKernel()
+            runtimeInstance := newTestRuntime()
+
+            firewall := NewCompiledFirewall(CompiledFirewallConfig{
+                TokenSource:                 &doorTokenSource{},
+                Name:                        "main",
+                Matcher:                     NewPathPrefixMatcher("/"),
+                MatcherDescription:          "m",
+                AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
+                AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: exception.Forbidden("forbidden")},
+                LoginPath:                   "/admin/login",
+                LoginHandler:                &doorLoginHandler{},
+                LogoutPath:                  "/admin/logout",
+                LogoutHandler:               &doorLogoutHandler{},
+                RoleHierarchySource:         SourceFirewall,
+                AccessDecisionManagerSource: SourceFirewall,
+                AccessControlSource:         SourceFirewall,
+                EntryPointSource:            SourceFirewall,
+            })
+
+            registry := NewFirewallRegistry(
+                NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
+            )
+
+            if securityContext := securityContextOf(firewall); nil != securityContext {
+                SecurityContextSetOnRuntime(runtimeInstance, securityContext)
+            }
+
+            listenerErr := errors.New("the audit sink refused the record")
+            kernel.EventDispatcher().AddListener(
+                securitycontract.EventSecurityAuthorizationDenied,
+                func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+                    return listenerErr
+                },
+                eventcontract.ListenerConfig{},
+            )
+
+            RegisterKernelAccessControlListener(kernel, registry)
+
+            requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
+
+            _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
+            if false == errors.Is(dispatchErr, listenerErr) {
+                t.Fatalf("expected the denied listener's error, got %v", dispatchErr)
+            }
+
+            if nil != requestEvent.Refusal() || nil != requestEvent.Response() {
+                t.Fatalf("expected neither a refusal nor a response beside the listener's error, got %v %v", requestEvent.Refusal(), requestEvent.Response())
+            }
+        })
+    }
+}
+
 func TestAccessControlListener_HandsItsRuntimeToTheDecisionManager(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()

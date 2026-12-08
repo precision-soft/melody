@@ -102,10 +102,10 @@ func NewExclusiveCommand(
 
 /* ExclusiveCommand runs a cli command under RunExclusive: one run at a time across instances, the ttl only crash-safety, so it is never tuned against the cron interval. */
 type ExclusiveCommand struct {
-    command         clicontract.Command
-    locker          lockcontract.Locker
+    command          clicontract.Command
+    locker           lockcontract.Locker
     /* empty is the default name, resolved per run */
-    lockName        string
+    lockName         string
     exclusiveOptions ExclusiveOptions
 }
 

@@ -40,7 +40,7 @@ type LockerConfig struct {
     /* KeyPrefix opens every lock's key, used verbatim: "<namespace>:lock:" when left out, so applications sharing a store never take each other's locks and no lock lands on a key of another type. */
     KeyPrefix string
 
-    /* CallTimeout bounds one round trip of Acquire, Release and Refresh by capping the runtime context with it, so a request whose context carries no deadline, as melody's http kernel leaves it, fails fast. The earlier of the two deadlines ends the call, so a looser budget a caller declares is cut to this timeout, and the framework's helpers release under no deadline of their own, this timeout bounding the release; a caller that needs longer raises it here. 1s by default, at least 1ms, unlimited refused. */
+    /* CallTimeout bounds one round trip of Acquire, Release and Refresh, 1s by default; see the README. */
     CallTimeout bound.Duration
 }
 
@@ -129,7 +129,7 @@ func (instance *redisLock) callContext(runtimeInstance containercontract.Runtime
     return context.WithTimeout(runtimeInstance.Context(), instance.callTimeout)
 }
 
-/* Acquire resolves the ttl through lockcontract.ResolveLeaseTtl: a Redis lock is a lease whose expiry is the crash safety, so an unlimited ttl, a key with no expiry that would strand the lock forever when its holder died, is refused naming it. Session-style locks that hold until the connection drops belong to the MySQL GET_LOCK and PostgreSQL advisory lockers; this backend fails closed. */
+/* Acquire takes the lease if free, refusing an unlimited ttl through lockcontract.ResolveLeaseTtl; see the README. */
 func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
     if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.redisLock.Acquire"); nil != refusal {
         return false, refusal
@@ -232,7 +232,7 @@ func (instance *redisLock) releaseAmbiguousAcquire(client rueidis.Client, acquis
     }()
 }
 
-/* Release gives up the lease this handle holds. A handle that holds none returns without a round trip, which is the published contract, a no-op reporting no error, and the only correct answer, since there is no token to compare. The claim is dropped only once the store answered, since a release whose round trip never landed leaves the lease standing under a token only this handle can name. */
+/* Release gives up the lease this handle holds, a no-op for a handle holding none; see the README. */
 func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) error {
     if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.redisLock.Release"); nil != refusal {
         return refusal

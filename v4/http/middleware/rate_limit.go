@@ -43,7 +43,7 @@ type LimiterConfig struct {
     /* MaxKeys bounds how many distinct keys the limiter tracks, so a caller varying the key cannot grow the table without bound: 1,000,000 by default, at least 1, unlimited refused. What a full table does for an unseen key is FullTable's. */
     MaxKeys bound.Count
 
-    /* FullTable is the policy of a full table: LimiterFullTableEvictOldest when left out, which evicts the least recently used key whatever its budget; LimiterFullTableKeepSpent is the opt-in that never evicts a key whose budget is spent and refuses an unseen key while every key is spent. Another value is refused naming the field. */
+    /* FullTable is the policy of a full limiter table, LimiterFullTableEvictOldest when left out. */
     FullTable LimiterFullTablePolicy
 
     /* CleanupInterval is how often the limiter forgets the keys idle past their window: 5m by default, at least 1ms, unlimited refused, so an idle key is always forgotten. */
@@ -746,7 +746,7 @@ type RateLimitConfig struct {
     /* OnLimitExceeded answers a request over budget; nil answers 429 through the framework's exception, with the decision's Retry-After. */
     OnLimitExceeded OnLimitExceeded
 
-    /* ClientIpResolver reads the client address the default key charges, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with a policy trusting only the proxies, or KernelAttestedClientIp to follow the kernel's. */
+    /* ClientIpResolver reads the client address the default key charges, the direct peer when nil. */
     ClientIpResolver ClientIpResolver
 }
 
@@ -850,7 +850,7 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
 
 /* QuickLimitConfig is what the two address-keyed quick doors declare beside their budget. */
 type QuickLimitConfig struct {
-    /* ClientIpResolver reads the address the budget is charged to, an IPv6 one on its /64; nil reads the direct peer, so behind a reverse proxy every client shares the proxy's budget: pass NewForwardedClientIpResolver with a policy trusting only the proxies, or KernelAttestedClientIp to follow the kernel's. */
+    /* ClientIpResolver reads the address the budget is charged to, the direct peer when nil. */
     ClientIpResolver ClientIpResolver
 
     /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */

@@ -467,6 +467,39 @@ func TestFileStorage_Journal_TheDoorOffWritesTheSnapshotAndRetiresALeftJournal(t
     }
 }
 
+func TestFileStorage_Journal_ADeleteWhoseAppendFailsRestoresTheSession(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage := newJournalStorage(t, path, FileStorageConfig{})
+    defer storage.CloseWithContext(context.Background())
+
+    mustSave(t, storage, "kept", map[string]any{"k": "old"})
+
+    writable := storage.journal
+
+    readOnly, openErr := os.Open(sessionJournalPath(path))
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+
+    storage.journal = readOnly
+
+    if true == storage.journalNeedsCompaction {
+        t.Fatalf("expected no pending compaction before the delete")
+    }
+
+    if deleteErr := storage.Delete(sessionRuntime(), "kept", sessioncontract.DeleteOptions{}); nil == deleteErr {
+        t.Fatalf("expected the refused append of the delete reported")
+    }
+
+    if data, exists, _ := storage.Load(sessionRuntime(), "kept"); false == exists || "old" != data["k"] {
+        t.Fatalf("expected the failed delete rolled back, got %v %v", exists, data)
+    }
+
+    _ = readOnly.Close()
+    storage.journal = writable
+}
+
 func TestFileStorage_Journal_AFailedAppendRollsBackAndAFailedCutCompactsBeforeTheNextWrite(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
 
@@ -914,6 +947,54 @@ func TestFileStorage_Journal_AFailedThresholdCompactionRefusesNoLaterWriteAndIsR
     }
 }
 
+func TestFileStorage_Journal_AThresholdCompactionWhoseDirectoryFlushFailsKeepsTheLaterWrites(t *testing.T) {
+    directory := filepath.Join(t.TempDir(), "store")
+    away := directory + "-away"
+    path := filepath.Join(directory, "sessions.json")
+    logger := &recordingJournalLogger{}
+
+    storage := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
+
+    mustSave(t, storage, "first", map[string]any{"k": "v"})
+
+    threshold := storage.journalMaxBytes.Value
+    storage.journalMaxBytes.Value = 1
+    storage.journalSeam = func(point journalPoint) {
+        if journalPointSnapshotRenamed == point {
+            if renameErr := os.Rename(directory, away); nil != renameErr {
+                t.Fatalf("could not move the directory away: %v", renameErr)
+            }
+        }
+    }
+
+    mustSave(t, storage, "second", map[string]any{"k": "v"})
+
+    storage.journalSeam = nil
+    storage.journalMaxBytes.Value = threshold
+
+    if renameErr := os.Rename(away, directory); nil != renameErr {
+        t.Fatalf("could not move the directory back: %v", renameErr)
+    }
+
+    if 1 != len(logger.records) {
+        t.Fatalf("expected the failed directory flush logged, got %+v", logger.records)
+    }
+
+    mustSave(t, storage, "third", map[string]any{"k": "v"})
+
+    abandonFileStorage(storage)
+    _ = storage.journal.Close()
+
+    reopened := newJournalStorage(t, path, FileStorageConfig{})
+    defer reopened.CloseWithContext(context.Background())
+
+    for _, sessionId := range []string{"first", "second", "third"} {
+        if _, exists, _ := reopened.Load(sessionRuntime(), sessionId); false == exists {
+            t.Fatalf("expected %q to survive the kill after the failed directory flush", sessionId)
+        }
+    }
+}
+
 func TestFileStorage_Journal_ANewJournalIsPrivateAndAQuietOpenLogsNothing(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
     logger := &recordingJournalLogger{}
@@ -1158,5 +1239,40 @@ func TestFileStorage_AFailedJournalRecordSyncIsAnInfrastructureFailure(t *testin
 
     if nil == syncErr || false == exception.IsInfrastructureFailure(syncErr) || false == strings.Contains(syncErr.Error(), "sync") {
         t.Fatalf("expected the failed journal sync marked as an infrastructure failure, got %v", syncErr)
+    }
+}
+
+func TestReplaySessionJournal_AHeaderOrARecordWithoutTheMarkerReadsAsTheTornTail(t *testing.T) {
+    unmarkedHeader := "{\"operation\":\"header\",\"version\":1,\"snapshot\":\"\"}\n" + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"after-header\"}\n"
+    unmarkedRecord := string(encodeSessionJournalHeader("")) + "{\"_melody\":4,\"operation\":\"save\",\"id\":\"marked\"}\n" + "{\"operation\":\"save\",\"id\":\"unmarked\"}\n"
+
+    for name, testCase := range map[string]struct {
+        content  string
+        replayed int
+    }{
+        "an unmarked header": {content: unmarkedHeader, replayed: 0},
+        "an unmarked record": {content: unmarkedRecord, replayed: 1},
+    } {
+        journalPath := filepath.Join(t.TempDir(), "session.json.journal")
+        if writeErr := os.WriteFile(journalPath, []byte(testCase.content), 0o600); nil != writeErr {
+            t.Fatalf("%s: write: %v", name, writeErr)
+        }
+
+        journal, openErr := os.OpenFile(journalPath, os.O_RDWR, 0o600)
+        if nil != openErr {
+            t.Fatalf("%s: open: %v", name, openErr)
+        }
+
+        sessionById := map[string]fileSessionEntry{}
+        replay, replayErr := replaySessionJournal(journal, "", sessionById)
+        _ = journal.Close()
+
+        if nil != replayErr || testCase.replayed != replay.replayed || false == replay.tailCut {
+            t.Fatalf("%s: expected %d replayed and the tail cut, got %+v %v", name, testCase.replayed, replay, replayErr)
+        }
+
+        if _, unmarked := sessionById["unmarked"]; true == unmarked {
+            t.Fatalf("%s: expected the unmarked record not applied", name)
+        }
     }
 }

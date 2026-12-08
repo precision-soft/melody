@@ -113,6 +113,15 @@ func TestRefuseForgedRequest_StatedCrossSite_Refused403(t *testing.T) {
     }
 }
 
+func TestRefuseForgedRequest_AnUnparseableOriginIsCrossSite(t *testing.T) {
+    fixture := newCsrfFixture(t, nil)
+    sessionId, token := fixture.storedSession(t, csrfSignedIn)
+
+    for _, origin := range []string{"http://[::1", "http://%zz"} {
+        expectCsrfStatus(t, fixture.serve(t, csrfProbe{sessionId: sessionId, headers: map[string]string{"Origin": origin, http.DefaultCsrfHeaderName: token}}), nethttp.StatusForbidden, origin)
+    }
+}
+
 func TestRefuseForgedRequest_StatedCrossSite_AValidTokenDoesNotRescue(t *testing.T) {
     fixture := newCsrfFixture(t, nil)
     sessionId, token := fixture.storedSession(t, csrfSignedIn)
@@ -162,6 +171,8 @@ func TestRefuseForgedRequest_NothingStated_NonEmptySession_RequiresTheToken(t *t
         {"invalid", csrfProbe{sessionId: sessionId, headers: map[string]string{http.DefaultCsrfHeaderName: "forged"}}, nethttp.StatusForbidden, CsrfReasonTokenInvalid},
         {"header", csrfProbe{sessionId: sessionId, headers: map[string]string{http.DefaultCsrfHeaderName: token}}, nethttp.StatusOK, ""},
         {"field", csrfProbe{sessionId: sessionId, body: http.DefaultCsrfFieldName + "=" + token, contentType: form}, nethttp.StatusOK, ""},
+        {"body without the field", csrfProbe{sessionId: sessionId, body: "value=a", contentType: form}, nethttp.StatusForbidden, CsrfReasonTokenMissing},
+        {"repeated field", csrfProbe{sessionId: sessionId, body: http.DefaultCsrfFieldName + "=" + token + "&" + http.DefaultCsrfFieldName + "=" + token, contentType: form}, nethttp.StatusForbidden, CsrfReasonTokenMissing},
         {"put", csrfProbe{method: nethttp.MethodPut, sessionId: sessionId}, nethttp.StatusForbidden, CsrfReasonTokenMissing},
         {"delete", csrfProbe{method: nethttp.MethodDelete, sessionId: sessionId}, nethttp.StatusForbidden, CsrfReasonTokenMissing},
     } {

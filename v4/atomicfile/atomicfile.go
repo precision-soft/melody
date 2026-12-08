@@ -25,7 +25,7 @@ var ErrDirectorySync = errors.New("the directory entry could not be fsynced afte
 
 /* WriteConfig is what one Write declares beside the path and the payload; the zero value is the default. */
 type WriteConfig struct {
-    /* NewFileMode is the permission a destination that does not exist yet is created with, the process umask applied by the kernel: DefaultNewFileMode when left out. An existing destination keeps its own permission bits, without setuid, setgid and sticky, so a file narrowed to 0600 is never widened; its owner and group are those of the writing process, since the rename replaces the inode. */
+    /* NewFileMode is the permission a destination that does not exist yet is created with, DefaultNewFileMode when left out. */
     NewFileMode os.FileMode
 
     /* TemporaryPattern is the os.CreateTemp pattern of the temporary file written beside the destination, DefaultTemporaryPattern when left out; a caller that sweeps its own leftovers names them through it. */
@@ -43,7 +43,7 @@ var (
     readRandom    = rand.Read
 )
 
-/* Write replaces the file at path with the payload through a temporary file beside it: created with its mode, written, fsynced, renamed over the destination and the directory fsynced, so a crash leaves the previous file or the new one whole and never a truncated one. The temporary file is removed on every failure before the rename; the directory must exist. A failure after the rename answers an error whose chain holds ErrDirectorySync, with the destination already in place. */
+/* Write replaces the file at path with the payload through a fsynced temporary file renamed over it; see .documentation/package/ATOMICFILE.md. */
 func Write(path string, payload []byte, config WriteConfig) error {
     directory := filepath.Dir(path)
 

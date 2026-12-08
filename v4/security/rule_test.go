@@ -1,8 +1,10 @@
 package security
 
 import (
+    nethttp "net/http"
     "testing"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
@@ -80,5 +82,33 @@ func TestNewApiKeyHeaderRule_RefusesAMissingArgumentAndDefaultsTheHeaderName(t *
                 t.Fatalf("expected the header %q, got %q", testCase.expectedHeaderName, rule.headerName)
             }
         })
+    }
+}
+
+func TestApiKeyHeaderRule_Check_GrantsTheExpectedKeyAndForbidsAnyOther(t *testing.T) {
+    rule := NewApiKeyHeaderRule(NewPathPrefixMatcher("/api"), testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
+
+    for _, testCase := range []struct {
+        name      string
+        path      string
+        headers   map[string]string
+        forbidden bool
+    }{
+        {"the expected key", "/api/orders", map[string]string{"X-Api-Key": testApiKey}, false},
+        {"another key", "/api/orders", map[string]string{"X-Api-Key": testApiKey + "x"}, true},
+        {"no key", "/api/orders", map[string]string{}, true},
+        {"a path the matcher does not claim", "/public", map[string]string{}, false},
+    } {
+        checkErr := rule.Check(newTestRuntime(), newSecurityTestRequest(nethttp.MethodGet, testCase.path, testCase.headers, nil))
+
+        if false == testCase.forbidden && nil != checkErr {
+            t.Fatalf("%s: expected the request granted, got %v", testCase.name, checkErr)
+        }
+
+        if true == testCase.forbidden {
+            if httpException := exception.AsHttpException(checkErr); nil == httpException || nethttp.StatusForbidden != httpException.StatusCode() {
+                t.Fatalf("%s: expected a 403, got %v", testCase.name, checkErr)
+            }
+        }
     }
 }

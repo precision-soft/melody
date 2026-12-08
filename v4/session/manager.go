@@ -52,7 +52,7 @@ const sessionStripeCount = 256
 
 /* Manager holds the tombstones of deleted and rotated-away ids beside the storage it writes through. */
 type Manager struct {
-    storage sessioncontract.Storage
+    storage            sessioncontract.Storage
     clock              clockcontract.Clock
     ttl                bound.Duration
     ownsStorage        bool
@@ -69,7 +69,7 @@ type Manager struct {
     tombstoneMutex sync.Mutex
     deletedAtById  map[string]time.Time
     rotatedAwayIds map[string]bool
-    buriedInOrder []tombstone
+    buriedInOrder  []tombstone
 }
 
 type tombstone struct {
@@ -85,7 +85,7 @@ type ManagerConfig struct {
     /* TombstoneRetention is how long a deleted id keeps refusing a write-back from a request that loaded it before the delete: 5m by default, at least 1s, unlimited refused. */
     TombstoneRetention bound.Duration
 
-    /* StorageTimeout bounds every call the http kernel makes to the storage, the load, the mint after a miss and the rotation on the request's context, the save and the delete detached from it, and the read after a failed removal: 5s by default, at least 1ms, unlimited for no bound; the bound is cooperative. */
+    /* StorageTimeout bounds every call the http kernel makes to the storage, 5s by default. */
     StorageTimeout bound.Duration
 
     /* Clock is where every instant of the tombstone record is read; nil is the system clock. */
@@ -103,7 +103,7 @@ type ManagerConfig struct {
     /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
     MaxSessionsPerAccount bound.Count
 
-    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, a "remember me" sign-in: the Ttl when left out, so no session outlives the Ttl until it is set; at least the Ttl, unlimited admitted, and refused above a bounded AbsoluteLifetime. A maximum lowered below the age of a stored session's last save ends it at its next read. */
+    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out. */
     MaxSessionTtl bound.Duration
 
     /* AbsoluteLifetime ends a session this long after its sign-in, the moment AdmitSession records an account on it, whatever its ttl, its own ttl or its touches: unlimited when left out, at least 1s; a session without a recorded account is not bound by it. */
@@ -412,7 +412,7 @@ func (instance *Manager) sessionTtlOf(sessionInstance sessioncontract.Session) b
     return instance.ttl
 }
 
-/* SetSessionTtl gives the session a lifetime of its own, a "remember me" sign-in: persisted with the entry, never among its values, used by every save and touch and carried across a rotation; absent goes back to the manager's Ttl. The ttl is judged by the storage ttl rule and refused past MaxSessionTtl; the session is marked modified, so the response stores it and its cookie's Max-Age follows the ttl. A session the manager did not answer, an unavailable one and a nil one are refused. */
+/* SetSessionTtl gives the session a lifetime of its own, a "remember me" sign-in; see .documentation/package/SESSION.md. */
 func (instance *Manager) SetSessionTtl(sessionInstance sessioncontract.Session, ttl bound.Duration) error {
     if true == exception.IsNil(sessionInstance) {
         return exception.NewError("session is nil in set session ttl", nil, nil)

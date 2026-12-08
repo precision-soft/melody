@@ -905,3 +905,29 @@ func TestSetChallenge_ReplacesAChallengeAlreadySetAndWritesNothingForAnEmptyOne(
         t.Fatalf("expected one WWW-Authenticate Bearer, got %v", values)
     }
 }
+
+func TestFileResponseAndAttachmentResponse_DeclareTheFileSizeAsContentLength(t *testing.T) {
+    filePath := filepath.Join(t.TempDir(), "report.csv")
+    writeErr := os.WriteFile(filePath, []byte(strings.Repeat("a", 5000)), 0o600)
+    if nil != writeErr {
+        t.Fatalf("failed to write the file: %v", writeErr)
+    }
+
+    fileResponse, fileErr := FileResponse(nethttp.StatusOK, filePath)
+    if nil != fileErr {
+        t.Fatalf("unexpected error: %v", fileErr)
+    }
+    defer fileResponse.Close()
+
+    attachmentResponse, attachmentErr := AttachmentResponse(nethttp.StatusOK, filePath, "report.csv")
+    if nil != attachmentErr {
+        t.Fatalf("unexpected error: %v", attachmentErr)
+    }
+    defer attachmentResponse.Close()
+
+    for _, response := range []*Response{fileResponse, attachmentResponse} {
+        if contentLength := response.Headers().Get("Content-Length"); "5000" != contentLength {
+            t.Fatalf("expected Content-Length 5000, got %q", contentLength)
+        }
+    }
+}

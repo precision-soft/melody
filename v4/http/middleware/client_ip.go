@@ -13,7 +13,7 @@ import (
 
 const forwardedForHeaderName = "X-Forwarded-For"
 
-/* NewForwardedClientIpResolver returns a ClientIpResolver that walks X-Forwarded-For right-to-left, skipping the trusted proxies of the policy handed to KernelConfig.ForwardedHeadersPolicy, and answers the first untrusted address. It falls back to DefaultClientIp, the direct peer, whenever the chain cannot be trusted: forwarded headers not trusted, an empty trusted list, a direct peer that is not a trusted proxy, an unparseable entry or no untrusted one. */
+/* NewForwardedClientIpResolver answers the first untrusted address of X-Forwarded-For, the direct peer when the chain cannot be trusted. */
 func NewForwardedClientIpResolver(policy httpcontract.ForwardedHeadersPolicy) ClientIpResolver {
     /* an entry that parses as neither a prefix nor an address is refused, as the kernel refuses it */
     if validationErr := internal.ValidateTrustedProxyList(policy.TrustedProxyList); nil != validationErr {
@@ -30,7 +30,7 @@ func NewForwardedClientIpResolver(policy httpcontract.ForwardedHeadersPolicy) Cl
     }
 }
 
-/* KernelAttestedClientIp is the ClientIpResolver the login door's limiter takes when its LimiterConfig names no key and no resolver: the client the serving kernel's KernelConfig.ForwardedHeadersPolicy attests, walked as NewForwardedClientIpResolver walks, and the direct peer for a request no kernel served. Every address in the kernel's trusted list can name the client to a limiter keyed through it, so the list holds the real proxies only. */
+/* KernelAttestedClientIp answers the client the serving kernel's ForwardedHeadersPolicy attests; see .documentation/package/HTTP.md. */
 func KernelAttestedClientIp(request httpcontract.Request) string {
     policy, published := http.RequestForwardedHeadersPolicy(request)
     if false == published {

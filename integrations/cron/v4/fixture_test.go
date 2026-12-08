@@ -765,7 +765,7 @@ func newTickDedupWarningRuntime(logger loggingcontract.Logger, registeredLocker 
 
 /* runDue invokes every entry whose schedule matches the given minute and waits for all of them, aggregating command failures so one bad job neither aborts the others nor is silently dropped. It answers the failure alone; the caller that also wants the document dispatches directly. */
 func (instance *RunnerCommand) runDue(runtimeInstance containercontract.Runtime, at time.Time) error {
-    _, runErr := instance.dispatchDue(runtimeInstance, at, true, true)()
+    _, runErr := instance.dispatchDue(runtimeInstance, at, at.Location(), true, true)()
 
     return runErr
 }

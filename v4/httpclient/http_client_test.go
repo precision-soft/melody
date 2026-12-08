@@ -363,7 +363,7 @@ func TestHttpClientConcurrentSettersAndRequests(t *testing.T) {
         go func(workerId int) {
             defer waitGroup.Done()
             for index := 0; index < iterations; index++ {
-                client.SetHeader("X-Worker-"+strconv.Itoa(workerId), strconv.Itoa(index))
+                _ = client.SetHeader("X-Worker-"+strconv.Itoa(workerId), strconv.Itoa(index))
             }
         }(workerIndex)
     }
@@ -554,7 +554,7 @@ func TestHttpClient_RedirectPolicyDoesNotRaceWithSetHeader(t *testing.T) {
 
         go func(index int) {
             defer waitGroup.Done()
-            client.SetHeader("X-Worker-"+strconv.Itoa(index), strconv.Itoa(index))
+            _ = client.SetHeader("X-Worker-"+strconv.Itoa(index), strconv.Itoa(index))
         }(index)
 
         go func() {
@@ -2269,10 +2269,27 @@ func TestHttpClient_TheTypedCredentialWinsOverTheClientsAuthorizationHeaderAndTh
 func TestHttpClient_SetHeaderRotatesTheCredentialUnderItsCanonicalSpelling(t *testing.T) {
     client := newTestHttpClient(t, HttpClientConfig{Headers: map[string]string{"X-Api-Key": "rotated-out"}})
 
-    client.SetHeader("x-api-key", "rotated-in")
+    if setErr := client.SetHeader("x-api-key", "rotated-in"); nil != setErr {
+        t.Fatalf("unexpected error: %v", setErr)
+    }
 
     if 1 != len(client.headers) || "rotated-in" != client.headers["X-Api-Key"] {
         t.Fatalf("expected one canonical entry holding the rotated-in credential, got %#v", client.headers)
+    }
+}
+
+func TestHttpClient_SetHeaderRefusesAHeaderTheTransportWrites(t *testing.T) {
+    client := newTestHttpClient(t, HttpClientConfig{})
+
+    for _, key := range []string{"host", "Content-Length", "transfer-encoding", "Trailer"} {
+        setErr := client.SetHeader(key, "value")
+        if nil == setErr || false == strings.Contains(setErr.Error(), "the header is written by the transport") {
+            t.Fatalf("expected %q refused as a transport-written header, got %v", key, setErr)
+        }
+    }
+
+    if 0 != len(client.headers) {
+        t.Fatalf("expected no refused header stored, got %#v", client.headers)
     }
 }
 

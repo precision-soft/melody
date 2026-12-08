@@ -1750,6 +1750,29 @@ func TestLeaderGate_AnotherAcquireErrorStillBacksOffAndCampaignsAgain(t *testing
     }
 }
 
+func TestLeaderGate_AFailedAcquireIsReleasedBeforeTheNextCampaign(t *testing.T) {
+    locker := &acquireFailingLocker{}
+    var campaignErrors atomic.Int32
+    gate := NewLeaderGate(locker, "worker:lost-answer", LeaderGateConfig{
+        RetryInterval: bound.Of(time.Millisecond),
+        OnCampaignError: func(runtimeInstance containercontract.Runtime, cause error) {
+            campaignErrors.Add(1)
+        },
+    })
+
+    runContext, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+    defer cancel()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    if runErr := gate.Run(runtime.NewRun(runContext, serviceContainer.NewScope())); nil != runErr {
+        t.Fatalf("expected a clean shutdown, got %v", runErr)
+    }
+
+    if 0 == campaignErrors.Load() || campaignErrors.Load() > locker.releases.Load() {
+        t.Fatalf("expected every failed acquire released, got %d campaign errors and %d releases", campaignErrors.Load(), locker.releases.Load())
+    }
+}
+
 type failingAcquireLocker struct {
     err error
 }

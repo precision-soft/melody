@@ -11,7 +11,7 @@ func EncodeClaims(claims Claims) ([]byte, error) {
     return exactjson.EncodeMarked(claims, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
 }
 
-/* DecodeClaims decodes an entry EncodeClaims wrote by its exact keys: a key spelled with another case is ignored like an unknown key, so a store that reads the entry beside Go, a Lua script say, and the Go reader see the same fields. An entry without the format marker, or with one naming another version, is refused with serializercontract.ErrFormatVersionRefused: no earlier major wrote an entry this major's stores can find. */
+/* DecodeClaims decodes an entry EncodeClaims wrote, by its exact keys; see .documentation/package/SECURITY.md. */
 func DecodeClaims(payload []byte) (Claims, error) {
     var claims Claims
     if decodeErr := legacyv3.Decode(legacyv3.PayloadKindTokenClaims, payload, &claims, nil, nil); nil != decodeErr {

@@ -3450,3 +3450,35 @@ func TestEventDispatcher_AForwardedEventCarriesNoPriorFailureIntoAnotherDispatch
         t.Fatalf("expected the second dispatch's listener to read no prior failure, got %v", readByTheSecond)
     }
 }
+
+func TestEventDispatcher_AnEventDispatchedAlreadyStoppedNamesTheStopBeforeTheDispatch(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+
+    requiredRan := false
+    dispatcher.AddListener(
+        "e",
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            requiredRan = true
+
+            return nil
+        },
+        eventcontract.ListenerConfig{Failure: eventcontract.ListenerFailureConfig{Required: true}},
+    )
+
+    stoppedEvent := NewEvent("e", nil, clockInstance.Now())
+    stoppedEvent.StopPropagation()
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), stoppedEvent)
+    if true == requiredRan {
+        t.Fatalf("expected no listener to run for an event dispatched already stopped")
+    }
+
+    var exceptionErr *exception.Error
+    if _, ok := err.(*RequiredListenerSkippedError); false == ok || false == errors.As(err, &exceptionErr) {
+        t.Fatalf("expected a RequiredListenerSkippedError, got: %T (%v)", err, err)
+    }
+
+    if StoppedBeforeDispatch != exceptionErr.Context()["stoppedByListener"] {
+        t.Fatalf("expected the stop named as before the dispatch, got %#v", exceptionErr.Context()["stoppedByListener"])
+    }
+}

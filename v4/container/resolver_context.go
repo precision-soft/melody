@@ -323,7 +323,7 @@ func (instance *resolverContext) scopeVisible() bool {
     return nil != instance.scopeInstance && false == instance.scopeSuspended
 }
 
-/* Closed reports whether what this resolution reads has stopped answering resolutions, so a LazyService over a provider's resolver turns terminal with it. A resolution reading the request scope ends with the request; one reading the container, including a container-owned provider's, ends once the teardown has finished. */
+/* Closed reports whether what this resolution reads has stopped answering resolutions. */
 func (instance *resolverContext) Closed() bool {
     if true == instance.scopeVisible() {
         return instance.scopeInstance.Closed()
@@ -471,8 +471,8 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
         }
     }
 
-    /* reached past the scope's own override and registration, a resolution with no node to record an edge for answers a built container service under the read lock */
-    if "" == parentKey {
+    /* reached past the scope's own override and registration, a resolution writing no container edge, with no parent or a scoped one, answers a built container service under the read lock */
+    if "" == parentKey || true == isScopedNodeKey(parentKey) {
         if memoizedValue, memoized, memoizedErr := instance.memoizedContainerValue(serviceName); true == memoized || nil != memoizedErr {
             return memoizedValue, memoizedErr
         }
@@ -797,7 +797,7 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
         }
     }
 
-    if "" == parentKey {
+    if "" == parentKey || true == isScopedNodeKey(parentKey) {
         if memoizedValue, memoized, memoizedErr := instance.memoizedContainerValueByType(canonicalTargetType); true == memoized || nil != memoizedErr {
             return memoizedValue, memoizedErr
         }

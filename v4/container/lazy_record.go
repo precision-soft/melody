@@ -75,7 +75,7 @@ func (instance *resolverContext) recordLazyHandle(buildRecord func() lazyHandleR
     instance.containerInstance.recordLazyHandle(buildRecord)
 }
 
-/* VerifyLazyNames refuses the first Lazy or LazyByType handle built over the container, or over a provider's view reading it, whose service no registration answers: a name nothing registered, a scoped name, a type nothing registered, a type more than one service is registered under, or a service whose built value or declared concrete type is not the handle's type. A registration never built is admitted. The first call ends the recording and a later call answers its refusal again, so a handle built afterwards, at request time or inside a provider, is never verified; a handle over a scope or over a resolver of another implementation is never recorded. It runs under either teardown mode; a closed container refuses it. */
+/* VerifyLazyNames refuses the first Lazy or LazyByType handle over the container whose service no registration answers. */
 func (instance *container) VerifyLazyNames() error {
     if true == instance.IsClosed() {
         return exception.NewError("container is closed", exceptioncontract.Context{"door": "VerifyLazyNames"}, ErrContainerClosed)

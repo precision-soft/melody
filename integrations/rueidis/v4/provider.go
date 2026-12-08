@@ -40,7 +40,7 @@ func NewProvider(namespace string, config ProviderConfig) *Provider {
     }
 }
 
-/* Provider opens the redis client a set of connection values names. It holds only client, timeout and retry tuning and the journal the retry reports in; the address, user and password reach it through ConnectionParameters at open time. Handed the values rather than the configuration keys, it knows no key and names no credential, so it carries no marking door. Arming the framework's credential redaction is the application's call, through the registrar's RegisterSecretParameter for a parameter it declares or MarkParameterSecret for one melody registered from the .env artifacts; the mark propagates to every parameter whose template reads the secret. */
+/* Provider opens the redis client a set of connection values names; see the README. */
 type Provider struct {
     namespace string
     client    resolvedClient
@@ -49,7 +49,7 @@ type Provider struct {
     plaintext *plaintextAddressJudge
 }
 
-/* Open opens the client under the caller's runtime and answers its owner: the runtime's context ends the retry wait and bounds the boot ping, and the owner's CloseWithContext is the one close; connection.ClientWithRuntime reaches the raw client for commands. Under ClientConfig.LazyDial the address is still refused here when it is empty and nothing is dialled: the first ClientWithRuntime dials, under the same retry schedule. An address off this machine dialled without ClientConfig.TlsConfig is named once per address of the provider in the runtime's journal, under PlaintextAddressBootWarningName. */
+/* Open opens the client under the caller's runtime and answers its owner. */
 func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters) (*Connection, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.Provider.Open"); nil != nilErr {
         return nil, nilErr

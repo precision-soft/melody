@@ -106,21 +106,6 @@ func commandLineOf(config *EntryConfig) []string {
     return append(append(make([]string, 0, len(config.Command)+len(config.Arguments)), config.Command...), config.Arguments...)
 }
 
-func resolveEntryLogPath(
-    commandName string,
-    config *EntryConfig,
-    logsDirectory string,
-    instances int,
-    index int,
-    requiresLogPath bool,
-    logDirectoryOwner string,
-    directoryMode os.FileMode,
-) (logPath string, unownedDirectory string, err error) {
-    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
-
-    return logPath, unownedDirectory, err
-}
-
 /* resolveEntryLogPathHandingOver also answers the directories it created and handed to the entry's user */
 func resolveEntryLogPathHandingOver(
     commandName string,

@@ -83,7 +83,7 @@ func resolvePlainTextBound(limit bound.Count, rule bound.Rule[int]) int {
     return resolved.Value
 }
 
-/* PlainTextSerializer writes a string and a byte slice as they are, a scalar, an error, an encoding.TextMarshaler or a fmt.Stringer as its text, whole, and a map, a struct or a list as lines: one key: value line per entry in key order, a struct by the fields and names encoding/json writes, a json.Marshaler by the json it writes, a nested map or struct indented beneath its key, one - line per item of a list, a body of lines ending with a newline. A method that panics and a marshaler that fails are answered as an error. */
+/* PlainTextSerializer writes a value as text, a map, a struct or a list as lines; see .documentation/package/SERIALIZER.md. */
 type PlainTextSerializer struct {
     options plaintext.Options
 }

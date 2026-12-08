@@ -582,7 +582,6 @@ func writeResponse(
 
     err := WriteToHttpResponseWriter(runtimeInstance, request, writer, response)
     if nil != err {
-        /* logged: a panic here would escape ServeHttp */
         logger := logging.LoggerFromRuntime(runtimeInstance)
         if nil != logger {
             writeLogContext := exceptioncontract.Context{}
@@ -603,6 +602,9 @@ func writeResponse(
                 )
             }
         }
+
+        /* the status is committed, so only a broken connection tells the client the body is cut short */
+        panic(nethttp.ErrAbortHandler)
     }
 
     return response

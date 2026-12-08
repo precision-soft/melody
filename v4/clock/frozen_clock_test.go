@@ -313,3 +313,37 @@ func TestFrozenClock_AFiringParkedBehindAStopSendsNothing(t *testing.T) {
     case <-time.After(30 * time.Millisecond):
     }
 }
+
+func TestFrozenClock_DisarmOfAFiringNotYetDeliveredAnswersTrueAndDropsIt(t *testing.T) {
+    clockInstance := NewFrozenClock(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+    timerInstance := clockInstance.NewTimer(time.Millisecond).(*frozenTimer)
+
+    /* the wall-clock timer fired while the mutex is held, so its firing waits on the mutex: fired and not yet delivered */
+    for {
+        timerInstance.mutex.Lock()
+        time.Sleep(2 * time.Millisecond)
+        if false == timerInstance.timer.Stop() {
+            break
+        }
+
+        timerInstance.arm(time.Millisecond)
+        timerInstance.mutex.Unlock()
+    }
+
+    active := timerInstance.disarm()
+    timerInstance.mutex.Unlock()
+
+    if false == active {
+        t.Fatalf("expected a fired timer whose value was not received to answer true, as Stop and Reset of time.Timer do")
+    }
+
+    select {
+    case value := <-timerInstance.Channel():
+        t.Fatalf("expected the retired firing to send nothing, got %v", value)
+    case <-time.After(20 * time.Millisecond):
+    }
+
+    if true == timerInstance.Stop() {
+        t.Fatalf("expected a second Stop to answer false")
+    }
+}

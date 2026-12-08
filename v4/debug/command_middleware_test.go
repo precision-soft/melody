@@ -384,7 +384,7 @@ func TestMiddlewareCommand_DefaultListingRunsNoBuild(t *testing.T) {
     command := NewMiddlewareCommand(
         func() ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
             return []middlewarepipeline.MiddlewareDescription{
-                {Name: "static", Priority: -1000, FunctionName: "example/static.Middleware"},
+                {Name: "static", Priority: 1000, FunctionName: "example/static.Middleware"},
             }, nil, nil
         },
         func() ([]httpcontract.Middleware, error) {
@@ -408,7 +408,7 @@ func TestMiddlewareCommand_DefaultListingRunsNoBuild(t *testing.T) {
         t.Fatalf("expected one row, got %d in %q", len(row), rendered)
     }
 
-    if "static" != row[0][1] || "-1000" != row[0][2] || "example/static.Middleware" != row[0][3] || "active" != row[0][4] {
+    if "static" != row[0][1] || "1000" != row[0][2] || "example/static.Middleware" != row[0][3] || "active" != row[0][4] {
         t.Fatalf("expected the description columns, got %v", row[0])
     }
 
@@ -434,7 +434,7 @@ func TestMiddlewareCommand_ListsTheInactiveEntriesWithTheirReason(t *testing.T) 
                 t.Fatalf("expected the description to build, got %v", describeErr)
             }
 
-            return []middlewarepipeline.MiddlewareDescription{{Name: "static", Priority: -1000}}, report, nil
+            return []middlewarepipeline.MiddlewareDescription{{Name: "static", Priority: 1000}}, report, nil
         },
         func() ([]httpcontract.Middleware, error) {
             return nil, nil

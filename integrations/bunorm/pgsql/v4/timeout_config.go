@@ -8,7 +8,7 @@ import (
 
 /* TimeoutConfig names every deadline the driver applies, so none governs invisibly; its zero value is the default. */
 type TimeoutConfig struct {
-    /* ConnectTimeout bounds the dial, the post-build hook and the boot ping, the first connection's handshake with it: 5s by default, at least 1ms, unlimited refused, since a down database must fail the open; pgdriver runs a later connection's TLS and startup handshake under the query's context and the read and write deadlines only. */
+    /* ConnectTimeout bounds the dial, the post-build hook and the boot ping, 5s by default; see the README. */
     ConnectTimeout bound.Duration
 
     /* ReadTimeout is the per-operation socket read deadline of request traffic: 30s by default, at least 1ms, unlimited admitted as no deadline, which OpenForMigration writes for its own connections. */

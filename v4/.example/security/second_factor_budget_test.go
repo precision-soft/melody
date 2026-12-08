@@ -226,7 +226,7 @@ func TestSecondFactorBudget_AnUnmarkedErrorBesideADenialIsReturnedUnmarked(t *te
 func TestSecondFactorBudget_SpendWithoutARuntimeIsNotAnOutage(t *testing.T) {
     budget := budgetOverPasswordWithLimiter(melodyhttpmiddleware.NewFixedWindowLimiter("test", 1, time.Minute, melodyhttpmiddleware.LimiterConfig{}))
 
-    spendErr := budget.Spend(nil, "user-editor")
+    _, spendErr := budget.Spend(nil, "user-editor")
     if nil == spendErr || true == melodyexception.AnswersUnavailable(spendErr) {
         t.Fatalf("expected the nil runtime refused unmarked, got %v", spendErr)
     }

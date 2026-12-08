@@ -262,11 +262,11 @@ func assertMysqlProductAuditTrail(target supervisedExample, client *http.Client,
         productId,
         adminIdentifier,
     )
-    assertMysqlProductDeleteCarriesNoBeforeImage(target, client, database, productId)
+    assertMysqlProductDeleteCarriesItsBeforeImage(target, client, database, productId)
 }
 
-/* the product is registered without the delete before-image, so its delete records the operation and no field: the trail says the row went, and the cost of loading and locking it first is not paid. The user entity, which captures, is the other half, read when the redaction probe account is removed */
-func assertMysqlProductDeleteCarriesNoBeforeImage(target supervisedExample, client *http.Client, database *bun.DB, productId string) {
+/* the product delete records the row it locked, so the trail keeps what was deleted */
+func assertMysqlProductDeleteCarriesItsBeforeImage(target supervisedExample, client *http.Client, database *bun.DB, productId string) {
     baseUrl := target.baseUrl
 
     requireMysqlWrite(client, "DELETE", baseUrl, "/products/api/delete/"+productId+"/", "", "delete the audit probe")
@@ -286,10 +286,22 @@ func assertMysqlProductDeleteCarriesNoBeforeImage(target supervisedExample, clie
     }
 
     deleteChanges := decodeMysqlChanges(trail[2])
-    if 0 != len(deleteChanges) {
-        fail("%s: the DELETE entry of %s records %d field(s) although the product does not capture a before-image: %s", mysqlLabel, productId, len(deleteChanges), trail[2].Changes)
+    /* the third major's product delete records no field; the fourth records the row it locked */
+    if 4 > target.major {
+        if 0 != len(deleteChanges) {
+            fail("%s: the DELETE entry of %s records %d field(s) although the third major's product delete records none: %s", mysqlLabel, productId, len(deleteChanges), trail[2].Changes)
+        }
+        pass("the delete of %s through its door is recorded with no field, as the third major's product delete", productId)
+
+        return
     }
-    pass("the delete of %s through its door is recorded with no field, as an entity that does not capture its before-image", productId)
+
+    identifierChange := mysqlChangeOf(deleteChanges, "id")
+    nameChange := mysqlChangeOf(deleteChanges, "name")
+    if productId != fmt.Sprintf("%v", identifierChange.Old) || nil != identifierChange.New || mysqlProductProbeRenamed != fmt.Sprintf("%v", nameChange.Old) || nil != nameChange.New {
+        fail("%s: the DELETE entry of %s does not carry the product's before-image (id, renamed name as old values): %s", mysqlLabel, productId, trail[2].Changes)
+    }
+    pass("the delete of %s records its before-image: the identifier and the name %q as old values", productId, mysqlProductProbeRenamed)
 }
 
 /* assertMysqlPasswordRedactedInTrail changes the password of an account the section creates for the purpose. It is never a seeded account: the seeded credentials are what every other section signs in with, and a run that left one of them changed would take the whole harness down with it on the next execution. */

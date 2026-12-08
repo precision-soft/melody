@@ -2296,10 +2296,12 @@ func TestMigrator_ARandomizedReencryptOntoTheCarriedKeyConvertsABoundDeterminist
     cipherInstance := newRotationCipher(t)
     boundRandom, _ := cipherInstance.(*aes256Cipher).sealBoundValueWithKeyId("random", "v2", accountsNotesSealBinding, false)
     boundDeterministic, _ := cipherInstance.(*aes256Cipher).sealBoundValueWithKeyId("bound deterministic", "v2", accountsNotesSealBinding, true)
+    unboundDeterministic, _ := cipherInstance.EncryptDeterministic("unbound deterministic", EncryptOptions{KeyId: "v2"})
 
     migrator, stub := newScriptedMigrator(t, scriptedNotesTable([][]driver.Value{
         {"1", boundRandom},
         {"2", boundDeterministic},
+        {"3", unboundDeterministic},
     }))
     migrator.cipher = cipherInstance
 
@@ -2316,6 +2318,7 @@ func TestMigrator_ARandomizedReencryptOntoTheCarriedKeyConvertsABoundDeterminist
     }
 
     assertBoundSeal(t, cipherInstance, written["2"], "bound deterministic", "v2", false)
+    assertBoundSeal(t, cipherInstance, written["3"], "unbound deterministic", "v2", false)
 }
 
 func TestMigrator_DecryptOpensABoundColumn(t *testing.T) {

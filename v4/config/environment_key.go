@@ -38,7 +38,7 @@ type declaredEnvironmentKey struct {
     declaration configcontract.EnvironmentKey
 }
 
-/* DeclareEnvironmentKey enters an owner's key into the key table and resolves its parameter at once; only a reference to a parameter registered later waits for the boot pass. Refused once the boot resolve ran, for a module's key outside the MELODY_ namespace, for the application's key inside it or not upper-case letters, digits and underscores, for a key held or retired by another owner, for a retired spelling of the wrong shape or held by another owner, for a parameter already registered or fed, for a secret key with a default, for a literal default its own rule refuses and for a text that cannot be resolved. */
+/* DeclareEnvironmentKey enters an owner's key into the key table and resolves its parameter at once; see .documentation/package/CONFIG.md. */
 func (instance *Configuration) DeclareEnvironmentKey(owner string, key configcontract.EnvironmentKey) error {
     context := exceptioncontract.Context{
         "owner":          owner,
@@ -257,7 +257,7 @@ func refuseEnvironmentKeyShape(owner string, key configcontract.EnvironmentKey, 
     return nil
 }
 
-/* CheckEnvironmentKeys judges every declared key's resolved value against its rule, in key order, and answers the first refusal as the framework refuses its own keys: "invalid environment value" naming the key, its owner, the field and the parameter, the rule's error in the chain, withheld for a secret key since it quotes the value. */
+/* CheckEnvironmentKeys judges every declared key's resolved value against its rule, in key order. */
 func (instance *Configuration) CheckEnvironmentKeys() error {
     instance.mutex.RLock()
 

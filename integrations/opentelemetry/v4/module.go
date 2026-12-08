@@ -28,7 +28,7 @@ const ServicePrometheusMetrics = "service.opentelemetry.prometheus_metrics"
 
 type ModuleConfig struct {
     Middlewares []httpcontract.Middleware
-    /* HandlerDecorators are registered as outermost wrappers around the kernel's nethttp.Handler (Application.RegisterHttpHandlerDecorator), so short-circuited requests — security denials, listener-written responses — are traced too, and counted when the decorator was built with HandlerDecoratorConfig.Meter; build one with NewHandlerDecorator. */
+    /* HandlerDecorators are registered as the outermost wrappers around the kernel's handler; see the README. */
     HandlerDecorators []applicationcontract.HttpHandlerDecorator
     /* Prometheus is served on MetricsPath and registered under ServicePrometheusMetrics, so the container's teardown closes it; build it with NewPrometheusMetrics. */
     Prometheus       *PrometheusMetrics

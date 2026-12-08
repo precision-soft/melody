@@ -40,10 +40,10 @@ func createTheLogsRoot(scheduledCommands []*ScheduledCommand, options *runOption
 
 /* logsRootWriter is one user's use of the logs root: the files it writes directly in it, whether one of its entries logs in a subdirectory, which needs search on the root, and the commands behind both */
 type logsRootWriter struct {
-    user          string
-    directFiles   []string
-    throughRoot   bool
-    commands      []string
+    user        string
+    directFiles []string
+    throughRoot bool
+    commands    []string
 }
 
 /* logsRootWriters answers, sorted by user, the users other than root an entry runs as and what they need of the root; the heartbeat, a file the default user touches, counts as a direct writer when it sits in the root; an entry the expansion will refuse is left to that refusal */
@@ -151,7 +151,7 @@ func judgeTheLogsRoot(root string, writers []logsRootWriter, createMode os.FileM
         for _, writer := range known {
             if 0 < len(writer.directFiles) {
                 groups, groupsKnown := accountGroups(accounts[writer.user])
-                if true == groupsKnown && true == holdsAccess(createMode, "0", "0", accounts[writer.user], groups, accessWrite|accessSearch) {
+                if false == groupsKnown || true == holdsAccess(createMode, "0", "0", accounts[writer.user], groups, accessWrite|accessSearch) {
                     continue
                 }
 

@@ -467,7 +467,7 @@ type SessionStorageConfig struct {
     /* MaxSessions bounds the sessions held across every instance sharing the prefix: DefaultSessionStorageMaxSessions when left out, at least 1, bound.UnlimitedCount() for no cap; at the cap a new id is refused with session.ErrStorageFull, marked an infrastructure failure, and nothing is evicted. */
     MaxSessions bound.Count
 
-    /* MaxSessionsAuditBatch bounds the members one refused save audits for entries gone behind the storage's back: DefaultSessionStorageMaxSessionsAuditBatch when left out, at least 128, unlimited refused; a cap at or under it is refused only at its real count, except inside a clean window for an entry that went after the window began. */
+    /* MaxSessionsAuditBatch bounds the members one refused save audits; see the README. */
     MaxSessionsAuditBatch bound.Count
 }
 

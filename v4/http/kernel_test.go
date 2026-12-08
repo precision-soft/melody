@@ -372,10 +372,21 @@ func TestKernel_DoesNotDoublePersistSessionWhenWriteFailsAfterCommit(t *testing.
 
     request := httptest.NewRequest(nethttp.MethodGet, "/save", nil)
 
-    handler.ServeHTTP(&writeFailingResponseWriter{}, request)
+    recovered := func() (recoveredValue any) {
+        defer func() {
+            recoveredValue = recover()
+        }()
+        handler.ServeHTTP(&writeFailingResponseWriter{}, request)
+
+        return nil
+    }()
+
+    if nethttp.ErrAbortHandler != recovered {
+        t.Fatalf("expected the failed body write to abort the connection, got %v", recovered)
+    }
 
     if 1 != storage.saveCount {
-        t.Fatalf("expected the session to be persisted exactly once across the first write and the panic-recovery write, got %d", storage.saveCount)
+        t.Fatalf("expected the session to be persisted exactly once across the write and the abort, got %d", storage.saveCount)
     }
 }
 

@@ -23,7 +23,7 @@ func (instance *AccessControlBuilder) Require(pathPrefix string, attributes []st
     return instance
 }
 
-/* AllowAnonymous opens a path and its descendants to an unauthenticated caller. The reach is bounded to the segment, unlike Require's: a public rule is the longest match wherever it reaches, so a raw one would open every path merely beginning with the spelling and shadow a denial that would have refused. */
+/* AllowAnonymous opens a path and its descendants, under a segment boundary, to an unauthenticated caller. */
 func (instance *AccessControlBuilder) AllowAnonymous(pathPrefix string) *AccessControlBuilder {
     instance.rules = append(
         instance.rules,

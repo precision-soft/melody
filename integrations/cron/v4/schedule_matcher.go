@@ -26,7 +26,7 @@ const (
     dayOfWeekSunday            = 0
 )
 
-/* RunnerDialect selects how the in-process runner combines a schedule's day-of-month and day-of-week fields; the zero value is the crontab dialect. Two restricted day fields always combine with or. The crontab dialect follows vixie crond, where a star-based day field, plain or stepped, is unrestricted and the day fields combine with and; the kubernetes dialect follows the robfig scheduler behind the k8s template, where only the plain and unit-stepped wildcard, alone or in a list, are unrestricted, a wildcard stepped above one combines with or, and day of week is bounded at 6. Name the scheduler the generated manifests target. */
+/* RunnerDialect selects how the in-process runner combines the day-of-month and day-of-week fields; see the README. */
 type RunnerDialect string
 
 const (

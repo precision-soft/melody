@@ -3339,7 +3339,7 @@ func TestDispatchDue_TheDocumentOrdersRunsByCommandName(t *testing.T) {
     runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{first, second}})
 
     at := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-    report, runErr := runner.dispatchDue(newRunnerTestRuntime(context.Background()), at, true, true)()
+    report, runErr := runner.dispatchDue(newRunnerTestRuntime(context.Background()), at, at.Location(), true, true)()
     if nil != runErr {
         t.Fatalf("unexpected error: %v", runErr)
     }
@@ -3774,7 +3774,7 @@ func TestDispatchDue_AShutdownAbandonedRunIsFailedNotCancelled(t *testing.T) {
     defer cancel()
 
     at := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-    wait := runner.dispatchDue(newRunnerTestRuntime(ctx), at, true, true)
+    wait := runner.dispatchDue(newRunnerTestRuntime(ctx), at, at.Location(), true, true)
 
     job.awaitStart(t)
     cancel()
@@ -3808,7 +3808,7 @@ func TestDispatchDue_ARunThatHonoursTheShutdownIsCancelledNotFailed(t *testing.T
     defer cancel()
 
     at := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-    wait := runner.dispatchDue(newRunnerTestRuntime(ctx), at, true, true)
+    wait := runner.dispatchDue(newRunnerTestRuntime(ctx), at, at.Location(), true, true)
 
     awaitWithin(t, 2*time.Second, "the watching job to start", func() { <-job.started })
     cancel()
@@ -3982,7 +3982,7 @@ func dispatchOnePanicProbe(t *testing.T, runtimeInstance containercontract.Runti
     runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job, healthy}})
 
     at := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-    wait := runner.dispatchDue(runtimeInstance, at, true, true)
+    wait := runner.dispatchDue(runtimeInstance, at, at.Location(), true, true)
 
     var report dueReport
     var runErr error
@@ -4215,7 +4215,7 @@ func TestDispatchDue_TwoEntriesOfOneCommandUnderTwoSchedulesRenderInOneOrder(t *
         runner := NewRunnerCommand(configuration, RunnerConfig{Commands: []clicontract.Command{job}})
 
         at := time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-        report, runErr := runner.dispatchDue(newRunnerTestRuntime(context.Background()), at, true, true)()
+        report, runErr := runner.dispatchDue(newRunnerTestRuntime(context.Background()), at, at.Location(), true, true)()
         if nil != runErr {
             t.Fatalf("unexpected error: %v", runErr)
         }

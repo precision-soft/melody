@@ -91,6 +91,16 @@ func TestJsonDirectoryLoader_IgnoresNonJsonFilesAndDirectories(t *testing.T) {
     }
 }
 
+func TestJsonDirectoryLoader_ACatalogWhoseSuffixIsNotLowerCaseIsAHardError(t *testing.T) {
+    directory := t.TempDir()
+    writeCatalogFile(t, directory, "messages.ro.JSON", `{"greeting": "Salut"}`)
+
+    _, loadErr := NewJsonDirectoryLoader(directory).Load(context.Background())
+    if nil == loadErr || false == strings.Contains(loadErr.Error(), "translation file name does not match") {
+        t.Fatalf("expected a catalog spelled .JSON refused as misnamed, got %v", loadErr)
+    }
+}
+
 func TestJsonDirectoryLoader_MisnamedJsonFileIsAHardError(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{"greeting": "Hello"}`)

@@ -19,19 +19,19 @@ import (
 
 /* InMemoryTokenStoreConfig is what the in-memory store declares at construction; the zero value is the default. */
 type InMemoryTokenStoreConfig struct {
-    /* MaxEntries bounds the tokens stored at once: at the ceiling, after the lapsed and the revoked ones are swept, Put refuses a token it does not already hold with ErrTokenStoreFull, marked as an infrastructure failure, so a flood never evicts a live token. 100,000 by default, at least 1, unlimited for a store bounded by its tokens' lifetimes alone. RevokeAll is never refused at the ceiling: the generations are bounded by the users and devices that revoked, and a refused revocation would be a bypass. */
+    /* MaxEntries bounds the tokens stored at once, 100,000 by default; see .documentation/package/SECURITY.md. */
     MaxEntries bound.Count
 
-    /* SweepInterval is how often a write (Put, Delete, DeleteByUser, RevokeAll) first drops the lapsed and the revoked stored tokens, so a store nothing purges by hand does not grow without end: 1m by default, at least 1s, since each sweep walks every stored token under the store's lock, unlimited leaving it to PurgeExpired. Neither the sweep nor PurgeExpired drops a revocation generation: a counter dropped would start again from zero and hand back the tokens issued under the generations it had passed, a stateless token included, so the counters live as long as the store, one per user and device that revoked. */
+    /* SweepInterval is how often a write first drops the lapsed and the revoked stored tokens. */
     SweepInterval bound.Duration
 
     /* Clock is where the issue stamps and the expiries are read; nil is the system clock. Revocation reads no clock. */
     Clock clockcontract.Clock
 
-    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeAll accept, each a key the store keeps, a generation held as long as the store: past it the call is refused naming the identifier's field and its length, never its bytes. 255 by default, at least 1, unlimited for identifiers the application bounds itself. */
+    /* MaxIdentifierBytes bounds the user and the device identifier Put and RevokeAll accept, 255 by default. */
     MaxIdentifierBytes bound.Count
 
-    /* MaxDeviceGenerations bounds the device revocation counters one user keeps: a RevokeAll naming a device past it folds the user's oldest device counter, the one raised longest ago, into the user's counter, raising it, so every token of that user is revoked and none a dropped counter would hand back resolves again. 1,024 by default, at least 1, unlimited for device identifiers the application bounds itself. */
+    /* MaxDeviceGenerations bounds the device revocation counters one user keeps, 1,024 by default; see .documentation/package/SECURITY.md. */
     MaxDeviceGenerations bound.Count
 }
 

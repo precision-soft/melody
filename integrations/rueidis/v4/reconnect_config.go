@@ -8,7 +8,7 @@ import (
 
 /* ReconnectConfig is the backoff the backplane re-subscribes with after its subscription drops; its zero value is the default backoff. */
 type ReconnectConfig struct {
-    /* Backoff is the wait before each re-subscription: 1s first, doubled after every attempt, capped at 30s, each field taking that default when left out; an unlimited cap is refused, since a backplane that never re-subscribes stops replicating for good, and a Factor below 1, since it decays the wait into a reconnect storm. */
+    /* Backoff is the wait before each re-subscription, 1s doubled up to 30s by default; see the README. */
     Backoff bound.Backoff
 }
 

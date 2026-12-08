@@ -1980,3 +1980,68 @@ func TestCompressionMiddleware_APrecompressedStaticAnswerIsNotCompressedAgain(t 
         t.Fatalf("expected a compressed stream with a weak tag and no Accept-Ranges, got %v", response.Headers())
     }
 }
+
+func TestCompressionMiddleware_ANotModifiedOrHeadAnswerCarriesTheValidatorItsGzippedOkWouldCarry(t *testing.T) {
+    middleware := CompressionMiddleware(CompressionConfig{Level: 6, MinSize: bound.Of(1024)})
+
+    for _, testCase := range []struct {
+        name           string
+        method         string
+        statusCode     int
+        contentLength  string
+        contentType    string
+        acceptEncoding string
+        initialTag     string
+        expectedTag    string
+    }{
+        {name: "304 of a compressible 200", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, contentLength: "5000", acceptEncoding: "gzip", expectedTag: `W/"tag"`},
+        {name: "304 without a length", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "304 of a small body", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, contentLength: "10", acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "304 without a type", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, contentLength: "5000", contentType: "-", acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "HEAD of an excluded type", method: nethttp.MethodHead, statusCode: nethttp.StatusOK, contentLength: "5000", contentType: "image/png", acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "HEAD without a length", method: nethttp.MethodHead, statusCode: nethttp.StatusOK, acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "HEAD over the threshold", method: nethttp.MethodHead, statusCode: nethttp.StatusOK, contentLength: "5000", acceptEncoding: "gzip", expectedTag: `W/"tag"`},
+        {name: "HEAD under the threshold", method: nethttp.MethodHead, statusCode: nethttp.StatusOK, contentLength: "10", acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "304 for a client refusing gzip", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, acceptEncoding: "identity", expectedTag: `"tag"`},
+        {name: "GET without a body", method: nethttp.MethodGet, statusCode: nethttp.StatusOK, acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "HEAD of another status", method: nethttp.MethodHead, statusCode: nethttp.StatusNotFound, contentLength: "5000", acceptEncoding: "gzip", expectedTag: `"tag"`},
+        {name: "304 already weak", method: nethttp.MethodGet, statusCode: nethttp.StatusNotModified, contentLength: "5000", acceptEncoding: "gzip", initialTag: `W/"tag"`, expectedTag: `W/"tag"`},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            response := http.EmptyResponse(testCase.statusCode)
+            switch testCase.contentType {
+            case "":
+                response.Headers().Set("Content-Type", "text/html")
+            case "-":
+            default:
+                response.Headers().Set("Content-Type", testCase.contentType)
+            }
+            initialTag := `"tag"`
+            if "" != testCase.initialTag {
+                initialTag = testCase.initialTag
+            }
+            response.Headers().Set("ETag", initialTag)
+            if "" != testCase.contentLength {
+                response.Headers().Set("Content-Length", testCase.contentLength)
+            }
+
+            handler := middleware(
+                func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                    return response, nil
+                },
+            )
+
+            request := httptest.NewRequest(testCase.method, "/page", nil)
+            request.Header.Set("Accept-Encoding", testCase.acceptEncoding)
+
+            returned, handlerErr := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+            if nil != handlerErr {
+                t.Fatalf("unexpected error: %v", handlerErr)
+            }
+
+            if entityTag := returned.Headers().Get("ETag"); testCase.expectedTag != entityTag {
+                t.Fatalf("expected ETag %s, got %s", testCase.expectedTag, entityTag)
+            }
+        })
+    }
+}

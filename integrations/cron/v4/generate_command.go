@@ -52,7 +52,7 @@ const DefaultGeneratorDirectoryMode os.FileMode = 0o755
 
 /* GeneratorConfig declares how melody:cron:generate writes. */
 type GeneratorConfig struct {
-    /* DirectoryMode is the permission of every directory the generator creates: the destination's parents, the logs directory and a LogFileName's subdirectory. DefaultGeneratorDirectoryMode when left out, since system cron reads the destination and every entry's user enters the logs directory; permission bits only, the owner's read, write and search required, refused at registration naming the field. A creation mode: the umask narrows it and an existing directory keeps its own. */
+    /* DirectoryMode is the creation mode of every directory the generator creates, DefaultGeneratorDirectoryMode when left out; see the README. */
     DirectoryMode os.FileMode
 
     /* LogsDirectoryCheckDisabled skips the judgement a generator running as root makes of the logs directory before writing, for a host whose mode bits misjudge the entries' users: network accounts, or a directory the deployment hands over after the run. */
@@ -279,15 +279,17 @@ func (instance *GenerateCommand) runWithConfiguration(
     }
 
     entries, collectErr := instance.collectScheduledEntries(options)
-    if nil != collectErr {
-        return collectErr
-    }
 
+    /* a directory left root's stays so after a refused run, which the re-run does not create again to warn about */
     for _, unowned := range options.logDirectoryOwnership.unowned {
         warnings = append(warnings, reportWarning{
             code:    LogDirectoryOwnerUnknownWarningCode,
             message: unowned.warningMessage(),
         })
+    }
+
+    if nil != collectErr {
+        return collectErr
     }
 
     writeErr := (error)(nil)

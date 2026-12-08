@@ -107,6 +107,12 @@ func TestPublicAccessIsAllowedOnTheBoundedReaches(t *testing.T) {
     _ = NewExactRule("/health", RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
 }
 
+func TestNewExactRuleRefusesAnEmptyPath(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewExactRule(" ", RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+    }, "access control exact path may not be empty")
+}
+
 func TestNewSegmentPrefixRuleRefusesAnEmptyPath(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         _ = NewSegmentPrefixRule("", RuleConfig{Attributes: []string{"ROLE_ADMIN"}})

@@ -1946,14 +1946,13 @@ func splitTopLevelRules(input string) []string {
     return parts
 }
 
+/* a quote is a literal character, as the validator's splitByCommaOutsideRegexMeta reads it */
 func splitRuleParameters(input string) []string {
     var parts []string
 
     current := strings.Builder{}
     parenDepth := 0
     curlyDepth := 0
-    isInSingleQuote := false
-    isInDoubleQuote := false
     wasEscaped := false
     classScanner := charClassScanner{}
 
@@ -1971,62 +1970,44 @@ func splitRuleParameters(input string) []string {
             continue
         }
 
-        if '"' == character && false == classScanner.inClass {
-            if false == isInSingleQuote {
-                isInDoubleQuote = false == isInDoubleQuote
+        if true == classScanner.step(character) {
+            current.WriteRune(character)
+            continue
+        }
+
+        if '(' == character {
+            parenDepth++
+            current.WriteRune(character)
+            continue
+        }
+
+        if ')' == character {
+            if 0 < parenDepth {
+                parenDepth--
             }
             current.WriteRune(character)
             continue
         }
 
-        if '\'' == character && false == classScanner.inClass {
-            if false == isInDoubleQuote {
-                isInSingleQuote = false == isInSingleQuote
+        if '{' == character {
+            curlyDepth++
+            current.WriteRune(character)
+            continue
+        }
+
+        if '}' == character {
+            if 0 < curlyDepth {
+                curlyDepth--
             }
             current.WriteRune(character)
             continue
         }
 
-        if false == isInSingleQuote && false == isInDoubleQuote {
-            if true == classScanner.step(character) {
-                current.WriteRune(character)
+        if ',' == character {
+            if 0 == parenDepth && 0 == curlyDepth {
+                parts = append(parts, current.String())
+                current.Reset()
                 continue
-            }
-
-            if '(' == character {
-                parenDepth++
-                current.WriteRune(character)
-                continue
-            }
-
-            if ')' == character {
-                if 0 < parenDepth {
-                    parenDepth--
-                }
-                current.WriteRune(character)
-                continue
-            }
-
-            if '{' == character {
-                curlyDepth++
-                current.WriteRune(character)
-                continue
-            }
-
-            if '}' == character {
-                if 0 < curlyDepth {
-                    curlyDepth--
-                }
-                current.WriteRune(character)
-                continue
-            }
-
-            if ',' == character {
-                if 0 == parenDepth && 0 == curlyDepth {
-                    parts = append(parts, current.String())
-                    current.Reset()
-                    continue
-                }
             }
         }
 

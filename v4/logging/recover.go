@@ -20,7 +20,7 @@ type RecoverOptions struct {
     PanicAgain bool
 }
 
-/* LogOnRecover recovers the panic in flight, logs it, and panics again when RecoverOptions.PanicAgain is set. It is the deferred function itself, since recover answers only in the deferred frame. It never terminates the process, which would skip the teardown above it; a recovered *exception.ExitError is re-panicked unchanged when PanicAgain is set, so its code reaches the process boundary, and is logged and swallowed like any other panic when it is not; LogOnRecoverAndExit is the helper that exits. */
+/* LogOnRecover recovers the panic in flight and logs it, panicking again under PanicAgain; see .documentation/package/LOGGING.md. */
 func LogOnRecover(
     logger loggingcontract.Logger,
     options RecoverOptions,
@@ -244,7 +244,7 @@ type ShieldedStepOptions struct {
     Budget bound.Duration
 }
 
-/* RunShieldedStep runs a step under the exit handler's shield, containing a panic, echoing it to stderr best-effort, and abandoning a step that outlasts the budget. It answers whether the step ran to its end; false means the process holds something it cannot release and should end. The step keeps running after abandonment, and it is handed a context whose deadline falls at half the budget, so it can report before the shield abandons it. A budget outside its rule is not panicked, since the shield exists so nothing on the exit path panics: the refusal is echoed to stderr and the step runs under 10s. */
+/* RunShieldedStep runs a step under the exit handler's shield and answers whether it ran to its end. */
 func RunShieldedStep(stepName string, options ShieldedStepOptions, step func(stepContext context.Context)) bool {
     budget, budgetErr := bound.Resolve(
         options.Budget,

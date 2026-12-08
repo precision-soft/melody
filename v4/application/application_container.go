@@ -652,7 +652,14 @@ func (instance *Application) registerSecurity() {
 
     security.RegisterKernelSecurityResolutionListener(kernelInstance, registry)
     security.RegisterKernelAccessControlListener(kernelInstance, registry)
+}
 
+func (instance *Application) sealContainerBootDeclarations() {
+    if sealer, seals := instance.kernel.ServiceContainer().(interface {
+        SealBootDeclarations()
+    }); true == seals {
+        sealer.SealBootDeclarations()
+    }
 }
 
 /* verifyDeclaredTeardownDependencies refuses the boot when a declared teardown dependency names no single container service. */

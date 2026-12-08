@@ -1452,6 +1452,57 @@ func TestFileServer_ServeReader_LogsTheRefusedResolution(t *testing.T) {
         }
     }
 }
+func TestFileServer_ADirectoryUrlTheRouterServesIsAMissLoggedAtDebug(t *testing.T) {
+    fileSystem := fstest.MapFS{
+        "index.html": &fstest.MapFile{
+            Data: []byte("index"),
+        },
+        "blog/post.html": &fstest.MapFile{
+            Data: []byte("post"),
+        },
+    }
+
+    server := NewFileServer(
+        newTestSource(
+            newTestConfig(
+                ModeEmbedded,
+                "",
+                "index.html",
+                "",
+                false,
+                0,
+                false,
+            ),
+            "",
+            fileSystem,
+        ),
+    )
+
+    for _, minimumLevel := range []loggingcontract.Level{loggingcontract.LevelInfo, loggingcontract.LevelDebug} {
+        output := &bytes.Buffer{}
+
+        _, _, bodyReader, served := server.ServeReader(
+            testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/blog/"),
+            ServeOptions{Logger: logging.NewJsonLogger(output, logging.JsonLoggerConfig{MinLevel: minimumLevel})},
+        )
+        if true == served {
+            if nil != bodyReader {
+                _ = bodyReader.Close()
+            }
+
+            t.Fatalf("expected the directory url not to be served")
+        }
+
+        if loggingcontract.LevelInfo == minimumLevel && "" != output.String() {
+            t.Fatalf("expected no record above Debug for a directory url, got: %s", output.String())
+        }
+
+        if loggingcontract.LevelDebug == minimumLevel && false == strings.Contains(output.String(), "static serve directory path") {
+            t.Fatalf("expected the directory url logged at Debug, got: %s", output.String())
+        }
+    }
+}
+
 func TestFileServer_Embedded_RetrievesTheAllowedDotPrefixOnly(t *testing.T) {
     fileSystem := fstest.MapFS{
         "index.html": &fstest.MapFile{

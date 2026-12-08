@@ -48,7 +48,7 @@ func (instance *Module) Description() string {
     return "registers the websocket stream routes, each bridged onto a server-sent-event hub"
 }
 
-/* every stream is judged and its handler built before the first route registers, so a refused module leaves no route behind; a missing stream list, hub provider, path or route name is refused at boot rather than skipped, since an unregistered route has no later consumer to fail loudly, and a handler limit outside its rule is refused by NewStreamHandler naming the field */
+/* RegisterHttpRoutes judges every stream, then registers one route per stream; see the README. */
 func (instance *Module) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel) {
     streams := instance.config.Streams
     if 0 == len(streams) {

@@ -28,13 +28,13 @@ var logDirectoryChown = func(directory string, descriptor int, userId int, group
     return unix.Fchown(descriptor, userId, groupId)
 }
 
-func logDirectoryStatus(descriptor int) (int, uint32, error) {
+func logDirectoryStatus(descriptor int) (int, int, uint32, error) {
     var status unix.Stat_t
     if statusErr := unix.Fstat(descriptor, &status); nil != statusErr {
-        return 0, 0, statusErr
+        return 0, 0, 0, statusErr
     }
 
-    return int(status.Uid), uint32(status.Mode) & 0o7777, nil
+    return int(status.Uid), int(status.Gid), uint32(status.Mode) & 0o7777, nil
 }
 
 /* every component is opened with O_NOFOLLOW; hand receives each one it created, judgeExisting an existing leaf */

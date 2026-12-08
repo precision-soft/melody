@@ -11,6 +11,8 @@ A configuration struct carries its limits and timeouts as `bound.Duration` or `b
 - [`UnlimitedDuration`](../../bound/limit.go) and [`UnlimitedCount`](../../bound/limit.go) lift the limit, on the fields that admit **unlimited**;
 - a value below the field's minimum, and unlimited on a field that does not admit it, are refused when the component is built, naming the field.
 
+A component resolves each field through a [`Rule`](../../bound/resolve.go): `Name`, the field a refusal names; `Default`, what an absent limit takes; `Minimum` and `Maximum`, the smallest and the largest value admitted, a zero `Maximum` setting no ceiling; `UnlimitedAdmitted`, whether unlimited is admitted; and `DefaultUnlimited`, which makes an absent limit resolve as unlimited in place of `Default`, for a field whose default is no bound, such a rule admitting an explicit unlimited too.
+
 `bound` is used only on limits and timeouts, where zero is ambiguous. A flag is a `bool` whose name makes its zero value the safe default (`RedirectsDisabled`, `KeepAliveDisabled`).
 
 ## Responsibilities

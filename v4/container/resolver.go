@@ -220,7 +220,7 @@ func failureNamesAnotherType(melodyErr *exception.Error, ownKey string, requeste
     return true == named && requestedType != otherType
 }
 
-/* ForGoroutine answers the resolver a goroutine started by a provider resolves through, through containercontract.GoroutineResolver: build a Lazy handle over it, or call it, from that goroutine, so its resolutions never share the chain the provider is still resolving on; while the resolution that started the provider is still building, a use that would wait on a creation that resolution holds is refused as circular. A resolver without the capability, the container and a scope among them, has no such chain and is answered as it is. */
+/* ForGoroutine answers the resolver a goroutine started by a provider resolves through; see .documentation/package/CONTAINER.md. */
 func ForGoroutine(resolver containercontract.Resolver) containercontract.Resolver {
     if goroutineResolver, isGoroutineResolver := resolver.(containercontract.GoroutineResolver); true == isGoroutineResolver && false == exception.IsNil(goroutineResolver) {
         return goroutineResolver.ForGoroutine()

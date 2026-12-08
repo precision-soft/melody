@@ -5,6 +5,9 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
+/* StoppedBeforeDispatch is the stoppedByListener of a RequiredListenerSkippedError for an event its caller dispatched already stopped, so no listener ran. */
+const StoppedBeforeDispatch = "stoppedBeforeDispatch"
+
 func newRequiredListenerSkippedError(eventName string, stoppedByListenerName string, cause error) *RequiredListenerSkippedError {
     return &RequiredListenerSkippedError{
         exceptionErr: exception.NewError(
@@ -18,7 +21,7 @@ func newRequiredListenerSkippedError(eventName string, stoppedByListenerName str
     }
 }
 
-/* RequiredListenerSkippedError reports that a dispatch ended, by a stop or by a listener's failure, while a listener declared Required was still behind it. Its type lets a caller refuse the dispatch outright, as the http kernel does for kernel.request. Type-assert the error a dispatch returns directly rather than through errors.As: a nested dispatch's refusal travels up as the cause of an ordinary listener error. The cause is the failure that ended the dispatch, nil when a stop ended it. */
+/* RequiredListenerSkippedError reports a dispatch that ended while a Required listener was still behind it; see .documentation/package/EVENT.md. */
 type RequiredListenerSkippedError struct {
     exceptionErr *exception.Error
 }

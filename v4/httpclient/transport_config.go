@@ -12,7 +12,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* TransportConfig overrides the transport melody builds for a client. A field left out takes its default; a value below the field's minimum is refused, naming the field, and so is unlimited on a field that does not admit it. Every timeout but IdleConnectionTimeout refuses unlimited: the dial, TLS handshake, response header and 100-continue waits each guard against a peer that never answers, and KeepAlive has KeepAliveDisabled. */
+/* TransportConfig overrides the transport melody builds for a client; see .documentation/package/HTTPCLIENT.md. */
 type TransportConfig struct {
     /* DialTimeout bounds one dial: 10s by default, at least 1ms. */
     DialTimeout bound.Duration

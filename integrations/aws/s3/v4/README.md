@@ -51,7 +51,7 @@ storage over the same host, name it once. The endpoint is read from the client i
 
 `EnsureBucket` runs its calls under the runtime's context, bounded by `EnsureBucketOptions.OperationTimeout` (`30s` by default, unlimited admitted; the module hands `StorageConfig.OperationTimeout`), and refuses a nil runtime, a nil client and an empty bucket, naming the argument. The module checks the bucket itself with `ModuleConfig{BucketCheck: awss3.BucketCheckConfig{Enabled: true, Region: region}}`: the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot by an http process; a command checks the bucket at its first use of the storage unless the mode is `container.BootFailureFailsBoot`. `BucketCheckConfig.BootFailure` is the mode of that build: the default, `container.BootFailureWarns`, boots with a warning when the bucket cannot be ensured and has the first use of the storage check it again; `container.BootFailureFailsBoot` stops the boot. An application calling `EnsureBucket` from a provider
 of its own puts that provider on the resolution path of what uses the bucket, so it heals. `EnsureBucketOptions.Region` is the region a
-missing bucket is created in; left empty, minio creates it in the client's region, and in `us-east-1` when the client names none either.
+missing bucket is created in; left empty, minio creates it in the client's region, and in `us-east-1` when the client names none either. A `Region` or a `BootFailure` set without `Enabled` is refused.
 
 ### Plug-and-play registration
 

@@ -25,7 +25,7 @@ type Session interface {
     Snapshot() (values map[string]any, modified bool, cleared bool)
 }
 
-/* SessionUnavailable is carried by a session standing in for one the storage could not answer: it is empty, has no id, and nothing of it is saved. A token source that reads the session answers such a session with the unavailable token, so a protected route is refused 503 with Retry-After rather than sent to sign in. A decorator of a session forwards this method, since the framework reads the capability on the session it is handed. */
+/* SessionUnavailable is carried by an empty session standing in for one the storage could not answer. */
 type SessionUnavailable interface {
     SessionUnavailableCause() error
 }

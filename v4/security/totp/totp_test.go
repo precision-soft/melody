@@ -121,6 +121,45 @@ func TestGenerateRecoveryCodes_UniqueAndFormatted(t *testing.T) {
     }
 }
 
+func TestGenerateRecoveryCodes_ACountAtOrBelowZeroYieldsTheDefaultSetSize(t *testing.T) {
+    for _, count := range []int{0, -1} {
+        codes, codesErr := GenerateRecoveryCodes(count)
+        if nil != codesErr || defaultRecoveryCount != len(codes) {
+            t.Fatalf("count %d: expected %d recovery codes, got %d, %v", count, defaultRecoveryCount, len(codes), codesErr)
+        }
+    }
+}
+
+func TestVerify_BeforeTheUnixEpochNoStepVerifies(t *testing.T) {
+    key, _ := decodeSecret(rfc6238Secret, 0)
+    before := time.Unix(-150, 0)
+    negativeStep := int64(-150 / 30)
+
+    for delta := int64(-1); delta <= 1; delta++ {
+        wrapped := hotpCode(key, uint64(negativeStep+delta), 6)
+
+        if ok, verifyErr := Verify(rfc6238Secret, wrapped, Options{Clock: clock.NewFrozenClock(before)}); true == ok || nil != verifyErr {
+            t.Fatalf("expected the code of a wrapped negative step refused, got %v %v", ok, verifyErr)
+        }
+    }
+
+    if _, codeErr := GenerateCodeAt(rfc6238Secret, before, Options{}); nil == codeErr || "totp time is before the unix epoch" != exception.FromError(codeErr).Message() {
+        t.Fatalf("expected an instant before the epoch refused, got %v", codeErr)
+    }
+}
+
+func TestVerifyAndGenerateCodeAt_RefuseAnEmptySecret(t *testing.T) {
+    for _, secret := range []string{"", " - ="} {
+        if _, verifyErr := Verify(secret, "123456", Options{}); nil == verifyErr || "totp secret is empty" != exception.FromError(verifyErr).Message() {
+            t.Fatalf("%q: expected the empty secret refused by Verify, got %v", secret, verifyErr)
+        }
+
+        if _, codeErr := GenerateCodeAt(secret, time.Now(), Options{}); nil == codeErr || "totp secret is empty" != exception.FromError(codeErr).Message() {
+            t.Fatalf("%q: expected the empty secret refused by GenerateCodeAt, got %v", secret, codeErr)
+        }
+    }
+}
+
 func TestOtpauthUri_RendersTheResolvedPeriodInSeconds(t *testing.T) {
     uri, uriErr := OtpauthUri("Melody", "alice@example.com", rfc6238Secret, Options{Period: bound.Of(90 * time.Second), Digits: bound.Of(8)})
     if nil != uriErr {

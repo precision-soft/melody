@@ -79,7 +79,7 @@ func (instance *Router) addRoute(pattern string, handler httpcontract.Handler, o
     instance.registerRouteInTree(instance.routeTreeRoot, patternSegments, routeIndex)
 }
 
-/* DeclareRouteDefinition publishes a named definition no handler answers, for a door a kernel.request listener serves: the url generator, the route manifest and the introspection read it, the matching tree never holds it, and Match names it on its own path and methods so the request carries the route name and leaves no no-route record. */
+/* DeclareRouteDefinition publishes a named definition no handler answers; see .documentation/package/HTTP.md. */
 func (instance *Router) DeclareRouteDefinition(pattern string, options httpcontract.RouteOptions) {
     instance.refuseRegistrationWhileServing(pattern)
 
@@ -169,7 +169,7 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     defaults := map[string]string{}
     for key, value := range options.Defaults {
         if "" == key {
-            continue
+            rejectEmptyRouteKey("route default key may not be empty", normalizedPattern)
         }
 
         defaults[key] = value
@@ -193,7 +193,7 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     attributes := map[string]any{}
     for key, value := range options.Attributes {
         if "" == key {
-            continue
+            rejectEmptyRouteKey("route attribute key may not be empty", normalizedPattern)
         }
 
         attributes[key] = value
@@ -676,6 +676,18 @@ func routeParameterNames(parts []string) map[string]struct{} {
     delete(parameterNames, "")
 
     return parameterNames
+}
+
+func rejectEmptyRouteKey(message string, normalizedPattern string) {
+    exception.Panic(
+        exception.NewError(
+            message,
+            map[string]any{
+                "pattern": normalizedPattern,
+            },
+            nil,
+        ),
+    )
 }
 
 /* rejectUnusableRequirement refuses what NewRequirements refuses, and a requirement on a parameter the pattern does not carry, which would constrain nothing */

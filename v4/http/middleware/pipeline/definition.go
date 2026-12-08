@@ -13,7 +13,7 @@ type MiddlewareFactory func(kernelInstance kernelcontract.Kernel) (httpcontract.
 type HttpMiddlewareDefinition struct {
     Name string
 
-    /* Priority orders the pipeline, the lower first; equal priorities keep registration order. */
+    /* Priority orders the pipeline, the higher first and so the further out, as RouteOptions.Priority and ListenerConfig.Priority; equal priorities keep registration order. */
     Priority int
 
     /* Before and After name the middlewares this one is placed ahead of or behind, beyond its priority. */

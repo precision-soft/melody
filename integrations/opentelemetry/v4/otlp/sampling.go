@@ -17,7 +17,7 @@ const (
     samplingModeNone
 )
 
-/* Sampling is the head sampling decision of the tracer provider: its zero value samples every trace, SampleRatio keeps a fraction of them and SampleNone keeps none. The sampler is parent-based, and the tracing middleware extracts a parent from a trusted proxy only: that upstream's sampled flag decides for the whole trace, so the trusted edge strips or overwrites the client's traceparent, tracestate and baggage. */
+/* Sampling is the parent-based head sampling decision of the tracer provider, every trace when zero; see the README. */
 type Sampling struct {
     mode  samplingMode
     ratio float64
@@ -28,7 +28,7 @@ func SampleRatio(ratio float64) Sampling {
     return Sampling{mode: samplingModeRatio, ratio: ratio}
 }
 
-/* SampleNone samples no trace that has no sampled parent: the switch an operator needs to stop tracing what starts here without unwiring the module. A request whose trusted proxy forwards a sampled traceparent is still traced, the sampler being parent-based; an edge that must trace nothing strips the header. */
+/* SampleNone samples no trace that has no sampled parent; see the README. */
 func SampleNone() Sampling {
     return Sampling{mode: samplingModeNone}
 }

@@ -236,16 +236,16 @@ func TestHttpMiddlewareUse_ANilEntryPanicsNamingTheFieldAndTheIndex(t *testing.T
     }
 }
 
-func TestHttpMiddlewareUse_APriorityBelowTheStaticOneWrapsOutsideIt(t *testing.T) {
+func TestHttpMiddlewareUse_APriorityAboveTheStaticOneWrapsOutsideIt(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: -2000, Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: 2000, Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
     middleware.useFor("", applicationcontract.MiddlewareRegistration{Middlewares: []httpcontract.Middleware{passThroughMiddleware}})
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "middleware.1.-2000,static,middleware.2.0" != selectedNames {
-        t.Fatalf("expected the lower priority outside the static server and the default inside it, got %s", selectedNames)
+    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "middleware.1.2000,static,middleware.2.0" != selectedNames {
+        t.Fatalf("expected the higher priority outside the static server and the default inside it, got %s", selectedNames)
     }
 }
 
@@ -280,11 +280,11 @@ func TestHttpMiddlewareRegistrar_AModuleRegistersAFactoryThroughTheContract(t *t
 func TestHttpMiddlewareUse_AFactoryTakesThePriorityOfItsRegistration(t *testing.T) {
     middleware := newHttpMiddlewareUnderTest(t)
 
-    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: -2000, Factories: []middlewarepipeline.MiddlewareFactory{passThroughFactory}})
+    middleware.useFor("", applicationcontract.MiddlewareRegistration{Priority: 2000, Factories: []middlewarepipeline.MiddlewareFactory{passThroughFactory}})
 
     middleware.all(newTestKernel())
 
-    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "factory.1.-2000,static" != selectedNames {
+    if selectedNames := strings.Join(describedSelectedNames(t, middleware), ","); "factory.1.2000,static" != selectedNames {
         t.Fatalf("expected the factory outside the static server, got %s", selectedNames)
     }
 }
@@ -432,8 +432,8 @@ func TestDefaultDefinitions_SecurityHeadersOutsideStatic(t *testing.T) {
         t.Fatalf("expected the security headers then the static file server, got %+v", definitions)
     }
 
-    if MiddlewarePrioritySecurityHeaders != definitions[0].Priority || definitions[0].Priority >= definitions[1].Priority {
-        t.Fatalf("expected the security headers below the static priority, got %d and %d", definitions[0].Priority, definitions[1].Priority)
+    if MiddlewarePrioritySecurityHeaders != definitions[0].Priority || definitions[0].Priority <= definitions[1].Priority {
+        t.Fatalf("expected the security headers above the static priority, got %d and %d", definitions[0].Priority, definitions[1].Priority)
     }
 
     descriptions, _, describeErr := applicationInstance.httpMiddlewares.describe(applicationInstance.kernel)

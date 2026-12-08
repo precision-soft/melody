@@ -84,7 +84,7 @@ provider := pgsql.NewProvider(pgsql.ProviderConfig{
 
 ## Distributed lock
 
-[`pgsql.NewLocker(database, config)`](./lock.go) returns a `lock/contract.Locker` backed by PostgreSQL session advisory locks (`pg_try_advisory_lock` / `pg_advisory_unlock`) — the Postgres counterpart of the [MySQL `GET_LOCK` locker](../../mysql/v4/README.md). Lock names are hashed with FNV-1a (64-bit) into the two 32-bit halves of the advisory key.
+[`pgsql.NewLocker(database, config)`](./lock.go) returns a `lock/contract.Locker` backed by PostgreSQL session advisory locks (`pg_try_advisory_lock` / `pg_advisory_unlock`) — the Postgres counterpart of the [MySQL `GET_LOCK` locker](../../mysql/v4/README.md). Lock names are hashed with FNV-1a (64-bit) into the two 32-bit halves of the advisory key. A nil database and a `ReleaseTimeout` outside its rule panic, the latter naming the field.
 
 ```go
 /* database is a *bun.DB */
@@ -130,6 +130,10 @@ app.RegisterModule(pgsql.NewModule(pgsql.ModuleConfig{
 ```
 
 The configuration is resolved at the registration, so a refused `ReleaseTimeout` panics at the wiring, not at the first lock. A process that wires two lock backends registers the second under a name of its own: the module claims the framework's one locker name, and the point of that name is that an application asks for "the locker" and receives whichever backend it configured.
+
+## Recognising a duplicate key
+
+[`pgsql.IsDuplicateKey(err)`](./pgsql_error.go) answers whether `err`, or any error it wraps, carries the SQLSTATE `23505` (`unique_violation`), read through whichever driver shape the chain holds: pgdriver's `Field('C')`, or the `SQLState()` pgx's `pgconn.PgError` and lib/pq's error answer. It reads the typed code alone, never the rendered message: a text that happens to contain those digits, a quoted value or a constraint name, would pass a substring probe, while a driver error wrapped in an exception whose message hides its cause would fail one; `errors.As` sees through the wrapping either way. A repository uses it to turn a unique key's refusal into its own domain error instead of a 500.
 
 ## Advanced connector customization
 

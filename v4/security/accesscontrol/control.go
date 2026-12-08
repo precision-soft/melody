@@ -74,7 +74,7 @@ func (instance *Control) Rules() []Rule {
     return append([]Rule{}, instance.rules...)
 }
 
-/* Match resolves by category before position: an exact rule beats every prefix rule, a longer prefix beats a shorter one, every prefix beats every regex, and the empty-prefix fallback answers only when nothing else did; the position in the rule list breaks only the ties inside a category. A false second answer means no rule claimed the path: the access control listener then lets the request reach its handler without a decision, which is why the security configuration refuses at compile a control that holds no fallback, a prefix rule on "/", NewRawPrefixRule("") or a last "^/" regex rule. */
+/* Match answers the attributes of the rule that claims path, by category before position; see .documentation/package/SECURITY.md. */
 func (instance *Control) Match(path string) ([]string, bool) {
     matchedIndex, matched := instance.MatchRuleIndex(path)
     if false == matched {
@@ -182,7 +182,7 @@ func (instance Rule) claimsPath(normalizedPath string) bool {
     return prefixLength < len(normalizedPath) && '/' == normalizedPath[prefixLength]
 }
 
-/* CanonicalizePath folds the spellings that reach the same resource, "//admin/panel", "/open/../admin/panel" and surrounding whitespace, into the one the rules are written in. Neither the fold nor the trim is a defence on its own: the router serves the sent spelling, so the http kernel refuses a non-canonical path before it is authorized, and a caller consulting a Control without that guard is defended by neither. */
+/* CanonicalizePath folds the spellings that reach the same resource into the one the rules are written in. */
 func CanonicalizePath(requestPath string) string {
     canonicalPath := strings.TrimSpace(requestPath)
     if "" == canonicalPath {

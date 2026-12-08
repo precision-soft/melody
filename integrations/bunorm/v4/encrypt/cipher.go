@@ -257,7 +257,7 @@ func (instance *aes256Cipher) CiphertextCandidates(plaintext string) ([][]byte, 
     return candidates, nil
 }
 
-/* Decrypt returns the plaintext of a value this cipher sealed and passes a value without the marker straight through, so a column can be converted one write at a time. A value that carries the marker but whose body does not parse or authenticate is an error, never plaintext, since only seal writes the marker, and so is a value of the marker family under a format this build does not read, ErrSealFormatUnknown in its chain, and a seal bound to a column, ErrSealBound in its chain, since it opens under its column's binding alone. */
+/* Decrypt returns the plaintext of a seal of this cipher and passes an unmarked value through; see the README. */
 func (instance *aes256Cipher) Decrypt(encoded string) (string, error) {
     switch sealShapeOf(encoded) {
     case sealShapeNone:

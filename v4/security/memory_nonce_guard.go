@@ -15,7 +15,7 @@ import (
 
 /* MemoryNonceGuardConfig is what the in-process guard declares at construction; the zero value is the default. */
 type MemoryNonceGuardConfig struct {
-    /* MaxEntries bounds the nonces remembered at once: at the ceiling, after the lapsed ones are swept, Remember refuses a new nonce as the error, which its callers treat as the guard failing and refuse the request, so a flood never evicts a live nonce into replayability. 100,000 by default, at least 1, unlimited for a guard bounded by its callers' horizons alone. */
+    /* MaxEntries bounds the nonces remembered at once, 100,000 by default; see .documentation/package/SECURITY.md. */
     MaxEntries bound.Count
 
     /* PurgeInterval is how often the lapsed entries are swept, so distinct nonces at volume do not pay an O(n) sweep on every Remember: 1s by default, at least 1ms, unlimited refused. Correctness never depends on the sweep, since every read checks the entry's expiry. */
@@ -64,7 +64,7 @@ func NewMemoryNonceGuard(config MemoryNonceGuardConfig) *MemoryNonceGuard {
     }
 }
 
-/* MemoryNonceGuard is an in-process NonceGuard backed by a map of nonce expiries. It is suitable for single-instance deployments, tests and local development; a multi-instance deployment must use a shared guard (for example the Redis-backed guard in integrations/rueidis) so a nonce replayed against a different instance is still detected. */
+/* MemoryNonceGuard is an in-process NonceGuard, for single-instance deployments, tests and local development. */
 type MemoryNonceGuard struct {
     clock         clockcontract.Clock
     maxEntries    int

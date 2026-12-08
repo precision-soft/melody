@@ -23,24 +23,24 @@ import (
 
 const hmacTokenSourceName = "hmacInternal"
 
-/* HmacTokenSourceConfig configures the verifying side of the internal-auth scheme, whose secrets provider and application registry are NewHmacTokenSource's arguments. NonceGuard rejects replayed envelopes (defaults to an in-process guard — supply a shared one for multi-instance deployments); MaxFutureExpiry bounds how far ahead an envelope's expiry may sit. */
+/* HmacTokenSourceConfig configures the verifying side of the internal-auth scheme; see .documentation/package/SECURITY.md. */
 type HmacTokenSourceConfig struct {
     NonceGuard securitycontract.NonceGuard
     HeaderName string
 
-    /* Leeway tolerates clock skew on the issued and expiry checks, and the issued check one second more, the resolution of the IssuedAt claim: 5s when left out, bound.Of(time.Duration(0)) for strict, at most 5m, since a wider skew is a misconfigured clock rather than drift, unlimited refused. The nonce guard remembers a nonce for the leeway too, since an envelope past its expiry by less than the leeway is still honoured and must still be refused as a replay. */
+    /* Leeway tolerates clock skew on the issued and expiry checks, 5s by default; see .documentation/package/SECURITY.md. */
     Leeway bound.Duration
 
-    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's ExpiresAt may sit, since the nonce guard remembers each nonce until its envelope expires and the Leeway passes: 1h by default, at least 1s, unlimited refused, so a signer cannot make the guard hold a nonce for as long as it likes. */
+    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's expiry may sit, 1h by default. */
     MaxFutureExpiry bound.Duration
 
-    /* MinimumSecretLength is the fewest bytes a secret the Secrets provider resolves may hold: 32 by default, the RFC 7518 floor for an HMAC-SHA256 key, at least 32, unlimited refused. A shorter secret answers the unavailable token, its cause an infrastructure failure naming the key id that the resolution listener files at Error, so a custom provider handing a short key verifies nothing with it; the static provider refuses one when it is built. */
+    /* MinimumSecretLength is the fewest bytes a resolved secret may hold, 32 by default; see .documentation/package/SECURITY.md. */
     MinimumSecretLength bound.Count
 
     /* ServiceIdentity, when set, turns on audience enforcement: an envelope whose signed Audience differs is refused. Empty skips the audience check. */
     ServiceIdentity string
 
-    /* VerifyBodyBeforeNonce selects the default order of the body and nonce checks. When false (the default) the nonce is consumed before the body is read, so a captured valid envelope can force at most one body buffering — but an on-path party who replays the header with a mutated body burns the nonce and fails the legitimate request as a replay. When true the body hash is verified first, so a body mismatch is rejected without consuming the nonce, at the cost of letting a captured envelope force body buffering until it expires. A route's RouteOptions.Protection.HmacCheckOrder takes precedence, in either direction, for a route that needs the opposite trade-off. */
+    /* VerifyBodyBeforeNonce selects the default order of the body and nonce checks. */
     VerifyBodyBeforeNonce bool
 
     /* Clock is the clock the envelope's time window and the nonce ttl are read from; nil uses the system clock. Inject a frozen clock for deterministic tests. */

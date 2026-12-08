@@ -38,7 +38,12 @@ func (instance limitKeyRule[T]) Check(text string, field string) error {
 }
 
 func (instance limitKeyRule[T]) Describe() string {
-    resolvedDefault, _ := bound.Resolve(bound.Limit[T]{}, instance.rule)
+    /* a default below the minimum is a rule with no default, whose key is absent when empty */
+    defaultText := "none"
+    if true == instance.rule.DefaultUnlimited || instance.rule.Minimum <= instance.rule.Default {
+        resolvedDefault, _ := bound.Resolve(bound.Limit[T]{}, instance.rule)
+        defaultText = resolvedDefault.Limit().String()
+    }
 
     maximum := "none"
     if 0 != instance.rule.Maximum {
@@ -47,7 +52,7 @@ func (instance limitKeyRule[T]) Describe() string {
 
     return fmt.Sprintf(
         "limit default=%s minimum=%s maximum=%s unlimited=%t",
-        resolvedDefault.Limit().String(),
+        defaultText,
         bound.Of(instance.rule.Minimum).String(),
         maximum,
         instance.rule.UnlimitedAdmitted || instance.rule.DefaultUnlimited,
@@ -106,7 +111,7 @@ func (instance choiceKeyRule) Describe() string {
     return "choice " + strings.Join(instance.admitted, "|")
 }
 
-/* ResolveLimitParameter reads a limit parameter as the framework reads its limit keys, so a module's read and the boot check of its key are one parser: empty is absent and takes the rule's default; a refusal is "invalid environment value" naming the key, the rule's error naming the field in its chain. */
+/* ResolveLimitParameter reads a limit parameter as the framework reads its limit keys. */
 func ResolveLimitParameter[T bound.Unit](parameter configcontract.Parameter, environmentKey string, rule bound.Rule[T]) (bound.Resolved[T], error) {
     return resolveParameter(parameter, environmentKey, rule)
 }

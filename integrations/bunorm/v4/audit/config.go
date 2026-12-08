@@ -29,7 +29,7 @@ type EntityOptions struct {
     Table         string
     IgnoredFields []string
 
-    /* CaptureDeleteBeforeImage makes an audited delete load and lock the row first so the trail carries its field values. It costs a select and a row lock on every delete of this entity and turns deleting an absent row into an error, so it is off unless the entity is one whose deleted contents must be recoverable from the trail. */
+    /* CaptureDeleteBeforeImage makes an audited delete load and lock the row first; see the README. */
     CaptureDeleteBeforeImage bool
 }
 
@@ -45,7 +45,7 @@ type Registry struct {
     indexesUnmanaged         bool
 }
 
-/* RegistryConfig declares the registry's defaults: DefaultTable, the audit table an entity writes to unless its options name one, DefaultTable when left out and refused when it is not a plain SQL identifier; TransactionTable, the table EnsureSchema creates and Registry.BeginTransaction writes the transaction rows to, DefaultTransactionTable when left out and refused when it is not a plain SQL identifier; GlobalIgnoredFields, the fields every entity leaves out of its changes. */
+/* RegistryConfig declares the registry's default table, transaction table and globally ignored fields; see the README. */
 type RegistryConfig struct {
     DefaultTable        string
     TransactionTable    string
@@ -100,7 +100,7 @@ func (instance *Registry) Register(entity string, options EntityOptions) *Regist
     return instance
 }
 
-/* EnsureSchema creates the transaction table and every entity's audit table when they are absent, and indexes each audit table by the row it audits and by the transaction that wrote it unless RegistryConfig.IndexesUnmanaged, under the runtime's context. It is a schema door, called once at boot under the boot runtime, a failure failing the boot, or from a command under its run; an absent runtime is refused before any statement. On PostgreSQL the statements run in one transaction behind an advisory lock, so replicas booting together build each table and index once; an index already present under its name is trusted, whatever it covers. */
+/* EnsureSchema creates and indexes the transaction table and every entity's audit table when absent; see the README. */
 func (instance *Registry) EnsureSchema(runtimeInstance containercontract.Runtime, database *bun.DB) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Registry.EnsureSchema"); nil != nilErr {
         return nilErr

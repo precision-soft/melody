@@ -18,6 +18,20 @@ func TestNormalizePublicUrl_AnswersABaseThatNormalizesToItself(t *testing.T) {
     }
 }
 
+func TestNormalizePublicUrl_RefusesAPortOutsideItsRange(t *testing.T) {
+    for _, value := range []string{"http://host:99999999", "http://host:65536", "http://host:0", "https://host:/app"} {
+        if _, refusal := NormalizePublicUrl(value); "a public url's port is a number from 1 to 65535" != refusal {
+            t.Fatalf("expected %q refused for its port, got %q", value, refusal)
+        }
+    }
+
+    for _, value := range []string{"http://host:1", "https://host:65535/app", "http://[::1]:8080"} {
+        if _, refusal := NormalizePublicUrl(value); "" != refusal {
+            t.Fatalf("expected %q admitted, got %q", value, refusal)
+        }
+    }
+}
+
 func TestNormalizePublicUrl_RefusesABaseWithNoHostName(t *testing.T) {
     for _, value := range []string{"https://:8443", "http://:80/app"} {
         if _, refusal := NormalizePublicUrl(value); "a public url names a host" != refusal {

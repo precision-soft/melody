@@ -13,7 +13,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* Compile turns a Configuration into the compiled form the runtime reads. Configuration has only unexported fields and no constructor, so a caller outside this package can pass only the empty one, which compiles to a nil configuration and a nil error, meaning no security was declared. The public path from a declaration to the runtime is Builder.BuildAndCompile. A firewall no declared access control reaches, neither its own nor an inherited global one, is refused: it would authorize every path it claims for every token. */
+/* Compile turns a Configuration into the compiled form the runtime reads; see .documentation/package/SECURITY.md. */
 func Compile(configuration Configuration) (*security.CompiledConfiguration, error) {
     if retryAfterErr := validateGlobalUnavailableRetryAfter(configuration.global); nil != retryAfterErr {
         return nil, retryAfterErr

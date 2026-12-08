@@ -5,7 +5,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* HmacApplicationRegistry maps a calling application name (as carried by the envelope) to the roles its service principal is granted once the envelope is verified. An application absent from the registry, an answer of false, is rejected, so only known callers obtain a token; an error says the registry could not answer, and the verifier answers it as unavailable. */
+/* HmacApplicationRegistry maps a calling application name to the roles of its service principal. */
 type HmacApplicationRegistry interface {
     RolesForApplication(runtimeInstance containercontract.Runtime, application string) ([]string, bool, error)
 }

@@ -119,12 +119,13 @@ func expectPanicNamingField(t *testing.T, field string, callback func()) {
 
 type releaseRecordingConnector struct {
     stallRelease bool
+    acquireFails bool
 
-    mutex             sync.Mutex
-    connects          int
-    closes            int
-    releases          int
-    releaseContextErr error
+    mutex              sync.Mutex
+    connects           int
+    closes             int
+    releases           int
+    releaseContextErr  error
     unlockAnswersFalse bool
 }
 
@@ -172,6 +173,10 @@ func (instance *releaseRecordingConnection) Begin() (driver.Tx, error) {
 func (instance *releaseRecordingConnection) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
     if true == strings.Contains(query, "version()") {
         return &singleValueRows{value: "8.0.36"}, nil
+    }
+
+    if true == instance.connector.acquireFails && true == strings.Contains(query, "pg_try_advisory_lock") {
+        return nil, errors.New("the acquire's answer was lost")
     }
 
     if false == strings.Contains(query, "pg_advisory_unlock") {

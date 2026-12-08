@@ -61,7 +61,7 @@ type scheduledRunEntry struct {
     tickDedup      resolvedEntryTickDedup
 }
 
-/* RunnerCommand runs the cron Configuration in-process: due commands run concurrently, so an entry outliving its interval overlaps itself unless wrapped in lock.NewExclusiveCommand; RunnerConfig.TickDedup runs each tick on one replica; a command still running one ShutdownTimeout past its deadline is abandoned and counted as a failure. */
+/* RunnerCommand runs the cron Configuration in-process; see the README. */
 type RunnerCommand struct {
     entries []*scheduledRunEntry
     now     func() time.Time
@@ -86,7 +86,7 @@ type RunnerCommand struct {
 
 type runReporting struct {
     commandContext *clicontract.CommandContext
-    options         output.Options
+    options        output.Options
     reportIdle     bool
 }
 
@@ -394,7 +394,7 @@ func (instance *RunnerCommand) Run(
     if true == commandContext.Bool(OnceFlagName) {
         /* the minute is dispatched and reported as the wall minute, the form the scheduler loop reports; the clock reading keeps its seconds for the envelope's meta */
         startedAt := instance.nowInZone(location)
-        report, runErr := instance.dispatchDue(runtimeInstance, startedAt.Truncate(time.Minute), true, true)()
+        report, runErr := instance.dispatchDue(runtimeInstance, startedAt.Truncate(time.Minute), startedAt.Location(), true, true)()
 
         return instance.renderRunReport(commandContext, option, startedAt, report, runErr)
     }
@@ -598,7 +598,7 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
         }
 
         for _, evaluation := range evaluations {
-            wait := instance.dispatchDue(runtimeInstance, evaluation.at, evaluation.runFixedTime, evaluation.runWildcard)
+            wait := instance.dispatchDue(runtimeInstance, evaluation.at, now.Location(), evaluation.runFixedTime, evaluation.runWildcard)
 
             if nil == reporting {
                 continue
@@ -677,6 +677,7 @@ type dueReport struct {
 func (instance *RunnerCommand) dispatchDue(
     runtimeInstance containercontract.Runtime,
     at time.Time,
+    zone *time.Location,
     runFixedTime bool,
     runWildcard bool,
 ) func() (dueReport, error) {
@@ -707,7 +708,7 @@ func (instance *RunnerCommand) dispatchDue(
         /* one claim per key, taken without i/o on the tick loop, so two entries of one identity share one verdict */
         var claim *tickClaim
         if nil != dedupRun && false == entry.tickDedup.disabled {
-            key := tickDedupKey(dedupRun.keyPrefix, entry, at, instance.location)
+            key := tickDedupKey(dedupRun.keyPrefix, entry, at, zone)
 
             claim = claims[key]
             if nil == claim {

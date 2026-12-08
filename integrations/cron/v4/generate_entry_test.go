@@ -847,3 +847,18 @@ func TestEntryLogPath_ANameResolvingToTheLogsDirectoryItselfIsRefused(t *testing
         }
     }
 }
+
+func resolveEntryLogPath(
+    commandName string,
+    config *EntryConfig,
+    logsDirectory string,
+    instances int,
+    index int,
+    requiresLogPath bool,
+    logDirectoryOwner string,
+    directoryMode os.FileMode,
+) (logPath string, unownedDirectory string, err error) {
+    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+
+    return logPath, unownedDirectory, err
+}

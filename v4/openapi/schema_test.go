@@ -638,7 +638,7 @@ func TestBuildSchema_EscapedCommaInRegexShorthandPreserved(t *testing.T) {
     }
 }
 
-func TestBuildSchema_QuotedCommaInRegexParameterPreserved(t *testing.T) {
+func TestBuildSchema_QuotedCommaInRegexParameterIsRefusedAsTheValidatorRefusesIt(t *testing.T) {
     components := map[string]*Schema{}
     names := map[reflect.Type]string{}
     visited := map[reflect.Type]bool{}
@@ -654,8 +654,8 @@ func TestBuildSchema_QuotedCommaInRegexParameterPreserved(t *testing.T) {
     if nil == code {
         t.Fatalf("expected a schema for code, got %+v", schema.Properties)
     }
-    if "'a,b'" != code.Pattern {
-        t.Fatalf("expected pattern 'a,b' (quoted comma must not split, matching the runtime validator), got %q", code.Pattern)
+    if "" != code.Pattern {
+        t.Fatalf("expected no pattern for a quoted comma the runtime validator refuses, got %q", code.Pattern)
     }
 }
 

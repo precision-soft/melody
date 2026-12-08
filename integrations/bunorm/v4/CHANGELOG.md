@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `encrypt/migrate.go`, `encrypt/encrypt_database_command.go`: `TableSpecification.Randomize` and the flag `--randomize`, `EncryptDatabaseRandomizeFlagName`, the door that re-seals with a random nonce a deterministic seal already under the target key of a `reencrypt`; set beside `Deterministic` / `--deterministic`, or outside a re-encryption, it is refused before the first query, naming the field or the flag.
+- `encrypt/migrate.go`, `encrypt/encrypt_database_command.go`: `TableSpecification.Randomize` and the flag `--randomize`, `EncryptDatabaseRandomizeFlagName`, the door that re-seals with a random nonce a deterministic seal already under the target key of a `reencrypt`, a `gcm1` seal over a bound column included; set beside `Deterministic` / `--deterministic`, or outside a re-encryption, it is refused before the first query, naming the field or the flag.
 - `connection_parameters.go`: `ConnectionParameters.Format`, `LogValue` and `MarshalJSON` render the parameters with the password redacted, an empty one left empty, so `%v`, `%+v`, a `slog` attribute and a json document of them no longer carry it in clear.
 - `encrypt/encrypt_database_command.go`: `EncryptDatabaseCommandName`, `melody:encrypt:database`, the bulk command's name when its config names none, a compartment's command being it followed by a colon and the compartment's name.
 - `encrypt/encrypt_database_command.go`: the flag names of `melody:encrypt:database` as constants, `EncryptDatabaseTableFlagName`, `EncryptDatabasePrimaryKeyFlagName`, `EncryptDatabaseColumnFlagName`, `EncryptDatabaseTargetKeyFlagName`, `EncryptDatabaseBatchFlagName`, `EncryptDatabaseDeterministicFlagName` and `EncryptDatabaseSealBindingFlagName`, beside `EncryptDatabaseModeFlagName`; the spellings are unchanged.
@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `audit/storage.go`: **Behavioural change**: a `BunStorage` writes through a transaction over its own database carried at any nesting depth of the context, and rides an `audit.WithDatabase` binding of another database only when none is carried, where the innermost caller-made binding won when it was nested inside the unit. See `audit/README.md`.
 - `audit`: **Behavioural change**: `EnsureSchema` and `BeginTransaction` name the transaction table unquoted, as every audit table and index is named, so PostgreSQL folds a mixed-case `RegistryConfig.TransactionTable` to lower case as it folds a mixed-case audit table, where the transaction table alone kept its case quoted.
 - **Behavioural change**: `NewManagerRegistry` refuses a `Parameters.Host` carrying a colon that is not an IPv6 literal, bracketed or not, under `ErrConnectionHostIsInvalid` naming `ProviderDefinition.Parameters.Host`, `ValidateHost` the exported check, where a `host:port` was bracketed as an IPv6 literal, failed its lookup as an outage and left a replica so written to the primary. See the core `UPGRADE.md`.
 - `audit`: **Behavioural change**: on MySQL `EnsureSchema` creates an audit table's `changes` column as `LONGTEXT`, where it was a `TEXT` of 65,535 bytes, past which a strict server refused the entry and the audited write with it; an existing table is left as it is. See the core `UPGRADE.md`.
@@ -103,6 +104,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `manager.go`, `manager_registry.go`: `Manager.CloseWithContext(nil)` and `ManagerRegistry.CloseWithContext(nil)` close with no deadline, where the nil context panicked after the close had started.
 - `transaction.go`: `RunInTransaction` joining a transaction bound by hand through `audit.WithDatabase` no longer judges the isolation or read-only it asks against options the binding cannot state, where every join asking an isolation, or read-only, was refused against the zero options.
 - `encrypt`: on PostgreSQL every migrator run reads a seal held in its bytea hex form, as a text column keeps it and `convert_to` carries it into `bytea`, as `Scan` reads it, the seal it spells, and writes the seal itself back, where a run sealed it again as plaintext and a deterministic lookup stopped matching the row.
 - `split.go`: a reader's lapsed-interval reservation that joined a replica dial started by a reader without one is ended when that dial succeeds, so the next lapsed interval pings the replica and forgets its mark, where the mark stayed probing and, under `HealthProbeDisabled`, answered its old failure until the process restarted.
@@ -140,3 +142,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `go.mod`: `filippo.io/edwards25519` v1.1.1, past the version the advisory names. It did not reach code this module calls.
 - `go.mod`: `golang.org/x/mod` is raised from `v0.33.0` to `v0.40.0`, the version that fixes GO-2026-6179 and GO-2026-6180, and `golang.org/x/sys` from `v0.41.0` to `v0.44.0`, the one that fixes GO-2026-5024; `github.com/joho/godotenv`, which the module's build needs with the workspace off, is listed.
+
+### Documentation
+
+- `README.md`: the provider contract's ownership, retry context and container-level registry, the splitter's construction refusals; the audit readme the recorder's journaling of a refused async entry and `EnsureSchema` as a boot door; the encrypt readme the key provider's obligations and the module without a database; the GoDoc keeps one short line. The readme also states the registry close of a nil context and `DatabaseUnreachable`'s chain, the audit readme the async close of a spent deadline and the file storage's parked write, and the encrypt readme the command's resolver memo, the candidates' key order and a bound column over the fake cipher.

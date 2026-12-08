@@ -45,7 +45,7 @@ var (
     errRotationUnsupported = errors.New("the log journal rotation is supported on unix only")
 )
 
-/* RotationConfig is the rotation policy of a reopenable file writer. A generation is renamed to <path>.1, shifting the older ones up and dropping the one past MaxGenerations, before the write that would pass MaxBytes or once the generation is MaxAge old; a record is never split across two generations, and a record larger than MaxBytes is written alone into a fresh generation. Every writer of the path rotates under an advisory lock on <path>.lock, so several processes sharing one journal rotate it once, and a writer that did not rotate follows the fresh file within a second; a writer finding the lock held writes on and tries again a second later, so holding the lock postpones every rotation. Outside unix the rotation is off, and a MaxBytes or MaxAge set there is refused. */
+/* RotationConfig is the rotation policy of a reopenable file writer; see .documentation/package/LOGGING.md. */
 type RotationConfig struct {
     /* MaxBytes is the size a generation rotates at: DefaultRotationMaxBytes when left out, at least MinimumRotationMaxBytes; bound.UnlimitedCount() turns the size rotation off, for a journal an external logrotate owns. */
     MaxBytes bound.Count

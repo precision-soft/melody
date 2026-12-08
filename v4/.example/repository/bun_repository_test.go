@@ -581,6 +581,8 @@ func TestBunProductRepository_DeleteLocksTheRowAndRecordsInTheSameTransaction(t 
     if false == (0 <= beginAt && beginAt < lockAt && lockAt < deleteAt && deleteAt < auditAt && auditAt < commitAt) {
         t.Fatalf("expected BEGIN, the locked read, the delete, the audit entry and COMMIT in order, got %q", queries)
     }
+
+    assertAuditEntryRecords(t, recorder, "'product', 'prod-7', 'DELETE'", `"old":"Probe"`)
 }
 
 func TestBunProductRepository_DeleteOfAnAbsentRowAnswersFalseAndWritesNothing(t *testing.T) {

@@ -40,7 +40,7 @@ type JsonHandlerConfig struct {
     MediaTypeUnchecked bool
 }
 
-/* JsonHandler binds the request body into RequestBody, validates it and calls handle, reading the body through the door Request.BindJson uses: a Content-Type that is missing or not json refused 415, the configured limit with its 413, the decoder's diagnosis as the refusal's cause, an empty or null body refused. A nil handle is refused at construction. */
+/* JsonHandler binds the request body into RequestBody, validates it and calls handle; see .documentation/package/HTTP.md. */
 func JsonHandler[RequestBody any](
     handle func(runtimeInstance containercontract.Runtime, request httpcontract.Request, body RequestBody) (httpcontract.Response, error),
     config JsonHandlerConfig,

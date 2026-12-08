@@ -21,16 +21,16 @@ import (
 
 /* RememberOptions is what one Remember call declares beyond its bound cache, its key and its callback; the zero value is the default but for Ttl, which is required: stampede protection on, a 30s wait and a cancelable flight. */
 type RememberOptions struct {
-    /* Ttl is the lifetime of the stored value unless the callback chooses its own through RememberItem.SetTtl, handed to the cache's Set: a value of at least 1s, or unlimited for an entry kept until it is deleted or evicted; absent is refused, also where every callback chooses, since the configuration is judged before the cache is read. */
+    /* Ttl is the lifetime of the stored value unless the callback chooses its own; absent is refused. */
     Ttl bound.Duration
 
     /* StampedeProtectionDisabled runs the callback on every miss in the caller's goroutine, under the caller's runtime, with no flight to join. Off, concurrent callers of one key on one cache instance coalesce under a leader. */
     StampedeProtectionDisabled bool
 
-    /* WaitTimeout bounds how long THIS caller waits for the flight, not the computation: 30s by default, 0 takes a memoized answer or none at once, unlimited waits on the flight and the runtime's context alone. Under the cancelable flight a wait shorter than the callback never stores the value when the callback honours its context, a callback that ignores the cancellation still storing it; pair a bounded wait on a slow callback with Detached. */
+    /* WaitTimeout bounds how long this caller waits for the flight, 30s by default; see .documentation/package/CACHE.md. */
     WaitTimeout bound.Duration
 
-    /* Detached keeps the flight running when its last waiter leaves, so the computation completes and stores its value for the callers after it. Off, the last waiter leaving cancels the flight's context and the next caller leads a fresh computation, so a callback that never returns does not pin its key for the life of the process. */
+    /* Detached keeps the flight running when its last waiter leaves; see .documentation/package/CACHE.md. */
     Detached bool
 }
 
@@ -41,7 +41,7 @@ var rememberWaitTimeoutRule = bound.Rule[time.Duration]{
     UnlimitedAdmitted: true,
 }
 
-/* Remember answers the value cached under key as a T, computing it through the callback on a miss and storing it under the configuration's ttl, unless the callback, through its item, chose another ttl or asked that nothing is stored. The bound runtime's context governs this caller's wait and nothing else under a flight: the computation belongs to the flight, and only the last waiter leaving a cancelable flight cancels it. A flight already finished is answered whatever the context says; otherwise the context's cancellation, the wait timeout and the leader's answer race, the first to arrive ending the wait. The callback receives the flight's runtime, never a caller's: a run of its own over the flight's context, in a scope the flight opens behind the leader's and closes once it completed, so a callback resolves its services whichever request ends first; a leader whose runtime opens no child run, the boot runtime, a provider's runtime or a scope of another implementation, lends its own scope over the flight's context, which refuses a resolution once the boot finished or the provider returned; a leader whose scope is closed is answered the closed scope's error, nothing computed. With no flight, the stampede protection disabled or a cache the flight cannot tell apart by its pointer, it runs under the caller's runtime, whose context then governs the computation too. The cache is read and a computed value stored without the cancellation of the context they run under, its values kept, so a done context never refuses a hit and never loses a value already computed. A refused configuration is answered as the error, naming the field, before the cache is read. A ttl the callback chose that the cache refuses is answered as the error once the callback returned, naming RememberItem.Ttl, with nothing stored. A value the callback asked not to store is answered to this caller and to every waiter of its flight, and the next call computes again: under a skipped store, coalescing is the only stampede protection left. Every caller is answered a T of its own, the one the cache reads back: the computed value goes through the cache's RoundTrip before it is stored, so the miss answers what every hit answers, and a value the cache can write but not read back as a T is refused once, naming the key, with nothing stored. An entry the serializer refuses to decode into T, a corrupt payload or one of a kind T cannot hold, is a miss: the callback recomputes and the first computation that stores overwrites it. One key holds one type: callers naming different types under one key never share a flight, and under json a struct written as another struct reads as a hit with the fields they do not share at zero. Remember[any] answers the generic form of the store's encoding, so under json an integer beyond 2^53 comes back changed. */
+/* Remember answers the value cached under key as a T, computing and storing it on a miss; the contract is in .documentation/package/CACHE.md. */
 func Remember[T any](
     boundCache Bound,
     key string,

@@ -10,9 +10,9 @@ import (
 const FrameworkPrefix = "melody."
 
 const (
-    FrameworkAccessLog = FrameworkPrefix + "access_log"
-    FrameworkCors      = FrameworkPrefix + "cors"
-    FrameworkSecurityHeaders = FrameworkPrefix + "security_headers"
+    FrameworkAccessLog        = FrameworkPrefix + "access_log"
+    FrameworkCors             = FrameworkPrefix + "cors"
+    FrameworkSecurityHeaders  = FrameworkPrefix + "security_headers"
     FrameworkRunsAfterFailure = FrameworkPrefix + "runs_after_failure"
 )
 

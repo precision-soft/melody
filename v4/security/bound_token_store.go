@@ -8,7 +8,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* BoundTokenStore is a token store bound to one runtime: every door runs under its context. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the store and binds it at the top of each method, and a compensation that must outlive the request binds it again over a runtime detached from the request's cancellation. */
+/* BoundTokenStore is a token store bound to one runtime, a value for one request, run or delivery. */
 type BoundTokenStore struct {
     runtimeInstance containercontract.Runtime
     storeInstance   securitycontract.GenerationRevocableTokenStore

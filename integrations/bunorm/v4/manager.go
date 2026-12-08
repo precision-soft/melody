@@ -33,8 +33,12 @@ func (instance *Manager) Database() *bun.DB {
     return instance.database
 }
 
-/* CloseWithContext closes the database once, every later call waiting on that same close; see startDatabaseClose for why the close runs on a goroutine of its own and what the deadline ends. */
+/* CloseWithContext closes the database once, every later call waiting on that same close; see startDatabaseClose for why the close runs on a goroutine of its own and what the deadline ends. A nil context sets no deadline. */
 func (instance *Manager) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.closeOnce.Do(
         func() {
             instance.close = startDatabaseClose(instance.database)

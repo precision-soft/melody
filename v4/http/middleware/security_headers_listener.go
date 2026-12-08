@@ -14,7 +14,7 @@ import (
 /* SecurityHeadersResponseListenerPriority runs the listener after the cors response listener (-100) and every listener at the default priority. */
 const SecurityHeadersResponseListenerPriority = -200
 
-/* RegisterSecurityHeadersResponseListener decorates every response the kernel publishes through kernel.response, the ones a kernel.request listener produced and the error pages included, adding headers only. It carries the melody.security_headers tag, which the application declares on kernel.response, so it still runs after a listener ahead of it failed; the 500 the write step substitutes after that publish goes out undecorated. A nil security headers value is refused. */
+/* RegisterSecurityHeadersResponseListener adds the security headers to every response published through kernel.response. */
 func RegisterSecurityHeadersResponseListener(eventDispatcher eventcontract.EventDispatcher, securityHeaders *SecurityHeaders) {
     if nil == securityHeaders {
         exception.Panic(

@@ -22,7 +22,7 @@ type ImpersonationTokenSourceConfig struct {
     /* HeaderName overrides the switch-user header; defaults to DefaultSwitchUserHeaderName. */
     HeaderName string
 
-    /* SwitchRole is the role the admin must hold to be allowed to switch; defaults to contract.RoleAllowedToSwitch. A target holding it, read through the same hierarchy, is refused unless SwitchHolderTargetAdmitted; any other ceiling on whom a holder may become belongs in the resolver, which refuses the identities this admin may not take on. */
+    /* SwitchRole is the role the admin must hold to switch, contract.RoleAllowedToSwitch by default; see .documentation/package/SECURITY.md. */
     SwitchRole string
 
     /* SwitchHolderTargetAdmitted lets a holder of SwitchRole become an identity that holds it too; Go only, for a deployment whose resolver judges every target itself. */

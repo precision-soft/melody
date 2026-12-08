@@ -21,7 +21,7 @@ The event dispatcher is used by framework components (for example, the HTTP kern
     - [`EventDispatcher`](../../event/event_dispatcher.go)
     - [`NewEventDispatcher`](../../event/event_dispatcher.go)
     - [`AddListener` / `RemoveListener`](../../event/event_dispatcher.go)
-    - [`AddSubscriber` / `RemoveSubscriber`](../../event/event_dispatcher.go), by a registration
+    - [`AddSubscriber` / `RemoveSubscriber`](../../event/event_dispatcher.go), by a registration — `AddSubscriber` installs every listener the subscriber declares and answers the registration that owns them, the only handle on that installation; installing one subscriber twice makes two independent installations, a value subscriber is installable, and a nil one is refused
     - [`RegisteredEvents`](../../event/event_dispatcher.go), a method of [`eventcontract.EventDispatcher`](../../event/contract/event_dispatcher.go)
 - Provide a dispatcher adapter that wraps an [`eventcontract.EventDispatcher`](../../event/contract/event_dispatcher.go):
     - [`EventDispatcherAdapter`](../../event/event_dispatcher_adapter.go)
@@ -82,7 +82,8 @@ A dispatch runs the listeners of the event in priority order until one of them f
 
 ## Registering a listener
 
-[`eventcontract.ListenerConfig`](../../event/contract/event_dispatcher.go) is what a registration declares, handed to `AddListener`, `InstallFloorListener` and a subscriber's `SubscribedEvent.Config()`: `Priority` (the highest first), `Name` (what inspection and the journal call the listener, the function's qualified name when empty), `Tags` and `Failure`, an [`eventcontract.ListenerFailureConfig`](../../event/contract/event_dispatcher.go) of `Required`, `MaySkipRequiredListeners` and `ReplacesResponseAfterFailure`, what the listener declares about a dispatch that ends early. The zero value is priority 0 with nothing declared. `RegisteredEvents` reports what each listener declared: `RegisteredListener.Config` is the `ListenerConfig` registered, its tags a copy, beside the resolved `ListenerName` and `RunsAfterFailure`, and `RegisteredEvent.Config` the `EventConfig` declared.
+[`eventcontract.ListenerConfig`](../../event/contract/event_dispatcher.go) is what a registration declares, handed to `AddListener`, `InstallFloorListener` and a subscriber's `SubscribedEvent.Config()`: `Priority` (the highest first), `Name` (what inspection and the journal call the listener, the function's qualified name when empty), `Tags` and `Failure`, an [`eventcontract.ListenerFailureConfig`](../../event/contract/event_dispatcher.go) of `Required`, `MaySkipRequiredListeners` and `ReplacesResponseAfterFailure`, what the listener declares about a dispatch that ends early. The zero value is priority 0 with nothing declared. `RegisteredEvents` reports what each listener declared: `RegisteredListener.Config` is the `ListenerConfig` registered, its tags a copy, beside the resolved `ListenerName` and `RunsAfterFailure`, and `RegisteredEvent.Config` the `EventConfig` declared. `EventDispatcherAdapter.RegisteredEvents` is a point-in-time view, which a concurrent registration or removal is
+observed mid-step in, and dispatch never depends on it; it lists what was registered or declared through the adapter, a listener added directly on the wrapped dispatcher being live but absent, and reads a declaration from the wrapped dispatcher, so an event declared there directly is reported too.
 
 ## Tags, and what still runs after a failure
 
@@ -121,7 +122,7 @@ warning with `refusedBy` `requiredListenerSkipped`, `secondDecision` or `noRespo
 
 A listener may stop propagation, and the listeners behind it then do not run. That is the point of the mechanism, and it is also a way to skip a listener that was never optional — the security firewall's access-control listener, for instance, which sits on `kernel.request` at priority 20. `ListenerConfig.Failure.Required` closes that hole:
 
-- A listener registered with `Failure.Required` must not be skipped. If another listener stops propagation or fails while a required listener behind it has not run, the dispatch returns an [`event.RequiredListenerSkippedError`](../../event/required_listener_skipped_error.go) instead of completing quietly; the failures travel as that refusal's cause. A required listener that ran after the failure as a tagged one was not skipped.
+- A listener registered with `Failure.Required` must not be skipped. If another listener stops propagation or fails while a required listener behind it has not run, the dispatch returns an [`event.RequiredListenerSkippedError`](../../event/required_listener_skipped_error.go) instead of completing quietly; the failures travel as that refusal's cause. Its context names the listener that ended the dispatch under `stoppedByListener`, and [`event.StoppedBeforeDispatch`](../../event/required_listener_skipped_error.go) when the caller handed the event in already stopped, so no listener ran. A required listener that ran after the failure as a tagged one was not skipped.
 - The explicit opt-out, `Failure.MaySkipRequiredListeners`, is for a listener that knowingly short-circuits past required listeners, by a stop or by answering a payload that stops on its answer. It licenses a stop, never a failure: a listener that fails and stops is refused as any other.
 
 Both default off, so a dispatcher whose listeners declare nothing behaves exactly as it would without the mechanism. The security firewall registers its own access-control listener required, so an application using it is covered with no code change.
@@ -194,6 +195,7 @@ A listener receives the event and writes to its payload, and the payload has no 
     - [`NewEventDispatcherAdapter(eventcontract.EventDispatcher) *EventDispatcherAdapter`](../../event/event_dispatcher_adapter.go) — a nil dispatcher is refused
 - [`TagRunsAfterFailure`](../../event/tags.go) — `melody.runs_after_failure`, the tag of a listener that does not depend on the listeners ahead of it; it runs behind a failure on an event that lists it in `EventConfig.TagsToRunAfterFailure`, `kernel.terminate` among them
 - [`type RequiredListenerSkippedError`](../../event/required_listener_skipped_error.go) — built by the dispatcher alone; the cause joins the dispatch's failures, nil when none failed
+- [`const StoppedBeforeDispatch`](../../event/required_listener_skipped_error.go) (`"stoppedBeforeDispatch"`) — the `stoppedByListener` of that refusal for an event dispatched already stopped
 
 ### Container helpers (`event`)
 

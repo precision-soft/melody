@@ -7,7 +7,7 @@ import (
 
 const requestAttributePrivateResponse = "_private_response"
 
-/* MarkResponsePrivate records that the request's answer addresses the client admitted, not every client: a static file server writes Cache-Control private instead of public for it, so a shared cache keeps no copy to hand another client. The security listeners mark a request a firewall rule admitted, an access rule other than PUBLIC_ACCESS claims, or a firewall covers with no access rule claiming it; an application authenticating in a middleware of its own marks the requests it admits from outside the built-in file server. */
+/* MarkResponsePrivate records that the request's answer addresses the admitted client alone; see .documentation/package/HTTP.md. */
 func MarkResponsePrivate(request httpcontract.Request) error {
     if true == exception.IsNil(request) || true == exception.IsNil(request.Attributes()) {
         return exception.NewError("request is nil in mark response private", nil, nil)

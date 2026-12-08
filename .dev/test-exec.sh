@@ -24,11 +24,18 @@ limit_kibibytes() {
     fi
 
     case "${SUFFIX_STRING}" in
-        K) echo "${NUMBER_STRING}" ;;
-        M) echo "$((NUMBER_STRING * 1024))" ;;
-        G) echo "$((NUMBER_STRING * 1024 * 1024))" ;;
-        T) echo "$((NUMBER_STRING * 1024 * 1024 * 1024))" ;;
-        *) echo "$((NUMBER_STRING / 1024))" ;;
+        K) echo "$((10#${NUMBER_STRING}))" ;;
+        M) echo "$((10#${NUMBER_STRING} * 1024))" ;;
+        G) echo "$((10#${NUMBER_STRING} * 1024 * 1024))" ;;
+        T) echo "$((10#${NUMBER_STRING} * 1024 * 1024 * 1024))" ;;
+        *)
+            # a bare number is bytes; under one kibibyte it would read as 0, the watch off, so it is refused instead
+            if (( 0 < 10#${NUMBER_STRING} && 1024 > 10#${NUMBER_STRING} )); then
+                echo "MELODY_TEST_MEMORY_LIMIT without a suffix is in bytes and must be 0 or at least 1024, got '${1}'; did you mean '${1}G'?" >&2
+                exit 2
+            fi
+            echo "$((10#${NUMBER_STRING} / 1024))"
+            ;;
     esac
 }
 

@@ -25,13 +25,14 @@ func (instance *TableBuilder) AddSummaryLine(line string) *TableBuilder {
     return instance
 }
 
+/* AddBlock keeps a copy of the columns, so a caller reusing its slice does not change a block already added. */
 func (instance *TableBuilder) AddBlock(
     title string,
     columns []string,
 ) *TableBlockBuilder {
     block := TableBlock{
         Title:   title,
-        Columns: columns,
+        Columns: slices.Clone(columns),
         Rows:    [][]string{},
     }
 

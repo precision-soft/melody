@@ -11,7 +11,7 @@ const DefaultNamespace = "melody"
 
 const namespaceMaximumLength = 32
 
-/* NamespaceFromRuntime answers the application namespace of the runtime's configuration, DefaultNamespace on any resolution failure, none registered, a closed scope or a wiring error alike, on a typed-nil configuration a foreign scope answers, or when its kernel configuration names none, so a component deriving a default name from the namespace never derives it from an empty one. */
+/* NamespaceFromRuntime answers the runtime's application namespace, DefaultNamespace on any failure. */
 func NamespaceFromRuntime(runtimeInstance containercontract.Runtime) string {
     configuration, configurationErr := ConfigFromRuntime(runtimeInstance)
     if nil != configurationErr || true == exception.IsNil(configuration) {
@@ -26,7 +26,7 @@ func NamespaceFromRuntime(runtimeInstance containercontract.Runtime) string {
     return kernelConfiguration.Namespace()
 }
 
-/* ValidateNamespace is the one rule of an application namespace: 1 to 32 characters of a-z, 0-9, _ and -, beginning and ending with a letter or a digit, so no store separator or glob character can enter a name derived from it. The refusal carries the value; the caller adds the key, field or argument it was read from. */
+/* ValidateNamespace is the one rule of an application namespace; see .documentation/package/CONFIG.md. */
 func ValidateNamespace(namespace string) error {
     if true == isWellFormedNamespace(namespace) {
         return nil

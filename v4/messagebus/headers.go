@@ -74,7 +74,7 @@ func ResolveHeaderLimits(config HeaderLimitsConfig, field string) (HeaderLimits,
     return HeaderLimits{maxCount: maxCount.Value, maxBytes: maxBytes.Value, maxNameLength: maxNameLength.Value, field: field}, nil
 }
 
-/* ValidateHeaders is the rule every transport and store applies before it writes: a name is 1 to MaxNameLength characters of letters, digits, ".", "_" and "-" beginning with a letter or a digit, a value is valid utf-8 with no control character, and the count and the bytes stay within the limits; a refusal never carries a value. */
+/* ValidateHeaders is the rule every transport and store applies to the headers before it writes. */
 func ValidateHeaders(headers map[string]string, limits HeaderLimits) error {
     if 0 == limits.maxCount {
         limits.maxCount = DefaultHeaderMaxCount

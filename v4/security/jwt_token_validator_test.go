@@ -156,6 +156,43 @@ func TestJwtTokenValidator_RejectsBadSignature(t *testing.T) {
     }
 }
 
+func signJwtSegments(secret []byte, headerSegment string, payloadSegment string) string {
+    signingInput := headerSegment + "." + payloadSegment
+
+    mac := hmac.New(sha256.New, secret)
+    mac.Write([]byte(signingInput))
+
+    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func TestJwtTokenValidator_RefusesEveryMalformedStructure(t *testing.T) {
+    secret := []byte("super-secret-padded-to-the-hs256-minimum")
+    validator := newTestJwtValidator(secret, JwtConfig{})
+
+    validHeader := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+    validPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user-1","exp":4102444800}`))
+    notJson := base64.RawURLEncoding.EncodeToString([]byte("not json"))
+
+    for _, probe := range []struct {
+        name     string
+        token    string
+        expected string
+    }{
+        {name: "two segments", token: validHeader + "." + validPayload, expected: "jwt has an invalid structure"},
+        {name: "four segments", token: signJwtSegments(secret, validHeader, validPayload) + ".extra", expected: "jwt has an invalid structure"},
+        {name: "header not base64url", token: signJwtSegments(secret, "!!!", validPayload), expected: "jwt header is not valid base64url"},
+        {name: "header not json", token: signJwtSegments(secret, notJson, validPayload), expected: "jwt header is not valid json"},
+        {name: "signature not base64url", token: validHeader + "." + validPayload + ".!!!", expected: "jwt signature is not valid base64url"},
+        {name: "payload not base64url", token: signJwtSegments(secret, validHeader, "!!!"), expected: "jwt payload is not valid base64url"},
+        {name: "payload not json", token: signJwtSegments(secret, validHeader, notJson), expected: "jwt payload is not valid json"},
+    } {
+        _, validateErr := validator.Validate(testRuntime(), probe.token)
+        if nil == validateErr || probe.expected != exception.FromError(validateErr).Message() {
+            t.Fatalf("%s: expected %q, got %v", probe.name, probe.expected, validateErr)
+        }
+    }
+}
+
 func TestJwtTokenValidator_RejectsTokenWithoutExpByDefault(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
     validator := newTestJwtValidator(secret, JwtConfig{})

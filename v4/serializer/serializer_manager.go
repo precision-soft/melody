@@ -19,7 +19,7 @@ const notAcceptableMessage = "the accept header refuses every available media ty
 
 /* SerializerManagerConfig is what a manager negotiates with beyond its serializers; the zero value is the default. */
 type SerializerManagerConfig struct {
-    /* MaxAcceptMembers bounds the members of an Accept header the negotiation reads: 64 when left out, at least 1, unlimited refused, since the header is the client's and every member is weighed against every serializer. A header holding more, or a member holding more parameters, is refused whole with ErrNotAcceptable, a member past the bound possibly carrying a refusal. */
+    /* MaxAcceptMembers bounds the members of an Accept header the negotiation reads, 64 by default. */
     MaxAcceptMembers bound.Count
 }
 

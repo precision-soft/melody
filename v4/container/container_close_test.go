@@ -4807,6 +4807,159 @@ func TestRegister_AConcreteTypeCarryingCloseAloneIsRefusedAtEveryRegistrationDoo
     }
 }
 
+type pointerContextCloseService struct {
+    name string
+}
+
+func (instance *pointerContextCloseService) CloseWithContext(_ context.Context) error {
+    return nil
+}
+
+type pointerPlainCloseService struct {
+    name string
+}
+
+func (instance *pointerPlainCloseService) Close() error {
+    return nil
+}
+
+type pointerCloseDoorStringer interface {
+    String() string
+}
+
+func (instance pointerContextCloseService) String() string {
+    return instance.name
+}
+
+func TestRegister_AValueTypeWhosePointerCarriesTheCloseDoorIsRefusedAtEveryRegistrationDoor(t *testing.T) {
+    contextProvider := func(_ containercontract.Resolver) (pointerContextCloseService, error) {
+        return pointerContextCloseService{}, nil
+    }
+    plainProvider := func(_ containercontract.Resolver) (pointerPlainCloseService, error) {
+        return pointerPlainCloseService{}, nil
+    }
+
+    doors := map[string]func(serviceContainer containercontract.Container) error{
+        "Register[T] context door": func(serviceContainer containercontract.Container) error {
+            return Register[pointerContextCloseService](serviceContainer, "pointer.close", contextProvider, RegisterOptions{})
+        },
+        "Register[T] plain door": func(serviceContainer containercontract.Container) error {
+            return Register[pointerPlainCloseService](serviceContainer, "pointer.close", plainProvider, RegisterOptions{})
+        },
+        "RegisterType[T]": func(serviceContainer containercontract.Container) error {
+            return RegisterType[pointerContextCloseService](serviceContainer, contextProvider, RegisterOptions{})
+        },
+        "Registrar.Register": func(serviceContainer containercontract.Container) error {
+            return serviceContainer.Register("pointer.close", contextProvider, RegisterOptions{})
+        },
+        "RegisterScoped[T]": func(serviceContainer containercontract.Container) error {
+            return RegisterScoped[pointerContextCloseService](serviceContainer, "pointer.close", contextProvider, RegisterOptions{})
+        },
+        "scope RegisterScoped": func(serviceContainer containercontract.Container) error {
+            scope := serviceContainer.NewScope()
+            defer func() {
+                _ = scope.CloseWithContext(context.Background())
+            }()
+
+            return scope.(containercontract.ScopedRegistrar).RegisterScoped("pointer.close", contextProvider, RegisterOptions{})
+        },
+    }
+
+    for door, register := range doors {
+        serviceContainer := NewContainer(ContainerConfig{})
+        registerErr := register(serviceContainer)
+        if false == errors.Is(registerErr, ErrCloseDoorRequired) {
+            t.Fatalf("%s: expected ErrCloseDoorRequired, got %v", door, registerErr)
+        }
+
+        if true == serviceContainer.Has("pointer.close") {
+            t.Fatalf("%s: expected nothing registered under the refused name", door)
+        }
+
+        renderedContext := fmt.Sprintf("%v", registerErr.(*exception.Error).Context())
+        if false == strings.Contains(renderedContext, "pointerType:*container.pointer") {
+            t.Fatalf("%s: expected the refusal to name the pointer type, got %s", door, renderedContext)
+        }
+    }
+}
+
+type valueContextCloseService struct {
+    closeCalls *atomic.Int32
+}
+
+func (instance valueContextCloseService) CloseWithContext(_ context.Context) error {
+    instance.closeCalls.Add(1)
+
+    return nil
+}
+
+func (instance *valueContextCloseService) Close() error {
+    return nil
+}
+
+func TestRegister_AValueTypeCarryingTheContextDoorOnTheValueIsAdmittedAndClosed(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    closeCalls := &atomic.Int32{}
+
+    MustRegister[valueContextCloseService](serviceContainer, "value.close", func(_ containercontract.Resolver) (valueContextCloseService, error) {
+        return valueContextCloseService{closeCalls: closeCalls}, nil
+    }, RegisterOptions{})
+
+    if _, getErr := serviceContainer.Get(t.Context(), "value.close"); nil != getErr {
+        t.Fatalf("unexpected resolution error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if 1 != closeCalls.Load() {
+        t.Fatalf("expected the value's own door closed once, got %d", closeCalls.Load())
+    }
+}
+
+func TestRegister_AValueTypeWhosePointerCarriesTheCloseDoorIsAdmittedWithACloser(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    closerCalls := 0
+    MustRegister[pointerContextCloseService](serviceContainer, "pointer.close", func(_ containercontract.Resolver) (pointerContextCloseService, error) {
+        return pointerContextCloseService{}, nil
+    }, RegisterOptions{Closer: NewCloser(func(_ context.Context, value pointerContextCloseService) error {
+        closerCalls = closerCalls + 1
+
+        return value.CloseWithContext(context.Background())
+    })})
+
+    if _, getErr := serviceContainer.Get(t.Context(), "pointer.close"); nil != getErr {
+        t.Fatalf("unexpected resolution error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if 1 != closerCalls {
+        t.Fatalf("expected the closer once, got %d", closerCalls)
+    }
+}
+
+func TestResolve_AValueWhosePointerCarriesTheCloseDoorBehindAnInterfaceProviderIsRefusedAtCreation(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    MustRegister[pointerCloseDoorStringer](serviceContainer, "interface.typed", func(_ containercontract.Resolver) (pointerCloseDoorStringer, error) {
+        return pointerContextCloseService{name: "value"}, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    _, getErr := serviceContainer.Get(t.Context(), "interface.typed")
+    if false == errors.Is(getErr, ErrCloseDoorRequired) {
+        t.Fatalf("expected the creation refused with ErrCloseDoorRequired, got %v", getErr)
+    }
+
+    overrideErr := serviceContainer.OverrideInstance("interface.typed", pointerContextCloseService{name: "override"}, containercontract.OverrideOptions{})
+    if false == errors.Is(overrideErr, ErrCloseDoorRequired) {
+        t.Fatalf("expected the override refused with ErrCloseDoorRequired, got %v", overrideErr)
+    }
+}
+
 func TestRegister_ACloseOnlyTypeIsAdmittedWithACloserAndClosedThroughIt(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
     service := &plainCloseOnlyService{}
@@ -5903,5 +6056,43 @@ func TestContainer_Close_ARingClosedOnlyThroughTwoNamesAnsweringOneInstanceIsRep
     closeErr := serviceContainer.CloseWithContext(context.Background())
     if nil == closeErr || false == strings.Contains(closeErr.Error(), "dependency cycle detected") {
         t.Fatalf("expected the ring the fold closes to be reported as a cycle, got %v", closeErr)
+    }
+}
+
+func TestSealBootDeclarations_RefusesALaterBootDeclarationAndAdmitsEveryOtherRegistration(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    provider := func(_ containercontract.Resolver) (*contextCloseRecorder, error) {
+        return &contextCloseRecorder{}, nil
+    }
+
+    MustRegister[*contextCloseRecorder](serviceContainer, "sealed.before", provider, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegister[*contextCloseRecorder](serviceContainer, "sealed.dependency", provider, RegisterOptions{TypeRegistrationDisabled: true})
+
+    serviceContainer.(*container).SealBootDeclarations()
+
+    for name, options := range map[string]RegisterOptions{
+        "built.at.boot":  {BuiltAtBoot: true, TypeRegistrationDisabled: true},
+        "teardown.names": {TeardownDependencyNames: []string{"sealed.dependency"}, TypeRegistrationDisabled: true},
+        "teardown.types": {TeardownDependencyTypes: []reflect.Type{reflect.TypeFor[*contextCloseRecorder]()}, TypeRegistrationDisabled: true},
+        "optional.names": {OptionalTeardownDependencyNames: []string{"sealed.dependency"}, TypeRegistrationDisabled: true},
+        "optional.types": {OptionalTeardownDependencyTypes: []reflect.Type{reflect.TypeFor[*contextCloseRecorder]()}, TypeRegistrationDisabled: true},
+    } {
+        registerErr := Register[*contextCloseRecorder](serviceContainer, name, provider, options)
+        if false == errors.Is(registerErr, ErrBootDeclarationsSealed) || true == serviceContainer.Has(name) {
+            t.Fatalf("%s: expected ErrBootDeclarationsSealed and nothing registered, got %v", name, registerErr)
+        }
+    }
+
+    declareErr := serviceContainer.(*container).DeclareTeardownDependency("sealed.before", []string{"sealed.dependency"})
+    if false == errors.Is(declareErr, ErrBootDeclarationsSealed) {
+        t.Fatalf("expected the declaration refused, got %v", declareErr)
+    }
+
+    if registerErr := Register[*contextCloseRecorder](serviceContainer, "sealed.after", provider, RegisterOptions{TypeRegistrationDisabled: true}); nil != registerErr {
+        t.Fatalf("expected a plain registration admitted, got %v", registerErr)
+    }
+
+    if 0 != len(serviceContainer.(*container).BuiltAtBootRegistrations()) {
+        t.Fatalf("expected no built-at-boot registration recorded")
     }
 }

@@ -110,7 +110,7 @@ func unavailableRequestSessionRefusal(cause error) error {
     return cause
 }
 
-/* SetRequestSessionTtl gives the request's session a lifetime of its own, a "remember me" sign-in, through the session manager's SetSessionTtl: persisted with it, carried across a rotation and written as the cookie's Max-Age; absent goes back to the manager's ttl, and a ttl past ManagerConfig.MaxSessionTtl is refused. It touches no storage: the response's save stores it. */
+/* SetRequestSessionTtl gives the request's session a lifetime of its own; see .documentation/package/SESSION.md. */
 func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) error {
     if true == exception.IsNil(request) {
         return exception.NewError("request is nil in set request session ttl", nil, nil)

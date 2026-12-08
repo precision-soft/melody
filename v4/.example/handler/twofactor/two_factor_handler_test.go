@@ -334,6 +334,58 @@ func TestEnrollHandlerReplacesWithARecoveryCodeRedeemedFirst(t *testing.T) {
     }
 }
 
+func TestEnrollHandler_ARefusedReplacementLeavesTheRecoveryCodeUnspent(t *testing.T) {
+    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+    connector.insertErr = errors.New("the pending enrollment could not be written")
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", map[string]string{melodysecurity.DefaultTotpRecoveryHeaderName: "recovery-one"})
+
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, nil, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusInternalServerError != response.StatusCode() {
+        t.Fatalf("expected a refused write answered 500, got %v, %v", response, handlerErr)
+    }
+
+    connector.mutex.Lock()
+    commits, rollbacks := connector.commits, connector.rollbacks
+    connector.mutex.Unlock()
+    if 0 != commits || 1 != rollbacks {
+        t.Fatalf("expected the redemption rolled back with the refused write, got %d commits and %d rollbacks, statements %q", commits, rollbacks, connector.recorded())
+    }
+}
+
+func TestEnrollHandler_RefundsTheRecoveryCodesBudgetUnitWhenTheReplacementWriteFails(t *testing.T) {
+    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
+    connector.insertErr = errors.New("the pending enrollment could not be written")
+    budget := &countingFactorBudget{allowance: 5}
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", map[string]string{melodysecurity.DefaultTotpRecoveryHeaderName: "recovery-one"})
+
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, budget, fixturePasswordCheck)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusInternalServerError != response.StatusCode() {
+        t.Fatalf("expected a refused write answered 500, got %v, %v", response, handlerErr)
+    }
+
+    if 1 != budget.refunds || 1 != budget.spent {
+        t.Fatalf("expected the recovery code's unit refunded and the password's kept, got %d refunds and %d spent", budget.refunds, budget.spent)
+    }
+}
+
+func TestEnrollHandler_RefundsTheBudgetUnitWhenThePasswordCheckFails(t *testing.T) {
+    store, _ := enrolledStore(t, "", "")
+    budget := &countingFactorBudget{allowance: 5}
+    failingCheck := func(melodycontainercontract.Runtime, string, string) (bool, error) {
+        return false, errors.New("the directory is unreachable")
+    }
+
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", nil)
+    response, handlerErr := EnrollHandler(fixedStore(store), nil, budget, failingCheck)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusInternalServerError != response.StatusCode() {
+        t.Fatalf("expected a failed password check answered 500, got %v, %v", response, handlerErr)
+    }
+
+    if 1 != budget.refunds || 0 != budget.spent {
+        t.Fatalf("expected the unit refunded, got %d refunds and %d spent", budget.refunds, budget.spent)
+    }
+}
+
 type recordingNonceGuard struct {
     ttlList []bound.Duration
 }
@@ -380,17 +432,27 @@ type countingFactorBudget struct {
     allowance int
     spent     int
     releases  int
+    refunds   int
     spendErr  error
 }
 
-func (instance *countingFactorBudget) Spend(melodycontainercontract.Runtime, string) error {
+func (instance *countingFactorBudget) Spend(melodycontainercontract.Runtime, string) (melodyhttpcontract.RateLimitDecision, error) {
     instance.spent++
     if nil != instance.spendErr {
-        return instance.spendErr
+        return melodyhttpcontract.RateLimitDecision{}, instance.spendErr
     }
 
     if instance.allowance < instance.spent {
-        return &examplesecurity.SecondFactorBudgetSpentError{RetryAfter: 30 * time.Second}
+        return melodyhttpcontract.RateLimitDecision{}, &examplesecurity.SecondFactorBudgetSpentError{RetryAfter: 30 * time.Second}
+    }
+
+    return melodyhttpcontract.RateLimitDecision{Allowed: true}, nil
+}
+
+func (instance *countingFactorBudget) Refund(_ melodycontainercontract.Runtime, _ string, decision melodyhttpcontract.RateLimitDecision) error {
+    if true == decision.Allowed {
+        instance.refunds++
+        instance.spent--
     }
 
     return nil

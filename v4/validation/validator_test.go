@@ -940,14 +940,14 @@ func buildDeepValidationChain(levels int, deepestName string) *deepValidationNod
 func TestValidateStruct_EnforcesConstraintsAtTheDeepestAllowedNestingLevel(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(32, ""), ValidateOptions{}))
-    requireNoValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(32, "leaf"), ValidateOptions{}))
+    requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(65, ""), ValidateOptions{}))
+    requireNoValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(65, "leaf"), ValidateOptions{}))
 }
 
 func TestValidateStruct_FailsClosedPastTheNestingDepthLimit(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    validationErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(33, ""), ValidateOptions{}))
+    validationErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(66, ""), ValidateOptions{}))
 
     for _, validationError := range validationErrors {
         if ErrorNestingDepthExceeded == validationError.Code() {
@@ -1171,14 +1171,14 @@ func TestValidateStruct_FailsClosedPastTheNestingDepthLimitThroughCollections(t 
 func TestValidator_FreeFormMapPayloadIsNotRejectedUpToTheNestingDepthLimit(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    for _, levels := range []int{1, 8, 31, 32} {
+    for _, levels := range []int{1, 8, 63, 64} {
         errs := validatorInstance.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(levels)}, ValidateOptions{})
         if nil != errs {
             t.Fatalf("expected %d levels of tag-free json to validate, got %v", levels, errs)
         }
     }
 
-    for _, levels := range []int{33, 40, 80} {
+    for _, levels := range []int{65, 80, 160} {
         validationErrors := requireValidationErrors(
             t,
             validatorInstance.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(levels)}, ValidateOptions{}),
@@ -1294,7 +1294,7 @@ func buildTaglessDepthChain(levels int) *taglessDepthNode {
 func TestValidateStruct_TaglessChainPastTheNestingDepthLimitIsAccepted(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    for _, levels := range []int{33, 40, 80} {
+    for _, levels := range []int{66, 80, 160} {
         errs := validatorInstance.Validate(testValidationRuntime(), buildTaglessDepthChain(levels), ValidateOptions{})
         if nil != errs {
             t.Fatalf("expected %d tag-free levels to validate, got %v", levels, errs)
@@ -1303,9 +1303,9 @@ func TestValidateStruct_TaglessChainPastTheNestingDepthLimitIsAccepted(t *testin
 }
 
 func TestValidateStruct_DepthCutReportsOnlyTheTruncatedSubtree(t *testing.T) {
-    validatorInstance := NewValidator(ValidatorConfig{})
+    validatorInstance := NewValidator(ValidatorConfig{MaxRenderedPathLength: bound.Of(1024)})
 
-    validationErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(33, ""), ValidateOptions{}))
+    validationErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildDeepValidationChain(66, ""), ValidateOptions{}))
 
     if 1 != len(validationErrors) {
         t.Fatalf("expected exactly one error at the cut, got %q", validationErrors.Error())
@@ -1316,7 +1316,7 @@ func TestValidateStruct_DepthCutReportsOnlyTheTruncatedSubtree(t *testing.T) {
     }
 
     expectedPath := "child"
-    for level := 3; level <= 33; level++ {
+    for level := 3; level <= 66; level++ {
         expectedPath = expectedPath + ".child"
     }
 
@@ -1347,12 +1347,12 @@ func buildInterfaceMemberChain(levels int, payload any) *interfaceMemberNode {
 func TestValidateStruct_DepthCutAnswersForATagReachedThroughAnInterfaceMember(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    belowErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildInterfaceMemberChain(20, interfaceMemberLeaf{}), ValidateOptions{}))
+    belowErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildInterfaceMemberChain(64, interfaceMemberLeaf{}), ValidateOptions{}))
     if ConstraintNotBlankErrorIsBlank != belowErrors[0].Code() {
         t.Fatalf("expected the tag below the cap to be enforced, got %q", belowErrors.Error())
     }
 
-    pastErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildInterfaceMemberChain(33, interfaceMemberLeaf{}), ValidateOptions{}))
+    pastErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildInterfaceMemberChain(65, interfaceMemberLeaf{}), ValidateOptions{}))
     if ErrorNestingDepthExceeded != pastErrors[0].Code() {
         t.Fatalf("expected the cut to report the truncated subtree, got %q", pastErrors.Error())
     }
@@ -1448,9 +1448,9 @@ func buildEmptyMemberDepthChain(levels int, items []emptyMemberDepthLeaf) emptyM
 func TestValidateStruct_DepthCutIgnoresAnEmptyMemberPastTheLimit(t *testing.T) {
     validatorInstance := NewValidator(ValidatorConfig{})
 
-    requireNoValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildEmptyMemberDepthChain(33, []emptyMemberDepthLeaf{}), ValidateOptions{}))
+    requireNoValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildEmptyMemberDepthChain(65, []emptyMemberDepthLeaf{}), ValidateOptions{}))
 
-    filledErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildEmptyMemberDepthChain(33, []emptyMemberDepthLeaf{{}}), ValidateOptions{}))
+    filledErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), buildEmptyMemberDepthChain(65, []emptyMemberDepthLeaf{{}}), ValidateOptions{}))
     if 1 != len(filledErrors) {
         t.Fatalf("expected only the populated member to be reported, got %q", filledErrors.Error())
     }
@@ -2309,12 +2309,12 @@ type sharedDepthRoot struct {
 }
 
 func TestValidator_ASharedPointerReachedAtTwoDepthsIsWalkedAtEach(t *testing.T) {
-    validatorInstance := NewValidator(ValidatorConfig{})
+    validatorInstance := NewValidator(ValidatorConfig{MaxRenderedPathLength: bound.Of(1024)})
 
     holder := &sharedDepthHolder{Inner: &sharedDepthItem{Name: ""}}
 
     deep := &sharedDepthLink{Holder: holder}
-    for link := 0; link < 30; link++ {
+    for link := 0; link < 64; link++ {
         deep = &sharedDepthLink{Next: deep}
     }
 
@@ -2722,7 +2722,7 @@ func TestValidator_ADeepListOfTruncatedListsAnswersOneDepthCutUnderTheListsPathW
         Metadata any `json:"metadata"`
     }
 
-    body, listPath := deepLongKeyDocument(30, `[0]`, 61499)
+    body, listPath := deepLongKeyDocument(63, `[0]`, 61499)
 
     target := payload{}
     if err := json.Unmarshal(body, &target); nil != err {
@@ -2757,7 +2757,7 @@ func buildFreeFormNestingAbove(levels int, members map[string]any) (map[string]a
 }
 
 func TestValidator_ATruncatedMapOfNonEmptyMembersAnswersOneEntryUnderTheMapsPath(t *testing.T) {
-    metadata, mapPath := buildFreeFormNestingAbove(32, map[string]any{
+    metadata, mapPath := buildFreeFormNestingAbove(64, map[string]any{
         "first":  map[string]any{"leaf": "value"},
         "second": []any{"value"},
         "third":  map[string]any{"leaf": "value"},
@@ -2775,7 +2775,7 @@ func TestValidator_ATruncatedMapOfNonEmptyMembersAnswersOneEntryUnderTheMapsPath
 }
 
 func TestValidator_ATruncatedContainerOfNullOrEmptyMembersAnswersNoEntry(t *testing.T) {
-    metadata, _ := buildFreeFormNestingAbove(32, map[string]any{
+    metadata, _ := buildFreeFormNestingAbove(64, map[string]any{
         "absent": nil,
         "map":    map[string]any{},
         "list":   []any{},
@@ -2790,17 +2790,17 @@ func TestValidator_TruncatedStructFieldsKeepOneEntryPerFieldUnderTheFieldsPath(t
         ItemMap: map[string]emptyMemberDepthLeaf{"key": {}},
     }
 
-    for level := 1; level < 33; level++ {
+    for level := 1; level < 65; level++ {
         wrapper = &emptyMemberDepthWrapper{Inner: wrapper}
     }
 
-    errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), *wrapper, ValidateOptions{}))
+    errors := requireValidationErrors(t, NewValidator(ValidatorConfig{MaxRenderedPathLength: bound.Of(1024)}).Validate(testValidationRuntime(), *wrapper, ValidateOptions{}))
 
     if 2 != len(errors) {
         t.Fatalf("expected one entry per truncated field, got %q", errors.Error())
     }
 
-    expectedPrefix := strings.Repeat("inner.", 32)
+    expectedPrefix := strings.Repeat("inner.", 64)
     fields := map[string]bool{errors[0].Field(): true, errors[1].Field(): true}
     if false == fields[expectedPrefix+"items"] || false == fields[expectedPrefix+"itemMap"] {
         t.Fatalf("expected the entries under the fields' own paths, got %v", fields)
@@ -2910,7 +2910,7 @@ func TestValidator_TheBudgetCountsTheErrorsOfEveryDoor(t *testing.T) {
     }
 
     errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), payload{
-        Metadata: buildFreeFormNesting(33),
+        Metadata: buildFreeFormNesting(65),
         Items:    make([]element, maxValidationErrors/2),
     }, ValidateOptions{}))
 
@@ -3203,18 +3203,18 @@ func TestNewValidator_AppliesEachConfiguredLimit(t *testing.T) {
     }
 
     shallowValidator := NewValidator(ValidatorConfig{MaxNestingDepth: bound.Of(16)})
-    if errs := shallowValidator.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(8)}, ValidateOptions{}); nil != errs {
-        t.Fatalf("expected 8 levels within a depth of 16, got %v", errs)
+    if errs := shallowValidator.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(16)}, ValidateOptions{}); nil != errs {
+        t.Fatalf("expected 16 levels within a depth of 16, got %v", errs)
     }
-    depthErrors := requireValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(9)}, ValidateOptions{}))
-    if 1 != len(depthErrors) || ErrorNestingDepthExceeded != depthErrors[0].Code() || 16 != depthErrors[0].Context()["maxDepth"] || "metadata[k][k][k][k][k][k][k]" != depthErrors[0].Field() {
-        t.Fatalf("expected 9 levels cut once at the configured depth of 16 under the map's path, got %v", depthErrors)
+    depthErrors := requireValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), freeFormPayload{Name: "given", Metadata: buildFreeFormNesting(17)}, ValidateOptions{}))
+    if 1 != len(depthErrors) || ErrorNestingDepthExceeded != depthErrors[0].Code() || 16 != depthErrors[0].Context()["maxDepth"] || "metadata"+strings.Repeat("[k]", 15) != depthErrors[0].Field() {
+        t.Fatalf("expected 17 levels cut once at the configured depth of 16 under the map's path, got %v", depthErrors)
     }
 
-    requireNoValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), buildDeepValidationChain(8, "leaf"), ValidateOptions{}))
-    chainErrors := requireValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), buildDeepValidationChain(9, "leaf"), ValidateOptions{}))
+    requireNoValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), buildDeepValidationChain(17, "leaf"), ValidateOptions{}))
+    chainErrors := requireValidationErrors(t, shallowValidator.Validate(testValidationRuntime(), buildDeepValidationChain(18, "leaf"), ValidateOptions{}))
     if 1 != len(chainErrors) || ErrorNestingDepthExceeded != chainErrors[0].Code() {
-        t.Fatalf("expected a nine-level chain cut at the configured depth of 16, got %v", chainErrors)
+        t.Fatalf("expected an eighteen-level chain cut at the configured depth of 16, got %v", chainErrors)
     }
 
     type item struct {
@@ -3692,5 +3692,62 @@ func TestValidator_AZeroValueRefusesAFrameworkNameAndStaysUsable(t *testing.T) {
         }
     case <-time.After(5 * time.Second):
         t.Fatalf("expected the registry usable after the refusal, the validation is blocked")
+    }
+}
+
+func TestValidator_OneLevelOfABodyDecodedIntoAnInterfaceCostsOneLevelOfDepth(t *testing.T) {
+    type payload struct {
+        Body any `json:"body"`
+    }
+
+    for levels, cut := range map[int]bool{64: false, 65: true} {
+        document := `{"body":` + strings.Repeat(`{"k":`, levels-1) + `{"leaf":"value"}` + strings.Repeat(`}`, levels-1) + `}`
+
+        target := payload{}
+        if err := json.Unmarshal([]byte(document), &target); nil != err {
+            t.Fatalf("unexpected decode error: %v", err)
+        }
+
+        errs := NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), &target, ValidateOptions{})
+        if false == cut {
+            if nil != errs {
+                t.Fatalf("expected %d json levels within the default depth of 64, got %v", levels, errs)
+            }
+
+            continue
+        }
+
+        validationErrors := requireValidationErrors(t, errs)
+        if 1 != len(validationErrors) || ErrorNestingDepthExceeded != validationErrors[0].Code() {
+            t.Fatalf("expected %d json levels cut once, got %q", levels, validationErrors.Error())
+        }
+    }
+}
+
+func TestValidator_AChainOfIndirectionsStillReachesTheCut(t *testing.T) {
+    var value any = interfaceMemberLeaf{}
+    for link := 0; link < 100; link++ {
+        holder := value
+        value = &holder
+    }
+
+    validationErrors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), value, ValidateOptions{}))
+    if 1 != len(validationErrors) || ErrorNestingDepthExceeded != validationErrors[0].Code() {
+        t.Fatalf("expected a chain of 100 pointers to interfaces cut at the depth, got %q", validationErrors.Error())
+    }
+}
+
+func TestValidator_EachLinkOfAPointerToInterfaceChainCostsTwoLevels(t *testing.T) {
+    for links, expectedCode := range map[int]string{32: ConstraintNotBlankErrorIsBlank, 33: ErrorNestingDepthExceeded} {
+        var value any = interfaceMemberLeaf{}
+        for link := 0; link < links; link++ {
+            holder := value
+            value = &holder
+        }
+
+        validationErrors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), value, ValidateOptions{}))
+        if 1 != len(validationErrors) || expectedCode != validationErrors[0].Code() {
+            t.Fatalf("expected %d links of *any answered %s under the default 64 levels, got %q", links, expectedCode, validationErrors.Error())
+        }
     }
 }

@@ -31,7 +31,7 @@ func loggerCauseChainDepth(logger loggingcontract.Logger) int {
     return logger.CauseChainDepth()
 }
 
-/* LogError writes one record for the error, or none when it is nil, a typed nil or already logged; the mark is read at the depth exception.MarkLogged writes it. A top-level *exception.Error contributes its own level, message and context, while any other error is logged at error level under its full message, with the nearest provider's context and its cause chain; either chain is written to the logger's CauseChainDepth. A nil logger falls back to the standard library's log package, its default logger writing the level, the message and the context as one text line. */
+/* LogError writes one record for the error, or none when it is nil or already logged; see .documentation/package/LOGGING.md. */
 func LogError(logger loggingcontract.Logger, err error) {
     if true == exception.IsNil(err) {
         return

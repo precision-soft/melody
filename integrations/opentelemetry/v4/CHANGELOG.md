@@ -40,6 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `otlp/ignored_environment.go`: `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` are named by the `opentelemetry.otlp.ignoredEnvironment` warning, since the transport is `Config.Protocol` alone.
 - `otlp`: the `opentelemetry.otlp.ignoredEnvironment` warning names `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` and `OTEL_BSP_SCHEDULE_DELAY`, which `Config.Sampling` and `Config.BatchTimeout` override, defaults included, where they were overridden unnamed.
 - `otlp`: a `Config` without a `ServiceVersion` exports no `service.version` resource attribute, where it exported an empty one.
 - the metrics and tracing middlewares record the committed status of a response a handler cut with `net/http`'s `ErrAbortHandler` after its header, the span marked `handler aborted the response`, as the handler decorator does, where they recorded a 500 and `handler panicked`.
@@ -65,3 +66,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `README.md`: the version lines name the third major's own module, `integrations/opentelemetry/v3`; the teardown applies no reserve of its own when the teardown has no deadline, where the caveat promised five seconds; an `Insecure` export ignores the vendor's certificate keys.
 - README: the metrics route is registered with no access rule, so the application covers `MetricsPath` with a firewall or an access-control rule, or serves it on a listener only scrapers reach; the tests of `otlp/sampling.go` move to its own test file.
+- the long GoDoc of `Config`, `NewTracerProvider` and the module's `CloseWithContext` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Sampling`, `SampleNone`, the propagators, the handler decorators and the prometheus close.

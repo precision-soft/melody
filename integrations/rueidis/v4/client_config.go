@@ -31,7 +31,7 @@ type ClientConfig struct {
     /* BootPingDisabled skips the ping that verifies the store answers before Open returns; a dead address still refuses at client creation. */
     BootPingDisabled bool
 
-    /* LazyDial moves the dial from Open to the connection's first ClientWithRuntime, the retry schedule and the boot ping included: Open still refuses an empty address, and NewProvider has judged this configuration, but what only the store answers, an unreachable address, a wrong credential, a refused database or TLS session, is learned at the first command; a process that sends no command dials nothing. */
+    /* LazyDial moves the dial, its retries and the boot ping from Open to the connection's first ClientWithRuntime; see the README. */
     LazyDial bool
 
     /* ClientSideCacheEnabled turns the library's client-side cache on, which needs RESP3. */

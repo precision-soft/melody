@@ -39,7 +39,7 @@ type GenerateConfig struct {
     FunctionName string
     /* ScopedFunctionName names the function the scope-owned registrations are emitted into. It defaults to the container function's name with Scoped appended, and the function is only emitted when something carries the scoped directive. */
     ScopedFunctionName string
-    /* BuildTags are the build tags the target binary carries, so a constructor gated on one of them is scanned rather than dropped; the generated file is then specific to those tags and must be built with them. Each is trimmed and an empty one dropped; a constraint expression, a negation or a pair, is refused, since it would match no file and the services it gates would stay missing while strict reports success. */
+    /* BuildTags are the build tags the target binary carries, each a plain tag; see .documentation/package/WIRING.md. */
     BuildTags []string
 }
 

@@ -128,3 +128,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `go.mod`: `golang.org/x/sys` is raised from `v0.39.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.
 - `rate_limit.go`, `token_store.go`: a failure names the limiter key and the user identifier by their length, `keyLength` and `userLength`, as the nonce guard does, where the raw key, an address, a username or an email, and the raw identifier went into the error context and the journal.
+
+### Documentation
+
+- `README.md`: what the provider holds and how the application arms credential redaction; the GoDoc keeps one short line. The readme also states the connection close's wait and a lock release without a lease.

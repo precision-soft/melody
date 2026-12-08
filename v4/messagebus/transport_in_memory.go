@@ -22,7 +22,7 @@ type InMemoryTransportConfig struct {
     /* BufferSize is the queue's capacity; 64 when left out, 0 an unbuffered queue where a send waits for a receiver, unlimited refused. */
     BufferSize bound.Count
 
-    /* SendTimeout bounds how long a send waits for room in a full queue: unlimited when left out, the caller's context alone then; at least 1ms. A send that waits past it fails with ErrInMemoryTransportSendTimedOut in its chain, so a request dispatching into a full queue is not held for its whole budget. */
+    /* SendTimeout bounds how long a send waits for room in a full queue, unlimited when left out. */
     SendTimeout bound.Duration
 
     /* Logger journals a requeue dropped at close when the runtime carries no logger; nil is the emergency logger, a typed nil is refused. */
@@ -163,7 +163,7 @@ func (instance *InMemoryTransport) Send(
     }
 }
 
-/* Receive answers a subscription of its own over the shared queue: its stream closes when the runtime handed to Receive ends or the transport closes, so each subscription ends alone and the queue stays open for the others; its Err is always nil. A delivery taken from the queue when the runtime ends is handed back to it. */
+/* Receive answers a subscription of its own over the shared queue; see .documentation/package/MESSAGEBUS.md. */
 func (instance *InMemoryTransport) Receive(
     runtimeInstance containercontract.Runtime,
 ) (messagebuscontract.Subscription, error) {

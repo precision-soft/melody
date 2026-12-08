@@ -87,6 +87,7 @@ type logDirectoryHandOff struct {
     hands            bool
     userId           int
     groupId          int
+    account          *user.User
     unownedDirectory string
     handed           []string
 }
@@ -123,7 +124,7 @@ func (instance *logDirectoryHandOff) resolve(directory string) error {
         )
     }
 
-    instance.hands, instance.userId, instance.groupId = true, userId, groupId
+    instance.hands, instance.userId, instance.groupId, instance.account = true, userId, groupId, ownerAccount
 
     return nil
 }
@@ -168,7 +169,7 @@ func (instance *logDirectoryHandOff) judge(directory string, descriptor int) err
         return nil
     }
 
-    ownerUserId, permission, statusErr := logDirectoryStatus(descriptor)
+    ownerUserId, ownerGroupId, permission, statusErr := logDirectoryStatus(descriptor)
     if nil != statusErr {
         return exception.NewError(
             "cron: could not read the owner of the log directory",
@@ -180,17 +181,28 @@ func (instance *logDirectoryHandOff) judge(directory string, descriptor int) err
         )
     }
 
-    if ownerUserId == instance.userId || 0 != permission&0o022 {
+    if ownerUserId == instance.userId {
+        return nil
+    }
+
+    /* group write admits only a member; groups that cannot be read are not judged */
+    groups, groupsKnown := accountGroups(instance.account)
+    if false == groupsKnown {
+        if 0 != permission&0o022 {
+            return nil
+        }
+    } else if true == holdsAccess(os.FileMode(permission&0o777), strconv.Itoa(ownerUserId), strconv.Itoa(ownerGroupId), instance.account, groups, accessWrite) {
         return nil
     }
 
     return exception.NewError(
-        "cron: the log directory "+directory+" exists, owned by user id "+strconv.Itoa(ownerUserId)+" and writable by neither its group nor others, where "+instance.commandName+" writes its log file as "+instance.owner+"; give the entries of different users log file names in directories of their own, or hand the directory to that user",
+        "cron: the log directory "+directory+" exists, owned by user id "+strconv.Itoa(ownerUserId)+" and group id "+strconv.Itoa(ownerGroupId)+", with a mode that does not let "+instance.owner+" write it, where "+instance.commandName+" writes its log file as "+instance.owner+"; give the entries of different users log file names in directories of their own, or hand the directory to that user",
         exceptioncontract.Context{
-            "command":     instance.commandName,
-            "directory":   directory,
-            "user":        instance.owner,
-            "ownerUserId": ownerUserId,
+            "command":      instance.commandName,
+            "directory":    directory,
+            "user":         instance.owner,
+            "ownerUserId":  ownerUserId,
+            "ownerGroupId": ownerGroupId,
         },
         ErrLogsDirectoryNotWritable,
     )

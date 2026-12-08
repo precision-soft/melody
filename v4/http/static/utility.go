@@ -20,7 +20,7 @@ func osDirFileSystem(basePath string) fs.FS {
     }
 }
 
-/* Open resolves a name under the base directory and refuses what would leave it, as confineFileToRoot in the http package does, except that a directory is admitted, a base that cannot be evaluated falls back to its raw spelling, and the refusals are the fs errors io/fs prescribes. The name is not trimmed, since the matchers in front compare the raw path. A change to what "outside the root" means is made in both doors. */
+/* Open resolves a name under the base directory and refuses what would leave it, as the http package's confinement does. */
 func (instance *dirFileSystem) Open(name string) (fs.File, error) {
     if "" == name {
         return os.Open(instance.basePath)

@@ -93,7 +93,6 @@ func (instance *scope) registerOnScope(
     provider providerAny,
     options containercontract.RegisterOptions,
 ) error {
-
     /* a scope keeps its own teardown graph, so a declaration at registration is refused in both forms */
     if 0 < len(options.TeardownDependencyNames) || 0 < len(options.TeardownDependencyTypes) || 0 < len(options.OptionalTeardownDependencyNames) || 0 < len(options.OptionalTeardownDependencyTypes) {
         return exception.NewError(
@@ -116,8 +115,8 @@ func (instance *scope) registerOnScope(
         )
     }
 
-    if true == typeCarriesOnlyPlainClose(serviceType) {
-        return newCloseDoorRequiredError("the scoped service's type carries Close without CloseWithContext", serviceName, serviceType)
+    if true == typeCloseDoorRefused(serviceType) {
+        return newCloseDoorRequiredError("the scoped service's type", serviceName, serviceType)
     }
 
     containerInstance := instance.container.Load()
@@ -389,16 +388,31 @@ func (instance *scope) scopedProviderByName(serviceName string) (providerAny, bo
 /* scopedTypeRegistrationNames yields the scoped services registered under a type, the scope's own first; a name found here resolves through the named path, so type and name reach one instance. */
 func (instance *scope) scopedTypeRegistrationNames(canonicalType reflect.Type) ([]string, bool) {
     instance.mutex.RLock()
-    serviceNames, exists := instance.ownTypeRegistrationNamesByType[canonicalType]
-    instance.mutex.RUnlock()
+    defer instance.mutex.RUnlock()
 
+    serviceNames, exists := instance.ownTypeRegistrationNamesByType[canonicalType]
     if true == exists && 0 < len(serviceNames) {
         return serviceNames, true
     }
 
-    serviceNames, exists = instance.plan.typeRegistrationNamesByType[canonicalType]
+    /* the plan's slice is answered as it is, read only, when the scope registered nothing that could shadow it */
+    if 0 == len(instance.ownProviders) {
+        planServiceNames := instance.plan.typeRegistrationNamesByType[canonicalType]
 
-    return serviceNames, exists && 0 < len(serviceNames)
+        return planServiceNames, 0 < len(planServiceNames)
+    }
+
+    /* a plan name the scope registered again answers the scope's own provider, and does not stand for the plan's type, as the collections read it */
+    plannedServiceNames := make([]string, 0, len(instance.plan.typeRegistrationNamesByType[canonicalType]))
+    for _, serviceName := range instance.plan.typeRegistrationNamesByType[canonicalType] {
+        if _, shadowed := instance.ownProviders[serviceName]; true == shadowed {
+            continue
+        }
+
+        plannedServiceNames = append(plannedServiceNames, serviceName)
+    }
+
+    return plannedServiceNames, 0 < len(plannedServiceNames)
 }
 
 var _ containercontract.ScopedRegistrar = (*scope)(nil)

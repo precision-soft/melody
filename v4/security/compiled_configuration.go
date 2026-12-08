@@ -22,7 +22,7 @@ import (
 /* DefaultChallenge is the WWW-Authenticate value of a firewall's anonymous 401 when its configuration names none. */
 const DefaultChallenge = "Bearer"
 
-/* CompiledFirewallConfig is everything a compiled firewall is built from, for a caller that compiles by hand; securityconfig.Compile builds it from a declaration. Name and Matcher are required; a nil Rules entry is refused by its index; a Source left empty reads as SourceNone; a TokenSource left out answers the anonymous token on every request, so nothing a rule protects is granted. */
+/* CompiledFirewallConfig is everything a firewall compiled by hand is built from; see .documentation/package/SECURITY.md. */
 type CompiledFirewallConfig struct {
     Name               string
     Matcher            securitycontract.Matcher
@@ -49,9 +49,9 @@ type CompiledFirewallConfig struct {
     LoginCsrfDisabled  bool
     LoginRateLimit     *httpmiddleware.RateLimitGate
 
-    LogoutName       string
-    LogoutAttributes map[string]any
-    LogoutMethods    []string
+    LogoutName         string
+    LogoutAttributes   map[string]any
+    LogoutMethods      []string
     LogoutTargetPath   string
     LogoutCsrfDisabled bool
 
@@ -220,28 +220,28 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         loginHandler:                config.LoginHandler,
         logoutHandler:               config.LogoutHandler,
         loginDoor: firewallDoorSettings{
-            name:       config.LoginName,
-            attributes: internal.CopyAnyMap(config.LoginAttributes),
-            methods:    doorMethodsOrDefault(config.LoginMethods),
-            targetPath: doorTargetPathOrDefault(config.LoginTargetPath),
+            name:         config.LoginName,
+            attributes:   internal.CopyAnyMap(config.LoginAttributes),
+            methods:      doorMethodsOrDefault(config.LoginMethods),
+            targetPath:   doorTargetPathOrDefault(config.LoginTargetPath),
             csrfDisabled: config.LoginCsrfDisabled,
         },
         logoutDoor: firewallDoorSettings{
-            name:       config.LogoutName,
-            attributes: internal.CopyAnyMap(config.LogoutAttributes),
-            methods:    doorMethodsOrDefault(config.LogoutMethods),
-            targetPath: doorTargetPathOrDefault(config.LogoutTargetPath),
+            name:         config.LogoutName,
+            attributes:   internal.CopyAnyMap(config.LogoutAttributes),
+            methods:      doorMethodsOrDefault(config.LogoutMethods),
+            targetPath:   doorTargetPathOrDefault(config.LogoutTargetPath),
             csrfDisabled: config.LogoutCsrfDisabled,
         },
         csrfTokenDoor: firewallDoorSettings{
             name:    config.CsrfTokenName,
             methods: []string{nethttp.MethodGet},
         },
-        csrf:          csrf,
-        csrfTokenPath: config.CsrfTokenPath,
-        stateless:     stateless,
-        loginAuthenticator: config.LoginAuthenticator,
-        loginRateLimit:     config.LoginRateLimit,
+        csrf:                        csrf,
+        csrfTokenPath:               config.CsrfTokenPath,
+        stateless:                   stateless,
+        loginAuthenticator:          config.LoginAuthenticator,
+        loginRateLimit:              config.LoginRateLimit,
         roleHierarchySource:         sourceOrNone(config.RoleHierarchySource),
         accessDecisionManagerSource: sourceOrNone(config.AccessDecisionManagerSource),
         accessControlSource:         sourceOrNone(config.AccessControlSource),
@@ -365,7 +365,7 @@ func (instance *CompiledFirewall) LogoutPath() string {
     return instance.logoutPath
 }
 
-/* Login runs the firewall's login handler and leaves the session id as it was: the door rotates it first when it authenticated the credentials, and a handler behind a door with no authenticator that writes an identity into the session rotates the id itself, through http.RegenerateRequestSession, since only it knows when the privilege changes; a login that does not rotate is open to session fixation. A handler error raises security.login.failure only when it answers 401 or 403, a refused credential, and a failed dispatch of the event is filed at Error with the refusal kept. A result with no token, or with a token that is not authenticated, is refused as an error naming the firewall, before security.login.success. */
+/* Login runs the firewall's login handler and leaves the session id as it was. */
 func (instance *CompiledFirewall) Login(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,

@@ -99,8 +99,34 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the enrollment", findErr), nil
         }
 
+        /* the recovery code is spent in the transaction that writes the replacing set-up, so a refused write leaves it unspent */
+        if recoveryCode := request.Header(melodysecurity.DefaultTotpRecoveryHeaderName); true == enrolled && "" != recoveryCode {
+            decision, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
+            if nil != refusal {
+                return refusal, nil
+            }
+
+            secret, uri, recoveryCodes, redeemed, enrollErr := store.EnrollReplacingWithRecoveryCode(runtimeInstance, user, "Melody Example", recoveryCode)
+            if nil != enrollErr {
+                /* a write that failed judged no recovery code, so its unit is refunded */
+                refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after a failed replacement failed")
+
+                return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enroll the second factor", enrollErr), nil
+            }
+
+            if false == redeemed {
+                return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "invalid recovery code"), nil
+            }
+
+            if nil != budget {
+                releaseFactorBudget(runtimeInstance, budget, user)
+            }
+
+            return enrolledPayload(runtimeInstance, request, user, secret, uri, recoveryCodes), nil
+        }
+
         if true == enrolled {
-            _, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
+            refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
                 return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, presenter.RefusalPayload{Factor: presenter.RefusalFactorTotp}, "second factor required")
             })
             if nil != refusal {
@@ -113,15 +139,19 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enroll the second factor", enrollErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, EnrollPayload{
-            UserIdentifier: user,
-            Secret:         secret,
-            OtpauthUri:     uri,
-            RecoveryCodes:  recoveryCodes,
-            Pending:        true,
-            PendingId:      pendingIdentifierOf(secret),
-        }), nil
+        return enrolledPayload(runtimeInstance, request, user, secret, uri, recoveryCodes), nil
     }
+}
+
+func enrolledPayload(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, secret string, uri string, recoveryCodes []string) melodyhttpcontract.Response {
+    return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, EnrollPayload{
+        UserIdentifier: user,
+        Secret:         secret,
+        OtpauthUri:     uri,
+        RecoveryCodes:  recoveryCodes,
+        Pending:        true,
+        PendingId:      pendingIdentifierOf(secret),
+    })
 }
 
 func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Response {
@@ -145,12 +175,16 @@ func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtim
         return passwordRequired()
     }
 
-    if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
+    decision, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
+    if nil != refusal {
         return refusal
     }
 
     matches, checkErr := passwordCheck(runtimeInstance, user, password)
     if nil != checkErr {
+        /* a check that failed judged no password, so its unit alone is refunded */
+        refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after a failed password check failed")
+
         return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not check the password", checkErr)
     }
 
@@ -290,7 +324,7 @@ func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             return unavailableStore(runtimeInstance, request, storeErr), nil
         }
 
-        _, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
+        refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, budget, func() melodyhttpcontract.Response {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "a TOTP code header is required")
         })
         if nil != refusal {
@@ -301,13 +335,7 @@ func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
     }
 }
 
-/* the two factors a request can present */
-const (
-    factorTotp     = "totp"
-    factorRecovery = "recovery"
-)
-
-/* 401 for a wrong, spent or unenrolled factor, 500 for a store that failed, absent's answer when the request carries neither header */
+/* a recovery code is handled by each door before */
 func currentFactor(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -316,18 +344,21 @@ func currentFactor(
     replayGuard melodysecuritycontract.NonceGuard,
     budget FactorBudget,
     absent func() melodyhttpcontract.Response,
-) (string, melodyhttpcontract.Response) {
-    factor, refusal := presentedFactor(runtimeInstance, request, store, user, replayGuard, budget, absent)
+) melodyhttpcontract.Response {
+    refusal := presentedCode(runtimeInstance, request, store, user, replayGuard, budget, absent)
     if nil == refusal && nil != budget {
         releaseFactorBudget(runtimeInstance, budget, user)
     }
 
-    return factor, refusal
+    return refusal
 }
 
 /* FactorBudget is the per-account allowance of presented second factors the sign-in spends too, so a session cannot walk the codes at these doors: Spend counts one, Release gives the allowance back once a factor was accepted. */
 type FactorBudget interface {
-    Spend(runtimeInstance melodycontainercontract.Runtime, userIdentifier string) error
+    Spend(runtimeInstance melodycontainercontract.Runtime, userIdentifier string) (melodyhttpcontract.RateLimitDecision, error)
+
+    /* Refund gives back the unit Spend counted under decision, when the check it paid for failed without judging anything */
+    Refund(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, decision melodyhttpcontract.RateLimitDecision) error
 
     Release(runtimeInstance melodycontainercontract.Runtime, userIdentifier string) error
 }
@@ -344,16 +375,42 @@ func releaseFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget
     }
 }
 
-/* refuseOverBudget counts the presented factor and answers the refusal of an account past its allowance, 429 with the budget's Retry-After, of a budget whose store could not answer, 503, or of any other failure, 500. */
-func refuseOverBudget(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget) melodyhttpcontract.Response {
+func refundFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget FactorBudget, user string, decision melodyhttpcontract.RateLimitDecision, failureMessage string) {
     if nil == budget {
-        return nil
+        return
     }
 
-    spendErr := budget.Spend(runtimeInstance, user)
-    if nil == spendErr {
-        return nil
+    refundErr := budget.Refund(runtimeInstance, user, decision)
+    if nil == refundErr {
+        return
     }
+
+    if logger := melodylogging.LoggerFromRuntime(runtimeInstance); nil != logger {
+        logger.Error(failureMessage, melodyexception.LogContext(refundErr, melodyexception.LogContextOptions{}))
+    }
+}
+
+/* refuseOverBudget counts the presented factor and answers the refusal of an account past its allowance, 429 with the budget's Retry-After, of a budget whose store could not answer, 503, or of any other failure, 500. */
+func refuseOverBudget(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget) melodyhttpcontract.Response {
+    _, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
+
+    return refusal
+}
+
+func spendFactorBudget(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget) (melodyhttpcontract.RateLimitDecision, melodyhttpcontract.Response) {
+    if nil == budget {
+        return melodyhttpcontract.RateLimitDecision{}, nil
+    }
+
+    decision, spendErr := budget.Spend(runtimeInstance, user)
+    if nil == spendErr {
+        return decision, nil
+    }
+
+    return melodyhttpcontract.RateLimitDecision{}, budgetRefusal(runtimeInstance, request, spendErr)
+}
+
+func budgetRefusal(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, spendErr error) melodyhttpcontract.Response {
 
     var spentErr *examplesecurity.SecondFactorBudgetSpentError
     if true == errors.As(spendErr, &spentErr) {
@@ -370,7 +427,7 @@ func refuseOverBudget(runtimeInstance melodycontainercontract.Runtime, request m
     return unavailableStore(runtimeInstance, request, spendErr)
 }
 
-func presentedFactor(
+func presentedCode(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
     store *store2fa.Store,
@@ -378,45 +435,30 @@ func presentedFactor(
     replayGuard melodysecuritycontract.NonceGuard,
     budget FactorBudget,
     absent func() melodyhttpcontract.Response,
-) (string, melodyhttpcontract.Response) {
-    if "" != request.Header(melodysecurity.DefaultTotpRecoveryHeaderName) || "" != request.Header(melodysecurity.DefaultTotpCodeHeaderName) {
-        if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
-            return "", refusal
-        }
-    }
-
-    if recoveryCode := request.Header(melodysecurity.DefaultTotpRecoveryHeaderName); "" != recoveryCode {
-        redeemed, redeemErr := store.RedeemRecoveryCode(runtimeInstance, user, recoveryCode)
-        if nil != redeemErr {
-            return "", presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not redeem the recovery code", redeemErr)
-        }
-
-        if false == redeemed {
-            return "", presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "invalid recovery code")
-        }
-
-        return factorRecovery, nil
-    }
-
+) melodyhttpcontract.Response {
     code := request.Header(melodysecurity.DefaultTotpCodeHeaderName)
     if "" == code {
-        return "", absent()
+        return absent()
+    }
+
+    if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
+        return refusal
     }
 
     secret, enrolled, findErr := store.FindTotpSecret(runtimeInstance, user)
     if nil != findErr {
-        return "", presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the enrollment", findErr)
+        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the enrollment", findErr)
     }
 
     if false == enrolled {
-        return "", presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "user is not enrolled")
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "user is not enrolled")
     }
 
     if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
-        return "", refusal
+        return refusal
     }
 
-    return factorTotp, nil
+    return nil
 }
 
 /* acceptTotpCode verifies a code against a secret on the store's clock, the one the sign-in verifies on, and burns it in the replay guard under the nonce the sign-in writes, answering the refusal of a wrong or spent code */

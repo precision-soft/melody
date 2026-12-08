@@ -10,7 +10,7 @@ import (
 )
 
 type ModuleConfig struct {
-    /* Configuration builds the configuration that drives the generator and the runner against the booted kernel; a factory that answers nil is refused at registration as a wiring error. Left out, the module registers no commands, and Runner.Commands or Templates without it are refused at registration. */
+    /* Configuration builds the configuration that drives the generator and the runner; see the README. */
     Configuration func(kernelInstance kernelcontract.Kernel) *Configuration
 
     /* Templates are installed in the generator after the builtin dialects, a template named as a builtin replacing it; a nil entry is refused naming its index. */
@@ -19,7 +19,7 @@ type ModuleConfig struct {
     /* KeyDefaults are the values the module's MELODY_CRON_* keys take when no .env file sets them. */
     KeyDefaults KeyDefaults
 
-    /* Runner, when it lists Commands, adds the in-process melody:cron:run scheduler beside the generator, built by NewRunnerCommand from this configuration: an entry naming a command absent from Runner.Commands, or a value outside its rule, panics at boot. Without Commands the rest of Runner is not read. */
+    /* Runner, when it lists Commands, adds the in-process melody:cron:run scheduler; see the README. */
     Runner RunnerConfig
 
     /* Generator declares how melody:cron:generate writes; a DirectoryMode outside its rule is refused at registration naming the field. */

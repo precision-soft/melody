@@ -36,7 +36,7 @@ type ReopenableFileWriterConfig struct {
     Rotation RotationConfig
 }
 
-/* NewReopenableFileWriter creates the missing directories of the path, opens the file for appending and answers a writer that can reopen it under the same path, which rename-based rotation needs, and that rotates it by its RotationConfig. Every write, the reopen and the close serialize on one lock, so a record is never torn across the swap nor written to a closed descriptor. */
+/* NewReopenableFileWriter opens path for appending and answers a writer that can reopen and rotate it. */
 func NewReopenableFileWriter(path string, config ReopenableFileWriterConfig) (*ReopenableFileWriter, error) {
     fileMode, fileModeErr := internal.ResolveCreationMode(config.FileMode, DefaultLogFileMode, internal.JournalFileModeFloor, internal.JournalFileModeRefusal, "ReopenableFileWriterConfig.FileMode")
     if nil != fileModeErr {
@@ -159,7 +159,7 @@ func (instance *ReopenableFileWriter) Write(payload []byte) (int, error) {
     return written, writeErr
 }
 
-/* Reopen opens the path fresh, recreating a missing directory and file at the configured modes, swaps the descriptor and closes the one it replaces. A path that cannot be opened keeps the current descriptor and reports the failure, meaning no rotation; a replaced descriptor that refuses to close after the swap reports ErrRotatedDescriptorNotClosed, meaning the rotation happened. */
+/* Reopen opens the path fresh and swaps the descriptor; see .documentation/package/LOGGING.md. */
 func (instance *ReopenableFileWriter) Reopen() error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
@@ -205,7 +205,7 @@ func (instance *ReopenableFileWriter) Reopen() error {
     return nil
 }
 
-/* ArmReopenOnSignal reopens the file each time one of the signals arrives; SIGHUP is the one logrotate sends. A failed reopen is reported on stderr, since this writer is usually the journal, and the descriptor in use keeps writing; ErrRotatedDescriptorNotClosed is announced apart. Close unregisters the signals and joins the watcher, and arming twice is refused, since two watchers would race each other's reopen. */
+/* ArmReopenOnSignal reopens the file each time one of the signals arrives; see .documentation/package/LOGGING.md. */
 func (instance *ReopenableFileWriter) ArmReopenOnSignal(signals []os.Signal) error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
@@ -277,7 +277,7 @@ func (instance *ReopenableFileWriter) watchReopenSignals() {
     }
 }
 
-/* CloseWithContext disarms the signal watcher before it surrenders the descriptor, in that order, so no signal reopens a file nobody owns, and is safe to call more than once. The disarm waits for the watcher, which may be inside a reopen on a stuck filesystem: the call stops waiting when the context ends first, answering the context's error, and the close goes on finishing in the background. */
+/* CloseWithContext disarms the signal watcher, then surrenders the descriptor; see .documentation/package/LOGGING.md. */
 func (instance *ReopenableFileWriter) CloseWithContext(closeContext context.Context) error {
     if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "ReopenableFileWriter.CloseWithContext"}, nil)

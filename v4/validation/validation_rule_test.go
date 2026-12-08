@@ -347,28 +347,28 @@ func TestHasBalancedBrackets_AnUnbalancedClosingBraceIsRefusedToo(t *testing.T) 
     }
 }
 
-func TestSplitByCommaOutsideRegexMeta_BothQuoteCharactersHoldACommaTogether(t *testing.T) {
-    doubleQuoted := splitByCommaOutsideRegexMeta(`message="one, two",max=5`)
-    if 2 != len(doubleQuoted) {
-        t.Fatalf("expected the double-quoted comma to stay inside its member, got %#v", doubleQuoted)
+func TestSplitByCommaOutsideRegexMeta_AQuoteIsALiteralCharacter(t *testing.T) {
+    quoted := splitByCommaOutsideRegexMeta(`message="one, two",max=5`)
+    if 3 != len(quoted) || `message="one` != quoted[0] || ` two"` != quoted[1] {
+        t.Fatalf("expected a quoted comma to split, got %#v", quoted)
     }
 
-    if `message="one, two"` != doubleQuoted[0] {
-        t.Fatalf("unexpected first member: %q", doubleQuoted[0])
+    apostrophe := splitByCommaOutsideRegexMeta(`pattern=^it's$,flags=i`)
+    if 2 != len(apostrophe) || `pattern=^it's$` != apostrophe[0] {
+        t.Fatalf("expected a lone apostrophe to swallow no later comma, got %#v", apostrophe)
+    }
+}
+
+func TestParseValidationTag_AQuotedParameterIsTakenAsWrittenOrRefused(t *testing.T) {
+    rules, parseErr := parseValidationTagUncached(`regex(pattern="ab")`)
+    if nil != parseErr || 1 != len(rules) || `"ab"` != rules[0].parameters["pattern"] {
+        t.Fatalf("expected the quotes kept as written, got %v %v", rules, parseErr)
     }
 
-    singleQuoted := splitByCommaOutsideRegexMeta(`message='one, two',max=5`)
-    if 2 != len(singleQuoted) {
-        t.Fatalf("expected the single-quoted comma to stay inside its member, got %#v", singleQuoted)
-    }
-
-    if `message='one, two'` != singleQuoted[0] {
-        t.Fatalf("unexpected first member: %q", singleQuoted[0])
-    }
-
-    mixed := splitByCommaOutsideRegexMeta(`message="it's one, two",max=5`)
-    if 2 != len(mixed) {
-        t.Fatalf("expected the apostrophe inside the double-quoted value to stay literal, got %#v", mixed)
+    _, parseErr = parseValidationTagUncached(`regex(pattern="a,b")`)
+    melodyErr, isMelodyErr := parseErr.(*exception.Error)
+    if false == isMelodyErr || "parameter without a value" != melodyErr.Context()["reason"] {
+        t.Fatalf("expected a quoted comma refused as a parameter without a value, got %v", parseErr)
     }
 }
 

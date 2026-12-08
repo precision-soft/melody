@@ -18,7 +18,7 @@ const (
     RoleModeImpersonator
 )
 
-/* NewImpersonationToken builds a token whose visible principal is the impersonated user (it drives Identifier/Roles/Scope/Attributes/IsAuthenticated) while the impersonator (the admin who switched) stays readable through the Impersonating interface so both identities can be audited. roleMode selects whose roles it authorizes with: RoleModeImpersonated, the zero value, takes on the target's roles, RoleModeImpersonator keeps the admin's own; the impersonator stays readable (and propagates between services through the originating actor) in either mode. A nil token and an unknown role mode are refused. */
+/* NewImpersonationToken builds a token whose visible principal is the impersonated user, the impersonator kept readable. */
 func NewImpersonationToken(
     impersonated securitycontract.Token,
     impersonator securitycontract.Token,
@@ -97,7 +97,7 @@ func (instance *ImpersonationToken) Impersonator() (securitycontract.Token, bool
     return instance.impersonator, true
 }
 
-/* OnBehalfOf is the originating actor that propagates the impersonation across services: the impersonated user acting behind the accountable impersonator, each with their own identity and roles. An impersonator that is itself acting behind somebody, a nested impersonation, is carried with its own chain, so the root admin stays in the actor. */
+/* OnBehalfOf is the originating actor that propagates the impersonation across services. */
 func (instance *ImpersonationToken) OnBehalfOf() (securitycontract.Actor, bool) {
     impersonator := instance.impersonatorActor()
 

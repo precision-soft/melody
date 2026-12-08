@@ -92,10 +92,17 @@ func (instance *RollbackCommand) runRollback(
         /* bun hands the walked group back whole beside the failure, so which migrations were rolled back cannot be read from it; the group is reported so the operator checks those names in the migrations table */
         printRollbackGroupOnFailure(outputInstance, managerName, group)
 
-        if rolledBackStillRecorded := rolledBackStillRecordedOnFailure(ctx, migrator, group, rollbackErr, instance.base.unlockTimeout); "" != rolledBackStillRecorded {
+        rolledBackStillRecorded, statusReadErr := rolledBackStillRecordedOnFailure(ctx, migrator, group, rollbackErr, instance.base.unlockTimeout)
+        if "" != rolledBackStillRecorded {
             outputInstance.printMigrationsBlock("rolledBackStillRecorded", "ROLLED BACK BUT STILL RECORDED", []string{rolledBackStillRecorded})
             outputInstance.printWarning(rolledBackStillRecorded + " was rolled back but its row stayed in " + tables.migrations + ": do not roll it back again; delete its row from " + tables.migrations + ", or apply its change again by hand")
             writeStandingMarker(ctx, database, tables, rolledBackStillRecordedMarkerPrefix(tables.migrations)+rolledBackStillRecorded, rolledBackStillRecorded, outputInstance, instance.base.unlockTimeout)
+        }
+
+        /* the read that names the migration failed too, so no marker can be written, and the next rollback would run the same Down again */
+        if nil != statusReadErr {
+            outputInstance.printMigrationsBlock("rolledBackPossiblyStillRecorded", "ROLLED BACK BUT POSSIBLY STILL RECORDED", migrationNamesOf(group))
+            outputInstance.printWarning("one migration of the group above may have been rolled back with its row kept in " + tables.migrations + ", which could not be read: do not roll back again before checking " + tables.migrations + " against the group")
         }
 
         return rollbackErr
@@ -154,16 +161,16 @@ func printRollbackGroupOnFailure(outputInstance *commandOutput, managerName stri
     outputInstance.printMigrationsBlock("rollbackGroup", "ROLLBACK GROUP MIGRATIONS", names)
 }
 
-/* rolledBackStillRecordedOnFailure answers the migration of a failed rollback whose Down ran and whose un-mark failed. bun answers an empty group for a failure before its walk, prefixes the failure of a Down with "<name>: down: " and returns the failure of an un-mark bare, so a bare failure beside a walked group is an un-mark; the migration is the last of the group the migrations table still records, read on a context of its own since a cancelled command is the commonest cause. */
-func rolledBackStillRecordedOnFailure(ctx context.Context, migrator *migrate.Migrator, group *migrate.MigrationGroup, rollbackErr error, readTimeout time.Duration) string {
+/* bun prefixes a Down's failure with "<name>: down: " and answers an un-mark's bare, so a bare failure beside a walked group is an un-mark */
+func rolledBackStillRecordedOnFailure(ctx context.Context, migrator *migrate.Migrator, group *migrate.MigrationGroup, rollbackErr error, readTimeout time.Duration) (string, error) {
     names := migrationNamesOf(group)
     if 0 == len(names) || nil == rollbackErr {
-        return ""
+        return "", nil
     }
 
     for _, name := range names {
         if true == strings.HasPrefix(rollbackErr.Error(), name+": down: ") {
-            return ""
+            return "", nil
         }
     }
 
@@ -172,7 +179,7 @@ func rolledBackStillRecordedOnFailure(ctx context.Context, migrator *migrate.Mig
 
     statuses, statusErr := migrator.MigrationsWithStatus(readContext)
     if nil != statusErr {
-        return ""
+        return "", statusErr
     }
 
     recorded := make(map[string]struct{}, len(statuses))
@@ -182,9 +189,9 @@ func rolledBackStillRecordedOnFailure(ctx context.Context, migrator *migrate.Mig
 
     for index := len(names) - 1; 0 <= index; index-- {
         if _, isRecorded := recorded[names[index]]; true == isRecorded {
-            return names[index]
+            return names[index], nil
         }
     }
 
-    return ""
+    return "", nil
 }

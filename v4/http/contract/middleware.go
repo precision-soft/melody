@@ -7,6 +7,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
+/* Middleware wraps the next handler, called again on every request to build its chain. */
 type Middleware func(next Handler) Handler
 
 /* RateLimitDecision is what a limiter answers for one charged call. */

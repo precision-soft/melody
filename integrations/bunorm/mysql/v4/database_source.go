@@ -24,9 +24,6 @@ type databaseResolution struct {
 
     /* leaderLeft marks a failure the opening acquire's own context caused, which a waiter whose context is alive does not take for its own */
     leaderLeft bool
-
-    /* the acquires that joined this open, counted under the source's lock as each joins */
-    waiters int
 }
 
 func (instance *databaseSource) resolve(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
@@ -40,7 +37,6 @@ func (instance *databaseSource) resolve(runtimeInstance containercontract.Runtim
 
     resolution := instance.inFlight
     if nil != resolution {
-        resolution.waiters = resolution.waiters + 1
         instance.mutex.Unlock()
 
         database, retry, awaitErr := instance.awaitResolution(runtimeInstance, resolution)

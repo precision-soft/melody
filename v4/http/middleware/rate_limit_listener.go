@@ -15,7 +15,7 @@ import (
 /* RateLimitRequestListenerPriority places the limiter ahead of token resolution (50) and access control (20), so a request over budget is answered before it pays an authenticator round. */
 const RateLimitRequestListenerPriority = 200
 
-/* RegisterRateLimitRequestListener meters every request still unanswered on kernel.request, before authentication and access control — a request a listener ahead of it already answered is left unmetered —, so a burst the security chain refuses is charged too; RateLimitMiddleware meters only the handler path. The default key is the client address. A nil or typed-nil limiter is refused, and the configuration is read when the listener is registered; registering both doors meters a request once per door. */
+/* RegisterRateLimitRequestListener meters every request still unanswered on kernel.request; see .documentation/package/HTTP.md. */
 func RegisterRateLimitRequestListener(
     eventDispatcher eventcontract.EventDispatcher,
     limiter httpcontract.RateLimiter,
@@ -40,7 +40,7 @@ func RegisterRateLimitRequestListener(
     )
 }
 
-/* NewRateLimitGate is the request listener's decision for a door that meters only its own requests on kernel.request. A nil or typed-nil limiter is refused. Its answer or refusal ends the kernel.request dispatch, so the listener calling Apply declares Failure.MaySkipRequiredListeners, else a decision ahead of a required listener answers 500. */
+/* NewRateLimitGate is the request listener's decision for a door that meters only its own requests. */
 func NewRateLimitGate(limiter httpcontract.RateLimiter, config RateLimitConfig) *RateLimitGate {
     return newRateLimitGate(limiter, config, "limiter is required for rate limit gate", "NewRateLimitGate")
 }

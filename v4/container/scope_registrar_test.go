@@ -785,3 +785,61 @@ func TestScopeRegisterScoped_ANameOrATypeTheScopeAlreadyBuiltIsRefused(t *testin
         t.Fatalf("expected the built service still answered, got %v, %v", value, getErr)
     }
 }
+
+type scopeRegistrarOtherProbe struct {
+    value string
+}
+
+func TestScopeGetByType_APlanNameTheScopeReplacesUnderAnotherTypeIsNotAnsweredForThePlansType(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    MustRegisterScoped[*scopeRegistrarProbe](serviceContainer, "app.scope.replaced", scopeRegistrarProvider("plan"), RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+    defer func() {
+        _ = scopeInstance.CloseWithContext(context.Background())
+    }()
+
+    registerErr := scopeInstance.(containercontract.ScopedRegistrar).RegisterScoped(
+        "app.scope.replaced",
+        func(_ containercontract.Resolver) (*scopeRegistrarOtherProbe, error) {
+            return &scopeRegistrarOtherProbe{value: "scope"}, nil
+        },
+        RegisterOptions{ReplacesContainerService: true, TypeRegistrationDisabled: true},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    _, getErr := scopeInstance.GetByType(t.Context(), reflect.TypeFor[*scopeRegistrarProbe]())
+    if false == errors.Is(getErr, ErrServiceNotRegistered) || true == errors.Is(getErr, ErrServiceTypeMismatch) {
+        t.Fatalf("expected the plan's type answered as not registered, got %v", getErr)
+    }
+
+    value, getErr := scopeInstance.Get(t.Context(), "app.scope.replaced")
+    if nil != getErr || "scope" != value.(*scopeRegistrarOtherProbe).value {
+        t.Fatalf("expected the name to answer the scope's own service, got %v %v", value, getErr)
+    }
+}
+
+func TestScope_AScopeWithoutItsOwnRegistrationsAnswersThePlansTypeNamesWithoutAllocating(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    MustRegisterScoped[*scopeRegistrarProbe](serviceContainer, "app.scope.planned", scopeRegistrarProvider("plan"), RegisterOptions{})
+
+    scopeInstance := serviceContainer.NewScope()
+    defer func() {
+        _ = scopeInstance.CloseWithContext(context.Background())
+    }()
+
+    canonicalType := reflect.TypeFor[*scopeRegistrarProbe]()
+    serviceNames, exists := scopeInstance.(*scope).scopedTypeRegistrationNames(canonicalType)
+    if false == exists || 1 != len(serviceNames) || "app.scope.planned" != serviceNames[0] {
+        t.Fatalf("expected the plan's name, got %v %v", serviceNames, exists)
+    }
+
+    allocations := testing.AllocsPerRun(100, func() {
+        _, _ = scopeInstance.(*scope).scopedTypeRegistrationNames(canonicalType)
+    })
+    if 0 != allocations {
+        t.Fatalf("expected no allocation per resolution, got %v", allocations)
+    }
+}

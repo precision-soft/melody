@@ -34,6 +34,22 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Mailer: a smtp password without a username is refused
+
+**What changed.** [`NewSmtpTransport`](../mailer/smtp_transport.go) refuses a `SmtpConfig.Password` set without a `Username`, naming `SmtpConfig.Password` and `SmtpConfig.Username`.
+
+**Symptom.** A transport built with a password and no username panics at construction, where every send went out without authenticating and the password went unused.
+
+**Remedy.** Set the username beside the password, or drop the password from a relay that takes no authentication.
+
+### Bunorm audit: a storage rides the transaction over its own database at any nesting depth
+
+**What changed.** A `BunStorage` whose context carries both a unit of `bunorm.RunInTransaction` over its own database and an `audit.WithDatabase` binding of another database writes through the unit, whichever of the two is nested inside the other; the caller-made binding is ridden only when no transaction over the storage's own connection pool is carried.
+
+**Symptom.** An audit entry recorded inside a unit over the storage's database, with a hand-bound transaction of another database nested in it, is written to the storage's database, where it was written through the other database's transaction.
+
+**Remedy.** None for an application that meant the storage's own database; one that meant the other database records through a storage over that database.
+
 ### Security: every role denial raises `security.authorization.denied`
 
 **What changed.** Access control dispatches `security.authorization.denied` for a role denial whose firewall's access denied handler answers a response, ahead of that response, as it did for every other denial; a listener's error ends the request and the handler's response is not served.
@@ -41,6 +57,70 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** An audit listener on a firewall with [`JsonAccessDeniedHandler`](../security/json_access_denied_handler.go), or any handler answering a response, records role denials it never saw on the third major; a listener answering an error turns the handler's `403` into that error.
 
 **Remedy.** None for an audit that meant to count every denial; a listener that must not fail the request returns nil.
+
+### Validation: a quote in a tag parameter is a literal character
+
+**What changed.** A `validate` tag parameter value is taken as written: a quote neither shields a comma nor is removed, in the validator and in the openapi schema mapping alike.
+
+**Symptom.** A tag holding a quoted comma, `regex(pattern="a,b")`, is refused with `invalid validation tag syntax`, reason `parameter without a value`, where the pattern compiled with the quotes in it; a pattern holding a lone apostrophe followed by another parameter now parses both.
+
+**Remedy.** Drop the quotes and put a comma of the value in a `[,]` class or escape it as `\,`.
+
+### Validation: the nesting depth counts payload levels
+
+**What changed.** [`ValidatorConfig.MaxNestingDepth`](../validation/validator.go) counts a struct field, a sequence element or a map value as one level and a pointer or an interface holding a value as none, where every pointer and interface cost a level too, so one JSON level of a body decoded into `any` or a `*T` chain cost two.
+
+**Symptom.** A body nested between about 32 and 64 levels validates, where it was answered `nestingDepthExceeded`.
+
+**Remedy.** None for the default; an application that set `MaxNestingDepth` to cut a body at a given JSON depth sets it to that depth, about half the value it chose.
+
+### Http: a middleware's higher priority runs further out
+
+**What changed.** [`HttpMiddlewareDefinition.Priority`](../http/middleware/pipeline/definition.go) and [`MiddlewareRegistration.Priority`](../application/contract/http_middleware_module.go) put the higher value first and so further out, the direction of `RouteOptions.Priority` and `ListenerConfig.Priority`, where the lower came first. `MiddlewarePrioritySecurityHeaders` is `2000` and `MiddlewarePriorityStatic` `1000`, where they were `-2000` and `-1000`, so the default pipeline keeps its order.
+
+**Symptom.** A middleware registered at a non-zero priority nests the other way: one at `-500` that ran outside the static file server now runs inside every registration at `0`, and one at `100` that ran inside them now runs outside them. `debug:middleware` lists the new order.
+
+**Remedy.** Negate every middleware priority of the application: `Priority: -500` becomes `Priority: 500`. A middleware that must see static requests registers above `MiddlewarePriorityStatic`.
+
+### Http: a body source failing mid-stream aborts the connection
+
+**What changed.** When the body of a response fails after its status is written, a file read error, an upstream reader error or a broken gzip pipe, the kernel logs `failed to write response` as before and then aborts the connection with `net/http`'s `ErrAbortHandler`; `kernel.terminate` is still dispatched. `FileResponse` and `AttachmentResponse` declare the file's size as `Content-Length`.
+
+**Symptom.** A client or a shared cache reading such a response sees a cut connection, an unexpected EOF or a reset stream, where it received a clean, truncated `200`. A test calling the kernel's handler directly, outside a `net/http` server, sees the `ErrAbortHandler` panic.
+
+**Remedy.** None for a server. A test that drives the handler directly with a failing body recovers the sentinel; a middleware that replaces the body of a file response drops or rewrites its `Content-Length`, as the compression middleware does.
+
+### Httpclient: `SetHeader` answers an error
+
+**What changed.** `HttpClient.SetHeader(key, value)` answers an `error` and refuses `Host`, `Content-Length`, `Transfer-Encoding` and `Trailer` with `the header is written by the transport, which drops the value given`, as `NewHttpClient` refuses them in `Headers`.
+
+**Symptom.** A bare call compiles unchanged; an interface or a test double declaring `SetHeader(key, value string)` no longer matches `*HttpClient` (`*HttpClient does not implement …: wrong type for method SetHeader`); a rotation of one of those four headers is refused and nothing is stored, where the value was stored and dropped by the transport.
+
+**Remedy.** Check the answer where the key is not a constant; declare `SetHeader(key, value string) error` in the interface and the double.
+
+### Security: a failed `security.login.failure` listener keeps the rejection's answer
+
+**What changed.** `AuthenticatorTokenSource` files a failed `security.login.failure` dispatch for rejected credentials as one Error record, `statusCode` `401`, or `429` for a locked second factor, and answers as it would without the listener: the anonymous token, or the locked refusal.
+
+**Symptom.** A request carrying a wrong credential while a listener answers an error is served as anonymous, a public route answering and a protected one refused `401`, where every route answered `500`.
+
+**Remedy.** None for a listener that audits; a listener that must refuse the request refuses it from a kernel request listener of its own.
+
+### Container: a value type whose pointer carries the close door is refused
+
+**What changed.** A registration whose provider declares a value type `Foo` carrying neither `CloseWithContext` nor `Close` while `*Foo` carries one is refused with `container.ErrCloseDoorRequired`, the context naming `pointerType`, at every registration door; a value of such a type built behind an interface provider, or installed as an override, is refused too.
+
+**Symptom.** `Register[Foo]` fails at the boot where it registered and the service was never closed: the container holds the value unaddressable and never reached its pointer methods.
+
+**Remedy.** Register the pointer type, `Register[*Foo]`, or declare a `Closer` taking `Foo`.
+
+### Container: a boot declaration after the boot read them is refused
+
+**What changed.** The application calls the container's `SealBootDeclarations()` once it verified the declared teardown dependencies, before it builds the services built at boot and runs the middleware factories; from then on a registration with `BuiltAtBoot` or a teardown dependency, and `DeclareTeardownDependency`, answer `container.ErrBootDeclarationsSealed`.
+
+**Symptom.** A provider built at boot or a middleware factory that registered such a service through `kernel.ServiceContainer()` gets the refusal, where the service was never built at boot or its edge never verified, the process exiting `1` at `Close`.
+
+**Remedy.** Register the service from a module's `RegisterServices`, or register it without the boot declaration.
 
 ### Container: a scope override refuses a type bound to another phase name
 
@@ -225,6 +305,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** A restart whose old process still holds the file opens once the old one closes within the wait, where it was refused at once; a second process on a held file is refused five seconds later.
 
 **Remedy.** None; set `LockWaitTimeout: bound.Of(time.Duration(0))` to keep the immediate refusal, or a longer wait where the old process takes longer to close.
+
+### Storage: the local storage locks each key across processes, under `LockWaitTimeout`
+
+**What changed.** [`LocalStorage`](../storage/local.go) takes an exclusive lock of a `.melody-storage-<sha256 of the key's leaf>.lock` file beside the key around the object's rename and its metadata write or removal, on unix, so two processes sharing a base directory no longer interleave the writes of one key; [`LocalStorageConfig.LockWaitTimeout`](../storage/local.go), a `bound.Duration`, 5s when left out, 0 refusing at once, unlimited refused naming the field, bounds the wait for a key another process holds, past which `Put` and `Delete` refuse with `ErrLocalStorageKeyLocked`. A key with a segment spelled like such a lock file is refused at every door.
+
+**Symptom.** A `Put` or a `Delete` of a key another process is writing waits for it, up to five seconds, then answers `ErrLocalStorageKeyLocked`; a tool listing the base directory can see a lock file while a write holds it.
+
+**Remedy.** None; set `LockWaitTimeout: bound.Of(time.Duration(0))` to refuse a held key at once, or a longer wait where another process holds its keys longer.
 
 ### Security: a user's device counters are bounded, the oldest folding into the user's
 
@@ -5550,15 +5638,15 @@ An empty default does not lift the refusal: it would emit an empty segment, whic
 
 **Symptom.** The pipeline nests differently. A middleware that used to run outside another may now run inside it, and the reverse. The visible case is a cors middleware registered before an authentication factory at the same priority: it used to end up **inside** the factory, so a preflight was answered `401` with no `Access-Control-Allow-Origin`; it now runs outside it, as the registration order asked.
 
-**Remedy.** If the old nesting was load-bearing, say so explicitly rather than leaning on registration order. A lower priority runs further out:
+**Remedy.** If the old nesting was load-bearing, say so explicitly rather than leaning on registration order. A higher priority runs further out:
 
 ```go
 func (instance *ExampleHttpMiddlewareModule) RegisterHttpMiddlewares(
     kernelInstance kernelcontract.Kernel,
     registrar applicationcontract.HttpMiddlewareRegistrar,
 ) {
-    /* a lower priority runs further out, so cors wraps authentication whatever order the two are registered in */
-    registrar.Use(applicationcontract.MiddlewareRegistration{Priority: -100, Middlewares: []httpcontract.Middleware{cors.Middleware(cors.NewService(cors.Config{}))}})
+    /* a higher priority runs further out, so cors wraps authentication whatever order the two are registered in */
+    registrar.Use(applicationcontract.MiddlewareRegistration{Priority: 100, Middlewares: []httpcontract.Middleware{cors.Middleware(cors.NewService(cors.Config{}))}})
     registrar.Use(applicationcontract.MiddlewareRegistration{Priority: 0, Middlewares: []httpcontract.Middleware{authenticationMiddleware()}})
 }
 ```

@@ -413,6 +413,38 @@ func TestRollbackCommand_ADownWhoseUnmarkFailedLeavesItsMarker(t *testing.T) {
     }
 }
 
+func TestRollbackCommand_AnUnmarkFailureWhoseStatusReadFailsStillWarns(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    unmarkFailed := false
+    appliedRows := appliedMigrationRowsHook("20240101000000")
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == unmarkFailed && true == strings.HasPrefix(query, "SELECT") && true == mentionsMigrationsTable(query) {
+            return nil, nil, errors.New("driver: bad connection")
+        }
+
+        return appliedRows(query)
+    }
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "DELETE") && true == mentionsMigrationsTable(query) {
+            unmarkFailed = true
+
+            return errors.New("driver: bad connection")
+        }
+
+        return nil
+    }
+
+    downCalls := 0
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls), resolvedDefaultOptions), "--no-color")
+    if nil == runErr || 1 != downCalls {
+        t.Fatalf("expected the rollback to fail after its Down, got %v and %d Downs", runErr, downCalls)
+    }
+
+    if false == strings.Contains(rendered, "ROLLED BACK BUT POSSIBLY STILL RECORDED") || false == strings.Contains(rendered, "do not roll back again before checking bun_migrations") {
+        t.Fatalf("expected the warning naming the group, got %q", rendered)
+    }
+}
+
 func TestRollbackCommand_AFailedDownWritesNoMarker(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = appliedMigrationRowsHook("20240101000000")

@@ -7,6 +7,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
+    "github.com/precision-soft/melody/v4/internal"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -33,13 +34,18 @@ type HmacRequestSigner struct {
     actor  func(runtimeInstance containercontract.Runtime) (securitycontract.Actor, error)
 }
 
-/* SignRequest signs the request's escaped path as the callee's router matches it, its raw query and its body, under the envelope signer's header name. */
+/* SignRequest signs the request's escaped path as the callee's router matches it, its raw query and its body, under the envelope signer's header name; a path whose segment decodes to a name carrying "?" or a literal "%2F" is refused before anything is signed, since no envelope can name it. */
 func (instance *HmacRequestSigner) SignRequest(
     runtimeInstance containercontract.Runtime,
     request httpclientcontract.SignableRequest,
 ) (httpclientcontract.SignedHeader, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.HmacRequestSigner.SignRequest"); nil != runtimeErr {
         return httpclientcontract.SignedHeader{}, runtimeErr
+    }
+
+    signedPath, unsignableErr := signedHmacPath(request.Path)
+    if nil != unsignableErr {
+        return httpclientcontract.SignedHeader{}, unsignableErr
     }
 
     var actor securitycontract.Actor
@@ -54,7 +60,7 @@ func (instance *HmacRequestSigner) SignRequest(
         }
     }
 
-    value, signErr := instance.signer.Sign(runtimeInstance, request.Method, signedHmacPath(request.Path), request.Body, SignOptions{Actor: actor})
+    value, signErr := instance.signer.Sign(runtimeInstance, request.Method, signedPath, request.Body, SignOptions{Actor: actor})
     if nil != signErr {
         return httpclientcontract.SignedHeader{}, signErr
     }
@@ -64,14 +70,32 @@ func (instance *HmacRequestSigner) SignRequest(
 
 var _ httpclientcontract.RequestSigner = (*HmacRequestSigner)(nil)
 
-/* signedHmacPath turns the path as sent into the spelling the callee's HmacTokenSource compares, the router's, the raw query kept as sent */
-func signedHmacPath(pathAsSent string) string {
+/* the callee's HmacTokenSource compares the router's spelling of the path */
+func signedHmacPath(pathAsSent string) (string, error) {
     escapedPath, rawQuery, hasQuery := strings.Cut(pathAsSent, "?")
 
-    routedPath := http.RequestPathAsRouted(escapedPath)
-    if false == hasQuery {
-        return routedPath
+    if true == internal.EscapedPathCarriesLiteralEncodedSeparator(escapedPath) {
+        return "", exception.NewError(
+            "hmac request signer path carries a literal encoded separator the signed path cannot name",
+            map[string]any{"path": internal.BoundDiagnosticText(escapedPath)},
+            nil,
+        )
     }
 
-    return routedPath + "?" + rawQuery
+    routedPath := http.RequestPathAsRouted(escapedPath)
+
+    /* Sign cuts its path at the first "?", so a segment decoding to one would sign the path before it */
+    if true == strings.Contains(routedPath, "?") {
+        return "", exception.NewError(
+            "hmac request signer path carries a segment decoding to a question mark the signed path cannot name",
+            map[string]any{"path": internal.BoundDiagnosticText(escapedPath)},
+            nil,
+        )
+    }
+
+    if false == hasQuery {
+        return routedPath, nil
+    }
+
+    return routedPath + "?" + rawQuery, nil
 }

@@ -6,7 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
 )
 
-/* RouteOptions is what a route declares beyond its pattern and its handler. The zero value registers the route under no name, for every method, host and scheme, with no requirement, default, locale or attribute, at priority zero; the lists and the maps are copied at registration, so the value can be reused. */
+/* RouteOptions is what a route declares beyond its pattern and its handler; see .documentation/package/HTTP.md. */
 type RouteOptions struct {
     /* Name is the route's name for the url generator and the manifest; "" leaves the route unnamed. */
     Name string

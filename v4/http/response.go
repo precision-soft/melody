@@ -226,7 +226,7 @@ func JsonErrorResponse(statusCode int, message string) *Response {
     return response
 }
 
-/* FileResponse opens path exactly as given and streams it as the body, with no folding, no root and no containment check, so a path built from client input must be confined first; ConfinedFileResponse is the door for that. Only a regular file is answered, anything else refused as an error. The body is the open file, which the kernel closes after the response is written. */
+/* FileResponse streams the file at path exactly as given, with no containment check; see .documentation/package/HTTP.md. */
 func FileResponse(statusCode int, path string) (*Response, error) {
     file, err := os.Open(path)
     if nil != err {
@@ -255,6 +255,8 @@ func FileResponse(statusCode int, path string) (*Response, error) {
     }
 
     headers := make(nethttp.Header)
+    /* a declared length lets the client tell a body cut short from a complete one */
+    headers.Set("Content-Length", strconv.FormatInt(fileInfo.Size(), 10))
 
     extension := filepath.Ext(path)
     if "" != extension {
@@ -283,7 +285,7 @@ func AttachmentResponse(statusCode int, path string, filename string) (*Response
     return response, nil
 }
 
-/* ConfinedFileResponse serves a file selected by a name a client may steer, confined to root: an absolute or climbing name is refused, the joined path is resolved through every symlink and must stay under the resolved root, and only a regular file is answered. What remains is the narrow swap window between the resolution and the open. Every refusal the name causes, an empty, absolute, climbing or escaping name, a missing file or one that is not regular, is answered as a 404 HttpException, alike so the answer tells a client nothing about what lies outside the root and no server path reaches its body; the refusal it carries as its cause is shown in debug mode alone. A root that is blank or does not resolve is the application's fault and stays an error, answered 500. */
+/* ConfinedFileResponse serves a file selected by a name a client may steer, confined to root. */
 func ConfinedFileResponse(statusCode int, rootDirectory string, name string) (*Response, error) {
     resolvedPath, confineErr := confineFileToRoot(rootDirectory, name)
     if nil != confineErr {
@@ -486,7 +488,7 @@ func isRfc5987AttrChar(byteChar byte) bool {
     return false
 }
 
-/* RedirectResponse answers a redirect to a location within this application: an absolute target, a scheme-relative one and one carrying a backslash are refused by panic, since a location built from client input is how an open redirect is minted. A zero status reads as 302. RedirectExternalResponse states a redirect that leaves the application. */
+/* RedirectResponse answers a redirect to a location within this application, 302 for a zero status. */
 func RedirectResponse(location string, statusCode int) *Response {
     if true == isExternalRedirectLocation(location) {
         exception.Panic(

@@ -100,3 +100,18 @@ func TestTableBlockBuilder_AddRowAdmitsTheSeparatorRow(t *testing.T) {
         t.Fatalf("expected 3 rows, got %d", len(table.Blocks[0].Rows))
     }
 }
+
+func TestTableBuilder_AddBlockKeepsACopyOfItsColumns(t *testing.T) {
+    builder := NewTableBuilder()
+
+    columns := []string{"name", "value"}
+    builder.AddBlock("first", columns)
+
+    columns[0] = "key"
+    builder.AddBlock("second", columns)
+
+    table := builder.Build()
+    if "name" != table.Blocks[0].Columns[0] || "key" != table.Blocks[1].Columns[0] {
+        t.Fatalf("expected each block to keep the columns it was given, got %v and %v", table.Blocks[0].Columns, table.Blocks[1].Columns)
+    }
+}

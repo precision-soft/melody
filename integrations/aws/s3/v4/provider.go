@@ -108,7 +108,7 @@ var ensureBucketOperationTimeoutRule = bound.Rule[time.Duration]{
     UnlimitedAdmitted: true,
 }
 
-/* EnsureBucketOptions declares how a bucket is created when it does not exist: Region, the client's when empty, us-east-1 when the client names none either; OperationTimeout bounds the whole check, 30s by default, at least 1ms, unlimited admitted, the module handing StorageConfig.OperationTimeout. */
+/* EnsureBucketOptions declares how a missing bucket is created and how long the check may take; see the README. */
 type EnsureBucketOptions struct {
     Region           string
     OperationTimeout bound.Duration

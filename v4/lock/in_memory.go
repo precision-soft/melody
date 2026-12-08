@@ -45,9 +45,9 @@ func NewInMemoryLocker(config InMemoryLockerConfig) *InMemoryLocker {
     }
 
     return &InMemoryLocker{
-        clock:              clockInstance,
-        holders:            make(map[string]inMemoryHolder),
-        purgeInterval:      purgeInterval.Value,
+        clock:                  clockInstance,
+        holders:                make(map[string]inMemoryHolder),
+        purgeInterval:          purgeInterval.Value,
         purgeIntervalUnlimited: purgeInterval.Unlimited,
     }
 }
@@ -60,7 +60,7 @@ type InMemoryLocker struct {
     counter    atomic.Uint64
     purgeTicks int
 
-    purgeInterval      int
+    purgeInterval          int
     purgeIntervalUnlimited bool
 }
 

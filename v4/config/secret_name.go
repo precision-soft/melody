@@ -311,7 +311,7 @@ func (instance *Configuration) markParameterSecretByNameLocked(name string) {
     instance.propagateSecretMarkLocked(name)
 }
 
-/* MarkPublic exempts a name from the secret name patterns, a parameter with the declared environment key feeding it or a key with the parameter it feeds, whenever the name is registered or declared, withdrawing what a pattern mark alone carried to their readers; an explicit mark, or one carried from a secret the parameter reads, stands. It answers whether the name names a registered parameter or a known environment key, and panics once the application serves. */
+/* MarkPublic exempts a name from the secret name patterns; see .documentation/package/CONFIG.md. */
 func (instance *Configuration) MarkPublic(name string) bool {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()

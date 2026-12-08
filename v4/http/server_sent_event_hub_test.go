@@ -422,7 +422,7 @@ func TestServerSentEventHub_CloseWithContextIsTheDoorTheContainerTakes(t *testin
     }
 }
 
-func TestServerSentEventHub_ANilBackplaneIsRefusedNamingClearBackplane(t *testing.T) {
+func TestServerSentEventHub_ANilBackplaneIsRefusedNamingSetBackplaneAndPointingToClearBackplane(t *testing.T) {
     var typedNil *closeRecordingBackplane
 
     for name, backplane := range map[string]ServerSentEventBackplane{"nil": nil, "typed nil": typedNil} {
@@ -437,8 +437,20 @@ func TestServerSentEventHub_ANilBackplaneIsRefusedNamingClearBackplane(t *testin
                     hub.SetBackplane(backplane)
                 },
                 "the server-sent event hub is handed a nil backplane",
-                "ServerSentEventHub.ClearBackplane",
+                "ServerSentEventHub.SetBackplane",
             )
+
+            refusal := func() (refusalErr *exception.Error) {
+                defer func() {
+                    refusalErr, _ = recover().(*exception.Error)
+                }()
+                hub.SetBackplane(backplane)
+
+                return nil
+            }()
+            if nil == refusal || "ServerSentEventHub.ClearBackplane" != refusal.Context()["clearDoor"] {
+                t.Fatalf("expected the refusal to point to ClearBackplane, got %v", refusal)
+            }
 
             hub.mutex.RLock()
             generation := hub.generation

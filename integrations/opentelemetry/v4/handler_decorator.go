@@ -23,7 +23,7 @@ const LifecycleDurationMetricName = "melody.http.server.lifecycle.duration"
 
 /* HandlerDecoratorConfig configures NewHandlerDecorator; Propagator is W3C TraceContext when left out. */
 type HandlerDecoratorConfig struct {
-    /* Propagator extracts the caller's trace context, from a direct peer the serving kernel's ForwardedHeadersPolicy trusts only, melodyhttp.RequestFromTrustedProxy; any other request starts a new trace the sampler decides. The trusted edge strips or overwrites the client's traceparent, tracestate and baggage. */
+    /* Propagator extracts the caller's trace context from a trusted proxy only, W3C TraceContext by default; see the README. */
     Propagator propagation.TextMapPropagator
 
     /* InboundTraceContextTrusted extracts the trace context of every peer, so a client chooses its trace id and its sampled flag; Go only, for a mesh that keeps no trusted proxy list. */

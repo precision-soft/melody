@@ -41,6 +41,16 @@ func TestManager_CloseIsOnceAndMemoizesItsError(t *testing.T) {
     }
 }
 
+func TestManager_ANilCloseContextSetsNoDeadline(t *testing.T) {
+    closeRefused := errors.New("close refused")
+
+    manager := NewManager("main", newFailClosingDatabase(closeRefused))
+
+    if closeErr := manager.CloseWithContext(nil); false == errors.Is(closeErr, closeRefused) {
+        t.Fatalf("expected the close to run to its own answer under a nil context, got %v", closeErr)
+    }
+}
+
 func TestManager_CloseTreatsANilDatabaseAsClean(t *testing.T) {
     manager := NewManager("main", nil)
 

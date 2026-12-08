@@ -83,9 +83,9 @@ type FirewallDoor struct {
 }
 
 type firewallDoorSettings struct {
-    name       string
-    attributes map[string]any
-    methods    []string
+    name         string
+    attributes   map[string]any
+    methods      []string
     targetPath   string
     csrfDisabled bool
 }

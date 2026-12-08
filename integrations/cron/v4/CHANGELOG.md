@@ -65,7 +65,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- `tick_dedup.go`: a spring-forward gap minute, run in its utc form, is keyed apart from the later real minute whose unix minute it shares, where a replica that ran the gap minute made every replica skip that later real tick.
+- `generate_log_directory_hand_off.go`: an existing log directory another account owns admits a group write only for a member of its group, where any group-writable mode was taken as writable by the entry's user and its redirect failed every tick.
+- `generate_command.go`: the `cron.logDirectoryOwnerUnknown` warnings are reported beside a refusal of a later entry, where the refused run dropped them and the re-run, which creates nothing, never named the directory left root's.
+- `generate_logs_root.go`: a direct writer of a missing logs root whose groups cannot be read is left unjudged, as every other writer is, where it was refused under a mode granting others write.
+- `tick_dedup.go`, `runner_command.go`: a spring-forward gap minute, run in its utc form, is keyed apart from the later real minute whose unix minute it shares, under the configured zone, the `--timezone` flag and the process zone alike, where a replica that ran the gap minute made every replica skip that later real tick.
 - `template_crontab.go`: a `Command` whose first token, the program, is empty is refused with `ErrEntryEmptyCommand`, where it rendered `'' x`; a later empty token stays an empty argument.
 - `generate_entry.go`: a `LogFileName` resolving to the logs directory itself, `.` or `sub/..`, is refused with `ErrDestinationEscape`, where the directory was handed on as the log file.
 - `template_k8s.go`: a line terminator inside a `Command` or argument token is rendered escaped in its double-quoted scalar, where it was refused with a reason that held only for unquoted values.
@@ -108,3 +111,4 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `README.md`: a Doors section with the v4 spellings, `LogDisabled`, `LogFileName`, `LogFileNameRaw`, `Instances`, `User` and `EntryUserIgnored`, the generator's `DirectoryMode` and `LogsDirectoryCheckDisabled`, `--prune` and `lock.NewExclusiveCommand`, and the reasons the `LogFileName` escape and the busybox day pair have no door.
 - configuration: the GoDoc of `EntryConfig` states that a nil `Schedule`, like a field left out, runs the entry every minute, where it said the field was required.
 - `README.md`: under `--once` every invocation is a `Run` and writes its warnings, `MELODY_BOOT_WARNINGS_IGNORED` naming the code being the door.
+- `README.md`: `EntryConfig.Arguments` beside `Command`, and `RunnerConfig.Dialect`'s crontab and kubernetes day-field rules; the GoDoc keeps one short line. The readme also states `Configuration.InTimezone`, `RunnerConfig.ClockJumpResetThreshold`, the concurrent runs and the shutdown window, the module's `Configuration` and `Runner` refusals and `ShellQuoteIfNeeded`.

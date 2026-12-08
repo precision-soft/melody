@@ -48,7 +48,7 @@ type StreamHandlerConfig struct {
     /* ReadLimit caps one inbound message: 32 KiB by default, at least 1, unlimited admitted for frames of any size. It is written to every connection, so the library's own default never governs a stream unasked. */
     ReadLimit bound.Count
 
-    /* IdleTimeout is the interval at which the handler pings a silent peer and the window it allows for the pong; a timed-out ping closes the connection when nothing excuses it — a synchronous OnMessage callback within its grace, a data frame still being flushed — and the peer was silent for two intervals, so a first miss can be excused and an idle or half-open client cannot hold a descriptor, a hub subscription and three goroutines. 30s by default, which suits a browser client, at least 1s, since a sub-second ping against every connected peer is a storm and one slow pong would reap a healthy one, and unlimited refused, since the ping is the only thing that reaps a peer that vanished without a fin: coderwebsocket.Accept hijacks the connection so http.Server's timeouts stop applying, the read loop blocks in Read with no deadline, and a write into a half-open socket succeeds while the send buffer has room. A subscribed client that only receives stays connected, since RFC 6455 obliges it to answer the ping and browsers answer inside the protocol stack. */
+    /* IdleTimeout is the keepalive ping interval and the pong window, 30s by default, at least 1s. */
     IdleTimeout bound.Duration
 
     /* CloseHandshakeGrace bounds the closing handshake on the teardown path: 1s by default, at least 1ms, unlimited refused. The handler returns within it even when the peer never echoes a 1011 close; the library then closes the transport itself within its own five seconds. */
@@ -78,7 +78,7 @@ var ErrStreamConnectionClosed = errors.New("websocket stream connection is close
 
 /* StreamConnection is the connection a frame arrived on; it may be kept and used from any goroutine while the connection lives. */
 type StreamConnection interface {
-    /* Send writes one frame, serialised with the broadcast writes and every other Send, bounded by the connection's write timeout (StreamConnectionOptions.WriteTimeout, the handler's WriteTimeout when left out) and by the runtime's context; a nil runtime is refused, a closing or closed connection answers ErrStreamConnectionClosed, joined with the library's error when the close meets the write. A runtime context that ends while the frame is being written makes the library close the whole connection; one that ends while Send waits for the writer lock costs nothing. */
+    /* Send writes one frame under the connection's writer lock, bounded by the write timeout and the runtime; see the README. */
     Send(runtimeInstance containercontract.Runtime, message OutboundMessage) error
 }
 

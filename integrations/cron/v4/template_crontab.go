@@ -13,7 +13,7 @@ const TemplateNameCrontab = "crontab"
 /* TemplateNameCrontabNoUser renders the user-less crontab dialect for busybox crond and per-user crontab files, which reject the /etc/cron.d user column. */
 const TemplateNameCrontabNoUser = "crontab-no-user"
 
-/* CrontabOwnershipMarker opens the ownership line every builtin template renders, in the crontab header block or as a leading YAML comment, so --prune can tell a file this generator wrote from an operator's. The line a run writes is this prefix, " for " and the application's cli name, so it proves the writing application and command but not the dialect. A template renders the whole line for RenderOptions.ApplicationName; an empty name writes the bare prefix, which no named application's sweep matches. */
+/* CrontabOwnershipMarker opens the ownership line every builtin template renders, read by --prune; see the README. */
 const CrontabOwnershipMarker = "# owned by melody:cron:generate"
 
 /* ownershipMarkerLine answers the exact line a template owned by the named application renders: the shared prefix, " for " and the name. An empty name keeps the bare prefix, which belongs to no application's sweep; the separator is a word so the line never coincides with a custom marker suffixed in brackets. */

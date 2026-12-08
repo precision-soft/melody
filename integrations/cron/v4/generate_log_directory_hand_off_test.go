@@ -246,3 +246,70 @@ func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryAnEarlierRunHanded
         t.Fatalf("expected a directory others may write admitted, got %v", writableErr)
     }
 }
+
+func TestExpandEntriesForCommand_AGroupWritableDirectoryAdmitsOnlyAMemberOfItsGroup(t *testing.T) {
+    ownerUserId := os.Getuid()
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        if "deploy" == name {
+            return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId), Gid: "5678"}, nil
+        }
+
+        return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId + 1), Gid: "5678"}, nil
+    })
+
+    memberGroups := []string{}
+    previousGroups := logDirectoryGroupIds
+    t.Cleanup(func() { logDirectoryGroupIds = previousGroups })
+    logDirectoryGroupIds = func(*user.User) ([]string, error) { return memberGroups, nil }
+
+    logsDirectory := t.TempDir()
+    schedule := &Schedule{Minute: "0", Hour: "3"}
+
+    if _, firstRunErr := expandEntriesForCommand("reports:daily", &EntryConfig{Schedule: schedule, User: "deploy", LogFileName: "shared/daily.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != firstRunErr {
+        t.Fatalf("first run: %v", firstRunErr)
+    }
+
+    if chmodErr := os.Chmod(filepath.Join(logsDirectory, "shared"), 0o770); nil != chmodErr {
+        t.Fatalf("chmod: %v", chmodErr)
+    }
+
+    _, outsiderErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750)
+    if false == errors.Is(outsiderErr, ErrLogsDirectoryNotWritable) {
+        t.Fatalf("expected a user outside the directory's group refused, got %v", outsiderErr)
+    }
+
+    memberGroups = []string{fmt.Sprint(os.Getgid())}
+
+    if _, memberErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: schedule, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != memberErr {
+        t.Fatalf("expected a member of the directory's group admitted, got %v", memberErr)
+    }
+}
+
+func TestRunWarnsOfALogDirectoryLeftRootsEvenWhenALaterEntryIsRefused(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        return nil, user.UnknownUserError(name)
+    })
+
+    tempDir := t.TempDir()
+
+    stdout, runErr := runGenerateCommand(
+        t,
+        []clicontract.Command{
+            newFakeCommandWithConfig("a:daily", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, LogFileName: "reports/daily.log"}),
+            newFakeCommandWithConfig("z:refused", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "4"}, LogFileName: "../outside.log"}),
+        },
+        []string{
+            "--out", filepath.Join(tempDir, "crontab"),
+            "--logs-directory", filepath.Join(tempDir, "logs"),
+            "--binary", "/usr/local/bin/fakeapp",
+            "--user", "ghost",
+        },
+    )
+    if nil == runErr {
+        t.Fatal("expected the refused entry to fail the generation")
+    }
+
+    if false == strings.Contains(stdout, "stays owned by root") || false == strings.Contains(stdout, filepath.Join(tempDir, "logs", "reports")) {
+        t.Fatalf("expected the warning naming the directory beside the refusal, got %q", stdout)
+    }
+}

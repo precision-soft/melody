@@ -1,11 +1,13 @@
 package repository
 
 import (
+    "context"
     "database/sql/driver"
     "errors"
     "fmt"
     "strings"
     "testing"
+    "time"
 
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/entity"
@@ -538,10 +540,51 @@ func TestBunUserRepositoryDeletedAccountRecorded_ReadsTheAuditTrailsDeletionOfTh
     _, _ = repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-7")
 
     readsTheDeletion := func(query string) bool {
-        return true == strings.Contains(query, "EXISTS") && true == strings.Contains(query, persistence.AuditTable) &&
+        return true == strings.Contains(query, "DISTINCT entity_id") && true == strings.Contains(query, persistence.AuditTable) &&
             true == strings.Contains(query, "'"+persistence.AuditEntityUser+"'") && true == strings.Contains(query, "'user-7'") && true == strings.Contains(query, "'DELETE'")
     }
     if 1 != recorder.countMatching(readsTheDeletion) {
         t.Fatalf("expected one read of the account's deletion in the audit trail, got %q", recorder.recordedQueries())
+    }
+}
+
+func TestBunUserRepository_FindsAndRecordsADeletedAccountOnlyUnderItsExactSpellingOnMySql(t *testing.T) {
+    database := openLiveCatalogDatabase(t)
+    runtimeInstance := actorRuntimeWithDeadline(t)
+    probeSuffix := time.Now().UnixNano()
+    repositoryInstance := newBunUserRepository(persistence.NewCatalogStorage(database))
+
+    user := entity.NewUser("", fmt.Sprintf("exact-spelling-%d", probeSuffix), fmt.Sprintf("exact-spelling-%d@example.test", probeSuffix), "digest", []string{entity.RoleUser})
+    createErr := repositoryInstance.Create(runtimeInstance, user)
+    if "" != user.Id {
+        t.Cleanup(func() {
+            _, _ = database.NewDelete().Model((*userRow)(nil)).Where("id = ?", user.Id).Exec(context.Background())
+            _, _ = database.NewDelete().Table(persistence.AuditTable).Where("entity = ?", persistence.AuditEntityUser).Where("entity_id = ?", user.Id).Exec(context.Background())
+        })
+    }
+    if nil != createErr {
+        t.Fatalf("create the probe account: %v", createErr)
+    }
+
+    if _, found, findErr := repositoryInstance.FindById(runtimeInstance, user.Id+" "); nil != findErr || true == found {
+        t.Fatalf("expected the padded spelling to name no account, got found=%v err=%v", found, findErr)
+    }
+
+    if account, found, findErr := repositoryInstance.FindById(runtimeInstance, user.Id); nil != findErr || false == found || user.Id != account.Id {
+        t.Fatalf("expected the exact spelling to find the account, got %+v found=%v err=%v", account, found, findErr)
+    }
+
+    if removed, deleteErr := repositoryInstance.DeleteById(runtimeInstance, user.Id, nil); nil != deleteErr || nil == removed {
+        t.Fatalf("delete the probe account: %v %v", removed, deleteErr)
+    }
+
+    for _, spelling := range []string{user.Id + " ", " " + user.Id, strings.ToUpper(user.Id)} {
+        if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(runtimeInstance, spelling); nil != deletedErr || true == deleted {
+            t.Fatalf("expected %q to name no deleted account, got %v err=%v", spelling, deleted, deletedErr)
+        }
+    }
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(runtimeInstance, user.Id); nil != deletedErr || false == deleted {
+        t.Fatalf("expected the exact spelling recorded as deleted, got %v err=%v", deleted, deletedErr)
     }
 }

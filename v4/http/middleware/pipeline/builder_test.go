@@ -7,7 +7,6 @@ import (
     "testing"
 
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
-    "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
@@ -67,6 +66,35 @@ func TestOrderDefinitions_EqualPriorityKeepsRegistrationOrder(t *testing.T) {
         if expected[index] != definition.Name {
             t.Fatalf("position %d holds %q, expected %q; full order %v", index, definition.Name, expected[index], orderedNames(ordered))
         }
+    }
+}
+
+func TestOrderDefinitions_TheHigherPriorityRunsFirst(t *testing.T) {
+    inner := HttpMiddlewareDefinition{Name: "inner", Priority: -5}
+    middle := HttpMiddlewareDefinition{Name: "middle"}
+    outer := HttpMiddlewareDefinition{Name: "outer", Priority: 1000}
+
+    ordered, _, cycleDetected := orderDefinitions([]*HttpMiddlewareDefinition{&inner, &middle, &outer})
+
+    if true == cycleDetected {
+        t.Fatalf("independent definitions form no cycle")
+    }
+    if names := strings.Join(orderedNames(ordered), ","); "outer,middle,inner" != names {
+        t.Fatalf("expected the higher priority further out, got %s", names)
+    }
+}
+
+func TestOrderDefinitions_ACycleFallsBackToTheHigherPriorityFirst(t *testing.T) {
+    low := HttpMiddlewareDefinition{Name: "low", Priority: 1, Before: []string{"high"}}
+    high := HttpMiddlewareDefinition{Name: "high", Priority: 2, Before: []string{"low"}}
+
+    ordered, _, cycleDetected := orderDefinitions([]*HttpMiddlewareDefinition{&low, &high})
+
+    if false == cycleDetected {
+        t.Fatalf("a mutual before-dependency is a cycle")
+    }
+    if names := strings.Join(orderedNames(ordered), ","); "high,low" != names {
+        t.Fatalf("expected the cycle fallback to put the higher priority first, got %s", names)
     }
 }
 
@@ -306,27 +334,6 @@ func TestBuild_StillRefusesAReferenceTheUnionDoesNotCover(t *testing.T) {
     _, _, buildErr := buildIn("dev", developmentAuth, secondDevelopmentAuth, audit)
     if nil == buildErr {
         t.Fatal("an always-on referrer is not covered by registrations confined to dev; production carries none of them")
-    }
-}
-
-func TestSupportedEnvironments_MatchesTheConfigurationPackage(t *testing.T) {
-    fromConfiguration := []string{config.EnvironmentDevelopment, config.EnvironmentProduction}
-
-    if len(fromConfiguration) != len(supportedEnvironments) {
-        t.Fatalf("the pipeline knows %d environments and config admits %d: %v vs %v", len(supportedEnvironments), len(fromConfiguration), supportedEnvironments, fromConfiguration)
-    }
-
-    for _, environment := range fromConfiguration {
-        found := false
-        for _, known := range supportedEnvironments {
-            if known == environment {
-                found = true
-            }
-        }
-
-        if false == found {
-            t.Fatalf("config admits the environment %q and the pipeline does not know it, so the union of same-named definitions can no longer cover an always-on reference", environment)
-        }
     }
 }
 

@@ -13,7 +13,7 @@ type CipherReference interface {
     CipherName() string
 }
 
-/* SealBindingReference is a CipherReference whose columns are sealed bound to a label, <table>.<column>: the label is authenticated in each seal and taken into the deterministic nonce, so a seal opens through a column of this marker alone and equal values of two bound columns are not equal seals. Every such marker is declared in ModuleConfig.SealBindings; an undeclared one is refused at its column's first Value or Scan. */
+/* SealBindingReference is a CipherReference whose columns are sealed bound to a <table>.<column> label; see the README. */
 type SealBindingReference interface {
     CipherReference
 

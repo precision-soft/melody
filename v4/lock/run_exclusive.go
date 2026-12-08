@@ -59,7 +59,7 @@ const sessionProbeTtlFactor = 2
 
 /* ExclusiveOptions is what an exclusive run declares beyond its locker and its lock name; its zero value is the default. */
 type ExclusiveOptions struct {
-    /* Ttl is the lease handed to the locker, the crash safety and never the run cadence, since the lease is refreshed at half of it while the callback runs and released after it: 30s by default, at least 2ms, unlimited selecting a session-style lock, which holds until its connection drops and is probed every 15s instead of renewed. */
+    /* Ttl is the lease handed to the locker, 30s by default; see .documentation/package/LOCK.md. */
     Ttl bound.Duration
 
     /* StopRenewalLimit is how long after the stop the lease is still renewed while callback winds down, so no peer acquires the lock meanwhile: 30s by default, never below the refresh interval, unlimited renewing until callback returns. */
@@ -79,7 +79,6 @@ var exclusiveTtlRule = bound.Rule[time.Duration]{
 }
 
 const exclusiveStopRenewalLimitField = "ExclusiveOptions.StopRenewalLimit"
-
 
 /* RunExclusive runs callback holding the named lock and always releases it, answering (false, nil) when another holder owns it; the lease is renewed while callback runs, and callback's runtime is cancelled at the lease's demotion instant when no renewal landed. */
 func RunExclusive(
@@ -133,6 +132,8 @@ func RunExclusive(
 
     acquired, acquireErr := lock.Acquire(runtimeInstance)
     if nil != acquireErr {
+        releaseAfterFailedAcquire(runtimeInstance, lock)
+
         /* a shutdown cancels the context the backend is called with, so an Acquire failing with the cancellation is the stop itself, not a failed run */
         if nil != runtimeInstance.Context().Err() {
             return false, nil
@@ -543,18 +544,9 @@ func resolveRefreshSchedule(ttl bound.Resolved[time.Duration], probeInterval tim
     return refreshInterval, refreshTtl
 }
 
-/* bounded to the cadence, so a store that never answers cannot park the renewal and no attempt overlaps its successor */
+/* floored at minimumRefreshInterval, so a store that never answers cannot park the renewal */
 func resolveRefreshTimeout(refreshInterval time.Duration) time.Duration {
-    timeout := refreshInterval
-    if minimumRefreshInterval > timeout {
-        timeout = minimumRefreshInterval
-    }
-
-    if refreshInterval < timeout {
-        timeout = refreshInterval
-    }
-
-    return timeout
+    return refreshInterval
 }
 
 /* the deadline lives only on the child, so the caller tests its own context to tell the run's end from a lost lease */
@@ -581,6 +573,11 @@ func refuseARuntimeThatCannotBeRewrapped(runtimeInstance containercontract.Runti
     if true == exception.IsNil(runtimeInstance.Context()) {
         exception.Panic(exception.NewError(door+" runtime context is nil", nil, nil))
     }
+}
+
+/* the store may have taken the lock before its answer was lost */
+func releaseAfterFailedAcquire(runtimeInstance containercontract.Runtime, lock lockcontract.Lock) {
+    _ = lock.Release(runtime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
 }
 
 /* a release that fails anyway is logged, since the lock stays held up to a ttl and every peer's next tick skips */

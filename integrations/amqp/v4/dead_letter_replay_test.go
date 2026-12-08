@@ -2,6 +2,7 @@ package amqp
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
     "testing"
@@ -421,6 +422,27 @@ func TestTransport_ReplayDeadLetters_AnInterruptDuringTheRepublishLeavesTheMessa
 
     if 1 != fixture.awaitDepth(t, fixture.queue, 1) || 1 != fixture.awaitDepth(t, fixture.deadLetterQueue, 1) {
         t.Fatalf("expected the replayed one in the queue alone and the other left dead")
+    }
+}
+
+func TestTransport_ReplayDeadLetters_AFailedAckAfterTheConfirmedRepublishCountsTheMessageReplayedAndRemaining(t *testing.T) {
+    fixture := newReplayFixture(t)
+
+    fixture.deadLetter(t, "amqp.test.replay.message", `{"id":1}`, nil)
+    fixture.deadLetter(t, "amqp.test.replay.message", `{"id":2}`, nil)
+
+    ackRefused := errors.New("ack refused")
+    fixture.transport.deadLetterAcking = func() error {
+        return ackRefused
+    }
+
+    result, replayErr := fixture.transport.ReplayDeadLetters(fixture.runtimeInstance, ReplayDeadLettersOptions{})
+    if false == exception.ChainIs(replayErr, ackRefused) || (ReplayDeadLettersResult{Replayed: 1, Remaining: 2}) != result {
+        t.Fatalf("expected the republished one counted replayed and remaining, got %+v %v", result, replayErr)
+    }
+
+    if 1 != fixture.awaitDepth(t, fixture.queue, 1) || 2 != fixture.awaitDepth(t, fixture.deadLetterQueue, 2) {
+        t.Fatalf("expected the republished one in the queue and both still dead")
     }
 }
 

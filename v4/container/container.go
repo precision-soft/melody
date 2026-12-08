@@ -96,7 +96,7 @@ func CloseFailureStackBytesRule() bound.Rule[int] {
     }
 }
 
-/* TeardownWalkConfig bounds the reflection walk that infers the teardown edges of a service from the pointers its value holds. A bound ends the walk, never its correctness: an edge not reached is an edge not gained, and TeardownDependencyNames or TeardownDependencyTypes declare one the walk cannot reach. */
+/* TeardownWalkConfig bounds the reflection walk that infers a service's teardown edges. */
 type TeardownWalkConfig struct {
     /* Depth bounds how many pointers, fields and elements deep the walk descends: 12 when left out, at least 1, unlimited refused. A cut here is the horizon the walk was given and is not reported, only the Nodes budget is. */
     Depth bound.Count
@@ -112,7 +112,7 @@ type ContainerConfig struct {
     ScopeTeardownTimeout bound.Duration
     /* CreationWaiters bounds the resolutions that may wait on one in-flight creation: 1,024 when left out, at least 1, unlimited admitted. One more is refused with ErrCreationWaitersExceeded. */
     CreationWaiters bound.Count
-    /* TeardownSequential closes the services one after the other in the plan's order, where the default closes in one wave every service the teardown graph proves unrelated to the others in it: the opt-out for services whose Close methods touch shared external state the container cannot see, such as one file or one remote session. */
+    /* TeardownSequential closes the services one after the other in the plan's order instead of in waves. */
     TeardownSequential bool
     /* TeardownWalk bounds the walk that infers the teardown edges under the waves. */
     TeardownWalk TeardownWalkConfig
@@ -226,6 +226,8 @@ type container struct {
     /* the published plan new scopes are bound to by reference; a registration clears it and the next scope rebuilds it */
     scopePlanPointer atomic.Pointer[scopePlan]
     isClosed         bool
+    /* set by SealBootDeclarations once the boot read its declarations, so a later one is refused rather than never built or verified */
+    bootDeclarationsSealed bool
     /* closedChannel is closed under the lock that raises isClosed, so a resolution parked on another goroutine's creation leaves when the teardown begins */
     closedChannel chan struct{}
     creationWaiters bound.Resolved[int]
@@ -404,7 +406,7 @@ func (instance *container) HasType(targetType reflect.Type) bool {
     return false
 }
 
-/* OverrideInstance installs a value under a registered name, and the container closes at teardown the value still installed then, an override a later override evicted staying its installer's, unlike a scope, whose overrides stay their installer's. A value shared with another container in the same process is closed for all of them; install a wrapper whose CloseWithContext does nothing in that case. OverrideOptions.ClosedWithScope is refused, the container having no scope to hand the value to. */
+/* OverrideInstance installs a value under a registered name, closed at teardown while still installed; see .documentation/package/CONTAINER.md. */
 func (instance *container) OverrideInstance(serviceName string, value any, options containercontract.OverrideOptions) error {
     if "" == serviceName {
         return exception.NewError(
@@ -494,7 +496,7 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
 
     /* the container closes what it installs, so a value carrying Close alone is refused unless the registration's closer takes it */
     if true == closeOnlyValueRefused(value, instance.closerByNodeKey[containerNameNodeKey(serviceName)]) {
-        return newCloseDoorRequiredError("the override's value carries Close without CloseWithContext", serviceName, valueType)
+        return newCloseDoorRequiredError("the override's value", serviceName, valueType)
     }
 
     /* the override reaches every type this name is registered under, so a value the registered type cannot hold is refused before anything is written */
@@ -1068,6 +1070,16 @@ func (instance *container) register(
         return newContainerClosedError(serviceName)
     }
 
+    if true == instance.bootDeclarationsSealed && true == registrationDeclaresForTheBoot(options) {
+        return exception.NewError(
+            "a registration built at boot or declaring a teardown dependency comes after the boot read its declarations",
+            map[string]any{
+                "serviceName": serviceName,
+            },
+            ErrBootDeclarationsSealed,
+        )
+    }
+
     if _, exists := instance.providers[serviceName]; true == exists {
         return exception.NewError(
             "service already registered",
@@ -1112,9 +1124,9 @@ func (instance *container) register(
         )
     }
 
-    /* a concrete type carrying Close alone could not take the teardown's budget, so it is refused here, where its type is known, unless a closer takes it */
-    if false == closerIsDeclared(options.Closer) && true == typeCarriesOnlyPlainClose(serviceType) {
-        return newCloseDoorRequiredError("the service's type carries Close without CloseWithContext", serviceName, serviceType)
+    /* refused where the type is known: Close alone cannot take the teardown's budget and a pointer-only door is never reached */
+    if false == closerIsDeclared(options.Closer) && true == typeCloseDoorRefused(serviceType) {
+        return newCloseDoorRequiredError("the service's type", serviceName, serviceType)
     }
 
     /* the declared teardown edges, strict and optional, are validated before anything is written */
@@ -1356,4 +1368,5 @@ var (
     _ containercontract.ContextCloser   = (*container)(nil)
     _ closedContainerChecker            = (*container)(nil)
     _ teardownWalkBudgetReporter        = (*container)(nil)
+    _ bootDeclarationsSealer            = (*container)(nil)
 )

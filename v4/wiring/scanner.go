@@ -149,7 +149,6 @@ func Scan(request ScanRequest) (*ScanResult, error) {
         structFields: make(map[string][]*FieldReference),
     }
 
-
     fileSet := token.NewFileSet()
 
     walkErr := filepath.WalkDir(rootDirectory, func(currentPath string, entry fs.DirEntry, walkErr error) error {

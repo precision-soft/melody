@@ -1,6 +1,6 @@
 package contract
 
-/* Router resolves a request to the handler registered for it. The registration doors it inherits from RouteHandler are boot-only, since a concurrent write to the route tree is a fatal error; the framework router refuses a later registration by name. The reading doors stay open for the life of the process. */
+/* Router resolves a request to the handler registered for it, its registration doors boot-only. */
 type Router interface {
     RouteHandler
 
@@ -19,7 +19,7 @@ type MatchResult struct {
     RouteAttributes map[string]any
 }
 
-/* RouteHandler is the registration surface of a router and of every group carved out of one. Among routes that all match a request, priority decides first and registration order second, the first declared winning; specificity is not a factor, so "/users/new" registered after "/users/:id" is answered by "/users/:id". Every door is boot-only; see Router. */
+/* RouteHandler is the registration surface of a router and of its groups; see .documentation/package/HTTP.md. */
 type RouteHandler interface {
     /* Handle registers handler for pattern with what the options declare: a name, the methods, every method when they are empty, and the rest of RouteOptions. */
     Handle(pattern string, handler Handler, options RouteOptions)

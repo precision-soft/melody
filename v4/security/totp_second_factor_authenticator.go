@@ -22,7 +22,7 @@ const DefaultTotpCodeHeaderName = "X-2FA-Code"
 /* DefaultTotpRecoveryHeaderName is the request header a single-use recovery code is read from unless overridden; it is distinct from the TOTP code header so the two never collide. */
 const DefaultTotpRecoveryHeaderName = "X-2FA-Recovery-Code"
 
-/* TotpSecondFactorAuthenticatorConfig tunes how NewTotpSecondFactorAuthenticator composes its primary authenticator with a TOTP second factor into one Authenticator. When the primary credential is accepted and the user has a TOTP enrollment, a valid code header is also required; otherwise the result is a non-authenticated TwoFactorPendingToken the application uses to prompt for a code. When the enrollments store also implements TwoFactorRecoveryStore, a single-use recovery code on RecoveryHeaderName is accepted instead of a TOTP code. The ReplayGuard blocks reuse of an accepted code. Every presented factor, a TOTP code or a recovery code, is counted per account before it is verified, and past MaxFailedAttempts inside LockoutWindow the factor is refused unread as the locked token of NewTwoFactorLockedToken, answered 429 with Retry-After; an accepted factor resets the count. Whoever holds the password can keep the account's owner out for the window; ResetFailedAttempts unlocks it. An enrollment lookup, a recovery redemption, a replay guard or a failed attempt store that fails returns its error marked with exception.MarkInfrastructureFailure, so the firewall answers it as a credential nobody could check rather than a failed sign-in. */
+/* TotpSecondFactorAuthenticatorConfig tunes the primary authenticator composed with a TOTP second factor; see .documentation/package/SECURITY.md. */
 type TotpSecondFactorAuthenticatorConfig struct {
     /* CodeHeaderName overrides the header the TOTP code is read from; defaults to DefaultTotpCodeHeaderName. */
     CodeHeaderName string
@@ -39,7 +39,7 @@ type TotpSecondFactorAuthenticatorConfig struct {
     /* Clock is the clock the code is verified against; nil uses the system clock. Inject a frozen clock for deterministic tests. */
     Clock clockcontract.Clock
 
-    /* MaxFailedAttempts is how many presented factors, TOTP codes and recovery codes together, an account may have refused inside LockoutWindow before the authenticator stops verifying: 5 by default, at least 1. bound.UnlimitedCount() turns the throttle off and nothing is counted, for an application whose own throttle fronts this authenticator. */
+    /* MaxFailedAttempts is how many refused factors an account may have inside LockoutWindow, 5 by default. */
     MaxFailedAttempts bound.Count
 
     /* LockoutWindow is the span the presented factors are counted over, opened by the first one and never extended: 5m by default, at least 1s. Unlimited is refused, since a count that never lapses locks its account for good: a long window is the door. */
@@ -150,7 +150,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
         enrollments:        enrollments,
         codeHeaderName:     codeHeaderName,
         recoveryHeaderName: recoveryHeaderName,
-        totpOptions:         totpOptions,
+        totpOptions:        totpOptions,
         codeValidityWindow: time.Duration(2*totpResolved.Skew+1) * totpResolved.Period,
         replayGuard:        replayGuard,
         maxFailedAttempts:  maxFailedAttempts.Value,
@@ -164,7 +164,7 @@ type TotpSecondFactorAuthenticator struct {
     enrollments        securitycontract.TwoFactorEnrollmentStore
     codeHeaderName     string
     recoveryHeaderName string
-    totpOptions         totp.Options
+    totpOptions        totp.Options
     codeValidityWindow time.Duration
     replayGuard        securitycontract.NonceGuard
     maxFailedAttempts  int

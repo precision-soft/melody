@@ -2079,3 +2079,125 @@ func TestServerSentEventBackplane_APublishWaitingOnADialInFlightKeepsItsCallTime
         }
     })
 }
+
+func TestServerSentEventBackplane_APublishWhoseChannelOpenIsNotAnsweredEndsWithinTheCallTimeout(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+        Exchange:    "melody.sse.test.channelopen",
+        CallTimeout: bound.Of(300 * time.Millisecond),
+    })
+    awaitBackplaneSubscribed(t, backplane)
+    defer backplane.CloseWithContext(context.Background())
+
+    gated.HoldReplies()
+    time.AfterFunc(5*time.Second, gated.ReleaseReplies)
+
+    started := time.Now()
+    publishErr := backplane.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "held"})
+    elapsed := time.Since(started)
+    gated.ReleaseReplies()
+
+    if 2*time.Second < elapsed || nil == publishErr {
+        t.Fatalf("expected the publish ended within the call timeout at its channel open, got %v after %s", publishErr, elapsed)
+    }
+}
+
+func TestServerSentEventBackplane_ALostSubscriptionIsJournaledBeforeItsResubscription(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, _ := dialGated(t, dsn)
+
+    logger := &recordingBackplaneLogger{}
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+        Exchange: "melody.sse.test.resubscribe",
+        Logger:   logger,
+    })
+    defer backplane.CloseWithContext(context.Background())
+    awaitBackplaneSubscribed(t, backplane)
+
+    backplane.mutex.Lock()
+    consumeChannel := backplane.consumeChannel
+    backplane.mutex.Unlock()
+    _ = consumeChannel.Close()
+
+    deadline := time.Now().Add(5 * time.Second)
+    for false == logger.saw("deliveries closed, re-subscribing") {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the lost subscription journaled")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+}
+
+func (instance *recordingBackplaneLogger) saw(fragment string) bool {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, message := range instance.messages {
+        if true == strings.Contains(message, fragment) {
+            return true
+        }
+    }
+
+    return false
+}
+
+func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndTheNextPublishesAreRefusedAtOnce(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    const publishes = 8
+
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+        Exchange:    "melody.sse.test.channelopenpending",
+        CallTimeout: bound.Of(300 * time.Millisecond),
+    })
+    awaitBackplaneSubscribed(t, backplane)
+    defer backplane.CloseWithContext(context.Background())
+
+    publish := func() error {
+        return backplane.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "pending"})
+    }
+
+    gated.HoldReplies()
+
+    if publishErr := publish(); false == exception.ChainIs(publishErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the first publish ended by the call timeout at its channel open, got %v", publishErr)
+    }
+
+    started := time.Now()
+    for index := 1; index < publishes; index++ {
+        if publishErr := publish(); false == errors.Is(publishErr, ErrChannelOpenPending) {
+            t.Fatalf("expected every further publish refused with ErrChannelOpenPending, got %v", publishErr)
+        }
+    }
+
+    if elapsed := time.Since(started); 200*time.Millisecond < elapsed {
+        t.Fatalf("expected the further publishes refused at once, took %s", elapsed)
+    }
+
+    if pending := backplane.channelOpens.pendingOn(connection); 1 != pending {
+        t.Fatalf("expected one channel open pending on the connection, got %d", pending)
+    }
+
+    gated.ReleaseReplies()
+
+    deadline := time.Now().Add(5 * time.Second)
+    for 0 != backplane.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the pending open settled once the broker answered")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    if publishErr := publish(); nil != publishErr {
+        t.Fatalf("expected a publish to work once the pending open settled, got %v", publishErr)
+    }
+}

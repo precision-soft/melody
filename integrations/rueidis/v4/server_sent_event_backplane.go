@@ -49,7 +49,7 @@ type ServerSentEventBackplaneConfig struct {
     /* Reconnect is the re-subscribe backoff. */
     Reconnect ReconnectConfig
 
-    /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(), the versions of the messages read from other instances: a marked message is read by its exact keys, and one without the marker, which an instance of the third major published, is translated when FormatVersion3 is listed, with the legacy read warning on Logger, and dropped as undecodable otherwise. Nil is the current version and FormatVersion3; a version without a translator or listed twice is refused naming the field. */
+    /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(), the versions read from other instances. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
     /* CallTimeout bounds one Publish round trip, so a broadcasting request, whose context typically carries no deadline, fails fast against an unresponsive store: 1s by default, at least 1ms, unlimited refused. */

@@ -25,7 +25,7 @@ type RootConfig struct {
     Writer io.Writer
     /* ErrorWriter is the error stream of the tree and of every command registered on it; nil, or a typed nil, is the process's standard error. */
     ErrorWriter io.Writer
-    /* ErrorCauseChainDepth bounds the causes a failed command's [error] line carries: 8 when left out, the logger's own default, since the command runs before any logger is at hand; at least 0, unlimited refused, since a chain an Unwrap of the application's own makes endless would never end the line. A value outside the rule panics NewRoot naming the field. */
+    /* ErrorCauseChainDepth bounds the causes a failed command's error line carries, 8 by default. */
     ErrorCauseChainDepth bound.Count
 }
 
@@ -81,7 +81,7 @@ func (instance *Root) Run(ctx context.Context, arguments []string) error {
     return instance.command.Run(ctx, arguments)
 }
 
-/* NormalizeVerbosityArguments runs cli.NormalizeVerbosityArguments over a command line of this tree, arguments[0] being the program name, with the root's flags and those of the command the line names: the first argument after the program name that is no flag, the root's own flags taking no value. A line naming no registered command is rewritten with the root's flags alone. */
+/* NormalizeVerbosityArguments runs cli.NormalizeVerbosityArguments over a command line of this tree. */
 func (instance *Root) NormalizeVerbosityArguments(arguments []string) []string {
     flags := append([]clicontract.Flag(nil), instance.command.Flags...)
 

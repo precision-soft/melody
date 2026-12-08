@@ -19,7 +19,7 @@ func EncodeServerSentEventBackplaneMessage(message ServerSentEventBackplaneMessa
     return exactjson.EncodeMarked(message, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
 }
 
-/* DecodeServerSentEventBackplaneMessage reads a marked message by its exact keys; a message without the marker was published by an instance of the third major, its event under the Go field names, and is translated when supported lists serializercontract.FormatVersion3, the legacy read warning written on logger, and refused with serializercontract.ErrFormatVersionRefused otherwise. A nil supported is the current version alone; resolve a declared list through serializer.ResolveSupportedFormatVersions. */
+/* DecodeServerSentEventBackplaneMessage reads a marked message by its exact keys, translating a third-major one when supported lists FormatVersion3. */
 func DecodeServerSentEventBackplaneMessage(payload []byte, supported []serializercontract.FormatVersion, logger loggingcontract.Logger) (ServerSentEventBackplaneMessage, error) {
     message := ServerSentEventBackplaneMessage{}
     if decodeErr := legacyv3.Decode(legacyv3.PayloadKindServerSentEvent, payload, &message, supported, logger); nil != decodeErr {

@@ -9,7 +9,7 @@ import (
 
 const maxCipherUnwrapDepth = 8
 
-/* CipherUnwrapper is a Cipher that decorates another one, for metrics, tracing or a tenant switch. Every Encrypt, EncryptDeterministic and Decrypt, the column types' and the Migrator's alike, goes through the decorator; only a value that carries the encryption marker is sealed as data by the package cipher Unwrap leads to, so a decorated package cipher seals such a value instead of refusing it. A nil answer ends the chain; a chain of more than eight links, or one that returns to a cipher already in it, is refused where the cipher is configured and answered by every later seal. */
+/* CipherUnwrapper is a Cipher that decorates another one and answers it through Unwrap; see the README. */
 type CipherUnwrapper interface {
     Unwrap() Cipher
 }

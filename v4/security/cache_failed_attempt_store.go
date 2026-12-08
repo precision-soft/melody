@@ -34,7 +34,7 @@ type CacheFailedAttemptStoreConfig struct {
     Clock clockcontract.Clock
 }
 
-/* NewCacheFailedAttemptStore builds the FailedAttemptStore over a cache: a fixed-window counter per key, and beside it a second key holding the window's deadline, written by the count that opens the window. The two writes are not atomic: when the deadline key is missing, because the opening count's write of it failed or has not landed yet, or the cache evicted it, the store answers a zero remainder and the count stands. A typed nil Cache or Clock panics naming the field. */
+/* NewCacheFailedAttemptStore builds the FailedAttemptStore over a cache, a fixed-window counter per key; see .documentation/package/SECURITY.md. */
 func NewCacheFailedAttemptStore(config CacheFailedAttemptStoreConfig) *CacheFailedAttemptStore {
     refuseTypedNilField("failed attempt store cache is a typed nil", "CacheFailedAttemptStoreConfig.Cache", "NewCacheFailedAttemptStore", config.Cache)
 

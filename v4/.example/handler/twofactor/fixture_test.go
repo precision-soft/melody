@@ -67,8 +67,11 @@ type enrollmentConnector struct {
     pendingSealedCodes   string
     pendingReplaces      bool
 
-    begins   int
-    database *bun.DB
+    begins    int
+    commits   int
+    rollbacks int
+    insertErr error
+    database  *bun.DB
 }
 
 func (instance *enrollmentConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -111,21 +114,37 @@ func (instance *enrollmentConnection) Begin() (driver.Tx, error) {
 
     instance.connector.begins++
 
-    return enrollmentTransaction{}, nil
+    return enrollmentTransaction{connector: instance.connector}, nil
 }
 
-type enrollmentTransaction struct{}
+type enrollmentTransaction struct {
+    connector *enrollmentConnector
+}
 
 func (instance enrollmentTransaction) Commit() error {
+    instance.connector.mutex.Lock()
+    defer instance.connector.mutex.Unlock()
+
+    instance.connector.commits++
+
     return nil
 }
 
 func (instance enrollmentTransaction) Rollback() error {
+    instance.connector.mutex.Lock()
+    defer instance.connector.mutex.Unlock()
+
+    instance.connector.rollbacks++
+
     return nil
 }
 
 func (instance *enrollmentConnection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
     instance.connector.record(query)
+
+    if nil != instance.connector.insertErr && true == strings.HasPrefix(query, "INSERT INTO ") {
+        return nil, instance.connector.insertErr
+    }
 
     return driver.RowsAffected(1), nil
 }

@@ -3,20 +3,18 @@ package security
 import (
     nethttp "net/http"
     "testing"
+
+    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
 func TestNewApiKeyHeaderAuthenticator_EmptyExpectedValuePanics(t *testing.T) {
-    defer func() {
-        if nil == recover() {
-            t.Fatalf("expected panic when the expected api key is empty (would never authenticate)")
-        }
-    }()
-
-    _ = NewApiKeyHeaderAuthenticator("", ApiKeyHeaderAuthenticatorConfig{
-        HeaderName:     "X-Api-Key",
-        UserIdentifier: "u1",
-        Roles:          []string{"ROLE_API"},
-    })
+    testhelper.AssertPanicsWithError(t, func() {
+        _ = NewApiKeyHeaderAuthenticator("", ApiKeyHeaderAuthenticatorConfig{
+            HeaderName:     "X-Api-Key",
+            UserIdentifier: "u1",
+            Roles:          []string{"ROLE_API"},
+        })
+    }, "the expected value is empty in api key header authenticator")
 }
 
 func TestApiKeyHeaderAuthenticator_SupportsReturnsFalseWhenHeaderMissing(t *testing.T) {

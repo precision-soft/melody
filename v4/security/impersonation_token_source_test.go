@@ -128,6 +128,33 @@ func TestImpersonation_UnknownTargetFailsClosedToAnonymous(t *testing.T) {
     }
 }
 
+func TestImpersonation_AResolverAnsweringNoUserOrAnUnauthenticatedOneFailsClosedToAnonymous(t *testing.T) {
+    admin := NewAuthenticatedToken("admin-1", []string{securitycontract.RoleAllowedToSwitch}, nil)
+
+    var typedNil *AuthenticatedToken
+
+    source := NewImpersonationTokenSource(&fixedTokenSource{token: admin}, &mapUserResolver{usersById: map[string]securitycontract.Token{
+        "nobody":    nil,
+        "typed-nil": typedNil,
+        "anonymous": NewAnonymousToken(),
+    }}, ImpersonationTokenSourceConfig{})
+
+    for _, target := range []string{"nobody", "typed-nil", "anonymous"} {
+        token, resolveErr := source.Resolve(testRuntime(), switchRequest(target))
+        if nil != resolveErr {
+            t.Fatalf("%s: unexpected resolve error: %v", target, resolveErr)
+        }
+
+        if _, isAnonymous := token.(*AnonymousToken); false == isAnonymous {
+            t.Fatalf("%s: expected the anonymous token, got %T %q", target, token, token.UserIdentifier())
+        }
+
+        if _, present := ImpersonatorFromToken(token); true == present {
+            t.Fatalf("%s: expected no impersonation", target)
+        }
+    }
+}
+
 func TestImpersonation_RoleModeImpersonatorKeepsAdminRoles(t *testing.T) {
     admin := NewAuthenticatedToken("admin-1", []string{"ROLE_ADMIN", securitycontract.RoleAllowedToSwitch}, nil)
 

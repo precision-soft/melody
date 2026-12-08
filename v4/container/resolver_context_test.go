@@ -1160,3 +1160,57 @@ func TestResolverContext_ScopeResolutionsOfABuiltSingletonAnswerUnderTheReadLock
         t.Fatalf("expected scope resolutions of a built singleton not to wait on the exclusive lock while a reader holds it")
     }
 }
+
+type readLockSingleton struct{}
+
+type readLockScoped struct{}
+
+func TestScopedProvider_ABuiltContainerServiceIsAnsweredUnderTheReadLock(t *testing.T) {
+    for _, byType := range []bool{false, true} {
+        serviceContainer := NewContainer(ContainerConfig{})
+        containerInstance := serviceContainer.(*container)
+
+        MustRegister[*readLockSingleton](serviceContainer, "read.lock.singleton", func(_ containercontract.Resolver) (*readLockSingleton, error) {
+            return &readLockSingleton{}, nil
+        }, RegisterOptions{})
+        MustRegisterScoped[*readLockScoped](serviceContainer, "read.lock.scoped", func(resolver containercontract.Resolver) (*readLockScoped, error) {
+            /* a resolution taking the exclusive lock would wait on this read lock for ever */
+            containerInstance.mutex.RLock()
+            defer containerInstance.mutex.RUnlock()
+
+            var resolveErr error
+            if true == byType {
+                _, resolveErr = resolver.GetByType(context.Background(), reflect.TypeFor[*readLockSingleton]())
+            } else {
+                _, resolveErr = resolver.Get(context.Background(), "read.lock.singleton")
+            }
+
+            return &readLockScoped{}, resolveErr
+        }, RegisterOptions{})
+
+        if _, getErr := serviceContainer.Get(t.Context(), "read.lock.singleton"); nil != getErr {
+            t.Fatalf("unexpected resolution error: %v", getErr)
+        }
+        if _, getErr := serviceContainer.GetByType(t.Context(), reflect.TypeFor[*readLockSingleton]()); nil != getErr {
+            t.Fatalf("unexpected resolution error: %v", getErr)
+        }
+
+        scope := serviceContainer.NewScope()
+        answered := make(chan error, 1)
+        go func() {
+            _, getErr := scope.Get(context.Background(), "read.lock.scoped")
+            answered <- getErr
+        }()
+
+        select {
+        case getErr := <-answered:
+            if nil != getErr {
+                t.Fatalf("byType=%t: unexpected resolution error: %v", byType, getErr)
+            }
+        case <-time.After(5 * time.Second):
+            t.Fatalf("byType=%t: expected the built singleton answered under the read lock, the resolution waits on the exclusive lock", byType)
+        }
+
+        _ = scope.CloseWithContext(context.Background())
+    }
+}

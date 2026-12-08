@@ -24,7 +24,7 @@ type NonceGuardConfig struct {
     /* KeyPrefix opens every recorded nonce's key, used verbatim: <namespace>:nonce when empty, the connection's namespace. */
     KeyPrefix string
 
-    /* CallTimeout bounds one round trip of Remember by capping the request context with it, so a request whose context carries no deadline, as melody's http kernel leaves it on the authentication path, fails fast, while a tighter deadline is kept. 1s by default, at least 1ms, unlimited refused, since unbounded a store that stops answering would hold the Lua record for the client's write deadline. */
+    /* CallTimeout bounds one round trip of Remember, 1s by default; see the README. */
     CallTimeout bound.Duration
 }
 

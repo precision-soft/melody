@@ -439,6 +439,72 @@ func TestPgsqlLock_AnUnlockTheServerAnswersFalseIsAnErrorAndEndsTheSession(t *te
     }
 }
 
+func TestPgsqlLock_AFailedAcquireOnASessionHoldingNoLockReturnsItToThePool(t *testing.T) {
+    connector := &releaseRecordingConnector{acquireFails: true, unlockAnswersFalse: true}
+    lock := mustCreateLock(NewLocker(newReleaseRecordingDatabase(t, connector), LockerConfig{}).CreateLock("melody_orphan", lockcontract.CreateLockOptions{})).(*pgsqlLock)
+
+    if acquired, acquireErr := lock.Acquire(newReleaseRuntime(context.Background())); nil == acquireErr || true == acquired {
+        t.Fatalf("expected the acquire to fail, got %v %v", acquired, acquireErr)
+    }
+
+    if _, closes, releases := connector.counts(); 1 != releases || 0 != closes {
+        t.Fatalf("expected one guarded unlock and the session kept for the pool, got %d unlocks and %d closes", releases, closes)
+    }
+}
+
+func backendPidOf(t *testing.T, connection *sql.Conn) int {
+    t.Helper()
+
+    pid := 0
+    if queryErr := connection.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); nil != queryErr {
+        t.Fatalf("backend pid: %v", queryErr)
+    }
+
+    return pid
+}
+
+func TestPgsqlLock_TheGuardedUnlockOfAFailedAcquireRunsOnTheServerAndKeepsTheSession(t *testing.T) {
+    database := pgLockDatabase(t)
+    database.DB.SetMaxOpenConns(1)
+    keyHigh, keyLow := advisoryLockKey("melody_pg_lock_orphan_live")
+    if 0 <= keyHigh && 0 <= keyLow {
+        t.Fatalf("the fixture name must hash to a negative half, which the driver writes inline")
+    }
+
+    for _, holding := range []bool{false, true} {
+        connection, connectionErr := database.DB.Conn(context.Background())
+        if nil != connectionErr {
+            t.Fatalf("connection: %v", connectionErr)
+        }
+        pid := backendPidOf(t, connection)
+
+        if true == holding {
+            acquired := false
+            if lockErr := connection.QueryRowContext(context.Background(), "SELECT pg_try_advisory_lock($1, $2)", keyHigh, keyLow).Scan(&acquired); nil != lockErr || false == acquired {
+                t.Fatalf("expected the session to take the lock: %v %v", acquired, lockErr)
+            }
+        }
+
+        releaseOrphanedConnection(context.Background(), connection, keyHigh, keyLow)
+
+        reused, reusedErr := database.DB.Conn(context.Background())
+        if nil != reusedErr {
+            t.Fatalf("connection after the release: %v", reusedErr)
+        }
+
+        if reusedPid := backendPidOf(t, reused); pid != reusedPid {
+            t.Fatalf("holding %v: expected the session returned to the pool, got backend %d after %d", holding, reusedPid, pid)
+        }
+
+        held := 0
+        if countErr := reused.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2", keyHigh, keyLow).Scan(&held); nil != countErr || 0 != held {
+            t.Fatalf("holding %v: expected the advisory lock freed, got %d (%v)", holding, held, countErr)
+        }
+
+        _ = reused.Close()
+    }
+}
+
 func TestLocker_DoesNotAnswerTheSharedLeaseMark(t *testing.T) {
     if _, isSharedLease := any((*Locker)(nil)).(lockcontract.SharedLeaseLocker); true == isSharedLease {
         t.Fatalf("expected a session locker not to answer a lease shared by the replicas")

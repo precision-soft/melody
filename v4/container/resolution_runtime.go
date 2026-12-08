@@ -75,7 +75,6 @@ func (instance *suspendedScope) ForGoroutine() containercontract.Resolver {
     return ForGoroutine(instance.resolver)
 }
 
-
 func (instance *suspendedScope) Closed() bool {
     return sourceReportsClosed(instance.resolver)
 }

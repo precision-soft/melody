@@ -5,6 +5,7 @@ import (
     "io"
     "os"
     "path/filepath"
+    "slices"
     "sort"
     "strings"
 
@@ -21,7 +22,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* NewGenerateCommand builds the command that renders the service registrations for a bind set into the target the config declares, Generate's defaults filling what it leaves out. It runs inside the application, so it checks every bind against the parameters the running configuration actually declares instead of against a copy of them. The output package must not be one the scanned constructors take types from: the generated file would import its own package. */
+/* NewGenerateCommand builds the command that renders the service registrations for a bind set; see .documentation/package/WIRING.md. */
 func NewGenerateCommand(bindSet *BindSet, config GenerateConfig) *GenerateCommand {
     return &GenerateCommand{
         bindSet: bindSet,
@@ -453,16 +454,24 @@ func readableCauseChain(linkList []string) string {
 
 var _ clicontract.Command = (*GenerateCommand)(nil)
 
-/* resolvedForContainment resolves the symlinks of a path, the file itself excepted since it may not exist yet, and answers the path as written when it cannot be resolved */
+/* the components below the nearest existing ancestor may not exist yet, so they are kept as written */
 func resolvedForContainment(path string) string {
-    if resolvedPath, resolveErr := filepath.EvalSymlinks(path); nil == resolveErr {
-        return resolvedPath
-    }
+    currentPath := filepath.Clean(path)
+    unresolvedComponents := make([]string, 0)
 
-    resolvedDirectory, resolveErr := filepath.EvalSymlinks(filepath.Dir(path))
-    if nil != resolveErr {
-        return path
-    }
+    for {
+        if resolvedPath, resolveErr := filepath.EvalSymlinks(currentPath); nil == resolveErr {
+            slices.Reverse(unresolvedComponents)
 
-    return filepath.Join(resolvedDirectory, filepath.Base(path))
+            return filepath.Join(append([]string{resolvedPath}, unresolvedComponents...)...)
+        }
+
+        parentPath := filepath.Dir(currentPath)
+        if parentPath == currentPath {
+            return path
+        }
+
+        unresolvedComponents = append(unresolvedComponents, filepath.Base(currentPath))
+        currentPath = parentPath
+    }
 }

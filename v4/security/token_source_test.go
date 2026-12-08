@@ -562,8 +562,9 @@ func TestAuthenticatorTokenSource_TheFirstSupportingAuthenticatorDecides(t *test
     }
 }
 
-func TestAuthenticatorTokenSource_ResolveFailsWhenTheRejectedCredentialsDispatchFails(t *testing.T) {
-    runtimeInstance, dispatcher := newTokenSourceTestRuntime(t)
+func TestAuthenticatorTokenSource_AFailedRejectedCredentialsDispatchKeepsTheAnonymousAnswerAndFilesTheListenersError(t *testing.T) {
+    logger := &recordingLogger{}
+    runtimeInstance, dispatcher := newTokenSourceTestRuntimeLogging(t, logger)
 
     listenerErr := errors.New("event bus down")
     dispatcher.AddListener(
@@ -585,12 +586,17 @@ func TestAuthenticatorTokenSource_ResolveFailsWhenTheRejectedCredentialsDispatch
         AuthenticatorTokenSourceConfig{},
     )
 
-    _, err := tokenSource.Resolve(
+    token, err := tokenSource.Resolve(
         runtimeInstance,
         newSecurityTestRequest("GET", "/", map[string]string{"X-Api-Key": "wrong"}, runtimeInstance),
     )
-    if false == errors.Is(err, listenerErr) {
-        t.Fatalf("expected the listener's failure to fail the resolution, got %v", err)
+    if nil != err || true == exception.IsNil(token) || true == token.IsAuthenticated() {
+        t.Fatalf("expected the anonymous answer of a rejected credential, the listener's failure kept out of it, got token=%v err=%v", token, err)
+    }
+
+    records := logger.recordsAtLevel(loggingcontract.LevelError)
+    if 1 != len(records) || "security login failure event dispatch failed" != records[0].message || 401 != records[0].context["statusCode"] || "authenticatorManager" != records[0].context["tokenSourceName"] {
+        t.Fatalf("expected the listener's failure filed once at Error with the 401 and the source, got %v", logger.records)
     }
 }
 
@@ -628,43 +634,6 @@ func TestAuthenticatorTokenSource_AFailedLoginFailureDispatchKeepsTheStatusAndFi
 
     if 1 != len(logger.recordsAtLevel(loggingcontract.LevelError)) {
         t.Fatalf("expected the listener's failure filed at Error, got %v", logger.records)
-    }
-}
-
-func TestAuthenticatorTokenSource_AFailedRejectedCredentialsDispatchKeepsTheRejection(t *testing.T) {
-    runtimeInstance, dispatcher := newTokenSourceTestRuntime(t)
-
-    var announcedErr error
-    listenerErr := errors.New("event bus down")
-    dispatcher.AddListener(
-        securitycontract.EventSecurityLoginFailure,
-        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-            if failureEvent, ok := eventValue.Payload().(*LoginFailureEvent); true == ok {
-                announcedErr = failureEvent.Err()
-            }
-
-            return listenerErr
-        },
-        eventcontract.ListenerConfig{},
-    )
-
-    tokenSource := NewAuthenticatorTokenSource(
-        NewAuthenticatorManager([]securitycontract.Authenticator{
-            NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{
-                HeaderName:     "X-Api-Key",
-                UserIdentifier: "service",
-                Roles:          []string{"ROLE_SERVICE"},
-            }),
-        }),
-        AuthenticatorTokenSourceConfig{},
-    )
-
-    _, err := tokenSource.Resolve(
-        runtimeInstance,
-        newSecurityTestRequest("GET", "/", map[string]string{"X-Api-Key": "wrong"}, runtimeInstance),
-    )
-    if nil == announcedErr || false == errors.Is(err, announcedErr) || false == errors.Is(err, listenerErr) {
-        t.Fatalf("expected the rejection kept beside the dispatch error, got %v", err)
     }
 }
 
@@ -802,6 +771,34 @@ func lockedTokenSource() *AuthenticatorTokenSource {
         }),
         AuthenticatorTokenSourceConfig{},
     )
+}
+
+func TestAuthenticatorTokenSource_AFailedLockedDispatchKeepsThe429AndFilesTheListenersError(t *testing.T) {
+    logger := &recordingLogger{}
+    runtimeInstance, dispatcher := newTokenSourceTestRuntimeLogging(t, logger)
+
+    listenerErr := errors.New("event bus down")
+    dispatcher.AddListener(
+        securitycontract.EventSecurityLoginFailure,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            return listenerErr
+        },
+        eventcontract.ListenerConfig{},
+    )
+
+    token, err := lockedTokenSource().Resolve(runtimeInstance, newFirewallTestRequest("/"))
+    if nil != token || false == errors.Is(err, ErrSecondFactorLocked) || true == errors.Is(err, listenerErr) {
+        t.Fatalf("expected the locked refusal alone, the listener's failure kept out of it, got %v, %v", token, err)
+    }
+
+    if refusal := exception.AsHttpException(err); nil == refusal || nethttp.StatusTooManyRequests != refusal.StatusCode() {
+        t.Fatalf("expected the 429 kept, got %v", err)
+    }
+
+    records := logger.recordsAtLevel(loggingcontract.LevelError)
+    if 1 != len(records) || nethttp.StatusTooManyRequests != records[0].context["statusCode"] {
+        t.Fatalf("expected the listener's failure filed once at Error with the 429, got %v", logger.records)
+    }
 }
 
 func TestAuthenticatorTokenSource_LockedSecondFactor_Answers429OnEveryRoute(t *testing.T) {

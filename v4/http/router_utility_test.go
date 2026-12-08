@@ -3794,3 +3794,49 @@ func TestWriteResponse_ARotationWhoseSaveFailsFreesThePlaceReservedForIt(t *test
 
     requireVisitorAdmitted(t, manager)
 }
+
+type failingAfterPrefixReader struct {
+    prefix []byte
+    read   bool
+}
+
+func (instance *failingAfterPrefixReader) Read(buffer []byte) (int, error) {
+    if false == instance.read {
+        instance.read = true
+
+        return copy(buffer, instance.prefix), nil
+    }
+
+    return 0, errors.New("disk read failed")
+}
+
+func TestWriteResponse_ABodySourceFailingAfterTheHeaderAbortsTheConnection(t *testing.T) {
+    router := NewRouter()
+    router.Handle(
+        "/cut",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            response := NewResponse(nethttp.StatusOK, nil)
+            response.SetBodyReader(&failingAfterPrefixReader{prefix: []byte("partial")})
+
+            return response, nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    handler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+
+    server := httptest.NewServer(handler)
+    defer server.Close()
+
+    /* a short body fits net/http's buffer, so the abort may arrive before the status line */
+    response, requestErr := nethttp.Get(server.URL + "/cut")
+    if nil != requestErr {
+        return
+    }
+    defer func() { _ = response.Body.Close() }()
+
+    body, readErr := io.ReadAll(response.Body)
+    if nil == readErr {
+        t.Fatalf("expected the cut body to end in a read error, got a clean %q", string(body))
+    }
+}

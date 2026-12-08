@@ -22,7 +22,6 @@ const maximumBatchSize = 100000
 /* head-room above the send-failure retries, so only a crash-poison row trips the cap */
 const defaultMaxDeliveryAttemptsFactor = 2
 
-
 var relayLockTtlRule = bound.Rule[time.Duration]{
     Name:    "RelayConfig.LockTtl",
     Default: 30 * time.Second,
@@ -74,21 +73,21 @@ var relayResolutionTimeoutRule = bound.Rule[time.Duration]{
 }
 
 type resolvedRelay struct {
-    Repository            Repository
-    Transport             messagebuscontract.Transport
-    Codec                 MessageCodec
-    Locker                lockcontract.Locker
-    LockerFailureOpen     bool
-    LockName              string
-    TransportName         string
-    LockTtl               time.Duration
-    VisibilityTimeout     time.Duration
-    BatchSize             int
-    MaxAttempts           int
-    MaxDeliveryAttempts   int
-    Backoff               bound.ResolvedBackoff
-    ResolutionTimeout     time.Duration
-    UnavailableBackoff    bound.ResolvedBackoff
+    Repository          Repository
+    Transport           messagebuscontract.Transport
+    Codec               MessageCodec
+    Locker              lockcontract.Locker
+    LockerFailureOpen   bool
+    LockName            string
+    TransportName       string
+    LockTtl             time.Duration
+    VisibilityTimeout   time.Duration
+    BatchSize           int
+    MaxAttempts         int
+    MaxDeliveryAttempts int
+    Backoff             bound.ResolvedBackoff
+    ResolutionTimeout   time.Duration
+    UnavailableBackoff  bound.ResolvedBackoff
 }
 
 func resolveRelayConfig(config RelayConfig) (resolvedRelay, error) {

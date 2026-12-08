@@ -114,6 +114,25 @@ func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirVa
     }
 }
 
+func TestModule_RegisterBootWarningsNamesTheProtocolKeysConfigOverrides(t *testing.T) {
+    t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+    t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+
+    registrar := &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+
+    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+        t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
+    }
+
+    rendered := fmt.Sprint(registrar.warnings[0].Context)
+    for _, key := range []string{"OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"} {
+        if false == strings.Contains(rendered, key) {
+            t.Fatalf("expected %s named, got %s", key, rendered)
+        }
+    }
+}
+
 func TestModule_RegisterBootWarningsNamesTheSamplerAndBatchDelayKeysConfigOverrides(t *testing.T) {
     t.Setenv("OTEL_TRACES_SAMPLER", "traceidratio")
     t.Setenv("OTEL_TRACES_SAMPLER_ARG", "0.1")

@@ -78,6 +78,23 @@ func TestChoiceKeyRule_AdmitsOneChoiceExactlyOrNothing(t *testing.T) {
     }
 }
 
+func TestLimitKeyRule_DescribesARuleWithoutADefaultAsHavingNone(t *testing.T) {
+    description := LimitKeyRule(bound.Rule[time.Duration]{Minimum: time.Second}).Describe()
+    if "limit default=none minimum=1s maximum=none unlimited=false" != description {
+        t.Fatalf("expected no default described, got %q", description)
+    }
+
+    withDefault := LimitKeyRule(bound.Rule[time.Duration]{Default: time.Second, Minimum: time.Second}).Describe()
+    if "limit default=1s minimum=1s maximum=none unlimited=false" != withDefault {
+        t.Fatalf("expected the default at the minimum described, got %q", withDefault)
+    }
+
+    unlimitedByDefault := LimitKeyRule(bound.Rule[time.Duration]{Minimum: time.Second, DefaultUnlimited: true}).Describe()
+    if "limit default=unlimited minimum=1s maximum=none unlimited=true" != unlimitedByDefault {
+        t.Fatalf("expected the unlimited default described, got %q", unlimitedByDefault)
+    }
+}
+
 func TestKeyRule_DescribeSeparatesTwoRules(t *testing.T) {
     descriptions := map[string]bool{}
     for _, rule := range []configcontract.EnvironmentKeyRule{

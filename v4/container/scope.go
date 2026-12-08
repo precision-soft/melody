@@ -337,7 +337,7 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
 
     /* an override closed with the scope is closed by its teardown, so a value carrying Close alone is refused */
     if true == options.ClosedWithScope && true == closeOnlyValueRefused(value, nil) {
-        return newCloseDoorRequiredError("the override's value carries Close without CloseWithContext", serviceName, reflect.TypeOf(value))
+        return newCloseDoorRequiredError("the override's value", serviceName, reflect.TypeOf(value))
     }
 
     valueType := reflect.TypeOf(value)

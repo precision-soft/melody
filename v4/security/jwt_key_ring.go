@@ -9,7 +9,7 @@ import (
 
 /* JwtKeyRingConfig is the keys a ring holds and the one new tokens are signed with. */
 type JwtKeyRingConfig struct {
-    /* Keys each name a KeyId, unique and not empty, and an Algorithm: JwtAlgorithmHs256 with a Secret of at least 32 bytes and no asymmetric key, JwtAlgorithmRs256 with an RSA key of at least 2048 bits, JwtAlgorithmEs256 with a P-256 key, each asymmetric one without a Secret. A key that only verifies carries its PublicKey alone. */
+    /* Keys are the ring's keys, each with a unique KeyId and an Algorithm; see .documentation/package/SECURITY.md. */
     Keys []securitycontract.JwtKey
 
     /* CurrentKeyId names the key new tokens are signed with; it must carry its private half, or its Secret. */

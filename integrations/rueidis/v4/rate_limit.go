@@ -277,7 +277,7 @@ func (instance *RateLimiter) Reset(runtimeInstance containercontract.Runtime, ke
     return nil
 }
 
-/* Refund takes back up to units calls counted against the key in the window options.Window names under the runtime's context, capped by CallTimeout, in one atomic round trip, never below zero; a lapsed or absent counter is left absent and a counter of another window is left as it is. A units below 1 and an empty window are refused. */
+/* Refund takes back up to units calls counted against the key in the window options.Window names; see the README. */
 func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RateLimiter.Refund"); nil != refusalErr {
         return refusalErr

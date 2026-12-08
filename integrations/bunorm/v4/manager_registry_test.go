@@ -1130,6 +1130,34 @@ func TestManagerRegistry_CloseKeepsALoneCloseFailureUntouched(t *testing.T) {
     }
 }
 
+func TestManagerRegistry_ANilCloseContextSetsNoDeadline(t *testing.T) {
+    migrationDatabase, migrationCloseSignal := newCloseRaceDatabase()
+
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "main", Provider: &migrationCapableProvider{migrationDatabase: migrationDatabase}, Parameters: testConnectionParameters, IsDefault: true},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry error: %v", registryErr)
+    }
+
+    if _, migrationDatabaseErr := registry.MigrationDatabase(testRuntime(), "main"); nil != migrationDatabaseErr {
+        t.Fatalf("migration database error: %v", migrationDatabaseErr)
+    }
+
+    if closeErr := registry.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected the close to run to its own answer under a nil context, got %v", closeErr)
+    }
+
+    select {
+    case <-migrationCloseSignal:
+    case <-time.After(2 * time.Second):
+        t.Fatalf("expected the migration database closed")
+    }
+}
+
 type configurableMigrationProvider struct {
     migrationDatabase *bun.DB
     migrationErr      error

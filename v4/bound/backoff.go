@@ -88,7 +88,7 @@ func ResolveBackoff(value Backoff, rule BackoffRule) (ResolvedBackoff, error) {
     }, nil
 }
 
-/* Delay is the wait after the given attempt: Initial for the first, Initial × Factor^(attempt-1) after it, capped at Max; an attempt below 1 reads as the first. The growth is capped in float space, so no attempt count overflows into a negative wait, and a product that is not positive, as from a hand-built zero Initial, is Max rather than a wait that would spin. */
+/* Delay is the wait after the given attempt, Initial times Factor to the attempt less one, capped at Max. */
 func (instance ResolvedBackoff) Delay(attempt int) time.Duration {
     if 1 > attempt {
         attempt = 1

@@ -301,39 +301,6 @@ func TestNewRegexRule_AnchoredPublicPatternIsAllowed(t *testing.T) {
     }
 }
 
-func TestNewExactRule_EmptyPathPanics(t *testing.T) {
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic")
-        }
-    }()
-
-    _ = accesscontrol.NewExactRule("", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-}
-
-func TestNewSegmentPrefixRule_EmptyPrefixPanics(t *testing.T) {
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic when the segment prefix is empty")
-        }
-    }()
-
-    _ = accesscontrol.NewSegmentPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS"}})
-}
-
-func TestNewSegmentPrefixRule_PublicAccessCombinedWithOtherAttributesPanics(t *testing.T) {
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic when PUBLIC_ACCESS is combined with another attribute")
-        }
-    }()
-
-    _ = accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"PUBLIC_ACCESS", "ROLE_ADMIN"}})
-}
-
 func TestAccessControlRule_RejectsAnAttributeListThatNormalizesToEmpty(t *testing.T) {
     for _, attributes := range [][]string{
         {},

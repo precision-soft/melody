@@ -100,11 +100,6 @@ func NewConfiguration(
         return nil, resolvePlaceholdersErr
     }
 
-    validateErr := configuration.validate()
-    if nil != validateErr {
-        return nil, validateErr
-    }
-
     buildCliConfigurationErr := configuration.buildCliConfiguration()
     if nil != buildCliConfigurationErr {
         return nil, buildCliConfigurationErr

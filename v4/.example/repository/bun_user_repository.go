@@ -5,6 +5,7 @@ import (
     "database/sql"
     "errors"
     "fmt"
+    "slices"
     "strings"
 
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
@@ -130,7 +131,8 @@ func (instance *bunUserRepository) FindById(runtimeInstance melodycontainercontr
         return nil, false, findErr
     }
 
-    if false == found {
+    /* utf8mb4_bin pads trailing spaces, so "user-2 " would find user-2: an identifier is the account's only when it is spelled exactly */
+    if false == found || id != row.Id {
         return nil, false, nil
     }
 
@@ -459,17 +461,24 @@ func (instance *bunUserRepository) DeletedAccountRecorded(runtimeInstance melody
         return false, refuseErr
     }
 
-    trimmedId := strings.TrimSpace(id)
-    if "" == trimmedId {
+    if "" == strings.TrimSpace(id) {
         return false, nil
     }
 
-    return melodybunorm.Executor(runtimeInstance, instance.database).NewSelect().
+    /* the audit column's collation may fold case or pad spaces, so the recorded spellings are read and the deletion counts only for the exact one */
+    var recordedIdList []string
+    selectErr := melodybunorm.Executor(runtimeInstance, instance.database).NewSelect().
         Table(persistence.AuditTable).
+        ColumnExpr("DISTINCT entity_id").
         Where("entity = ?", persistence.AuditEntityUser).
-        Where("entity_id = ?", trimmedId).
+        Where("entity_id = ?", id).
         Where("operation = ?", melodyaudit.OperationDelete).
-        Exists(runtimeInstance.Context())
+        Scan(runtimeInstance.Context(), &recordedIdList)
+    if nil != selectErr {
+        return false, selectErr
+    }
+
+    return true == slices.Contains(recordedIdList, id), nil
 }
 
 func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (*entity.User, error) {

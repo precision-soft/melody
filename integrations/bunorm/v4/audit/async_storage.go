@@ -58,10 +58,10 @@ type AsyncStorage struct {
     delegate  Storage
     queue     chan asyncEntry
     batchSize int
-    logger   loggingcontract.Logger
-    wait     sync.WaitGroup
-    mutex    sync.RWMutex
-    closed   bool
+    logger    loggingcontract.Logger
+    wait      sync.WaitGroup
+    mutex     sync.RWMutex
+    closed    bool
 
     workerContext context.Context
     workerCancel  context.CancelFunc
@@ -138,7 +138,7 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
     return instance
 }
 
-/* Save queues the entries for the worker and returns without waiting for the delegate; on a context bound to a transaction the delegate rides (TransactionRider) the entries go through the delegate synchronously and its error is returned as is. An entry the queue cannot take is dead-lettered and reported as ErrAsyncStorageQueueFull or ErrAsyncStorageClosed; every entry is attempted, and the first refusal names each dropped entry under "refused" with its position in the call and the logger it was dead-lettered through. */
+/* Save queues the entries for the worker, or writes them through a delegate that rides the bound transaction; see the README. */
 func (instance *AsyncStorage) Save(ctx context.Context, table string, entries []Entry) error {
     /* queued, a bound context's rows could land after a rollback */
     if binding, isBound := transactioncontext.From(ctx); true == isBound {
@@ -243,7 +243,7 @@ func (instance *AsyncStorage) closeGracesWithin(closeContext context.Context) (d
 
 const asyncStorageCloseMarginDivisor = 8
 
-/* CloseWithContext closes the queue and spends the caller's deadline on two stretches: the drain, then the cancellation, with the worker's context cancelled; past the second the worker is abandoned and the answer names the entries it still held. With no deadline it drains however long it takes, a cancellation of the context still ending the wait. A deadline already passed cancels the worker at once and the answer counts what was outstanding. The delegate is never closed. A close with nothing outstanding, or a second close while the first drains, answers nil at once. */
+/* CloseWithContext drains the queue, then cancels the worker, within the caller's deadline; see the README. */
 func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) error {
     /* only a context already ended here is one the caller ended before the close began */
     entryErr := closeContext.Err()

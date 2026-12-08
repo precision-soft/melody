@@ -302,7 +302,7 @@ type refusingForeignBus struct {
 
 func (instance *refusingForeignBus) Dispatch(runtimeInstance melodycontainercontract.Runtime, message any, options melodymessagebuscontract.DispatchOptions) (melodymessagebuscontract.Envelope, error) {
     envelope, _ := message.(melodymessagebuscontract.Envelope)
-    if messageId, _ := melodymessagebus.MessageId(envelope); true == strings.HasPrefix(messageId, "another-producer") {
+    if messageId, stamped := melodymessagebus.MessageId(envelope); false == stamped || true == strings.HasPrefix(messageId, "another-producer") {
         return envelope, instance.handleErr
     }
 
@@ -338,6 +338,39 @@ func TestWelcomeResendCommand_HandsBackAnotherProducersMessageItsHandlerRefusesI
 
     if false == strings.Contains(captured.String(), "handed back a message of another producer its handler refused") || false == strings.Contains(captured.String(), "consumed own messages: 3 of 3") {
         t.Fatalf("expected the hand-back named and the own three counted, got %q", captured.String())
+    }
+}
+
+func TestWelcomeResendCommand_HandsBackTwoDifferentUnstampedMessagesOnceEach(t *testing.T) {
+    fixture := newCommandFixture(t)
+    transport := newRecordingTransport(t)
+    captured := &bytes.Buffer{}
+
+    for _, body := range []string{"an unstamped message", "another unstamped message"} {
+        if sendErr := transport.Send(fixture.runtime, melodymessagebus.NewEnvelope(body, nil)); nil != sendErr {
+            t.Fatalf("expected the unstamped message to be queued, got %v", sendErr)
+        }
+    }
+
+    command := NewWelcomeResendCommand(&sendingBus{transport: transport}, &refusingForeignBus{handleErr: errors.New("in flight elsewhere")}, transport, newManualClock(), everyAccountKnown)
+    if runErr := command.Run(fixture.runtime, dispatchCommandContext(command, nil, captured)); nil != runErr {
+        t.Fatalf("expected two different unstamped messages handed back once each and the own three consumed, got %v", runErr)
+    }
+
+    if 2 != strings.Count(captured.String(), "handed back a message of another producer its handler refused") {
+        t.Fatalf("expected both unstamped messages handed back, got %q", captured.String())
+    }
+}
+
+func TestHandedBackKeyOf_KeysAnUnstampedMessageOnItsContent(t *testing.T) {
+    first := handedBackKeyOf(melodymessagebus.NewEnvelope("one", nil))
+    second := handedBackKeyOf(melodymessagebus.NewEnvelope("two", nil))
+    if first == second || first != handedBackKeyOf(melodymessagebus.NewEnvelope("one", nil)) {
+        t.Fatalf("expected one key per content, got %q and %q", first, second)
+    }
+
+    if "id:abc" != handedBackKeyOf(otherProducerEnvelope("abc")) {
+        t.Fatalf("expected a stamped message keyed on its id, got %q", handedBackKeyOf(otherProducerEnvelope("abc")))
     }
 }
 

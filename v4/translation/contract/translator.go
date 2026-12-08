@@ -1,6 +1,6 @@
 package contract
 
-/* Translator renders a message of its catalogs: Translate answers the rendered message and nil; for a message no catalog carries, the message id and an error matching translation.ErrMessageNotFound; for a pattern that cannot be rendered whole, an empty string and the error naming the defect. HasMessage reads the domain and the locale of the config, never its parameters. */
+/* Translator renders a message of its catalogs; see .documentation/package/TRANSLATION.md. */
 type Translator interface {
     Translate(messageId string, options TranslateOptions) (string, error)
 

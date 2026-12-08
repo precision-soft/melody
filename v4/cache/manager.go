@@ -15,7 +15,7 @@ import (
 
 /* ManagerConfig is what a manager declares beyond its backend and its serializer; the zero value is the default. */
 type ManagerConfig struct {
-    /* OwnsBackend closes the backend when the manager is closed, for the caller that builds both by hand and wants one CloseWithContext to end both. Off, CloseWithContext leaves the backend open, since whoever built it closes it. Leave it off for a backend that is also registered as a service: the container closes every service it created, so the backend would be closed once by this manager and once by the container. */
+    /* OwnsBackend closes the backend when the manager is closed; see .documentation/package/CACHE.md. */
     OwnsBackend bool
 }
 
@@ -260,7 +260,7 @@ func serializationErrorText(err error) (text string) {
     return err.Error()
 }
 
-/* SetMultiple serializes every entry before the backend sees any, so a refusal writes nothing. The refusal names every refused key under "keys", sorted, with "key" the first of them, and each key's own reason under "causeByKey"; every entry is serialized even after the first refusal, so the list is whole. */
+/* SetMultiple serializes every entry before the backend sees any, so a refusal writes nothing. */
 func (instance *Manager) SetMultiple(runtimeInstance containercontract.Runtime, items map[string]any, ttl bound.Duration, options cachecontract.SetOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "cache.Manager.SetMultiple"); nil != nilErr {
         return nilErr
@@ -312,7 +312,7 @@ func (instance *Manager) DeleteMultiple(runtimeInstance containercontract.Runtim
     return normalizeThirdPartyError(instance.backend.DeleteMultiple(runtimeInstance, keys))
 }
 
-/* Increment adds delta to a counter through the backend's native operation, so a distributed backend keeps it atomic, the counter's ttl written in the same operation as options says. The count bypasses the serializer and is stored as decimal text, so a counter key is read with GetCounter and never mixed with Set. */
+/* Increment adds delta to a counter through the backend's native operation; see .documentation/package/CACHE.md. */
 func (instance *Manager) Increment(runtimeInstance containercontract.Runtime, key string, delta int64, options cachecontract.CounterOptions) (int64, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "cache.Manager.Increment"); nil != nilErr {
         return 0, nilErr

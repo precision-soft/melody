@@ -51,7 +51,7 @@ type KernelConfig struct {
     /* NotFoundHandler answers a path no route matches; nil is the framework's 404. */
     NotFoundHandler httpcontract.Handler
 
-    /* JsonMediaTypeUnchecked lets every Request.BindJson and JsonHandler the kernel serves read a body whatever its Content-Type, the kernel-wide twin of RouteOptions.Protection.JsonMediaTypeUnchecked: a missing type or one that is neither application/json nor a +json type is refused 415 otherwise. Go only, an api whose clients never set the type. */
+    /* JsonMediaTypeUnchecked lets every json body the kernel binds be read whatever its Content-Type. */
     JsonMediaTypeUnchecked bool
 
     /* UnavailableRetryAfter is the Retry-After of an infrastructure-failure 503: 5s when left out, 1s to 1h in whole seconds, since a hint over an hour sends a client away from an outage that lasts seconds, unlimited refused. */
@@ -199,7 +199,7 @@ func copyStringList(values []string) []string {
     return append(make([]string, 0, len(values)), values...)
 }
 
-/* PublishForwardedHeadersPolicy wraps next so every request it serves carries the kernel's ForwardedHeadersPolicy in its context, read by RequestFromTrustedProxy, and its method in upper case, as the kernel routes it; the application wraps its handler decorators in it, so a decorator outside the kernel reads the policy and the method the kernel serves under. */
+/* PublishForwardedHeadersPolicy wraps next so every request carries the kernel's forwarded headers policy and method. */
 func (instance *Kernel) PublishForwardedHeadersPolicy(next nethttp.Handler) nethttp.Handler {
     return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
         next.ServeHTTP(writer, withUpperCaseMethod(withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)))

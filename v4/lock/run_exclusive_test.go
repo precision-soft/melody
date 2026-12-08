@@ -22,20 +22,30 @@ func testRuntimeWithContext(ctx context.Context) containercontract.Runtime {
     return runtime.NewRun(ctx, serviceContainer.NewScope())
 }
 
-type acquireFailingLocker struct{}
-
-func (instance *acquireFailingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &acquireFailingLock{}, nil
+type acquireFailingLocker struct {
+    releases         atomic.Int32
+    releasesDetached atomic.Int32
 }
 
-type acquireFailingLock struct{}
+func (instance *acquireFailingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &acquireFailingLock{locker: instance}, nil
+}
+
+type acquireFailingLock struct {
+    locker *acquireFailingLocker
+}
 
 func (instance *acquireFailingLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
     return false, exception.NewError("store unreachable", nil, nil)
 }
 
 func (instance *acquireFailingLock) Release(runtimeInstance containercontract.Runtime) error {
-    return nil
+    instance.locker.releases.Add(1)
+    if nil == runtimeInstance.Context().Err() {
+        instance.locker.releasesDetached.Add(1)
+    }
+
+    return exception.NewError("lock is not held", nil, nil)
 }
 
 func (instance *acquireFailingLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
@@ -147,6 +157,26 @@ func TestRunExclusive_FailsClosedOnAcquireError(t *testing.T) {
 
     if true == ran || true == called {
         t.Fatalf("expected no run on acquire error: ran=%v called=%v", ran, called)
+    }
+}
+
+func TestRunExclusive_AFailedAcquireIsReleasedOnADetachedRuntime(t *testing.T) {
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    for _, cancelled := range []bool{false, true} {
+        if true == cancelled {
+            cancel()
+        }
+
+        locker := &acquireFailingLocker{}
+        _, _ = RunExclusive(testRuntimeWithContext(cancelledContext), locker, "cron:lost-answer", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
+            return nil
+        })
+
+        if 1 != locker.releases.Load() || 1 != locker.releasesDetached.Load() {
+            t.Fatalf("cancelled=%v: expected one release on a detached runtime after the failed acquire, got %d (%d detached)", cancelled, locker.releases.Load(), locker.releasesDetached.Load())
+        }
     }
 }
 

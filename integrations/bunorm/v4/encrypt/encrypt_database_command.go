@@ -37,20 +37,20 @@ const (
     EncryptDatabaseSealBindingFlagName   = "seal-binding"
 )
 
-/* EncryptDatabaseCommandConfig declares what the bulk command runs against beside its cipher: exactly one of Database, a prebuilt handle, and DatabaseResolver, run at the first command run whose flags are accepted, under the run's runtime, and memoized on success, a failure or a nil database returned from the run and retried on the next one; both or neither is refused naming the two fields. CommandName names the command, melody:encrypt:database when left out. */
+/* EncryptDatabaseCommandConfig declares the database and the name of the bulk command; see the README. */
 type EncryptDatabaseCommandConfig struct {
     Database         *bun.DB
     DatabaseResolver func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
     CommandName      string
 
-    /* SealBindings are the bound columns of the command's compartment, the module handing each command its own: a --column whose <table>.<column> is a declared label runs bound, and --seal-binding column=label binds a column of a table spelled otherwise to a declared label. A nil Reference and a label declared twice are refused at construction, naming the field and the index. */
+    /* SealBindings are the bound columns of the command's compartment; see the README. */
     SealBindings []SealBindingConfig
 
     /* PgdriverWarningSilenced drops the run's warning over bun's pgdriver, for a deployment whose PostgreSQL already keeps the statement text out of pg_stat_activity and its log with the settings the README names; Go only, off by default. */
     PgdriverWarningSilenced bool
 }
 
-/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; a nil or typed-nil cipher, a cipher whose Unwrap chain cycles or runs past eight links, and a config with both or neither database field panic, and so does a Database of neither the MySQL nor the PostgreSQL dialect, at construction. */
+/* NewEncryptDatabaseCommand builds the bulk encrypt, re-encrypt and decrypt command; see the README. */
 func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfig) *EncryptDatabaseCommand {
     if true == exception.IsNil(cipher) {
         exception.Panic(exception.NewError("encrypt database command cipher is nil", map[string]any{"argument": "cipher"}, nil))

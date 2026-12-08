@@ -57,7 +57,7 @@ func (instance *container) TeardownRunsInWaves() bool {
     return instance.teardownInWaves
 }
 
-/* TeardownDeadlineOverrun answers the record of a teardown that ran past its deadline, as CloseWithContext describes it, and nil otherwise. It is for the teardown that overran and failed nothing, which returns no error to carry the record; a failed teardown carries the same figures in its error. The answer is a copy. */
+/* TeardownDeadlineOverrun answers a copy of the record of a teardown that overran its deadline, nil otherwise. */
 func (instance *container) TeardownDeadlineOverrun() exceptioncontract.Context {
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()
@@ -105,4 +105,8 @@ type teardownWalkBudgetReporter interface {
 
 type closedContainerChecker interface {
     IsClosed() bool
+}
+
+type bootDeclarationsSealer interface {
+    SealBootDeclarations()
 }

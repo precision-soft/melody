@@ -49,12 +49,12 @@ const (
 
 /* a record carries the whole value, so a replay is idempotent */
 type sessionJournalRecord struct {
-    Operation  string         `json:"operation"`
-    Id         string         `json:"id,omitempty"`
-    ExpiresAt  int64          `json:"expiresAt,omitempty"`
-    Data       storedValues   `json:"data,omitempty"`
-    Account    string         `json:"account,omitempty"`
-    AdmittedAt int64          `json:"admittedAt,omitempty"`
+    Operation  string       `json:"operation"`
+    Id         string       `json:"id,omitempty"`
+    ExpiresAt  int64        `json:"expiresAt,omitempty"`
+    Data       storedValues `json:"data,omitempty"`
+    Account    string       `json:"account,omitempty"`
+    AdmittedAt int64        `json:"admittedAt,omitempty"`
 }
 
 /* the header names the snapshot the journal extends, so a journal left behind a snapshot another build rewrote is not replayed over it */
@@ -325,11 +325,18 @@ func (instance *FileStorage) compactLocked() error {
     }
 
     /* the journal and the snapshot it extends are untouched, so appends stay sound: the next write past the threshold retries, none is refused */
-    if snapshotErr := writeSessionBytesAtomically(instance.path, encoded, instance.modes); nil != snapshotErr {
-        return snapshotErr
+    if replaceErr := replaceSessionFileAtomically(instance.path, encoded, instance.modes); nil != replaceErr {
+        return replaceErr
     }
 
     instance.reachJournalPoint(journalPointSnapshotRenamed)
+
+    /* the journal header still names the replaced snapshot, so a record appended now would be discarded as stale: the next write compacts first */
+    if directorySyncErr := syncSessionDirectory(filepath.Dir(instance.path)); nil != directorySyncErr {
+        instance.journalNeedsCompaction = true
+
+        return directorySyncErr
+    }
 
     if resetErr := instance.resetJournalLocked(digestOf(encoded)); nil != resetErr {
         instance.journalNeedsCompaction = true

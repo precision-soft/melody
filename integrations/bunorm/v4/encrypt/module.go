@@ -15,7 +15,7 @@ import (
 /* ServiceCipher is the service the module publishes its default cipher under, for a component that takes the cipher by injection; a compartment's cipher is reached through its CipherReference only. */
 const ServiceCipher = "service.encrypt.cipher"
 
-/* ModuleConfig wires the encrypt module. Cipher is the cipher every EncryptedString and EncryptedDeterministicString column seals and opens through, installed when the module registers its services. Database or DatabaseFactory, at most one, is the database of the melody:encrypt:database bulk command; with neither, no unsuffixed command is registered, and either one needs the Cipher; a prebuilt Database of neither the MySQL nor the PostgreSQL dialect is refused. Contexts adds one key compartment each. A module with no Cipher and no Contexts is refused at registration, naming the two fields. A later application in the same process replaces the whole cipher and binding tables of the earlier one. */
+/* ModuleConfig wires the encrypt module; see the README. */
 type ModuleConfig struct {
     Cipher Cipher
 
@@ -33,13 +33,13 @@ type ModuleConfig struct {
     PgdriverWarningSilenced bool
 }
 
-/* SealBindingConfig declares one bound column. Reference is the marker value its column type is parameterized by. The column reads nothing but a seal bound to it: a seal without a binding and a value without the marker are refused, on the column's Scan and in its equality candidates, unless UnboundAdmitted is set. A declaration the module cannot hold is refused at registration naming ModuleConfig.SealBindings and the index: a nil, typed-nil or pointer-form Reference, a label outside <table>.<column> with each part of [A-Za-z0-9_]{1,64}, a cipher name the module installs no cipher under, a marker with fields, with SealBinding on its pointer receiver or embedding DefaultCipherReference by pointer, a marker declared twice, a label declared twice over one cipher instance under one name or two, and a cipher implemented outside the package. */
+/* SealBindingConfig declares one bound column; see the README. */
 type SealBindingConfig struct {
     Reference       SealBindingReference
     UnboundAdmitted bool
 }
 
-/* CommandContextConfig is one key compartment: its Cipher is installed under Name for the columns bound through a CipherReference naming it, and its Database or DatabaseFactory, at most one, serves melody:encrypt:database:<Name>; with neither, the compartment registers no command. An empty or repeated Name and a nil Cipher are refused at registration. The name selects the registry entry and is not bound into the ciphertext, so two compartments holding the same key under the same id decrypt each other, and a provider merging every compartment's keys lets either read the other's rows. */
+/* CommandContextConfig is one key compartment, its cipher and its command's database; see the README. */
 type CommandContextConfig struct {
     Name            string
     Database        *bun.DB
@@ -67,7 +67,7 @@ func (instance *Module) Description() string {
     return "installs the ciphers the encrypted columns read and registers the melody:encrypt:database command for bulk encrypt, re-encrypt and decrypt"
 }
 
-/* RegisterServices installs the module's ciphers, the default one and one per context, and its seal bindings for the columns of this process, replacing the whole tables an earlier registration installed, and publishes the default cipher as ServiceCipher. A config outside the rules on ModuleConfig and CommandContextConfig panics naming the field, and so does a fake cipher outside the development environment the registrar answers, each before anything is installed. */
+/* RegisterServices installs the module's ciphers and seal bindings and publishes ServiceCipher; see the README. */
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
     instance.validateConfig()
 
@@ -103,7 +103,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     instance.installed = true
 }
 
-/* RegisterCliCommands runs in every process at boot, so it refuses a fake cipher outside the development environment there too, naming the field, before any command or column uses it; RegisterServices already refused it in a boot whose registrar and kernel read one environment, so this refusal guards a registrar of another environment, and it withdraws the tables this module's RegisterServices installed, so a process that recovers the boot panic seals through no fake. */
+/* RegisterCliCommands builds the module's commands, refusing a fake cipher outside the development environment; see the README. */
 func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     instance.validateConfig()
     instance.refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInstance)

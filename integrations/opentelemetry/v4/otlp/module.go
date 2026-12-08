@@ -21,7 +21,7 @@ const ServiceTracerProvider = "service.opentelemetry.otlp.tracer_provider"
 
 const defaultTracerName = "melody"
 
-/* ModuleConfig is the plug-and-play wiring for OTLP tracing: given the collector's Endpoint, host:port without a scheme, and the exporter Config, the Module builds the TracerProvider, adds the tracing middleware and flushes on shutdown. TracerName is melody when empty and Propagator W3C TraceContext when nil, extracting from a direct peer the kernel's ForwardedHeadersPolicy trusts only. */
+/* ModuleConfig is the plug-and-play wiring for OTLP tracing; see the README. */
 type ModuleConfig struct {
     Endpoint   string
     Config     Config
@@ -95,7 +95,7 @@ func (instance *TracerProviderHandle) TracerProvider() *sdktrace.TracerProvider 
     return instance.provider
 }
 
-/* CloseWithContext hands the teardown's own context to the provider's Shutdown, deadline or none: a declared unlimited teardown stays unlimited. A context already spent is not handed on: the sdk's Shutdown (go.opentelemetry.io/otel/sdk trace/provider.go) latches isShutdown by compare-and-swap before its loop, returns at the loop's first ctx.Done() read with the span processors still registered, and answers nil to every later Shutdown, which would leave the provider unclosable with its batch goroutine, ticker and exporter connection running. Refusing the call keeps it closable by whatever comes next, and the container's failure map names this service either way. A remainder too small for one processor to shut down inside still latches. */
+/* CloseWithContext hands the teardown's own context to the provider's Shutdown, refusing one already spent. */
 func (instance *TracerProviderHandle) CloseWithContext(closeContext context.Context) error {
     if nil != closeContext.Err() {
         return exception.NewError(

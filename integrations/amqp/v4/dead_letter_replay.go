@@ -59,7 +59,7 @@ type ReplayDeadLettersResult struct {
     Remaining int
 }
 
-/* ReplayDeadLetters republishes with the counters reset and acknowledges a dead letter only after the broker confirmed it; each channel call is bounded by CallTimeout, a call left unanswered abandoning the channel, whose closing requeues what the run held. Refused before the broker is touched under DeadLetterDisabled, a Limit or HoldLimit outside its rule or a nil runtime. */
+/* ReplayDeadLetters republishes the dead letters with their counters reset; see the README. */
 func (instance *Transport) ReplayDeadLetters(runtimeInstance containercontract.Runtime, options ReplayDeadLettersOptions) (ReplayDeadLettersResult, error) {
     if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "amqp.Transport.ReplayDeadLetters"); nil != refusal {
         return ReplayDeadLettersResult{}, refusal
@@ -158,6 +158,20 @@ type replayCallResult[T any] struct {
 
 /* callWithin answers timedOut when the call outlives the budget, handing what it answers late to abandon */
 func callWithin[T any](budget time.Duration, call func() (T, error), abandon func(T)) (T, bool, error) {
+    return callWithinContext(context.Background(), budget, call, abandon)
+}
+
+/* what the call answers after ctx ended is handed to abandon */
+func callWithinContext[T any](ctx context.Context, budget time.Duration, call func() (T, error), abandon func(T)) (T, bool, error) {
+    return callWithinContextSettling(ctx, budget, call, nil, func(value T, callErr error) {
+        if nil != abandon && nil == callErr {
+            abandon(value)
+        }
+    })
+}
+
+/* abandoned runs before settle can, so a caller recording the abandon never sees its settle first */
+func callWithinContextSettling[T any](ctx context.Context, budget time.Duration, call func() (T, error), abandoned func(), settle func(T, error)) (T, bool, error) {
     answered := make(chan replayCallResult[T], 1)
 
     go func() {
@@ -168,22 +182,32 @@ func callWithin[T any](budget time.Duration, call func() (T, error), abandon fun
     timer := time.NewTimer(budget)
     defer timer.Stop()
 
+    timedOut := false
+    var contextErr error
+
     select {
     case result := <-answered:
         return result.value, false, result.err
     case <-timer.C:
+        timedOut = true
+    case <-ctx.Done():
+        contextErr = context.Cause(ctx)
+    }
+
+    if nil != abandoned {
+        abandoned()
     }
 
     go func() {
         result := <-answered
-        if nil != abandon && nil == result.err {
-            abandon(result.value)
+        if nil != settle {
+            settle(result.value, result.err)
         }
     }()
 
     var zero T
 
-    return zero, true, nil
+    return zero, timedOut, contextErr
 }
 
 func (instance *deadLetterReplay) timedOut(operation string) error {
@@ -354,7 +378,21 @@ func (instance *deadLetterReplay) replayOne(delivery amqp091.Delivery) error {
         return publishErr
     }
 
-    ackErr := instance.call("ack", func() error { return instance.channel.Ack(delivery.DeliveryTag, false) })
+    ackErr := instance.call("ack", func() error {
+        if nil != instance.transport.deadLetterAcking {
+            if ackingErr := instance.transport.deadLetterAcking(); nil != ackingErr {
+                return ackingErr
+            }
+        }
+
+        return instance.channel.Ack(delivery.DeliveryTag, false)
+    })
+    if nil != ackErr {
+        /* republished and still in the dead-letter queue, which takes it back with the channel */
+        instance.replayed++
+        instance.hold(delivery)
+    }
+
     if true == instance.abandoned {
         return ackErr
     }

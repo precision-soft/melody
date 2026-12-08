@@ -8,7 +8,7 @@ import (
 
 /* subscriberBookkeeping files the installations made through AddSubscriber, for EventDispatcher and EventDispatcherAdapter alike, each under an id it issues and each keeping a record R of its own per installed listener, so a value subscriber is installable, one subscriber installed twice is two installations, and RemoveSubscriber takes the registration AddSubscriber answered. */
 type subscriberBookkeeping[R any] struct {
-    /* subscriberMutex serializes whole installations and removals against each other, so a removal never interleaves with the installation it undoes; it is always taken before mutex and never inside it, and the owner's listener operations, which the installer and the remover run, never hold either. */
+    /* taken first: the installer and the remover take the owner's mutex while it is held */
     subscriberMutex sync.Mutex
     /* mutex guards the map and the counter; the owner may hold its own mutex when it takes this one, never the reverse. */
     mutex         sync.RWMutex

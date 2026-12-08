@@ -473,6 +473,7 @@ A failure the tree still carries is held by a line of `.dev/validate/defaults.ba
 
 | key | kind | protects against | default | door | reason | documented |
 |---|---|---|---|---|---|---|
+| `v4/storage.LocalStorageConfig.LockWaitTimeout` | limit | a call or a wait that never returns | 5s min 0 | `value:v4/storage.LocalStorageConfig.LockWaitTimeout` | class T: a timeout; unlimited is a write held for ever by a process that never releases its key; 0 refuses a held key at once | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.LocalStorageConfig.MaxSweptDirectories` | limit | unbounded memory or work | 4096 min 1 | `value:v4/storage.LocalStorageConfig.MaxSweptDirectories` | class T: a size; unlimited is memory that only grows | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.LocalStorageConfig.SweepBatchSize` | limit | unbounded memory or work | 256 min 1 | `value:v4/storage.LocalStorageConfig.SweepBatchSize` | class T: a batch; unlimited is one call over the whole set | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.LocalStorageConfig.TemporaryStaleAge` | limit | unbounded memory or work | 1h min 1s unlimited admitted | `value:v4/storage.LocalStorageConfig.TemporaryStaleAge` | — | [STORAGE.md](package/STORAGE.md) |
@@ -480,6 +481,7 @@ A failure the tree still carries is held by a line of `.dev/validate/defaults.ba
 | `v4/storage.DefaultLocalStorageDirectoryMode` | mode | a storage directory readable beyond its owner | 0750 | `value:v4/storage.LocalStorageConfig.DirectoryMode` | — | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.DefaultLocalStorageFileMode` | mode | a stored object readable by every local user | 0640 | `value:v4/storage.LocalStorageConfig.FileMode` | — | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.readStorageContentType#1` | mode | — | 0 (read only) | none | opened read only: the mode argument creates nothing | — |
+| `v4/storage.removeFreeStorageLockFile#1` | mode | — | 0 (read only) | none | opened read only to take its lock: the mode argument creates nothing | — |
 | `v4/storage.storageRelativeKey` | refusal | a key escaping its prefix or the base directory through a ".." segment | refused by name, the root confined through os.OpenRoot | none | another tree is another LocalStorage rooted there; a fold would cross an application that isolates its callers by key prefix | [STORAGE.md](package/STORAGE.md) |
 | `v4/storage.storageMetadataMaximumBytes` | constant | an object's metadata of any size written beside it | 4096 bytes, a longer content type refused naming PutOptions.ContentType | none | class K: the metadata is a content type and its framing, not a payload | [STORAGE.md](package/STORAGE.md) |
 

@@ -8,7 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* Bound is a cache bound to one runtime: every door runs under it. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the cache and binds it at the top of each method. A call that needs another deadline binds again over runtime.WithContext. */
+/* Bound is a cache bound to one runtime, a value for one request, run or delivery; see .documentation/package/CACHE.md. */
 type Bound struct {
     runtimeInstance containercontract.Runtime
     cacheInstance   cachecontract.Cache

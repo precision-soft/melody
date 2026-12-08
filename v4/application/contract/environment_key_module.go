@@ -9,7 +9,7 @@ type EnvironmentKeyRegistrar interface {
     DeclareEnvironmentKey(key configcontract.EnvironmentKey)
 }
 
-/* EnvironmentKeyModule declares the .env keys a module owns. A key outside the MELODY_ namespace or held by the framework or another declaration, a parameter already registered, a secret key with a default and a default its own rule refuses fail the boot naming the module, the key and the field; after the resolve, a value its rule refuses fails it the same way. The hook declares and must not read. */
+/* EnvironmentKeyModule declares the .env keys a module owns; see .documentation/package/CONFIG.md. */
 type EnvironmentKeyModule interface {
     Module
     RegisterEnvironmentKeys(registrar EnvironmentKeyRegistrar)

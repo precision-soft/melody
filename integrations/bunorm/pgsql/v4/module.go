@@ -7,7 +7,7 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* ModuleConfig wires the pgsql module. With Locker set, Database or DatabaseFactory, exactly one, is the locker's database: Database a pool built before RegisterModule, DatabaseFactory one resolved under the runtime of the first lock acquired and memoized on success, for a pool the bunorm ManagerRegistry opens; a pool the factory opens is not closed by the container. Neither and both are refused at registration, naming the fields. */
+/* ModuleConfig wires the pgsql module and its optional locker; see the README. */
 type ModuleConfig struct {
     Database *bun.DB
 

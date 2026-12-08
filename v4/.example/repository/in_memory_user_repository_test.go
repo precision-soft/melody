@@ -245,4 +245,8 @@ func TestInMemoryUserRepositoryDeletedAccountRecorded_AnswersADeletedAccountOnly
     if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-99"); nil != deletedErr || true == deleted {
         t.Fatalf("expected an identifier no account held not answered deleted, got %v %v", deleted, deletedErr)
     }
+
+    if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(exampleTestRuntime(), "user-2 "); nil != deletedErr || true == deleted {
+        t.Fatalf("expected another spelling of the deleted account not answered deleted, got %v %v", deleted, deletedErr)
+    }
 }

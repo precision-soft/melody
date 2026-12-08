@@ -20,7 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* SplitterConfig declares the replicas a splitter reads from and how it judges them: ReplicaNames in the order the reads rotate over, none routing every read to the primary, an empty name refused by its index; ReplicaRetryInterval the time a replica found unreachable is skipped before it is judged again and the period of the health probe, 5s when left out, at least 1ms, unlimited refused, since a replica never judged again is a silent primary-only split. */
+/* SplitterConfig declares the replicas a splitter reads from and how it judges them; see the README. */
 type SplitterConfig struct {
     ReplicaNames         []string
     ReplicaRetryInterval bound.Duration
@@ -52,7 +52,7 @@ var splitterProbeTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* NewReadWriteSplitter routes writes to the primary and reads round-robin over the replicas; a nil registry, an empty primary name, an empty replica name, a primary or replica name the registry holds no definition under, ErrProviderDefinitionNotFound in the chain, and a ReplicaRetryInterval or a ProbeTimeout outside its rule panic, the last two naming the field. It watches each replica's queries from its next open on, a replica already open being covered by the health probe alone and named by a warning, and starts the health probe, which runs until the registry is closed: one splitter per registry and primary is the shape, since each one probes on its own. */
+/* NewReadWriteSplitter routes writes to the primary and reads round-robin over the replicas; see the README. */
 func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config SplitterConfig) *ReadWriteSplitter {
     if nil == registry {
         exception.Panic(exception.NewError("read/write splitter registry is nil", nil, nil))
@@ -180,7 +180,7 @@ func (instance *ReadWriteSplitter) Writer(runtimeInstance containercontract.Runt
     return instance.registry.Database(runtimeInstance, instance.WriterName())
 }
 
-/* Reader answers the round-robin replica when its pool is open and the primary in its place while it is not, dialling an unopened replica in the background; a replica found unreachable is skipped for ReplicaRetryInterval, one whose dial failed otherwise refuses its reads, and PrimaryFallbackDisabled refuses rather than falling back. */
+/* Reader answers the round-robin replica, or the primary in its place; see the README. */
 func (instance *ReadWriteSplitter) Reader(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
     if runtimeErr := refuseOpenRuntime(runtimeInstance, "bunorm.ReadWriteSplitter.Reader"); nil != runtimeErr {
         return nil, runtimeErr

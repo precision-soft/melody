@@ -258,6 +258,16 @@ func TestSecurityHeaders_Middleware_WithoutTheListener_DecoratesTheResponse(t *t
     }
 }
 
+func TestSecurityHeaders_Middleware_AResponseWhoseHeadersAnswersACopyCarriesTheHeaders(t *testing.T) {
+    response := &copyingHeadersResponse{headers: nethttp.Header{}}
+
+    _, _ = NewSecurityHeaders(SecurityHeadersConfig{}).Middleware()(securityHeadersNext(response, nil))(rateLimitTestRuntime(), httptest.NewRecorder(), securityHeadersRequest("http", nil))
+
+    if "DENY" != response.headers.Get(http.HeaderFrameOptions) || "nosniff" != response.headers.Get(http.HeaderContentTypeOptions) {
+        t.Fatalf("expected the headers written back through SetHeaders, got %v", response.headers)
+    }
+}
+
 func TestSecurityHeaders_Middleware_NilResponse_HandedOn(t *testing.T) {
     var typedNil *http.Response
 

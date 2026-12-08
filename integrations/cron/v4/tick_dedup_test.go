@@ -42,7 +42,7 @@ func newSharedInMemoryLocker(frozenClock *clock.FrozenClock) *lock.InMemoryLocke
 func dispatchMinute(t *testing.T, runner *RunnerCommand, runtimeInstance containercontract.Runtime, at time.Time) (dueReport, error) {
     t.Helper()
 
-    return runner.dispatchDue(runtimeInstance, at, true, true)()
+    return runner.dispatchDue(runtimeInstance, at, at.Location(), true, true)()
 }
 
 func newLoggedRunnerRuntime(ctx context.Context, logger loggingcontract.Logger) containercontract.Runtime {
@@ -647,11 +647,11 @@ func TestTickDedup_CatchUpSkipsAFixedTimeTickAnotherRunnerRan(t *testing.T) {
     second := newRunner()
 
     onTime := time.Date(2026, time.July, 15, 9, 30, 0, 0, time.UTC)
-    _, _ = first.dispatchDue(newRunnerTestRuntime(context.Background()), onTime, true, false)()
+    _, _ = first.dispatchDue(newRunnerTestRuntime(context.Background()), onTime, time.UTC, true, false)()
 
     evaluations, _, _ := reconcileWallClock(tickDedupMinute, tickDedupMinute.Add(2*time.Hour), 3*time.Hour)
     for _, evaluation := range evaluations {
-        _, _ = second.dispatchDue(newRunnerTestRuntime(context.Background()), evaluation.at, evaluation.runFixedTime, evaluation.runWildcard)()
+        _, _ = second.dispatchDue(newRunnerTestRuntime(context.Background()), evaluation.at, time.UTC, evaluation.runFixedTime, evaluation.runWildcard)()
     }
 
     if 1 != ranOnTime.runCount.Load() || 1 != nobodyRan.runCount.Load() {
@@ -1294,6 +1294,30 @@ func TestTickDedup_ALoggerPanickingAtTheRunWarningsStillRunsTheRun(t *testing.T)
             runner.warnWithoutTickDedupLocker(runtimeInstance, dedupRun)
             runner.warnOverALockerThatIsNotASharedLease(runtimeInstance, dedupRun)
         })
+    }
+}
+
+func TestTickDedup_AGapMinuteUnderTheTimezoneFlagIsKeyedApartFromTheRealMinute(t *testing.T) {
+    bucharest, loadErr := time.LoadLocation("Europe/Bucharest")
+    if nil != loadErr {
+        t.Fatalf("load location: %v", loadErr)
+    }
+
+    command := &countingCommand{commandName: "app:job"}
+    locker := newSharedInMemoryLocker(clock.NewFrozenClock(tickDedupMinute))
+    newRunner := func() *RunnerCommand {
+        return NewRunnerCommand(NewConfiguration().Schedule("app:job", EntryConfig{Schedule: &Schedule{Minute: "30", Hour: "3,6"}}), RunnerConfig{
+            Commands:  []clicontract.Command{command},
+            TickDedup: TickDedupConfig{Locker: locker},
+        })
+    }
+
+    gapMinute := wallMinuteTime(wallMinuteIndex(time.Date(2026, time.March, 29, 2, 59, 0, 0, bucharest))+31, bucharest)
+    _, _ = newRunner().dispatchDue(newRunnerTestRuntime(context.Background()), gapMinute, bucharest, true, false)()
+    _, _ = newRunner().dispatchDue(newRunnerTestRuntime(context.Background()), gapMinute.In(bucharest), bucharest, true, false)()
+
+    if 2 != command.runCount.Load() {
+        t.Fatalf("expected the gap tick and the real tick of one utc minute both run under a zone the configuration does not name, got %d runs", command.runCount.Load())
     }
 }
 

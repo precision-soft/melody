@@ -5511,3 +5511,192 @@ func TestTransport_TheWriteIsStillBoundedByTheCallTimeoutWhenTheConfirmationTime
     }
 }
 
+
+func TestTransport_ASendWhoseChannelOpenIsNotAnsweredEndsWithinTheCallTimeout(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.channel-open.message")
+
+    transport := NewTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(500 * time.Millisecond)})
+
+    gated.HoldReplies()
+    time.AfterFunc(5*time.Second, gated.ReleaseReplies)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    started := time.Now()
+    sendErr := transport.Send(runtime.NewRun(context.Background(), serviceContainer.NewScope()), melodymessagebus.NewEnvelope(testMessage{Id: 1, Name: "held"}, nil))
+    elapsed := time.Since(started)
+    gated.ReleaseReplies()
+    _ = transport.CloseWithContext(context.Background())
+
+    if 2*time.Second < elapsed || false == exception.ChainIs(sendErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the send ended by the call timeout at its channel open, got %v after %s", sendErr, elapsed)
+    }
+}
+
+func TestTransport_AChannelOpenEndsWithTheCallersContext(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.channel-open.message")
+
+    transport := NewTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(time.Minute)})
+
+    gated.HoldReplies()
+    time.AfterFunc(5*time.Second, gated.ReleaseReplies)
+
+    callerContext, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    _, _, channelErr := transport.ensureConsumeChannel(callerContext)
+    elapsed := time.Since(started)
+    gated.ReleaseReplies()
+    _ = transport.CloseWithContext(context.Background())
+
+    if 2*time.Second < elapsed || false == errors.Is(channelErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the channel open left with the caller's context, got %v after %s", channelErr, elapsed)
+    }
+}
+
+func TestTransport_ASurplusChannelIsClosedWithinTheCallTimeoutOfABrokerThatStoppedAnswering(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport := NewTransport("amqp.test.surplus", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(200 * time.Millisecond), DeadLetterDisabled: true})
+    defer transport.CloseWithContext(context.Background())
+
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        t.Fatalf("channel: %v", channelErr)
+    }
+
+    gated.HoldReplies()
+
+    startedAt := time.Now()
+    transport.closeSurplusChannel(channel)
+    if elapsed := time.Since(startedAt); 2*time.Second < elapsed {
+        t.Fatalf("the surplus close held its caller %s past a 200ms call timeout", elapsed)
+    }
+}
+
+func TestTransport_OneChannelOpenIsLeftPendingPerConnectionAndTheNextSendsAreRefusedAtOnce(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    const queue = "melody.amqp.v4.test.channel-open-pending"
+    const sends = 8
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.channel-open-pending.message")
+
+    transport := NewTransport(queue, registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
+    defer transport.CloseWithContext(context.Background())
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    send := func(id int) error {
+        return transport.Send(runtime.NewRun(context.Background(), serviceContainer.NewScope()), melodymessagebus.NewEnvelope(testMessage{Id: id, Name: "pending"}, nil))
+    }
+
+    gated.HoldReplies()
+
+    if sendErr := send(1); false == exception.ChainIs(sendErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the first send ended by the call timeout at its channel open, got %v", sendErr)
+    }
+
+    refusals := make(chan error, sends-1)
+    started := time.Now()
+    var group sync.WaitGroup
+    for index := 2; index <= sends; index++ {
+        group.Add(1)
+        go func(id int) {
+            defer group.Done()
+            refusals <- send(id)
+        }(index)
+    }
+    group.Wait()
+    elapsed := time.Since(started)
+    close(refusals)
+
+    for refusal := range refusals {
+        if false == errors.Is(refusal, ErrChannelOpenPending) || false == exception.IsInfrastructureFailure(refusal) {
+            t.Fatalf("expected every further send refused with ErrChannelOpenPending as an outage, got %v", refusal)
+        }
+    }
+
+    if 200*time.Millisecond < elapsed {
+        t.Fatalf("expected the further sends refused at once, took %s", elapsed)
+    }
+
+    if pending := transport.channelOpens.pendingOn(connection); 1 != pending {
+        t.Fatalf("expected one channel open pending on the connection, got %d", pending)
+    }
+
+    exchange, routingKey := transport.mainTarget()
+    if recoverable, publishErr := transport.publishRecoverable(context.Background(), exchange, routingKey, amqp091.Publishing{}); true == recoverable || false == errors.Is(publishErr, ErrChannelOpenPending) {
+        t.Fatalf("expected a refused open not worth a requeue's further attempt, got %v %v", recoverable, publishErr)
+    }
+
+    gated.ReleaseReplies()
+
+    deadline := time.Now().Add(5 * time.Second)
+    for 0 != transport.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the pending open settled once the broker answered")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    if sendErr := send(sends + 1); nil != sendErr {
+        t.Fatalf("expected a send to work once the pending open settled, got %v", sendErr)
+    }
+
+    if cleanup, channelErr := connection.Channel(); nil == channelErr {
+        _, _ = cleanup.QueueDelete(queue, false, false, false)
+        _ = cleanup.Close()
+    }
+}
+
+func TestTransport_APendingChannelOpenNoLongerRefusesOnceItsConnectionClosed(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport := NewTransport("melody.amqp.v4.test.channel-open-closed", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
+    defer transport.CloseWithContext(context.Background())
+
+    gated.HoldReplies()
+
+    if _, _, channelErr := transport.ensureConsumeChannel(context.Background()); false == exception.ChainIs(channelErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the open ended by the call timeout, got %v", channelErr)
+    }
+
+    _ = connection.CloseDeadline(time.Now())
+
+    deadline := time.Now().Add(5 * time.Second)
+    for false == connection.IsClosed() {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the connection closed")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    if _, channelErr := transport.openChannelWithin(context.Background(), connection, func(*amqp091.Channel) error { return nil }); true == errors.Is(channelErr, ErrChannelOpenPending) {
+        t.Fatalf("expected a closed connection's pending open no longer refusing, got %v", channelErr)
+    }
+
+    for 0 != transport.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the pending open settled once its connection closed")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+}

@@ -12,6 +12,6 @@ type TeardownPlanEntry struct {
     SerialGroup int
     /* Aliases are the other node keys the same instance is filed under, collapsed onto this entry. */
     Aliases []string
-    /* Cycle reports that the service is on a ring the drain could not open. A ring closes as one unit in a wave of its own, members one after the other in creation order, latest first, and the drain continues past it. Its Dependencies list every edge; the flag, not the list, tells the ring from a proved order. */
+    /* Cycle reports that the service is on a ring the teardown drain could not open. */
     Cycle bool
 }

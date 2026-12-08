@@ -67,7 +67,7 @@ type RefreshOptions struct {
     Ttl bound.Duration
 }
 
-/* Lock is the door a locker implements; userland runs under RunExclusive or NewLeaderGate of the lock package instead, which release on a runtime detached from the caller's cancellation. It has no runtime-bound view: a lock outlives the runtime that took it, and Release bound to a cancelled request could not run until the ttl. */
+/* Lock is the door a locker implements; userland runs under RunExclusive or NewLeaderGate. */
 type Lock interface {
     Acquire(runtimeInstance containercontract.Runtime) (bool, error)
 
@@ -83,7 +83,7 @@ type Locker interface {
     CreateLock(name string, options CreateLockOptions) (Lock, error)
 }
 
-/* SharedLeaseLocker is what a locker answers when its locks are leases in a store every replica reaches: a held lock pins no connection and lapses by its ttl when its holder dies. It is optional and refuses nothing; a locker wrapping another answers what the wrapped one answers, under the runtime handed. */
+/* SharedLeaseLocker is what a locker answers when its locks are leases in a store every replica reaches. */
 type SharedLeaseLocker interface {
     Locker
 

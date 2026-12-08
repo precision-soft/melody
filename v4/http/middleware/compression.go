@@ -6,6 +6,7 @@ import (
     "context"
     "io"
     nethttp "net/http"
+    "strconv"
     "strings"
     "sync"
 
@@ -28,7 +29,7 @@ type CompressionConfig struct {
     /* Level is gzip's level, -2 (HuffmanOnly) to 9 (BestCompression); 0 and -1 read as the default level, since 0 would label a stored body gzip and grow it; any other value is refused. */
     Level int
 
-    /* MinSize is the body length in bytes below which a response is sent as it is: 1024 by default, at least 1, unlimited refused. The middleware holds up to this many bytes of a body of unknown length before deciding, so a large threshold is memory per response. */
+    /* MinSize is the body length in bytes below which a response is sent as it is, 1024 by default. */
     MinSize bound.Count
 
     /* ExcludedContentTypes are the content type prefixes never compressed; nil is the default family, image/, video/, audio/, application/zip, application/gzip and application/x-gzip, and an empty list excludes none. */
@@ -124,6 +125,8 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             }
 
             if nil == response.BodyReader() {
+                weakenEntityTagOfAnUnwrittenCodedBody(settings, request, httpRequest, response, headers)
+
                 return response, nil
             }
 
@@ -236,6 +239,41 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
             return response, nil
         }
     }
+}
+
+/* an untyped or unmeasured 200 may be sniffed or peeked into identity, so only a proven gzip weakens the validator */
+func weakenEntityTagOfAnUnwrittenCodedBody(settings compressionSettings, request httpcontract.Request, httpRequest *nethttp.Request, response httpcontract.Response, headers nethttp.Header) {
+    statusCode := response.StatusCode()
+    if nethttp.StatusNotModified != statusCode && (nethttp.MethodHead != httpRequest.Method || nethttp.StatusOK != statusCode) {
+        return
+    }
+
+    entityTag := headers.Get("ETag")
+    if "" == entityTag || true == strings.HasPrefix(entityTag, "W/") {
+        return
+    }
+
+    refusal := settings.rules.Decide(compression.Candidate{
+        StatusCode:                nethttp.StatusOK,
+        Headers:                   headers,
+        RequestCarriesCredentials: requestCarriesCredentials(request, httpRequest),
+        AcceptEncoding:            strings.Join(httpRequest.Header.Values("Accept-Encoding"), ","),
+    })
+    if compression.RefusalNone != refusal {
+        return
+    }
+
+    if "" == headers.Get("Content-Type") {
+        return
+    }
+
+    /* Decide already refused a length under the threshold; an absent or unreadable one proves nothing */
+    if _, parseErr := strconv.Atoi(headers.Get("Content-Length")); nil != parseErr {
+        return
+    }
+
+    headers.Set("ETag", "W/"+entityTag)
+    response.SetHeaders(headers)
 }
 
 /* a panic in Close reaches the kernel's recovery; the error is dropped */

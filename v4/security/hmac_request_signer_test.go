@@ -5,6 +5,7 @@ import (
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     httpclientcontract "github.com/precision-soft/melody/v4/httpclient/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -49,6 +50,25 @@ func TestHmacRequestSigner_SignsThePathAsTheCalleesRouterSpellsIt(t *testing.T) 
     token, resolveErr := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("GET", "/internal/caf%c3%a9/a%2fb", nil, signed.Name, signed.Value))
     if nil != resolveErr || false == token.IsAuthenticated() {
         t.Fatalf("expected the callee to accept the envelope over the escaped path, got %v", resolveErr)
+    }
+}
+
+func TestHmacRequestSigner_RefusesAPathNoEnvelopeCanName(t *testing.T) {
+    signer := NewHmacRequestSigner(NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{}), HmacRequestSignerConfig{})
+
+    for path, expected := range map[string]string{
+        "/internal/what%3Fnow/orders": "hmac request signer path carries a segment decoding to a question mark the signed path cannot name",
+        "/internal/what%3fnow":        "hmac request signer path carries a segment decoding to a question mark the signed path cannot name",
+        "/internal/a%252Fb?page=2":    "hmac request signer path carries a literal encoded separator the signed path cannot name",
+    } {
+        signed, signErr := signer.SignRequest(newTestRuntime(), httpclientcontract.SignableRequest{Method: "GET", Path: path})
+        if nil == signErr || expected != exception.FromError(signErr).Message() || "" != signed.Value {
+            t.Fatalf("%s: expected %q and no envelope, got %+v %v", path, expected, signed, signErr)
+        }
+    }
+
+    if _, signErr := signer.SignRequest(newTestRuntime(), httpclientcontract.SignableRequest{Method: "GET", Path: "/internal/orders?q=%3F%252F"}); nil != signErr {
+        t.Fatalf("expected a query holding the same escapes signed, got %v", signErr)
     }
 }
 

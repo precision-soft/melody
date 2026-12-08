@@ -46,7 +46,7 @@ type FailedAttemptCount struct {
     WindowRemaining time.Duration
 }
 
-/* FailedAttemptStore counts the second factors an account presented and has not had accepted. Increment adds one under the key inside the window the first count opened, read against FailedAttemptWindowRule; a later count never extends it, and a refused window is answered as the error. Reset forgets the key. Implementations are expected to be safe for concurrent use and, in a multi-instance deployment, to share state between instances. */
+/* FailedAttemptStore counts the refused second factors of an account inside a fixed window; see .documentation/package/SECURITY.md. */
 type FailedAttemptStore interface {
     Increment(runtimeInstance containercontract.Runtime, key string, window bound.Duration) (FailedAttemptCount, error)
 

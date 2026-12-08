@@ -120,6 +120,18 @@ func TestJudgeTheLogsRoot_AMissingRootIsJudgedForItsDirectWritersUnderTheModeItW
     }
 }
 
+func TestJudgeTheLogsRoot_AMissingRootLeavesADirectWriterWhoseGroupsCannotBeReadUnjudged(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, knownAccount)
+    withFakeLogsRoot(t, map[string]fakeDirectory{}, nil, false)
+
+    root := filepath.Join(t.TempDir(), "logs")
+    writers := logsRootWriters(root, []*ScheduledCommand{scheduledLogging("a:job", "deploy", "")}, logsRootOptions(root), true)
+
+    if judgeErr := judgeTheLogsRoot(root, writers, 0o777); nil != judgeErr {
+        t.Fatalf("expected a direct writer whose groups cannot be read left unjudged, got %v", judgeErr)
+    }
+}
+
 func TestCreateTheLogsRoot_LogsDirectoryCheckDisabledCreatesARootTheJudgementWouldRefuse(t *testing.T) {
     root := filepath.Join(t.TempDir(), "logs")
     withLogDirectoryOwnership(t, 0, knownAccount)

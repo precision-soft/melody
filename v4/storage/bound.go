@@ -9,7 +9,7 @@ import (
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-/* Bound is a storage bound to one runtime: every door is handed it, and a backend that reads its context, as the S3 one does, reads the Object.Body a Get answered under it, after the door returned. It is a value for one request, one run or one delivery, never kept in a service, a goroutine that outlives the runtime or a field: a service holds the storage and binds it at the top of each method. */
+/* Bound is a storage bound to one runtime, a value for one request, run or delivery; see .documentation/package/STORAGE.md. */
 type Bound struct {
     runtimeInstance containercontract.Runtime
     storageInstance storagecontract.Storage

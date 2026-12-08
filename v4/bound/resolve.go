@@ -13,7 +13,7 @@ const TimeoutMinimum = time.Millisecond
 /* TtlMinimum is the minimum of a ttl, a retention or an expiry unless the field's rule names another. */
 const TtlMinimum = time.Second
 
-/* Rule is how a component resolves one limit field: the name it is refused under, the default an absent limit takes, the smallest value admitted, the largest value admitted, and whether unlimited is admitted. DefaultUnlimited makes an absent limit resolve as unlimited in place of Default, for a field whose default is no bound; such a rule admits an explicit unlimited too. A zero Maximum sets no ceiling. */
+/* Rule is how a component resolves one limit field; see .documentation/package/BOUND.md. */
 type Rule[T Unit] struct {
     Name              string
     Default           T

@@ -34,7 +34,7 @@ type RetryPolicy struct {
     /* Backoff is the delay before each retry: 1s before the first, doubled for every retry after it, capped at 1h, each field taking that default when left out. */
     Backoff bound.Backoff
 
-    /* FailureTransportName names the registered transport an exhausted message is sent to, resolved from the transports when the command runs, so a failure transport the container builds is reachable; empty for none, a name with surrounding whitespace refused, a name no registered transport carries refused at the run. */
+    /* FailureTransportName names the registered transport an exhausted message is sent to, empty for none. */
     FailureTransportName string
 
     /* FailureRequeueDelay is the delay before an exhausted message the failure transport rejected is requeued; 5s when left out, at least 1ms, unlimited refused. */

@@ -42,10 +42,10 @@ func nonNegativeIntValidator(flagName string) func(value int) error {
     }
 }
 
-/* DecimalIntegerConfig pins an integer flag to base ten: with the engine's inferred base, a zero-padded --limit=010 would read as eight and --limit=08 would be refused. The standard integer flags and the framework's own command flags declare it; a command's own integer flag declares its base through its Config, this one or another. */
+/* DecimalIntegerConfig pins an integer flag to base ten. */
 var DecimalIntegerConfig = urfavecli.IntegerConfig{Base: 10}
 
-/* StandardFlags returns the flag set every melody command accepts. Quiet defaults to true on purpose: a command's essential output — the document, table or summary the command exists to produce — is never gated on quiet, so the flag governs only headers and decoration, and the default keeps a scripted invocation clean without asking for it. */
+/* StandardFlags returns the flag set every melody command accepts, quiet by default; see .documentation/package/CLI.md. */
 func StandardFlags() []clicontract.Flag {
     return []clicontract.Flag{
         &clicontract.StringFlag{

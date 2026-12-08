@@ -49,7 +49,7 @@ type priorityFloor struct {
     listenerId uint64
 }
 
-/* the bookkeeping's locks are taken after mutex, never before it */
+/* lock order: the bookkeeping's subscriberMutex, then mutex, which its installer and remover take while it is held, then the bookkeeping's mutex */
 type EventDispatcher struct {
     mutex          sync.RWMutex
     listeners      map[string][]listenerWithPriority
@@ -260,7 +260,7 @@ func (instance *EventDispatcher) RemoveListener(registration eventcontract.Liste
     return true
 }
 
-/* AddSubscriber installs every listener the subscriber declares and answers the registration that owns them, the only handle on that installation. Installing one subscriber twice produces two independent installations, and a value subscriber is installable, since the installation is filed under an id the dispatcher issues. A nil subscriber is refused. */
+/* AddSubscriber installs every listener the subscriber declares and answers the owning registration. */
 func (instance *EventDispatcher) AddSubscriber(subscriber eventcontract.EventSubscriber) eventcontract.SubscriberRegistration {
     return instance.subscribers.addSubscriber(subscriber, instance.installSubscriberListener, instance.removeSubscriberListener)
 }
@@ -642,10 +642,16 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
     }
 
     if true == isEventPropagationStopped(eventValue) {
+        /* no listener ran: the caller handed the event in already stopped */
+        stoppedByListenerName := StoppedBeforeDispatch
+        if 0 < listenerIndex {
+            stoppedByListenerName = entryNameOf(lastRanEntry)
+        }
+
         requiredErr := refuseSkippedRequiredListeners(
             eventName,
             listenerList[listenerIndex:],
-            entryNameOf(lastRanEntry),
+            stoppedByListenerName,
             stoppedByListenerMaySkip,
             nil,
         )

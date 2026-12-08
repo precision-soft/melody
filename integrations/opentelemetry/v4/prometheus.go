@@ -62,7 +62,7 @@ func (instance *PrometheusMetrics) Handler() nethttp.Handler {
     return instance.handler
 }
 
-/* CloseWithContext shuts the meter provider down under the close context; a context already done is answered its error with the provider left open, and once the sdk's shutdown was entered the handle is closed whatever it answered, since the sdk runs its shutdown once and answers every later call an error, so a second call answers nil. */
+/* CloseWithContext shuts the meter provider down under the close context; see the README. */
 func (instance *PrometheusMetrics) CloseWithContext(closeContext context.Context) error {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()

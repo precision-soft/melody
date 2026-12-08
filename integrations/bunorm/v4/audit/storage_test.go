@@ -150,6 +150,20 @@ func TestFileStorage_WritesChangesThatAreNotAJsonArrayAsAString(t *testing.T) {
     }
 }
 
+func TestDatabaseFromContext_TheStoragesOwnTransactionWinsOverACallerBindingInEitherNesting(t *testing.T) {
+    ownDatabase := newTestDatabase()
+    otherDatabase := newTestDatabase()
+
+    ownInside := withTransactionForDatabase(WithDatabase(context.Background(), otherDatabase), ownDatabase, ownDatabase)
+    ownOutside := WithDatabase(withTransactionForDatabase(context.Background(), ownDatabase, ownDatabase), otherDatabase)
+
+    for name, ctx := range map[string]context.Context{"own inside": ownInside, "own outside": ownOutside} {
+        if bun.IDB(ownDatabase) != databaseFromContext(ctx, ownDatabase) {
+            t.Fatalf("%s: expected the storage to write through the transaction over its own database", name)
+        }
+    }
+}
+
 func TestDatabaseFromContext_TrackerBindingIsIgnoredByAnotherDatabase(t *testing.T) {
     businessDatabase := newTestDatabase()
     auditDatabase := newTestDatabase()

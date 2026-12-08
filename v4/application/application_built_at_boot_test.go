@@ -220,7 +220,6 @@ func TestBoot_AnHttpBootBuildsThePipelineOnceAndACliBootBuildsNone(t *testing.T)
     }
 }
 
-
 func TestBoot_TheRegistrationDoorsAreSealedBeforeTheBootBuildsAndTheFactoriesRun(t *testing.T) {
     applicationInstance := newEnvironmentKeyBootApplication(t, nil)
     applicationInstance.registrationsSealed = true
@@ -234,6 +233,35 @@ func TestBoot_TheRegistrationDoorsAreSealedBeforeTheBootBuildsAndTheFactoriesRun
     testhelper.AssertPanicsWithError(t, func() {
         applicationInstance.RegisterHttpMiddlewareFactories(nil)
     }, "after boot")
+}
+
+func TestBoot_AServiceBuiltAtBootCannotDeclareAnotherForTheBootThroughTheContainer(t *testing.T) {
+    applicationInstance := newEnvironmentKeyBootApplication(t, nil)
+    applicationInstance.runtimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli})
+    serviceContainer := applicationInstance.kernel.ServiceContainer()
+
+    lateProvider := func(resolver containercontract.Resolver) (*firstBuiltAtBootProbe, error) {
+        return &firstBuiltAtBootProbe{}, nil
+    }
+
+    var builtAtBootErr, teardownErr, plainErr error
+    applicationInstance.RegisterService("app.built.registering", func(resolver containercontract.Resolver) (*lazyHoldingProbe, error) {
+        builtAtBootErr = serviceContainer.Register("app.late.built", lateProvider, containercontract.RegisterOptions{BuiltAtBoot: true, BootFailure: containercontract.BootFailureFailsBoot})
+        teardownErr = serviceContainer.Register("app.late.ordered", lateProvider, containercontract.RegisterOptions{TeardownDependencyNames: []string{"app.never.registered"}})
+        plainErr = serviceContainer.Register("app.late.plain", lateProvider, containercontract.RegisterOptions{TypeRegistrationDisabled: true})
+
+        return &lazyHoldingProbe{}, nil
+    }, containercontract.RegisterOptions{BuiltAtBoot: true, BootFailure: containercontract.BootFailureFailsBoot})
+
+    applicationInstance.Boot()
+
+    if false == errors.Is(builtAtBootErr, container.ErrBootDeclarationsSealed) || false == errors.Is(teardownErr, container.ErrBootDeclarationsSealed) {
+        t.Fatalf("expected the boot declarations refused once the boot read them, got %v and %v", builtAtBootErr, teardownErr)
+    }
+
+    if nil != plainErr || true == serviceContainer.Has("app.late.built") || true == serviceContainer.Has("app.late.ordered") {
+        t.Fatalf("expected a plain registration admitted and the refused ones absent, got %v", plainErr)
+    }
 }
 
 const builtAtBootLazyProbeMarker = "MELODY_TEST_BUILT_AT_BOOT_LAZY_PROBE"

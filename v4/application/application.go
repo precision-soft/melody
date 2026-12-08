@@ -116,7 +116,7 @@ type Application struct {
     closePerformerOnce sync.Once
     /* finishes the boot runtime once: at the tail of Boot, or at the teardown of a refused boot */
     finishBoot func() error
-    /* set once every registration is in, before the services built at boot and the middleware factories run, so neither can register what the boot would never build or install */
+    /* sealed before the boot-built services and middleware factories run, so neither registers what the boot never builds */
     registrationsSealed bool
 }
 
@@ -255,6 +255,7 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     instance.verifyDeclaredTeardownDependencies()
 
     instance.registrationsSealed = true
+    instance.sealContainerBootDeclarations()
 
     instance.buildServicesBuiltAtBoot(bootRuntime)
 
@@ -549,7 +550,7 @@ func (instance *Application) ProcessRole() string {
     return instance.runtimeFlags.Role()
 }
 
-/* Mode is the resolved runtime mode, config.ModeHttp or config.ModeCli: an explicit --mode flag wins, any other non-runtime argument implies cli, otherwise the MELODY_DEFAULT_MODE parameter applies. It answers the same before Boot, since NewApplication parses the flags. A worker is a process role of either mode, read through ProcessRole, not a third mode. */
+/* Mode is the resolved runtime mode, config.ModeHttp or config.ModeCli; see .documentation/package/APPLICATION.md. */
 func (instance *Application) Mode() string {
     return instance.runtimeFlags.Mode()
 }

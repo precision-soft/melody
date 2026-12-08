@@ -1,6 +1,6 @@
 package contract
 
-/* EnvironmentKey is one .env key a module or the application owns: a module's is MELODY_ followed by upper-case letters, digits and underscores, the application's any such name outside MELODY_. Key feeds Parameter through %env(KEY)%, as MELODY_HTTP_ADDRESS feeds kernel.http_address, and is no parameter itself; Field is what a refusal names beside the key. Default is the text the key takes when no .env file sets it, written as the .env line would be and possibly a template; the empty text is absent. Rule is nil for free text. */
+/* EnvironmentKey is one .env key a module or the application owns; see .documentation/package/CONFIG.md. */
 type EnvironmentKey struct {
     Key       string
     Parameter string
@@ -9,7 +9,7 @@ type EnvironmentKey struct {
     Secret    bool
     Rule      EnvironmentKeyRule
 
-    /* Retired are the spellings this key replaced: a .env artifact that still sets one refuses the boot naming this key, whatever its value. A spelling of the wrong shape (a module's outside the MELODY_ namespace, the application's not upper-case letters, digits and underscores), equal to Key or to Parameter, listed twice, or held or retired by the framework or another declaration refuses the declaration. */
+    /* Retired are the spellings this key replaced, refusing the boot when a .env artifact still sets one. */
     Retired []string
 }
 

@@ -947,12 +947,19 @@ func buildRequestBodyReader(requestOptions resolvedRequestOptions) (io.Reader, e
     )
 }
 
-/* SetHeader stores the header under its canonical spelling, as the constructor does, so a rotated credential overwrites the entry it means to. It is the one setting a built client still takes, so a credential rotates without rebuilding the pool. */
-func (instance *HttpClient) SetHeader(key string, value string) {
+/* SetHeader stores the header under its canonical spelling, the one setting a built client still takes. */
+func (instance *HttpClient) SetHeader(key string, value string) error {
+    canonicalKey := canonicalHeaderKey(key)
+    if true == transportWrittenHeaderNames[canonicalKey] {
+        return refuseTransportWrittenHeader(canonicalKey)
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
-    instance.headers[canonicalHeaderKey(key)] = value
+    instance.headers[canonicalKey] = value
+
+    return nil
 }
 
 /* CloseWithContext releases the idle connections of the client's own transport, whatever decorators wrap it, which dropping the last reference does not; it does not wait, so the deadline has nothing to bound. It does not abort requests in flight, and the client stays usable afterwards. */
