@@ -110,3 +110,7 @@ type closedContainerChecker interface {
 type bootDeclarationsSealer interface {
     SealBootDeclarations()
 }
+
+type bootTeardownIdentitiesSealer interface {
+    SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string))
+}

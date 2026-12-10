@@ -334,6 +334,12 @@ func (instance *container) CloseWithContext(closeContext context.Context) error 
     defer func() {
         if false == teardownReturned {
             instance.closeErr = exception.NewError("the container's teardown ended without returning, through a panic or runtime.Goexit", exceptioncontract.Context{"door": "container.CloseWithContext"}, nil)
+
+            /* the teardown may have died holding the lock, so the records are released only when it is free */
+            if true == instance.mutex.TryLock() {
+                instance.releaseHeldRecordsLocked()
+                instance.mutex.Unlock()
+            }
         }
 
         close(closeFinishedChannel)
@@ -1069,9 +1075,7 @@ func (instance *container) closeInternal(closeContext context.Context) error {
     /* from here a resolution is refused, and the records of what each service held are released; the deadline record stays */
     instance.mutex.Lock()
     instance.teardownFinished = true
-    instance.heldIdentitiesByNodeKey = nil
-    instance.heldIdentitiesByValue = nil
-    instance.filedIdentities = nil
+    instance.releaseHeldRecordsLocked()
     instance.teardownDeadline = cloneDeadlineRecord(deadlineRecord)
     instance.mutex.Unlock()
 
@@ -1950,4 +1954,14 @@ func (instance *container) DeclareTeardownDependency(serviceName string, depende
     }
 
     return nil
+}
+
+/* releaseHeldRecordsLocked lets go of what the walks recorded and kept alive */
+func (instance *container) releaseHeldRecordsLocked() {
+    instance.heldIdentitiesByNodeKey = nil
+    instance.heldIdentitiesByValue = nil
+    instance.filedIdentities = nil
+    instance.pendingHeldTargets = nil
+    instance.pendingHeldByValue = nil
+    instance.pendingHeldByNodeKey = nil
 }

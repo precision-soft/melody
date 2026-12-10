@@ -10,6 +10,7 @@ import (
     "strings"
     "sync/atomic"
     "testing"
+    "time"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -839,5 +840,126 @@ func TestBoot_WeakSecretAdmittedBootsOutsideDevelopmentOnAGeneratedSecretAndWarn
 
     if false == warned {
         t.Fatalf("expected the generated secret warned of, got %+v", applicationInstance.bootWarnings)
+    }
+}
+
+type lateTeardownCollaboratorProbe struct {
+    label string
+}
+
+type lateTeardownHolderProbe struct {
+    collaborator *lateTeardownCollaboratorProbe
+}
+
+const lateTeardownCollaboratorWarningFragment = "holds a service filed only after it"
+
+func waitForWarnings(logger *warningRecordingLogger, fragment string, expected int) []string {
+    deadline := time.Now().Add(2 * time.Second)
+
+    for len(logger.warningsContaining(fragment)) < expected && true == time.Now().Before(deadline) {
+        time.Sleep(time.Millisecond)
+    }
+
+    return logger.warningsContaining(fragment)
+}
+
+func TestBoot_WarnsOfAServiceBuiltAtBootHoldingAServiceFiledAfterTheBoot(t *testing.T) {
+    for _, testCase := range []struct {
+        name     string
+        values   map[string]string
+        expected int
+    }{
+        {"written", nil, 1},
+        {"ignored", map[string]string{config.BootWarningsIgnoredKey: internal.BootWarningNameTeardownCollaboratorFiledAfterBoot}, 0},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            applicationInstance := newEnvironmentKeyBootApplication(t, testCase.values)
+            t.Cleanup(func() { _ = applicationInstance.CloseWithContext(context.Background()) })
+
+            collaborator := &lateTeardownCollaboratorProbe{label: "late"}
+
+            applicationInstance.RegisterService("app.late.collaborator", func(_ containercontract.Resolver) (*lateTeardownCollaboratorProbe, error) {
+                return collaborator, nil
+            }, containercontract.RegisterOptions{})
+            applicationInstance.RegisterService("app.late.holder", func(_ containercontract.Resolver) (*lateTeardownHolderProbe, error) {
+                return &lateTeardownHolderProbe{collaborator: collaborator}, nil
+            }, containercontract.RegisterOptions{BuiltAtBoot: true, BootFailure: containercontract.BootFailureFailsBoot})
+
+            applicationInstance.Boot()
+
+            if _, getErr := applicationInstance.kernel.ServiceContainer().Get(context.Background(), "app.late.collaborator"); nil != getErr {
+                t.Fatalf("unexpected get error: %v", getErr)
+            }
+
+            logger := &warningRecordingLogger{}
+            applicationInstance.writeBootWarnings(logger)
+
+            waitForWarnings(logger, lateTeardownCollaboratorWarningFragment, testCase.expected)
+
+            if _, getErr := applicationInstance.kernel.ServiceContainer().Get(context.Background(), "app.late.collaborator"); nil != getErr {
+                t.Fatalf("unexpected get error: %v", getErr)
+            }
+
+            time.Sleep(50 * time.Millisecond)
+
+            if warnings := logger.warningsContaining(lateTeardownCollaboratorWarningFragment); testCase.expected != len(warnings) {
+                t.Fatalf("expected the pair written %d times, got %v", testCase.expected, warnings)
+            }
+        })
+    }
+}
+
+func TestLateTeardownCollaborators_HoldsThePairsUntilArmedAndWritesNoneWhenIgnored(t *testing.T) {
+    for _, ignored := range []bool{false, true} {
+        collaborators := &lateTeardownCollaborators{}
+        logger := &warningRecordingLogger{}
+
+        collaborators.record("app.holder", "app.collaborator")
+
+        if 0 != len(logger.warningsContaining(lateTeardownCollaboratorWarningFragment)) {
+            t.Fatalf("expected nothing written before the boot warnings' logger is known")
+        }
+
+        collaborators.arm(logger, ignored)
+        collaborators.record("app.holder", "app.other")
+
+        expected := 2
+        if true == ignored {
+            expected = 0
+        }
+
+        if warnings := logger.warningsContaining(lateTeardownCollaboratorWarningFragment); expected != len(warnings) {
+            t.Fatalf("ignored %v: expected %d warnings, got %v", ignored, expected, warnings)
+        }
+    }
+}
+
+type firstWarningPanickingLogger struct {
+    warningRecordingLogger
+    panicked atomic.Bool
+}
+
+func (instance *firstWarningPanickingLogger) Warning(message string, context loggingcontract.Context) {
+    if true == instance.panicked.CompareAndSwap(false, true) {
+        panic("the logger failed")
+    }
+
+    instance.warningRecordingLogger.Warning(message, context)
+}
+
+func TestWriteBootWarnings_ArmsTheLateCollaboratorsWhenAWarningWritePanics(t *testing.T) {
+    applicationInstance := &Application{bootWarnings: []internal.BootWarning{{Name: internal.BootWarningNameServiceBuiltAtBootFailed, Message: "a warning"}}}
+    logger := &firstWarningPanickingLogger{}
+
+    func() {
+        defer func() { _ = recover() }()
+
+        applicationInstance.writeBootWarnings(logger)
+    }()
+
+    applicationInstance.lateTeardownCollaborators.record("app.holder", "app.collaborator")
+
+    if warnings := logger.warningsContaining(lateTeardownCollaboratorWarningFragment); 1 != len(warnings) {
+        t.Fatalf("expected the pair written once the panicking write left, got %v", warnings)
     }
 }

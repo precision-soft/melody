@@ -662,6 +662,14 @@ func (instance *Application) sealContainerBootDeclarations() {
     }
 }
 
+func (instance *Application) sealContainerBootTeardownIdentities() {
+    if sealer, seals := instance.kernel.ServiceContainer().(interface {
+        SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string))
+    }); true == seals {
+        sealer.SealBootTeardownIdentities(instance.lateTeardownCollaborators.record)
+    }
+}
+
 /* verifyDeclaredTeardownDependencies refuses the boot when a declared teardown dependency names no single container service. */
 func (instance *Application) verifyDeclaredTeardownDependencies() {
     verifier, verifies := instance.kernel.ServiceContainer().(interface {

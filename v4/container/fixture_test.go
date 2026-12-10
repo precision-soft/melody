@@ -453,7 +453,17 @@ func defaultTeardownWalk() teardownWalkLimits {
 func walkHeldPointers(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}) []pointerIdentity {
     found, _ := heldPointerIdentities(root, opaqueIdentities, opaqueTypes, defaultTeardownWalk())
 
-    return found
+    return heldIdentitiesOf(found)
+}
+
+func heldIdentitiesOf(held []heldPointer) []pointerIdentity {
+    identities := make([]pointerIdentity, 0, len(held))
+
+    for _, heldPointer := range held {
+        identities = append(identities, heldPointer.identity)
+    }
+
+    return identities
 }
 
 func defaultCloseFailureStackBytes() bound.Resolved[int] {

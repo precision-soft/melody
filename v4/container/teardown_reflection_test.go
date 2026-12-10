@@ -379,8 +379,8 @@ func TestHeldPointerIdentities_TheTypeShieldHoldsThroughAnAtomicPointer(t *testi
         dependenciesOf[entry.NodeKey] = entry.Dependencies
     }
 
-    if 0 != len(dependenciesOf["service:app.atomic.holder"]) {
-        t.Fatalf("expected the holder to reach nothing filed before it through the shielded collaborator, got %v", dependenciesOf["service:app.atomic.holder"])
+    if "[service:app.shielded]" != fmt.Sprint(dependenciesOf["service:app.atomic.holder"]) {
+        t.Fatalf("expected the holder to depend on the shielded collaborator alone, got %v", dependenciesOf["service:app.atomic.holder"])
     }
 }
 
@@ -1176,10 +1176,12 @@ func TestContainer_Waves_DoesNotKeepAStructureASingletonSwappedOut(t *testing.T)
         t.Fatalf("unexpected get error: %v", getErr)
     }
 
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
     singleton.swap()
 
     if false == collectedWithin(collected) {
-        t.Fatalf("expected the structure the singleton swapped out to be collected while the container lives")
+        t.Fatalf("expected the structure the singleton swapped out after the seal to be collected while the container lives")
     }
 
     if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
@@ -1903,8 +1905,8 @@ func TestContainer_Close_WavesTwoListenersHoldingTheirBusBackStillCloseTogether(
 
     listenerRecord, recorded := heldRecordOf(serviceContainer, containerNameNodeKey("app.p"))
     busIdentity, _ := pointerKeyOf(bus)
-    if false == recorded || true == holdsIdentity(listenerRecord, busIdentity) {
-        t.Fatalf("expected the listener's record to drop the bus, filed after it, got %v", listenerRecord)
+    if false == recorded || false == holdsIdentity(listenerRecord, busIdentity) {
+        t.Fatalf("expected the listener's record to gain the bus filed after it during the boot, got %v", listenerRecord)
     }
 
     if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
@@ -2363,7 +2365,7 @@ func walkAsTheContainer(serviceContainer containercontract.Container, serviceNam
 
     reached, _ := heldPointerIdentities(concrete.instances[serviceName], concrete.opaqueIdentities, concrete.opaqueTypes, concrete.teardownWalk)
 
-    return reached
+    return heldIdentitiesOf(reached)
 }
 
 func TestHeldPointerIdentities_ARaisedDepthReachesPastTheDefault(t *testing.T) {
@@ -2374,14 +2376,14 @@ func TestHeldPointerIdentities_ARaisedDepthReachesPastTheDefault(t *testing.T) {
     raised.depth = 2 * raised.depth
 
     found, budgetEnded := heldPointerIdentities(&chainFirstRoot{chain: chainOfLinks(5, &chainLink{held: held})}, nil, nil, raised)
-    if false == holdsIdentity(found, heldIdentity) || true == budgetEnded {
-        t.Fatalf("expected a raised depth to reach the service the default does not, found %v, budget ended %v", holdsIdentity(found, heldIdentity), budgetEnded)
+    if false == holdsIdentity(heldIdentitiesOf(found), heldIdentity) || true == budgetEnded {
+        t.Fatalf("expected a raised depth to reach the service the default does not, found %v, budget ended %v", holdsIdentity(heldIdentitiesOf(found), heldIdentity), budgetEnded)
     }
 
     lowered := defaultTeardownWalk()
     lowered.depth = 1
 
-    if found, _ := heldPointerIdentities(&chainFirstRoot{chain: chainOfLinks(1, &chainLink{held: held})}, nil, nil, lowered); true == holdsIdentity(found, heldIdentity) {
+    if found, _ := heldPointerIdentities(&chainFirstRoot{chain: chainOfLinks(1, &chainLink{held: held})}, nil, nil, lowered); true == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected a depth of 1 to stop before a service two links down")
     }
 }
@@ -2393,13 +2395,13 @@ func TestHeldPointerIdentities_TheElementBoundCutsTheFieldsEntered(t *testing.T)
     limits := defaultTeardownWalk()
     limits.elements = 1
 
-    if found, _ := heldPointerIdentities(&chainFirstRoot{direct: &chainLink{held: held}}, nil, nil, limits); true == holdsIdentity(found, heldIdentity) {
+    if found, _ := heldPointerIdentities(&chainFirstRoot{direct: &chainLink{held: held}}, nil, nil, limits); true == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected an element bound of 1 to leave the second field unentered")
     }
 
     limits.elements = 2
 
-    if found, _ := heldPointerIdentities(&chainFirstRoot{direct: &chainLink{held: held}}, nil, nil, limits); false == holdsIdentity(found, heldIdentity) {
+    if found, _ := heldPointerIdentities(&chainFirstRoot{direct: &chainLink{held: held}}, nil, nil, limits); false == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected an element bound of 2 to enter the second field")
     }
 }
@@ -2420,7 +2422,7 @@ func TestHeldPointerIdentities_ReportsTheNodeBudgetEndingTheWalk(t *testing.T) {
     }
 
     heldIdentity, _ := pointerKeyOf(held)
-    if true == holdsIdentity(found, heldIdentity) {
+    if true == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected the service past the budget not to be found")
     }
 }
@@ -2436,13 +2438,13 @@ func TestHeldPointerIdentities_TheElementBoundCutsTheArrayElementsEntered(t *tes
     limits := defaultTeardownWalk()
     limits.elements = 2
 
-    if found, _ := heldPointerIdentities(&arrayHolder{items: [3]*closeOrderServiceB{nil, nil, held}}, nil, nil, limits); true == holdsIdentity(found, heldIdentity) {
+    if found, _ := heldPointerIdentities(&arrayHolder{items: [3]*closeOrderServiceB{nil, nil, held}}, nil, nil, limits); true == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected an element bound of 2 to leave the third element unentered")
     }
 
     limits.elements = 3
 
-    if found, _ := heldPointerIdentities(&arrayHolder{items: [3]*closeOrderServiceB{nil, nil, held}}, nil, nil, limits); false == holdsIdentity(found, heldIdentity) {
+    if found, _ := heldPointerIdentities(&arrayHolder{items: [3]*closeOrderServiceB{nil, nil, held}}, nil, nil, limits); false == holdsIdentity(heldIdentitiesOf(found), heldIdentity) {
         t.Fatalf("expected an element bound of 3 to enter the third element")
     }
 }
@@ -2524,5 +2526,475 @@ func TestContainer_TeardownPlan_ATypeHeldUnderTwoNamesCollapsesOnlyOntoTheNameHo
         if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
             t.Fatalf("round %d: unexpected close error: %v", round, closeErr)
         }
+    }
+}
+
+type bootPairMember struct {
+    other *bootPairMember
+}
+
+func (instance *bootPairMember) CloseWithContext(closeContext context.Context) error { return nil }
+
+type bootSealPort interface {
+    port() string
+}
+
+type bootSealAdapter struct {
+    label string
+}
+
+func (instance *bootSealAdapter) port() string { return "adapter" }
+
+type bootSealPortHolder struct {
+    adapter *bootSealAdapter
+}
+
+type bootSealTableHolder struct {
+    table *swappedTable
+}
+
+func pendingHeldTargetOf(serviceContainer containercontract.Container, value any) (*pendingHeldTarget, bool) {
+    concrete := serviceContainer.(*container)
+
+    concrete.mutex.RLock()
+    defer concrete.mutex.RUnlock()
+
+    identity, _ := pointerKeyOf(value)
+    target, pending := concrete.pendingHeldTargets[identity]
+
+    return target, pending
+}
+
+func TestContainer_Waves_AHolderFiledBeforeTheCollaboratorItCapturedGainsTheEdgeDuringTheBoot(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    var mutex sync.Mutex
+    closeSequence := make([]string, 0, 2)
+    registerCapturingPairInOrder(t, serviceContainer, &closeOrderRecorder{mutex: &mutex, closeSequence: &closeSequence}, true)
+
+    if "[service:app.storage]" != fmt.Sprint(teardownDependenciesOf(t, serviceContainer, "service:app.holder")) {
+        t.Fatalf("expected the holder filed first to depend on the storage it captured, got %v", teardownDependenciesOf(t, serviceContainer, "service:app.holder"))
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if "[holder b]" != fmt.Sprint(closeSequence) {
+        t.Fatalf("expected the holder closed before the storage it captured, got %v", closeSequence)
+    }
+}
+
+func TestContainer_Waves_APairHoldingEachOtherFiledDuringTheBootGainsBothRecords(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    first := &bootPairMember{}
+    second := &bootPairMember{other: first}
+    first.other = second
+
+    serviceContainer.MustRegister("pair.first", func(_ containercontract.Resolver) (*bootPairMember, error) { return first, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+    serviceContainer.MustRegister("pair.second", func(_ containercontract.Resolver) (*bootPairMember, error) { return second, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    MustFromResolver[*bootPairMember](t.Context(), serviceContainer, "pair.first")
+    MustFromResolver[*bootPairMember](t.Context(), serviceContainer, "pair.second")
+
+    firstIdentity, _ := pointerKeyOf(first)
+    secondIdentity, _ := pointerKeyOf(second)
+
+    firstRecord, _ := heldRecordOf(serviceContainer, containerNameNodeKey("pair.first"))
+    secondRecord, _ := heldRecordOf(serviceContainer, containerNameNodeKey("pair.second"))
+
+    if false == holdsIdentity(firstRecord, secondIdentity) || false == holdsIdentity(secondRecord, firstIdentity) {
+        t.Fatalf("expected each member of the pair to hold the other, got %v and %v", firstRecord, secondRecord)
+    }
+
+    if 0 != len(teardownDependenciesOf(t, serviceContainer, "service:pair.first")) || 0 != len(teardownDependenciesOf(t, serviceContainer, "service:pair.second")) {
+        t.Fatalf("expected a pair held both ways to write no ordering")
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_HandsALateCollaboratorToTheHookOnceAndWritesNoEdge(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    captured := &closeOrderServiceB{}
+    serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{})
+    serviceContainer.MustRegister("app.holder", func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{})
+
+    MustFromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder")
+
+    pairs := make(chan [2]string, 4)
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(func(holderServiceName string, collaboratorServiceName string) {
+        pairs <- [2]string{holderServiceName, collaboratorServiceName}
+    })
+
+    MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+    select {
+    case pair := <-pairs:
+        if [2]string{"app.holder", "app.storage"} != pair {
+            t.Fatalf("expected the hook to name the holder and its late collaborator, got %v", pair)
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatalf("expected the late collaborator handed to the hook")
+    }
+
+    MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+    select {
+    case pair := <-pairs:
+        t.Fatalf("expected the pair handed to the hook once, got a second %v", pair)
+    case <-time.After(50 * time.Millisecond):
+    }
+
+    if 0 != len(teardownDependenciesOf(t, serviceContainer, "service:app.holder")) {
+        t.Fatalf("expected no edge written for a collaborator filed after the seal, got %v", teardownDependenciesOf(t, serviceContainer, "service:app.holder"))
+    }
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, captured); true == pending {
+        t.Fatalf("expected the late collaborator no longer kept once filed")
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_LetsGoATargetNoServiceLeftToBuildIsDeclaredAs(t *testing.T) {
+    collected := make(chan struct{}, 1)
+
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    defer runtime.KeepAlive(serviceContainer)
+
+    table := &swappedTable{}
+    runtime.AddCleanup(table, func(done chan struct{}) { done <- struct{}{} }, collected)
+
+    holder := &bootSealTableHolder{table: table}
+    table = nil
+
+    serviceContainer.MustRegister("app.table.holder", func(_ containercontract.Resolver) (*bootSealTableHolder, error) { return holder, nil }, RegisterOptions{})
+
+    MustFromResolver[*bootSealTableHolder](t.Context(), serviceContainer, "app.table.holder")
+
+    holder.table = nil
+
+    if true == collectedWithin(collected) {
+        t.Fatalf("expected the table the holder let go of kept alive until the seal, a collaborator filed during the boot being still possible")
+    }
+
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
+    if false == collectedWithin(collected) {
+        t.Fatalf("expected the table collected once the seal let it go, no service left to build being of its type")
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_KeepsATargetAServiceNotBuiltYetMayBeFiledAs(t *testing.T) {
+    for _, declaredAsInterface := range []bool{false, true} {
+        serviceContainer := NewContainer(ContainerConfig{})
+
+        adapter := &bootSealAdapter{}
+
+        if true == declaredAsInterface {
+            serviceContainer.MustRegister("app.port", func(_ containercontract.Resolver) (bootSealPort, error) { return adapter, nil }, RegisterOptions{})
+        } else {
+            serviceContainer.MustRegister("app.port", func(_ containercontract.Resolver) (*bootSealAdapter, error) { return adapter, nil }, RegisterOptions{})
+        }
+
+        serviceContainer.MustRegister("app.port.holder", func(_ containercontract.Resolver) (*bootSealPortHolder, error) { return &bootSealPortHolder{adapter: adapter}, nil }, RegisterOptions{})
+
+        MustFromResolver[*bootSealPortHolder](t.Context(), serviceContainer, "app.port.holder")
+
+        serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
+        if _, pending := pendingHeldTargetOf(serviceContainer, adapter); false == pending {
+            t.Fatalf("expected the target a service not built yet may be filed as kept past the seal (declared as an interface: %v)", declaredAsInterface)
+        }
+
+        /* a late filing with no hook handed is let go without a call */
+        MustFromResolver[bootSealPort](t.Context(), serviceContainer, "app.port")
+
+        if _, pending := pendingHeldTargetOf(serviceContainer, adapter); true == pending {
+            t.Fatalf("expected the late collaborator let go once filed (declared as an interface: %v)", declaredAsInterface)
+        }
+
+        if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+            t.Fatalf("unexpected close error: %v", closeErr)
+        }
+
+        concrete := serviceContainer.(*container)
+
+        concrete.mutex.RLock()
+        released := nil == concrete.pendingHeldTargets && nil == concrete.pendingHeldByValue && nil == concrete.pendingHeldByNodeKey
+        concrete.mutex.RUnlock()
+
+        if false == released {
+            t.Fatalf("expected the targets still waiting released once the container had closed")
+        }
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_LetsGoATargetOfAServiceAlreadyBuiltUnderAnotherValue(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    stale := &bootSealAdapter{}
+
+    serviceContainer.MustRegister("app.port", func(_ containercontract.Resolver) (*bootSealAdapter, error) { return &bootSealAdapter{}, nil }, RegisterOptions{})
+    serviceContainer.MustRegister("app.port.holder", func(_ containercontract.Resolver) (*bootSealPortHolder, error) { return &bootSealPortHolder{adapter: stale}, nil }, RegisterOptions{})
+
+    MustFromResolver[*bootSealPortHolder](t.Context(), serviceContainer, "app.port.holder")
+    MustFromResolver[*bootSealAdapter](t.Context(), serviceContainer, "app.port")
+
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, stale); true == pending {
+        t.Fatalf("expected a target of a service already built let go at the seal")
+    }
+}
+
+func TestContainer_OverrideProtectedInstance_WavesReleasesWhatAnEvictedHolderWaitedFor(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    captured := &closeOrderServiceB{}
+    serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{})
+    serviceContainer.MustRegister("app.holder", func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    MustFromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder")
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, captured); false == pending {
+        t.Fatalf("expected the captured storage kept while the holder waits for it")
+    }
+
+    if overrideErr := serviceContainer.OverrideProtectedInstance("app.holder", &capturingHolder{}, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, captured); true == pending {
+        t.Fatalf("expected the storage let go once the only holder waiting for it was evicted")
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_AWalkAfterTheSealKeepsNothingAlive(t *testing.T) {
+    collected := make(chan struct{}, 1)
+
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    defer runtime.KeepAlive(serviceContainer)
+
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
+    table := &swappedTable{}
+    runtime.AddCleanup(table, func(done chan struct{}) { done <- struct{}{} }, collected)
+
+    holder := &bootSealTableHolder{table: table}
+    table = nil
+
+    serviceContainer.MustRegister("app.table.holder", func(_ containercontract.Resolver) (*bootSealTableHolder, error) { return holder, nil }, RegisterOptions{})
+
+    MustFromResolver[*bootSealTableHolder](t.Context(), serviceContainer, "app.table.holder")
+
+    holder.table = nil
+
+    if false == collectedWithin(collected) {
+        t.Fatalf("expected a walk after the seal to keep nothing alive")
+    }
+}
+
+func TestContainer_Waves_TwoHoldersOfOneCollaboratorFiledBeforeItBothGainTheEdge(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    captured := &closeOrderServiceB{}
+    serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{})
+
+    for _, holderName := range []string{"app.holder.first", "app.holder.second"} {
+        serviceContainer.MustRegister(holderName, func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+        MustFromResolver[*capturingHolder](t.Context(), serviceContainer, holderName)
+    }
+
+    MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+    for _, holderName := range []string{"app.holder.first", "app.holder.second"} {
+        if "[service:app.storage]" != fmt.Sprint(teardownDependenciesOf(t, serviceContainer, "service:"+holderName)) {
+            t.Fatalf("expected %s to depend on the storage it captured, got %v", holderName, teardownDependenciesOf(t, serviceContainer, "service:"+holderName))
+        }
+    }
+}
+
+func TestContainer_Waves_AHolderFiledUnderItsTypeOnlyAfterItsCollaboratorKeepsTheEdgeUnderTheType(t *testing.T) {
+    for _, typeFiledFirst := range []bool{false, true} {
+        serviceContainer := NewContainer(ContainerConfig{})
+
+        captured := &closeOrderServiceB{}
+        serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+        serviceContainer.MustRegister("app.holder", func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{})
+
+        MustFromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder")
+
+        if true == typeFiledFirst {
+            MustFromResolverByType[*capturingHolder](t.Context(), serviceContainer)
+        }
+
+        MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+        if false == typeFiledFirst {
+            MustFromResolverByType[*capturingHolder](t.Context(), serviceContainer)
+        }
+
+        typeRecord, recorded := heldRecordOf(serviceContainer, containerTypeNodeKey(reflect.TypeFor[*capturingHolder]()))
+        capturedIdentity, _ := pointerKeyOf(captured)
+
+        if false == recorded || false == holdsIdentity(typeRecord, capturedIdentity) {
+            t.Fatalf("expected the holder's type node to hold the storage filed after the holder (type filed first: %v), got %v", typeFiledFirst, typeRecord)
+        }
+    }
+}
+
+type bootSealZeroSize struct{}
+
+type bootSealZeroSizeHolder struct {
+    zero *bootSealZeroSize
+}
+
+type bootSealLinked struct {
+    next  *bootSealLinked
+    label string
+}
+
+func noHookCallWithin(pairs chan [2]string) ([2]string, bool) {
+    select {
+    case pair := <-pairs:
+        return pair, true
+    case <-time.After(50 * time.Millisecond):
+        return [2]string{}, false
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_NamesAHolderFiledUnderItsNameAndItsTypeOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    captured := &closeOrderServiceB{}
+    serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+    serviceContainer.MustRegister("app.holder", func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{})
+
+    MustFromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder")
+    MustFromResolverByType[*capturingHolder](t.Context(), serviceContainer)
+
+    pairs := make(chan [2]string, 4)
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(func(holderServiceName string, collaboratorServiceName string) {
+        pairs <- [2]string{holderServiceName, collaboratorServiceName}
+    })
+
+    MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+    first, called := noHookCallWithin(pairs)
+    if false == called || [2]string{"app.holder", "app.storage"} != first {
+        t.Fatalf("expected the holder named by its service name, got %v (called %v)", first, called)
+    }
+
+    if second, calledAgain := noHookCallWithin(pairs); true == calledAgain {
+        t.Fatalf("expected one call for a holder filed under its name and its type, got a second %v", second)
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_CallsTheHookOutsideTheLockAndSurvivesItsPanic(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    captured := &closeOrderServiceB{}
+    serviceContainer.MustRegister("app.storage", func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return captured, nil }, RegisterOptions{})
+    for _, holderName := range []string{"app.holder.first", "app.holder.second"} {
+        serviceContainer.MustRegister(holderName, func(_ containercontract.Resolver) (*capturingHolder, error) { return &capturingHolder{held: captured}, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+        MustFromResolver[*capturingHolder](t.Context(), serviceContainer, holderName)
+    }
+
+    resolvedFromTheHook := make(chan error, 2)
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(func(holderServiceName string, collaboratorServiceName string) {
+        if "app.holder.second" == holderServiceName {
+            panic("the hook failed")
+        }
+
+        _, getErr := serviceContainer.Get(context.Background(), holderServiceName)
+        resolvedFromTheHook <- getErr
+    })
+
+    MustFromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage")
+
+    select {
+    case getErr := <-resolvedFromTheHook:
+        if nil != getErr {
+            t.Fatalf("unexpected get error from the hook: %v", getErr)
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatalf("expected the hook to resolve through the container, which it cannot while the filing holds the lock")
+    }
+
+    time.Sleep(50 * time.Millisecond)
+}
+
+func TestContainer_SealBootTeardownIdentities_LetsGoAKeptTargetOnceItsServiceIsBuiltUnderAnotherValue(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    stale := &bootSealAdapter{label: "stale"}
+
+    serviceContainer.MustRegister("app.port", func(_ containercontract.Resolver) (*bootSealAdapter, error) { return &bootSealAdapter{label: "fresh"}, nil }, RegisterOptions{})
+    serviceContainer.MustRegister("app.port.holder", func(_ containercontract.Resolver) (*bootSealPortHolder, error) { return &bootSealPortHolder{adapter: stale}, nil }, RegisterOptions{})
+
+    MustFromResolver[*bootSealPortHolder](t.Context(), serviceContainer, "app.port.holder")
+
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(nil)
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, stale); false == pending {
+        t.Fatalf("expected the target kept while its service is not built")
+    }
+
+    MustFromResolver[*bootSealAdapter](t.Context(), serviceContainer, "app.port")
+
+    if _, pending := pendingHeldTargetOf(serviceContainer, stale); true == pending {
+        t.Fatalf("expected the target let go once the last service of its type was built under another value")
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_AZeroSizeCollaboratorNamesNoPair(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    serviceContainer.MustRegister("app.zero", func(_ containercontract.Resolver) (*bootSealZeroSize, error) { return &bootSealZeroSize{}, nil }, RegisterOptions{})
+    serviceContainer.MustRegister("app.zero.holder", func(_ containercontract.Resolver) (*bootSealZeroSizeHolder, error) {
+        return &bootSealZeroSizeHolder{zero: &bootSealZeroSize{}}, nil
+    }, RegisterOptions{})
+
+    MustFromResolver[*bootSealZeroSizeHolder](t.Context(), serviceContainer, "app.zero.holder")
+
+    pairs := make(chan [2]string, 4)
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(func(holderServiceName string, collaboratorServiceName string) {
+        pairs <- [2]string{holderServiceName, collaboratorServiceName}
+    })
+
+    MustFromResolver[*bootSealZeroSize](t.Context(), serviceContainer, "app.zero")
+
+    if pair, called := noHookCallWithin(pairs); true == called {
+        t.Fatalf("expected a zero-size value, sharing its address with every other, to name no pair, got %v", pair)
+    }
+}
+
+func TestContainer_SealBootTeardownIdentities_ANodeOverriddenWithWhatItHeldNamesNoPair(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    held := &bootSealLinked{label: "held"}
+
+    serviceContainer.MustRegister("app.linked", func(_ containercontract.Resolver) (*bootSealLinked, error) { return &bootSealLinked{next: held, label: "first"}, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+    serviceContainer.MustRegister("app.linked.unbuilt", func(_ containercontract.Resolver) (*bootSealLinked, error) { return &bootSealLinked{label: "unbuilt"}, nil }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    MustFromResolver[*bootSealLinked](t.Context(), serviceContainer, "app.linked")
+
+    pairs := make(chan [2]string, 4)
+    serviceContainer.(bootTeardownIdentitiesSealer).SealBootTeardownIdentities(func(holderServiceName string, collaboratorServiceName string) {
+        pairs <- [2]string{holderServiceName, collaboratorServiceName}
+    })
+
+    if overrideErr := serviceContainer.OverrideProtectedInstance("app.linked", held, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if pair, called := noHookCallWithin(pairs); true == called {
+        t.Fatalf("expected a node overridden with what it held to name no pair with itself, got %v", pair)
     }
 }

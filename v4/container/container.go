@@ -244,6 +244,12 @@ type container struct {
     heldIdentitiesByValue   map[pointerIdentity][]pointerIdentity
     /* the identities of the values filed so far, the only ones a walk keeps */
     filedIdentities map[pointerIdentity]struct{}
+    /* the held targets no filed value named yet, kept alive until filed or until the seal lets them go; pendingHeldByValue and pendingHeldByNodeKey are what each holder waits for */
+    pendingHeldTargets   map[pointerIdentity]*pendingHeldTarget
+    pendingHeldByValue   map[pointerIdentity][]pointerIdentity
+    pendingHeldByNodeKey map[string][]pointerIdentity
+    teardownIdentitiesSealed bool
+    lateHeldCollaborator     func(holderServiceName string, collaboratorServiceName string)
     /* reflectionSkippedNodeKeys are the nodes registered with TeardownReflectionDisabled; opaqueIdentities are their filed values, which a walk records and never enters, kept alive so an address is not reused under them */
     reflectionSkippedNodeKeys map[string]struct{}
     opaqueIdentities          map[pointerIdentity]any
@@ -1381,4 +1387,5 @@ var (
     _ closedContainerChecker            = (*container)(nil)
     _ teardownWalkBudgetReporter        = (*container)(nil)
     _ bootDeclarationsSealer            = (*container)(nil)
+    _ bootTeardownIdentitiesSealer      = (*container)(nil)
 )

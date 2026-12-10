@@ -285,3 +285,56 @@ func (instance *Application) hmacInMemoryNonceGuardWarning() internal.BootWarnin
         Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "sources": internal.InMemoryHmacNonceGuardsBuilt()},
     }
 }
+
+/* a pair handed over before the boot warnings' logger is known waits for it */
+type lateTeardownCollaborators struct {
+    mutex   sync.Mutex
+    logger  loggingcontract.Logger
+    ignored bool
+    armed   bool
+    queued  [][2]string
+}
+
+func (instance *lateTeardownCollaborators) record(holderServiceName string, collaboratorServiceName string) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if false == instance.armed {
+        instance.queued = append(instance.queued, [2]string{holderServiceName, collaboratorServiceName})
+
+        return
+    }
+
+    instance.writeLocked(holderServiceName, collaboratorServiceName)
+}
+
+func (instance *lateTeardownCollaborators) arm(logger loggingcontract.Logger, ignored bool) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.logger = logger
+    instance.ignored = ignored
+    instance.armed = true
+
+    for _, pair := range instance.queued {
+        instance.writeLocked(pair[0], pair[1])
+    }
+
+    instance.queued = nil
+}
+
+func (instance *lateTeardownCollaborators) writeLocked(holderServiceName string, collaboratorServiceName string) {
+    if true == instance.ignored {
+        return
+    }
+
+    internal.WriteBootWarning(instance.logger, teardownCollaboratorFiledAfterBootWarning(holderServiceName, collaboratorServiceName))
+}
+
+func teardownCollaboratorFiledAfterBootWarning(holderServiceName string, collaboratorServiceName string) internal.BootWarning {
+    return internal.BootWarning{
+        Name:    internal.BootWarningNameTeardownCollaboratorFiledAfterBoot,
+        Message: "a service built during the boot holds a service filed only after it: the teardown cannot order the pair, so the holder may close after what it holds; declare the collaborator in the holder's RegisterOptions.TeardownDependencyNames",
+        Context: loggingcontract.Context{"serviceName": holderServiceName, "collaborator": collaboratorServiceName},
+    }
+}

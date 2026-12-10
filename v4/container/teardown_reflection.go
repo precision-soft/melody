@@ -16,9 +16,15 @@ type teardownWalkLimits struct {
     nodes    int
 }
 
+/* heldPointer is one pointer a service was seen to hold: its identity and a reflect.Value of its target, which the caller keeps only while the target may still be filed. */
+type heldPointer struct {
+    identity  pointerIdentity
+    keepAlive reflect.Value
+}
+
 /* heldPointerIdentities answers which pointer identities a freshly built service value holds, transitively, so the teardown can order a provider that captured its collaborator. It is walked where the value is filed, not at teardown. Every word is read as memory another goroutine may be writing, so only pointer words and the struct and array layouts around them are read: interfaces, strings, slices, maps, funcs, chans and unsafe pointers are never entered, an atomic.Pointer excepted, which is read through its own atomic load, and a collaborator reached only through one of them keeps the order it had. The walk is breadth-first, so every pointer is entered once, at its shallowest depth; the second result reports that the node budget refused an item, so edges past it were not gained. */
-func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}, limits teardownWalkLimits) ([]pointerIdentity, bool) {
-    found := make([]pointerIdentity, 0)
+func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}, limits teardownWalkLimits) ([]heldPointer, bool) {
+    found := make([]heldPointer, 0)
     seen := make(map[pointerIdentity]struct{})
 
     type walkItem struct {
@@ -59,7 +65,7 @@ func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, o
 
         seen[identity] = struct{}{}
 
-        found = append(found, identity)
+        found = append(found, heldPointer{identity: identity, keepAlive: target})
 
         /* a service registered with TeardownReflectionDisabled is recorded as held and never entered */
         if _, opaque := opaqueIdentities[identity]; true == opaque {
@@ -218,7 +224,7 @@ func (instance *container) releaseOpaqueIdentityLocked(identity pointerIdentity)
     delete(instance.opaqueIdentities, identity)
 }
 
-/* recordHeldIdentitiesLocked keeps what a service holds against its node, only under the waves. One pointer value is walked once however many nodes it is filed under and the record is shared; a re-filed node replaces its record. A node registered with TeardownReflectionDisabled is not walked: its value is kept as an identity other walks record and never enter. Only the held identities that name a value filed by then are kept, as plain identities the container's own references keep from being reused; any other pointer the walk reached is dropped, so nothing the service later lets go of is kept alive. */
+/* recordHeldIdentitiesLocked keeps what a service holds against its node, only under the waves. One pointer value is walked once however many nodes it is filed under and the record is shared; a re-filed node replaces its record. A node registered with TeardownReflectionDisabled is not walked: its value is kept as an identity other walks record and never enter. The held identities that name a value filed by then are kept as plain identities; until the boot seals the teardown identities, every other pointer the walk reached is kept alive and waits to be filed, which writes it into its holders' records, so a holder built before a collaborator it captured still gains the edge. */
 func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any) {
     if false == instance.teardownInWaves {
         return
@@ -228,11 +234,23 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
         instance.heldIdentitiesByNodeKey = make(map[string][]pointerIdentity)
         instance.heldIdentitiesByValue = make(map[pointerIdentity][]pointerIdentity)
         instance.filedIdentities = make(map[pointerIdentity]struct{})
+        instance.pendingHeldTargets = make(map[pointerIdentity]*pendingHeldTarget)
+        instance.pendingHeldByValue = make(map[pointerIdentity][]pointerIdentity)
+        instance.pendingHeldByNodeKey = make(map[string][]pointerIdentity)
     }
+
+    /* a re-filed node stops waiting for what its previous value held, before its value settles anything */
+    instance.releasePendingHoldsOfNodeLocked(nodeKey)
 
     valueKey, hasPointer := pointerKeyOf(value)
     if true == hasPointer {
         instance.filedIdentities[valueKey] = struct{}{}
+        instance.settlePendingHeldTargetLocked(valueKey, nodeKey)
+    }
+
+    /* a name filed after the seal may be the last unbuilt service of a type a kept target waits as */
+    if true == instance.teardownIdentitiesSealed && 0 < len(instance.pendingHeldTargets) && true == strings.HasPrefix(nodeKey, containerNameNodeKeyPrefix) {
+        instance.keepPendingTargetsOfUnbuiltTypesLocked()
     }
 
     if _, skipped := instance.reflectionSkippedNodeKeys[nodeKey]; true == skipped {
@@ -260,6 +278,10 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
         if walked, already := instance.heldIdentitiesByValue[valueKey]; true == already {
             instance.heldIdentitiesByNodeKey[nodeKey] = walked
 
+            for _, pendingIdentity := range instance.pendingHeldByValue[valueKey] {
+                instance.addPendingHolderLocked(pendingIdentity, nodeKey, valueKey, hasPointer)
+            }
+
             return
         }
     }
@@ -267,11 +289,30 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
     reached, budgetEnded := heldPointerIdentities(value, instance.opaqueIdentities, instance.opaqueTypes, instance.teardownWalk)
 
     walked := make([]pointerIdentity, 0)
+    pendingOfValue := make([]pointerIdentity, 0)
 
-    for _, identity := range reached {
-        if _, filed := instance.filedIdentities[identity]; true == filed {
-            walked = append(walked, identity)
+    for _, held := range reached {
+        if _, filed := instance.filedIdentities[held.identity]; true == filed {
+            walked = append(walked, held.identity)
+
+            continue
         }
+
+        /* after the seal nothing new is kept alive; a zero-size identity is shared by every zero-size allocation, so it names no collaborator */
+        if true == instance.teardownIdentitiesSealed || true == isZeroSizePointerIdentity(held.identity) {
+            continue
+        }
+
+        if _, pending := instance.pendingHeldTargets[held.identity]; false == pending {
+            instance.pendingHeldTargets[held.identity] = &pendingHeldTarget{
+                keepAlive:       held.keepAlive,
+                holderNodeKeys:  make(map[string]struct{}),
+                holderValueKeys: make(map[pointerIdentity]struct{}),
+            }
+        }
+
+        instance.addPendingHolderLocked(held.identity, nodeKey, valueKey, hasPointer)
+        pendingOfValue = append(pendingOfValue, held.identity)
     }
 
     if true == budgetEnded {
@@ -286,10 +327,168 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
 
     if true == hasPointer {
         instance.heldIdentitiesByValue[valueKey] = walked
+
+        if 0 < len(pendingOfValue) {
+            instance.pendingHeldByValue[valueKey] = pendingOfValue
+        }
     }
 }
 
-/* forgetEvictedIdentityLocked drops the identity of a value an override evicted once the container keeps it under no name and not for its teardown, from the filed set and from every record, since its address is free to be reused under another value; a type node only ever files a value a name or the teardown keeps */
+/* pendingHeldTarget is a pointer a service held that named no filed value when it was walked: its target is kept alive so its address names nothing else while its holders wait for it to be filed */
+type pendingHeldTarget struct {
+    keepAlive       reflect.Value
+    holderNodeKeys  map[string]struct{}
+    holderValueKeys map[pointerIdentity]struct{}
+}
+
+func (instance *container) addPendingHolderLocked(pendingIdentity pointerIdentity, holderNodeKey string, holderValueKey pointerIdentity, holderHasPointer bool) {
+    target, pending := instance.pendingHeldTargets[pendingIdentity]
+    if false == pending {
+        return
+    }
+
+    target.holderNodeKeys[holderNodeKey] = struct{}{}
+
+    if true == holderHasPointer {
+        target.holderValueKeys[holderValueKey] = struct{}{}
+    }
+
+    instance.pendingHeldByNodeKey[holderNodeKey] = append(instance.pendingHeldByNodeKey[holderNodeKey], pendingIdentity)
+}
+
+func (instance *container) releasePendingHoldsOfNodeLocked(nodeKey string) {
+    for _, pendingIdentity := range instance.pendingHeldByNodeKey[nodeKey] {
+        target, pending := instance.pendingHeldTargets[pendingIdentity]
+        if false == pending {
+            continue
+        }
+
+        delete(target.holderNodeKeys, nodeKey)
+
+        if 0 == len(target.holderNodeKeys) {
+            delete(instance.pendingHeldTargets, pendingIdentity)
+        }
+    }
+
+    delete(instance.pendingHeldByNodeKey, nodeKey)
+}
+
+/* after the seal no edge is written, since the boot verified its declarations without it */
+func (instance *container) settlePendingHeldTargetLocked(valueKey pointerIdentity, nodeKey string) {
+    target, pending := instance.pendingHeldTargets[valueKey]
+    if false == pending {
+        return
+    }
+
+    delete(instance.pendingHeldTargets, valueKey)
+
+    if true == instance.teardownIdentitiesSealed {
+        if nil == instance.lateHeldCollaborator {
+            return
+        }
+
+        collaboratorLabel := instance.teardownNodeLabelLocked(nodeKey)
+        lateHeldCollaborator := instance.lateHeldCollaborator
+
+        for _, holderLabel := range instance.holderLabelsLocked(target.holderNodeKeys) {
+            /* the hook runs on its own goroutine, never under the container's lock, and a panic in it ends no resolution */
+            go func() {
+                defer func() { _ = recover() }()
+
+                lateHeldCollaborator(holderLabel, collaboratorLabel)
+            }()
+        }
+
+        return
+    }
+
+    for holderNodeKey := range target.holderNodeKeys {
+        instance.heldIdentitiesByNodeKey[holderNodeKey] = append(slices.Clone(instance.heldIdentitiesByNodeKey[holderNodeKey]), valueKey)
+    }
+
+    for holderValueKey := range target.holderValueKeys {
+        if held, walked := instance.heldIdentitiesByValue[holderValueKey]; true == walked {
+            instance.heldIdentitiesByValue[holderValueKey] = append(slices.Clone(held), valueKey)
+        }
+    }
+}
+
+/* a holder is named by its name nodes: every value is filed under its name before its type, and an override re-files both */
+func (instance *container) holderLabelsLocked(holderNodeKeys map[string]struct{}) []string {
+    labels := make([]string, 0, len(holderNodeKeys))
+
+    for holderNodeKey := range holderNodeKeys {
+        if true == strings.HasPrefix(holderNodeKey, containerNameNodeKeyPrefix) {
+            labels = append(labels, instance.teardownNodeLabelLocked(holderNodeKey))
+        }
+    }
+
+    slices.Sort(labels)
+
+    return labels
+}
+
+func (instance *container) teardownNodeLabelLocked(nodeKey string) string {
+    if true == strings.HasPrefix(nodeKey, containerNameNodeKeyPrefix) {
+        return strings.TrimPrefix(nodeKey, containerNameNodeKeyPrefix)
+    }
+
+    if registeredType, known := instance.typeIdentityKeyToType[strings.TrimPrefix(nodeKey, containerTypeNodeKeyPrefix)]; true == known {
+        return registeredType.String()
+    }
+
+    return nodeKey
+}
+
+/* SealBootTeardownIdentities keeps alive, of what the boot's walks wait for, only a target a service not built yet may be filed as; see .documentation/package/CONTAINER.md. */
+func (instance *container) SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string)) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.teardownIdentitiesSealed = true
+    instance.lateHeldCollaborator = onLateCollaborator
+
+    instance.keepPendingTargetsOfUnbuiltTypesLocked()
+}
+
+func (instance *container) keepPendingTargetsOfUnbuiltTypesLocked() {
+    if 0 == len(instance.pendingHeldTargets) {
+        return
+    }
+
+    unbuiltTypes := make([]reflect.Type, 0)
+
+    for serviceName, serviceType := range instance.providerServiceTypeByName {
+        if _, built := instance.instances[serviceName]; false == built && nil != serviceType {
+            unbuiltTypes = append(unbuiltTypes, canonicalServiceType(serviceType))
+        }
+    }
+
+    for pendingIdentity := range instance.pendingHeldTargets {
+        if false == pendingTypeMayBeFiled(pendingIdentity.valueType, unbuiltTypes) {
+            delete(instance.pendingHeldTargets, pendingIdentity)
+        }
+    }
+}
+
+/* a service declaring an interface may be filed as any type implementing it */
+func pendingTypeMayBeFiled(heldType reflect.Type, unbuiltTypes []reflect.Type) bool {
+    canonicalHeldType := canonicalServiceType(heldType)
+
+    for _, unbuiltType := range unbuiltTypes {
+        if canonicalHeldType == unbuiltType {
+            return true
+        }
+
+        if reflect.Interface == unbuiltType.Kind() && true == heldType.Implements(unbuiltType) {
+            return true
+        }
+    }
+
+    return false
+}
+
+/* forgetEvictedIdentityLocked drops the identity of a value an override evicted once the container keeps it under no name and not for its teardown, from the filed set, from every record and from the targets waiting for it as a holder, since its address is free to be reused under another value; a type node only ever files a value a name or the teardown keeps */
 func (instance *container) forgetEvictedIdentityLocked(evicted any) {
     evictedKey, hasPointer := pointerKeyOf(evicted)
     if false == hasPointer || nil == instance.filedIdentities {
@@ -319,6 +518,14 @@ func (instance *container) forgetEvictedIdentityLocked(evicted any) {
     for valueKey, held := range instance.heldIdentitiesByValue {
         instance.heldIdentitiesByValue[valueKey] = slices.DeleteFunc(slices.Clone(held), isEvicted)
     }
+
+    for _, pendingIdentity := range instance.pendingHeldByValue[evictedKey] {
+        if target, pending := instance.pendingHeldTargets[pendingIdentity]; true == pending {
+            delete(target.holderValueKeys, evictedKey)
+        }
+    }
+
+    delete(instance.pendingHeldByValue, evictedKey)
 }
 
 /* skipTeardownReflectionOfTypeLocked marks the concrete pointer type a registration with TeardownReflectionDisabled declares; an interface or a non-pointer type names no value a walk could enter through a pointer word, so it is not marked. */

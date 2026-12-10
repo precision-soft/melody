@@ -100,6 +100,7 @@ type Application struct {
     bootWarningsWritten       bool
     /* disarmBuiltValueWarnings takes back the hooks armBuiltValueWarningsAfterBoot installed, at the close */
     disarmBuiltValueWarnings []func()
+    lateTeardownCollaborators lateTeardownCollaborators
     bootWarningRegistry       *internal.BootWarningRegistry
     /* the module that declared each code, so a second declaration names both owners */
     bootWarningOwners         map[string]string
@@ -275,6 +276,8 @@ func (instance *Application) Boot() kernelcontract.Kernel {
             exception.NewError("the boot scope could not be closed", nil, finishErr),
         )
     }
+
+    instance.sealContainerBootTeardownIdentities()
 
     instance.booted = true
     instance.booting = false
@@ -856,6 +859,11 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
 
     ignored := make([]string, 0)
 
+    /* armed even when a warning's write panics, so a later pair is not queued for good */
+    defer func() {
+        instance.lateTeardownCollaborators.arm(logger, slices.Contains(ignored, internal.BootWarningNameTeardownCollaboratorFiledAfterBoot))
+    }()
+
     if nil != instance.configuration && false == exception.IsNil(instance.configuration.Kernel()) {
         ignored = instance.configuration.Kernel().BootWarningsIgnored()
 
@@ -870,6 +878,7 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
 
         internal.WriteBootWarning(logger, bootWarning)
     }
+
 }
 
 /* judged at boot so the limits surface before the boot-built services are built; Run and HttpHandler judge them again */

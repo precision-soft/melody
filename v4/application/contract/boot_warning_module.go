@@ -28,6 +28,7 @@ const (
     BootWarningNameHmacInMemoryNonceGuard                     = internal.BootWarningNameHmacInMemoryNonceGuard
     BootWarningNameStaticCompressedCacheUnavailable           = internal.BootWarningNameStaticCompressedCacheUnavailable
     BootWarningNameKernelSecretGenerated                      = internal.BootWarningNameKernelSecretGenerated
+    BootWarningNameTeardownCollaboratorFiledAfterBoot         = internal.BootWarningNameTeardownCollaboratorFiledAfterBoot
 )
 
 /* BootWarning is a hazard a module's configuration admits, written once beside the framework's boot warnings. */

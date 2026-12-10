@@ -26,6 +26,7 @@ func TestBootWarningNames_EveryFrameworkCodeIsExportedUnderItsName(t *testing.T)
         BootWarningNameHmacInMemoryNonceGuard,
         BootWarningNameStaticCompressedCacheUnavailable,
         BootWarningNameKernelSecretGenerated,
+        BootWarningNameTeardownCollaboratorFiledAfterBoot,
     }
 
     frameworkCodes := internal.NewBootWarningRegistry().Names()
