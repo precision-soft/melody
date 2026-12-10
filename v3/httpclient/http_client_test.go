@@ -568,7 +568,7 @@ func redirectAuthorizationCases() map[string]redirectAuthorizationCase {
     }
 }
 
-/* net/http builds every hop from the first request's headers, so a policy that compared each hop with the first request alone, or with the hop before it alone, handed the credentials back on a hop the foreign host sent to the origin, to a path that host chose. Once the chain has left the origin, no later hop gets them back, on either door. A per-request Cookie would travel by the same per-request name list as X-Call-Key and prove nothing more, so it is not sent here. */
+/* net/http builds every hop from the first request's headers; once the chain has left the origin, no later hop carries a credential the client attaches, on either door, and the two chains fail a policy that compares a hop with the first request alone or with the hop before it alone. */
 func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredential(t *testing.T) {
     chains := map[string][]string{
         "back_and_on_within_the_origin": {"origin", "foreign", "origin", "origin"},

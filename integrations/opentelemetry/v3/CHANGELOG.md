@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- `go.mod`: **Breaking for a build on go 1.25**: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `go.opentelemetry.io/otel/sdk` v1.47.0 and `golang.org/x/net` v0.60.0 set; a module that requires this release builds with go 1.26 or later, while the framework and the other v3 integrations keep `go 1.25.0`.
+- `go.mod`: **Breaking for a build on go 1.25**: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `go.opentelemetry.io/otel/sdk` v1.47.0 and `golang.org/x/net` v0.60.0 set; a module that requires this release builds with go 1.26 or later, while the framework and the other v3 integrations keep `go 1.25.0`. See the framework's `UPGRADE.md`.
 
 ### Security
 

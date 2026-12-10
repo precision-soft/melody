@@ -93,7 +93,7 @@ type requestCredentialHeadersKeyType struct{}
 
 var requestCredentialHeadersKey = requestCredentialHeadersKeyType{}
 
-/* credentialStrippingRedirectPolicy keeps net/http's ten-redirect cap and removes every credential the client attaches from every hop once the chain has left the original origin, a scheme downgrade included, even a hop that comes back to it, since net/http builds each hop from the first request's headers; net/http strips only Authorization, WWW-Authenticate and Cookie, and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
+/* credentialStrippingRedirectPolicy keeps net/http's ten-redirect cap and removes every credential the client attaches from every hop once the chain has left the original origin, a scheme downgrade included, even a hop that comes back to it, since net/http builds each hop from the first request's headers; net/http strips only its own sensitive headers, a list that depends on the Go release (on Go 1.26 Authorization, WWW-Authenticate, Cookie, Cookie2, Proxy-Authorization and Proxy-Authenticate), and only across domains. It is a method, not a closure over the header map, since net/http runs it on the request goroutine while SetHeader may be writing that map. */
 func (instance *HttpClient) credentialStrippingRedirectPolicy(request *nethttp.Request, via []*nethttp.Request) error {
     if defaultMaxRedirects <= len(via) {
         return exception.NewError(

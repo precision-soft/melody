@@ -29,6 +29,14 @@ release the application is built with. A chain that never leaves the origin keep
 
 **Remedy.** A caller that means a credential to follow such a chain follows it by hand: build the client with `WithoutRedirects()`, read the `Location` of the 3xx it answers, judge the target, and send the next request with the credential it chose for that origin. A client built with a base url refuses a request whose url leaves that base url's origin, so the hop to another origin goes through a client built without one.
 
+### OpenTelemetry: the integration builds with go 1.26
+
+**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.60.0, past four HTTP/2 advisories, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`.
+
+**Symptom.** An application built with a go 1.25 toolchain and `GOTOOLCHAIN=local` that raises the integration stops at `go mod tidy` or `go build` with "requires go >= 1.26.0"; with the default `GOTOOLCHAIN=auto` the go command downloads a 1.26 toolchain and builds with it.
+
+**Remedy.** Build with go 1.26 or later, or keep the integration at `v3.2.3` and its advisories with it.
+
 ### Http: a static file on a protected path is answered private
 
 **What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own rules admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `MELODY_STATIC_ENABLE_CACHE=false` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths). Shipped in `v3.14.7`.
