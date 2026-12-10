@@ -11,6 +11,7 @@ import (
     "os"
     "path/filepath"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -81,7 +82,6 @@ func assertRefusedNamingField(t *testing.T, config Config, expectedMessage strin
     NewFileServer(config)
 }
 
-/* newFilesystemTestServer serves the files, by relative path, from a fresh directory in the filesystem mode */
 func newFilesystemTestServer(t *testing.T, files map[string][]byte, configure func(config *Config)) (*FileServer, string) {
     t.Helper()
 
@@ -105,7 +105,6 @@ func newFilesystemTestServer(t *testing.T, files map[string][]byte, configure fu
     return NewFileServer(config), directory
 }
 
-/* serveReaderTest serves a request carrying the header pairs and reads the body whole, closing it */
 func serveReaderTest(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, []byte) {
     t.Helper()
 
@@ -168,7 +167,6 @@ func gzipTestBytes(t *testing.T, content []byte) []byte {
     return buffer.Bytes()
 }
 
-/* serveForStreaming answers what resolveAndOpen, the step every serve shares, resolved for the request: the status, the headers and the file before any range or coding is read */
 func (instance *FileServer) serveForStreaming(
     request httpcontract.Request,
     logger loggingcontract.Logger,
@@ -187,4 +185,44 @@ func (instance *FileServer) serveForStreaming(
     }
 
     return nethttp.StatusOK, resolved.headers, resolved.file, resolved.fileInfo, true
+}
+
+/* stallingFileSystem answers files whose Read keeps answering (0, nil) */
+type stallingFileSystem struct {
+    fs.FS
+}
+
+type stallingFile struct {
+    fs.File
+}
+
+func (instance stallingFileSystem) Open(name string) (fs.File, error) {
+    file, openErr := instance.FS.Open(name)
+    if nil != openErr {
+        return nil, openErr
+    }
+
+    return &stallingFile{File: file}, nil
+}
+
+func (instance *stallingFile) Read(buffer []byte) (int, error) { return 0, nil }
+
+func (instance *stallingFile) Seek(offset int64, whence int) (int64, error) { return offset, nil }
+
+func readStallingBody(t *testing.T, body io.Reader) error {
+    t.Helper()
+
+    readErrs := make(chan error, 1)
+    go func() {
+        _, copyErr := io.Copy(io.Discard, body)
+        readErrs <- copyErr
+    }()
+
+    select {
+    case readErr := <-readErrs:
+        return readErr
+    case <-time.After(5 * time.Second):
+        t.Fatalf("expected the stalled body to stop reading")
+        return nil
+    }
 }

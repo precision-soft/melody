@@ -78,6 +78,7 @@ func TestBootWarningRegistry_NamesEachCodeOnce(t *testing.T) {
         BootWarningNameTotpInMemoryReplayGuard,
         BootWarningNameHmacInMemoryNonceGuard,
         BootWarningNameStaticCompressedCacheUnavailable,
+        BootWarningNameKernelSecretGenerated,
     }
     if names := registry.Names(); false == slices.Equal(expectedNames, names) {
         t.Fatalf("expected %v, got %v", expectedNames, names)
@@ -112,7 +113,7 @@ func TestBootWarningRegistry_DeclareAddsACodeOnceAndKeepsEachRegistryApart(t *te
         t.Fatalf("expected the declared code known")
     }
 
-    if names := registry.Names(); 17 != len(names) || "module.hazard" != names[16] {
+    if names := registry.Names(); 18 != len(names) || "module.hazard" != names[17] {
         t.Fatalf("expected the declared code after the framework's, got %v", names)
     }
 
@@ -122,7 +123,7 @@ func TestBootWarningRegistry_DeclareAddsACodeOnceAndKeepsEachRegistryApart(t *te
         }
     }
 
-    if 17 != len(registry.Names()) {
+    if 18 != len(registry.Names()) {
         t.Fatalf("expected a refused declaration to add nothing, got %v", registry.Names())
     }
 

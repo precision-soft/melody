@@ -373,6 +373,14 @@ func (instance *stubKernelConfiguration) SupportedFormatVersions() []serializerc
     return []serializercontract.FormatVersion{serializercontract.FormatVersionCurrent}
 }
 
+func (instance *stubKernelConfiguration) Secret() []byte {
+    return nil
+}
+
+func (instance *stubKernelConfiguration) SecretGenerated() bool {
+    return false
+}
+
 type stubConfigurationWithKernel struct {
     *stubConfiguration
     kernel configcontract.KernelConfiguration
@@ -763,7 +771,7 @@ func newTickDedupWarningRuntime(logger loggingcontract.Logger, registeredLocker 
     return runtime.NewRun(context.Background(), serviceContainer.NewScope())
 }
 
-/* runDue invokes every entry whose schedule matches the given minute and waits for all of them, aggregating command failures so one bad job neither aborts the others nor is silently dropped. It answers the failure alone; the caller that also wants the document dispatches directly. */
+/* runDue invokes every entry due at the minute and joins the command failures, so one bad job aborts no other. */
 func (instance *RunnerCommand) runDue(runtimeInstance containercontract.Runtime, at time.Time) error {
     _, runErr := instance.dispatchDue(runtimeInstance, at, at.Location(), true, true)()
 

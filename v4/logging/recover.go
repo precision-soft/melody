@@ -108,7 +108,7 @@ func LogOnRecover(
     }
 }
 
-/* recoveredErrorMessage reads a recovered error's message under a recover of its own: it runs in the recovery defers of the process boundary, where an Error() that dereferences a nil left by the first panic would raise a second past the teardown and the exit code. */
+/* an Error() that dereferences a nil left by the first panic would raise a second past the exit code */
 func recoveredErrorMessage(value error) (text string) {
     defer func() {
         recoveredValue := recover()
@@ -156,7 +156,7 @@ type ExitOptions struct {
     BeforeExitBudget bound.Duration
 }
 
-/* LogOnRecoverAndExit logs the recovered value, runs the options' hook under their budget and exits with exitCode. The exit code, refused outside 1..255, and the budget, refused by name outside its rule, are checked before the no-panic return, so a bad one is caught on the first healthy pass. */
+/* LogOnRecoverAndExit logs the recovered value, runs the options' hook under their budget and exits with exitCode. */
 func LogOnRecoverAndExit(
     logger loggingcontract.Logger,
     recovered any,
@@ -235,7 +235,7 @@ func LogOnRecoverAndExit(
     os.Exit(resolvedExitCode)
 }
 
-/* exitStepBudget is how long one step of the exit handler may run before it is abandoned, and the default of the budgets a caller leaves out; tests replace it. It is a variable of this package because the package cannot read the configuration, which is loaded through the logger it builds. */
+/* a variable, since this package cannot read the configuration; tests replace it */
 var exitStepBudget = 10 * time.Second
 
 /* ShieldedStepOptions configures RunShieldedStep; the zero value is the framework's. */
@@ -262,7 +262,7 @@ func RunShieldedStep(stepName string, options ShieldedStepOptions, step func(ste
         go func() {
             defer close(echoDone)
 
-            _, _ = fmt.Fprintf(os.Stderr, "melody: %s refused ShieldedStepOptions.Budget (%s) and runs under %s\n", stepName, internal.EscapeControlCharacters(budgetErr.Error()), exitStepBudget)
+            _, _ = fmt.Fprintf(os.Stderr, "melody: %s refused ShieldedStepOptions.Budget (%s) and runs under %s\n", stepName, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(budgetErr.Error())), exitStepBudget)
         }()
 
         completed := runExitStepShielded(stepName, step)
@@ -288,12 +288,12 @@ func runExitStepShielded(stepName string, step func(stepContext context.Context)
     return runExitStepShieldedWithin(exitStepBudget, stepName, step)
 }
 
-/* stepDeadlineWithin answers a step deadline earlier than the moment the shield abandons it: the timer is armed before the step starts, so a step held to the whole budget would always be abandoned. The budget is split in two halves, the deadline and the headroom in which the step reports, both within the declared figure. */
+/* the timer is armed before the step starts, so a step held to the whole budget would always be abandoned */
 func stepDeadlineWithin(budget time.Duration) time.Duration {
     return budget / 2
 }
 
-/* runExitStepShieldedWithin contains a panic inside one step and echoes it to stderr best-effort, and abandons a step that outlasts its budget, so a blocked close cannot turn a dying process into a hung one. It answers whether the step ran to its end; an abandoned step and a contained panic both left work undone. */
+/* runExitStepShieldedWithin abandons a step past its budget, so a blocked close cannot hang a dying process. */
 func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(stepContext context.Context)) bool {
     /* the channel carries the outcome, so a recovered panic is not reported as a completed step; it is buffered so the send never parks once the budget abandoned the step */
     stepDone := make(chan exitStepOutcome, 1)
@@ -333,7 +333,7 @@ func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(
     case outcome := <-stepDone:
         if nil != outcome.recoveredValue {
             echoExitStepLine(func() string {
-                return fmt.Sprintf("melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeControlCharacters(describeRecoveredValue(outcome.recoveredValue)))
+                return fmt.Sprintf("melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(describeRecoveredValue(outcome.recoveredValue))))
             })
         }
 
@@ -370,7 +370,6 @@ func echoExitStepLine(line func() string) {
     }
 }
 
-/* resolveRecoveredExitShielded contains a recovered value whose own methods panic, which would otherwise unwind into main with the runtime's exit code and no record. A resolve that panics is answered with a generic record under the caller's exit code. */
 func resolveRecoveredExitShielded(recovered any, exitCode int) (err *exception.Error, resolvedExitCode int, needsLogging bool) {
     defer func() {
         recoveredValue := recover()
@@ -392,7 +391,6 @@ func resolveRecoveredExitShielded(recovered any, exitCode int) (err *exception.E
     return resolveRecoveredExit(recovered, exitCode)
 }
 
-/* resolveRecoveredExit answers the error the exit reports, the exit code, and whether the error still needs logging. An ExitError carries its own code, one holding no error is given one naming the anomaly, and a typed-nil exception is a plain panic value under the caller's code. */
 func resolveRecoveredExit(
     recovered any,
     exitCode int,
@@ -538,5 +536,5 @@ func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
         causeChain, _ = errorContext["causeChain"].([]string)
     }
 
-    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s\n", exitCode, internal.AppendCauseChain(internal.EscapeControlCharacters(message), causeChain, causeChainDepth))
+    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s\n", exitCode, internal.AppendCauseChain(internal.EscapeDiagnosticText(message), causeChain, causeChainDepth))
 }

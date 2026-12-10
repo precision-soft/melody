@@ -90,12 +90,12 @@ func builtAtBootFailureFailsBoot(bootRuntime containercontract.Runtime, registra
     return false
 }
 
-/* builtAtBootCauseOf renders the failure and its causes on one line, as the exit line does: the first link, then ": cause N: " before each next one */
+/* the first link is redacted before its cut, which could split a credential from its "@" */
 func builtAtBootCauseOf(buildErr error) string {
     links := exception.BuildCauseChain(buildErr, builtAtBootCauseChainDepth)
     if 0 == len(links) {
         return ""
     }
 
-    return internal.AppendCauseChain(internal.BoundDiagnosticText(internal.EscapeControlCharacters(links[0])), links[1:], builtAtBootCauseChainDepth)
+    return internal.AppendCauseChain(internal.BoundDiagnosticText(internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(links[0]))), links[1:], builtAtBootCauseChainDepth)
 }

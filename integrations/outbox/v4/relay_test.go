@@ -2662,3 +2662,62 @@ func TestRelay_AMarkedFailureWhoseProbeAnswersNoVerdictStaysAnOutage(t *testing.
         }
     }
 }
+
+func TestRelay_AResolutionWriteWhoseClaimWasLostIsNeitherReportedNorAFailureAndTheBatchContinues(t *testing.T) {
+    lostClaim := exception.NewError(ErrClaimLost.Error(), nil, ErrClaimLost)
+
+    for _, deadLettered := range []bool{false, true} {
+        logger := &recordingLogger{}
+        repository := &fakeRepository{
+            due: []Pending{
+                {Id: 1, TypeName: "string", Payload: []byte("a"), Attempts: 0},
+                {Id: 2, TypeName: "string", Payload: []byte("b"), Attempts: 0},
+            },
+            markDeadErr:   lostClaim,
+            rescheduleErr: lostClaim,
+        }
+
+        config := RelayConfig{}
+        if true == deadLettered {
+            config.MaxAttempts = bound.Of(1)
+        }
+
+        relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, config)
+
+        if _, runErr := relay.RunOnce(relayTestRuntimeWithLogger(logger)); nil != runErr {
+            t.Fatalf("expected a lost claim to be no failure of the run (dead-lettered %v), got %v", deadLettered, runErr)
+        }
+
+        for _, record := range logger.records {
+            if "outbox message dead-lettered" == record.message || "outbox message send failed" == record.message {
+                t.Fatalf("expected no record for a row another instance holds (dead-lettered %v), got %v", deadLettered, record)
+            }
+        }
+
+        if 2 != len(repository.calls) || int64(2) != repository.calls[1].id {
+            t.Fatalf("expected the batch to go on to the second row (dead-lettered %v), got %+v", deadLettered, repository.calls)
+        }
+    }
+}
+
+type markSentLostClaimRepository struct {
+    fakeRepository
+}
+
+func (instance *markSentLostClaimRepository) MarkSent(_ containercontract.Runtime, id int64, _ string) error {
+    instance.calls = append(instance.calls, repoCall{kind: "sent", id: id})
+
+    return exception.NewError(ErrClaimLost.Error(), nil, ErrClaimLost)
+}
+
+func TestRelay_AMarkSentWhoseClaimWasLostCountsThePublishAndIsNoFailure(t *testing.T) {
+    repository := &markSentLostClaimRepository{fakeRepository{due: []Pending{
+        {Id: 1, TypeName: "string", Payload: []byte("a")},
+        {Id: 2, TypeName: "string", Payload: []byte("b")},
+    }}}
+
+    published, runErr := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{}).RunOnce(relayTestRuntime())
+    if nil != runErr || 2 != published || 2 != len(repository.calls) {
+        t.Fatalf("expected both rows published with no failure, got %d published, %v, calls %+v", published, runErr, repository.calls)
+    }
+}

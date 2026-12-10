@@ -608,3 +608,20 @@ func TestServerSentEventBackplane_ClosingAReplacedBackplaneLeavesItsSuccessorIns
         t.Fatalf("expected the replaced backplane's close to leave its successor installed, got %v", installErr)
     }
 }
+
+func TestServerSentEventBackplane_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    lifetime, cancel := context.WithCancel(context.Background())
+    listenerDone := make(chan struct{})
+    close(listenerDone)
+
+    backplane := &ServerSentEventBackplane{
+        hub:          melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}),
+        ctx:          lifetime,
+        cancel:       cancel,
+        listenerDone: listenerDone,
+    }
+
+    if closeErr := backplane.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
+    }
+}

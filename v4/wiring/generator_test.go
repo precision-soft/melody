@@ -1387,3 +1387,35 @@ func TestResolveArguments_NamesTwoConstructorsOfOneNameByTheirPackage(t *testing
         t.Fatalf("expected the unused directive binds named by their package, got %v", reported)
     }
 }
+
+func TestGenerate_RefusesAKeptContextInAStructAnotherBindingDeclares(t *testing.T) {
+    projectDirectory := t.TempDir()
+    for relativePath, content := range map[string]string{
+        "models/worker.go": "package models\n\nimport \"context\"\n\ntype Worker struct {\n    Kept context.Context\n}\n",
+        "services/worker.go": "package services\n\nimport (\n    \"context\"\n\n    \"example.com/app/models\"\n)\n\nfunc NewWorker(ctx context.Context) *models.Worker {\n    return &models.Worker{Kept: ctx}\n}\n",
+    } {
+        path := filepath.Join(projectDirectory, relativePath)
+        if makeErr := os.MkdirAll(filepath.Dir(path), 0o755); nil != makeErr {
+            t.Fatalf("could not create the fixture directory: %v", makeErr)
+        }
+
+        if writeErr := os.WriteFile(path, []byte(content), 0o600); nil != writeErr {
+            t.Fatalf("could not write the fixture: %v", writeErr)
+        }
+    }
+
+    bindSet := NewBindSet()
+    bindSet.Package("example.com/app/services", "services")
+    bindSet.Package("example.com/app/models", "models")
+
+    _, _, generateErr := Generate(&GenerateRequest{
+        ProjectDirectory: projectDirectory,
+        BindSet:          bindSet,
+        Config:           GenerateConfig{PackageName: "wiring", FunctionName: "RegisterServices"},
+    })
+
+    refusal := exception.FromError(generateErr)
+    if nil == generateErr || false == strings.HasPrefix(refusal.Message(), "a process service that takes its resolution cannot keep a context") || "Kept" != refusal.Context()["field"] {
+        t.Fatalf("expected the kept context refused across the two bindings, got %v", generateErr)
+    }
+}

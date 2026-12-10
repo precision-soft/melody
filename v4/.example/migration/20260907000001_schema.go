@@ -19,7 +19,7 @@ const UserUsernameIndexName = "melody_example_v4_user_username_normalized"
 /* UserEmailIndexName is the one spelling of the unique key on the stored address, which the application writes lower-cased */
 const UserEmailIndexName = "melody_example_v4_user_email"
 
-/* ProductCurrencyForeignKeyName and ProductCategoryForeignKeyName are the spellings of the two references a product holds, read by the repositories that map the database's refusal: a currency or a category a product names cannot be deleted from under it, and a product cannot name one that does not exist. */
+/* ProductCurrencyForeignKeyName and ProductCategoryForeignKeyName are read by the repositories that map the database's refusal. */
 const (
     ProductCurrencyForeignKeyName = "melody_example_v4_product_currency"
     ProductCategoryForeignKeyName = "melody_example_v4_product_category"
@@ -152,6 +152,16 @@ const createTwoFactorPendingTableSql = "CREATE TABLE IF NOT EXISTS `melody_examp
     "PRIMARY KEY (`user_identifier`), " +
     "CONSTRAINT `melody_example_v4_two_factor_pending_user` FOREIGN KEY (`user_identifier`) REFERENCES `melody_example_v4_user` (`id`) ON DELETE CASCADE)"
 
+/* WelcomeEmailDeliveryTableName records each welcome message sent, by the message id the outbox stamped; it names no account by key, so the record outlives the account it was sent to */
+const WelcomeEmailDeliveryTableName = "melody_example_v4_welcome_email_delivery"
+
+/* a consumer's transaction holds the row it inserts until its send has ended, so a second consumer of the same id waits on the key and reads it sent, or takes it after a rollback */
+const createWelcomeEmailDeliveryTableSql = "CREATE TABLE IF NOT EXISTS `" + WelcomeEmailDeliveryTableName + "` (" +
+    "`message_id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
+    "`user_id` VARCHAR(255) COLLATE utf8mb4_bin NOT NULL, " +
+    "`sent_at` DATETIME(6) NOT NULL, " +
+    "PRIMARY KEY (`message_id`))"
+
 var schemaUpStatementList = []string{
     createCategoryTableSql,
     createCurrencyTableSql,
@@ -161,12 +171,14 @@ var schemaUpStatementList = []string{
     createCatalogJournalTableSql,
     createTwoFactorTableSql,
     createTwoFactorPendingTableSql,
+    createWelcomeEmailDeliveryTableSql,
     createSchemaFingerprintTableSql,
 }
 
 /* schemaTableNameList names the tables this migration owns, in the order it drops them — the reverse of the order it creates them in */
 var schemaTableNameList = []string{
     SchemaFingerprintTableName,
+    WelcomeEmailDeliveryTableName,
     "melody_example_v4_two_factor_pending",
     "melody_example_v4_two_factor",
     "melody_example_v4_catalog_journal",

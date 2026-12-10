@@ -1115,7 +1115,7 @@ func TestPortOrDefault_AnEmptyPortDialsTheDriversDefault(t *testing.T) {
 }
 
 func TestProviderOpenWithNilLoggerWritesTheTerminalRecordToStandardError(t *testing.T) {
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
 
     readEnd, writeEnd, pipeErr := os.Pipe()
     if nil != pipeErr {
@@ -1126,7 +1126,7 @@ func TestProviderOpenWithNilLoggerWritesTheTerminalRecordToStandardError(t *test
     os.Stderr = writeEnd
     defer func() {
         os.Stderr = originalStderr
-        logging.CloseEmergencyLogger()
+        logging.CloseEmergencyLogger(context.Background())
     }()
 
     provider := NewProvider(ProviderConfig{
@@ -1782,14 +1782,14 @@ func captureStandardErrorOf(t *testing.T, action func()) {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
     _, _ = io.ReadAll(readEnd)
     _ = readEnd.Close()

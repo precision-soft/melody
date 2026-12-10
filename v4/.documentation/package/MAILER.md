@@ -61,7 +61,7 @@ receipt, sendErr := mailerInstance.Send(runtimeInstance, mailercontract.Message{
 })
 ```
 
-For tests, swap in [`InMemoryTransport`](../../mailer/in_memory_transport.go) and assert on `Sent()`. The example application wires its mailer in [`config/mailer.go`](../../.example/config/mailer.go) and sends its welcome email through it from a message handler, `example:welcome:resend` sending it again ([`cli/welcome_resend_command.go`](../../.example/cli/welcome_resend_command.go)); it defaults to [`LogTransport`](../../mailer/log_transport.go) — the dev environment ships no SMTP server — and switches to an SMTP-backed mailer only when `SMTP_ADDRESS` is set.
+For tests, swap in [`InMemoryTransport`](../../mailer/in_memory_transport.go) and assert on `Sent()`; it and [`LogTransport`](../../mailer/log_transport.go) render each message as the SMTP transport does and refuse, with its error, one it would refuse before its dial, so a test passes only with a message SMTP would send. The example application wires its mailer in [`config/mailer.go`](../../.example/config/mailer.go) and sends its welcome email through it from a message handler, `example:welcome:resend` sending it again ([`cli/welcome_resend_command.go`](../../.example/cli/welcome_resend_command.go)); it defaults to [`LogTransport`](../../mailer/log_transport.go) — the dev environment ships no SMTP server — and switches to an SMTP-backed mailer only when `SMTP_ADDRESS` is set.
 
 ## Configuration
 

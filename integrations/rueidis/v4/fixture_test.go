@@ -603,14 +603,14 @@ func captureStandardError(t *testing.T, action func()) string {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
 
     written, readErr := io.ReadAll(readEnd)

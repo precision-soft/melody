@@ -522,3 +522,45 @@ func TestLock_AcquireRefusesANilRuntimeNamingTheDoor(t *testing.T) {
         }
     }
 }
+
+func TestPgsqlLock_ASessionThatLostTheLockWhileAliveIsTakenAfreshAndRefreshReportsIt(t *testing.T) {
+    locker := NewLocker(pgLockDatabase(t), LockerConfig{})
+    runtimeInstance := newLockRuntime()
+
+    name := "melody_pg_lock_unlock_all_test"
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{}))
+    other := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{}))
+
+    if acquired, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr || false == acquired {
+        t.Fatalf("acquire: %v %v", acquired, acquireErr)
+    }
+
+    pinned := lock.(*pgsqlLock)
+    unlockAll := func() {
+        if _, execErr := pinned.connection.ExecContext(context.Background(), "SELECT pg_advisory_unlock_all()"); nil != execErr {
+            t.Fatalf("unlock all: %v", execErr)
+        }
+    }
+
+    unlockAll()
+    if refreshErr := lock.Refresh(runtimeInstance, lockcontract.RefreshOptions{}); nil == refreshErr {
+        t.Fatalf("expected refresh to report a lock its live session no longer holds")
+    }
+
+    if acquired, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr || false == acquired {
+        t.Fatalf("acquire again: %v %v", acquired, acquireErr)
+    }
+
+    unlockAll()
+    if acquired, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr || false == acquired {
+        t.Fatalf("expected the lost lock taken afresh: %v %v", acquired, acquireErr)
+    }
+
+    if contended, contendedErr := other.Acquire(runtimeInstance); nil != contendedErr || true == contended {
+        t.Fatalf("expected the lock held again after Acquire, another holder got it: %v %v", contended, contendedErr)
+    }
+
+    if releaseErr := lock.Release(runtimeInstance); nil != releaseErr {
+        t.Fatalf("release: %v", releaseErr)
+    }
+}

@@ -588,7 +588,7 @@ func TestParameterCommand_RevealPrintsASecretValueInDevelopment(t *testing.T) {
 func TestParameterCommand_RevealIsRefusedOutsideDevelopment(t *testing.T) {
     rendered, runErr := runDebugCommand(
         &ParameterCommand{},
-        newParameterTestRuntimeWith(t, map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction}, config.ConfigurationConfig{}),
+        newParameterTestRuntimeWith(t, map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction, config.SecretKey: "0123456789abcdef0123456789abcdef"}, config.ConfigurationConfig{}),
         []string{"--format=json", "--" + ParameterCommandRevealFlagName},
     )
     if nil == runErr {
@@ -616,7 +616,7 @@ func TestParameterCommand_RevealIsRefusedOutsideDevelopment(t *testing.T) {
 func TestParameterCommand_WithoutRevealASecretStaysMaskedInProduction(t *testing.T) {
     rendered, runErr := runDebugCommand(
         &ParameterCommand{},
-        newParameterTestRuntimeWith(t, map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction}, config.ConfigurationConfig{}),
+        newParameterTestRuntimeWith(t, map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction, config.SecretKey: "0123456789abcdef0123456789abcdef"}, config.ConfigurationConfig{}),
         []string{"--format=json"},
     )
     if nil != runErr {

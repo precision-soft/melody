@@ -22,10 +22,14 @@ func (instance *LoginAuthentication) Budget() *SecondFactorBudget {
     return instance.budget
 }
 
-/* Authenticate answers the manager's token; an authenticated one that presented a second factor gives its account the budget back. */
+/* Authenticate answers the manager's token; an authenticated one that presented a second factor gives its account the budget back, and a failure that left the presented factor unjudged refunds the unit it spent. */
 func (instance *LoginAuthentication) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
     token, _, authenticateErr := instance.manager.Authenticate(runtimeInstance, request)
     if nil != authenticateErr {
+        if nil != instance.budget {
+            instance.budget.refundUnjudged(runtimeInstance, request)
+        }
+
         return nil, authenticateErr
     }
 

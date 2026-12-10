@@ -2,6 +2,7 @@ package service
 
 import (
     "context"
+    "errors"
     "time"
 
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
@@ -27,6 +28,7 @@ func NewProductService(
     categoryService *CategoryService,
     currencyService *CurrencyService,
     cacheInstance examplecache.CatalogueCache,
+    viewCache examplecache.ProductViewCache,
     eventDispatcher melodyeventcontract.EventDispatcher,
     clockInstance melodyclockcontract.Clock,
     productViewsWindow time.Duration,
@@ -36,6 +38,7 @@ func NewProductService(
         categoryService:    categoryService,
         currencyService:    currencyService,
         cache:              cacheInstance,
+        viewCache:          viewCache,
         eventDispatcher:    eventDispatcher,
         clock:              clockInstance,
         productViewsWindow: productViewsWindow,
@@ -47,6 +50,8 @@ type ProductService struct {
     categoryService   *CategoryService
     currencyService   *CurrencyService
     cache             melodycachecontract.Cache
+    /* the view counters live in the product view store, whose keys carry no layout token */
+    viewCache         melodycachecontract.Cache
     eventDispatcher   melodyeventcontract.EventDispatcher
     clock             melodyclockcontract.Clock
 
@@ -138,7 +143,7 @@ func (instance *ProductService) refuseUnknownReferences(runtimeInstance melodyco
 }
 
 func (instance *ProductService) RecordView(runtimeInstance melodycontainercontract.Runtime, id string) (ProductViews, error) {
-    boundCache := cache.For(runtimeInstance, instance.cache)
+    boundCache := cache.For(runtimeInstance, instance.viewCache)
 
     total, totalErr := boundCache.Increment(CacheKeyProductViews(id), 1, melodycachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()})
     if nil != totalErr {
@@ -150,11 +155,23 @@ func (instance *ProductService) RecordView(runtimeInstance melodycontainercontra
         return ProductViews{}, dailyErr
     }
 
+    /* a delete committed since the read may have dropped the counters before these increments recreated them: read after them, it is seen here, or its listener drops them after */
+    _, stillFound, findErr := instance.productRepository.FindById(runtimeInstance, id)
+    if nil != findErr {
+        return ProductViews{Total: total, Daily: daily}, nil
+    }
+
+    if false == stillFound {
+        dropErr := errors.Join(boundCache.Delete(CacheKeyProductViews(id)), boundCache.Delete(CacheKeyProductDailyViews(id)))
+
+        return ProductViews{}, dropErr
+    }
+
     return ProductViews{Total: total, Daily: daily}, nil
 }
 
 func (instance *ProductService) Views(runtimeInstance melodycontainercontract.Runtime, id string) (ProductViews, error) {
-    boundCache := cache.For(runtimeInstance, instance.cache)
+    boundCache := cache.For(runtimeInstance, instance.viewCache)
 
     total, _, totalErr := boundCache.GetCounter(CacheKeyProductViews(id))
     if nil != totalErr {
@@ -271,7 +288,7 @@ func (instance *ProductService) Update(
     return &modified, true, nil
 }
 
-/* DeleteById deletes the product, drops its cache entries, then deletes its picture: the store is resolved only for a product that held one, and a picture the store fails to delete, or one whose store cannot be resolved, is left behind and journaled, the product staying deleted. */
+/* DeleteById deletes the product; a picture the store fails to delete is left behind and journaled. */
 func (instance *ProductService) DeleteById(
     runtimeInstance melodycontainercontract.Runtime,
     pictureStorageSource ProductPictureStorageSource,

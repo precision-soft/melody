@@ -312,3 +312,12 @@ func TestIndexNames_AnswerTheNamesEnsureSchemaGivesWithinSixtyThreeCharacters(t 
         t.Fatalf("expected a long table's names cut to 63 characters, got %d and %d", len(longEntity), len(longTransaction))
     }
 }
+
+func TestRegistry_EnsureSchemaRefusesANilDatabaseByName(t *testing.T) {
+    registry := NewRegistry(RegistryConfig{DefaultTable: "melody_audit"})
+
+    schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), nil)
+    if nil == schemaErr || "audit schema database is nil" != schemaErr.Error() {
+        t.Fatalf("expected the nil database refused by name, got %v", schemaErr)
+    }
+}

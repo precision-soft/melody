@@ -44,6 +44,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change** — `audit/async_storage.go`: a later `AsyncStorage.CloseWithContext` waits for the first one's answer and answers it, or, when its own context ends first, an error carrying that context's cause, where it answered `nil` at once while entries were still draining.
+- **Behavioural change** — `encrypt/control_character.go`: the control character escaping of the encrypt command's output also writes the bidirectional controls U+202A–202E and U+2066–2069 and the zero-width U+200B–200F as `\uNNNN`.
 - `audit/storage.go`: **Behavioural change**: a `BunStorage` writes through a transaction over its own database carried at any nesting depth of the context, and rides an `audit.WithDatabase` binding of another database only when none is carried, where the innermost caller-made binding won when it was nested inside the unit. See `audit/README.md`.
 - `audit`: **Behavioural change**: `EnsureSchema` and `BeginTransaction` name the transaction table unquoted, as every audit table and index is named, so PostgreSQL folds a mixed-case `RegistryConfig.TransactionTable` to lower case as it folds a mixed-case audit table, where the transaction table alone kept its case quoted.
 - **Behavioural change**: `NewManagerRegistry` refuses a `Parameters.Host` carrying a colon that is not an IPv6 literal, bracketed or not, under `ErrConnectionHostIsInvalid` naming `ProviderDefinition.Parameters.Host`, `ValidateHost` the exported check, where a `host:port` was bracketed as an IPv6 literal, failed its lookup as an outage and left a replica so written to the primary. See the core `UPGRADE.md`.
@@ -104,6 +106,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `audit/async_storage.go`, `audit/recorder.go`: `AsyncStorage.CloseWithContext(nil)` and `Recorder.CloseWithContext(nil)` read the nil context as no deadline, where they panicked; `audit/config.go`: `Registry.EnsureSchema` refuses a nil database with `audit schema database is nil`, where it panicked; `audit/actor.go`: `ActorFromContext(nil)` answers no actor and `WithActor(nil, …)` panics naming the nil parent.
 - `manager.go`, `manager_registry.go`: `Manager.CloseWithContext(nil)` and `ManagerRegistry.CloseWithContext(nil)` close with no deadline, where the nil context panicked after the close had started.
 - `transaction.go`: `RunInTransaction` joining a transaction bound by hand through `audit.WithDatabase` no longer judges the isolation or read-only it asks against options the binding cannot state, where every join asking an isolation, or read-only, was refused against the zero options.
 - `encrypt`: on PostgreSQL every migrator run reads a seal held in its bytea hex form, as a text column keeps it and `convert_to` carries it into `bytea`, as `Scan` reads it, the seal it spells, and writes the seal itself back, where a run sealed it again as plaintext and a deterministic lookup stopped matching the row.

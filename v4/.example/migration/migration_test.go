@@ -28,7 +28,7 @@ func TestUpSchemaCreatesEveryTableTolerantly(t *testing.T) {
     }
 
     assertQueryOrder(t, recorder.recordedQueries(), []string{
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('melody_example_v4_schema_fingerprint', 'melody_example_v4_two_factor_pending', 'melody_example_v4_two_factor', 'melody_example_v4_catalog_journal', 'melody_example_v4_identifier_sequence', 'melody_example_v4_user', 'melody_example_v4_product', 'melody_example_v4_currency', 'melody_example_v4_category')",
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('melody_example_v4_schema_fingerprint', 'melody_example_v4_welcome_email_delivery', 'melody_example_v4_two_factor_pending', 'melody_example_v4_two_factor', 'melody_example_v4_catalog_journal', 'melody_example_v4_identifier_sequence', 'melody_example_v4_user', 'melody_example_v4_product', 'melody_example_v4_currency', 'melody_example_v4_category')",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_schema_fingerprint`",
         "INSERT INTO `melody_example_v4_schema_fingerprint` (`set_name`, `fingerprint`, `state`) VALUES ('catalogue', '" + catalogueSchemaFingerprint + "', 'building')",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`",
@@ -39,6 +39,7 @@ func TestUpSchemaCreatesEveryTableTolerantly(t *testing.T) {
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_catalog_journal`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_two_factor`",
         "CREATE TABLE IF NOT EXISTS `melody_example_v4_two_factor_pending`",
+        "CREATE TABLE IF NOT EXISTS `melody_example_v4_welcome_email_delivery`",
         "UPDATE `melody_example_v4_schema_fingerprint` SET `state` = 'built' WHERE `set_name` = 'catalogue'",
     })
 }
@@ -104,6 +105,7 @@ func TestDownSchemaDropsTheRetiredTablesThenTheOwnedOnesInReverse(t *testing.T) 
 
     assertQueryOrder(t, recorder.recordedQueries(), []string{
         "DROP TABLE IF EXISTS `melody_example_v4_schema_fingerprint`",
+        "DROP TABLE IF EXISTS `melody_example_v4_welcome_email_delivery`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor_pending`",
         "DROP TABLE IF EXISTS `melody_example_v4_two_factor`",
         "DROP TABLE IF EXISTS `melody_example_v4_catalog_journal`",

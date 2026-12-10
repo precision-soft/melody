@@ -6,6 +6,7 @@ import (
     "errors"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/message"
@@ -40,7 +41,6 @@ func (instance *recordingTransport) Send(_ melodycontainercontract.Runtime, mess
     return melodymailercontract.Receipt{}, nil
 }
 
-/* directoryUserRepository answers FindById from its map, every other door left to the embedded nil interface */
 type directoryUserRepository struct {
     repository.UserRepository
     users   map[string]*entity.User
@@ -60,8 +60,9 @@ func (instance *directoryUserRepository) FindById(_ melodycontainercontract.Runt
 type welcomeFixture struct {
     transport melodymailercontract.Transport
     cache     melodycachecontract.Cache
-    directory *directoryUserRepository
-    journal   *bytes.Buffer
+    applicationCache melodycachecontract.Cache
+    directory        *directoryUserRepository
+    journal          *bytes.Buffer
 }
 
 func newWelcomeFixture(transport melodymailercontract.Transport, cacheInstance melodycachecontract.Cache) *welcomeFixture {
@@ -78,8 +79,14 @@ func (instance *welcomeFixture) runtime(t *testing.T) melodycontainercontract.Ru
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     if nil != instance.cache {
+        deliveries := repository.NewCacheWelcomeEmailDeliveryRepository(instance.cache)
+        melodycontainer.MustRegister[repository.WelcomeEmailDeliveryRepository](containerInstance, repository.ServiceWelcomeEmailDeliveryRepository, func(melodycontainercontract.Resolver) (repository.WelcomeEmailDeliveryRepository, error) {
+            return deliveries, nil
+        }, melodycontainer.RegisterOptions{})
+    }
+    if nil != instance.applicationCache {
         melodycontainer.MustRegister[melodycachecontract.Cache](containerInstance, melodycache.ServiceCache, func(melodycontainercontract.Resolver) (melodycachecontract.Cache, error) {
-            return instance.cache, nil
+            return instance.applicationCache, nil
         }, melodycontainer.RegisterOptions{})
     }
     melodycontainer.MustRegister[repository.UserRepository](containerInstance, repository.ServiceUserRepository, func(melodycontainercontract.Resolver) (repository.UserRepository, error) {
@@ -213,7 +220,7 @@ func TestHandleWelcomeEmail_AMessageIdAnotherConsumerIsSendingFailsInFlightWitho
     runtimeInstance := newWelcomeFixture(transport, cacheInstance).runtime(t)
     welcome := message.WelcomeEmail{UserId: "user-7"}
 
-    if _, claimErr := cacheInstance.Increment(runtimeInstance, welcomeEmailClaimKeyPrefix+"melody-outbox-41", 1, melodycachecontract.CounterOptions{Ttl: melodybound.Of(welcomeEmailClaimTtl)}); nil != claimErr {
+    if _, claimErr := cacheInstance.Increment(runtimeInstance, "claim:melody-outbox-41", 1, melodycachecontract.CounterOptions{Ttl: melodybound.Of(time.Minute)}); nil != claimErr {
         t.Fatalf("claim: %v", claimErr)
     }
 
@@ -232,7 +239,6 @@ func TestHandleWelcomeEmail_AnUnreachableSentRecordFailsTheMessageAsAnOutageBefo
     }
 }
 
-/* unreachableHasCache answers every lookup with an outage */
 type unreachableHasCache struct {
     melodycachecontract.Cache
 }
@@ -251,7 +257,6 @@ func TestHandleWelcomeEmail_AFailedSentLookupFailsTheMessageAsAnOutageBeforeSend
     }
 }
 
-/* unrecordableCache refuses every Set, the rest served by the cache it wraps */
 type unrecordableCache struct {
     melodycachecontract.Cache
 }
@@ -271,6 +276,31 @@ func TestHandleWelcomeEmail_AMailSentButNotRecordedIsAcknowledgedWithAWarning(t 
 
     if 1 != len(transport.sent) || 1 != strings.Count(fixture.journal.String(), "the welcome email was sent but not recorded as sent") {
         t.Fatalf("expected one mail and one warning, got %d mails and %q", len(transport.sent), fixture.journal.String())
+    }
+}
+
+func TestHandleWelcomeEmail_TheSentMarkOutlivesAClearOfTheApplicationsCache(t *testing.T) {
+    transport := &recordingTransport{}
+    fixture := newWelcomeFixture(transport, newInMemoryCache(t))
+    fixture.applicationCache = newInMemoryCache(t)
+    runtimeInstance := fixture.runtime(t)
+    welcome := message.WelcomeEmail{UserId: "user-7"}
+
+    if handleErr := HandleWelcomeEmail(runtimeInstance, welcome, envelopeWithMessageId(welcome, "melody-outbox-41")); nil != handleErr {
+        t.Fatalf("first delivery: %v", handleErr)
+    }
+
+    /* example:cache:clear and a deploy that changed the layout token both leave the application's cache without the welcome email store's keys */
+    if clearErr := fixture.applicationCache.Clear(runtimeInstance); nil != clearErr {
+        t.Fatalf("clear: %v", clearErr)
+    }
+
+    if handleErr := HandleWelcomeEmail(runtimeInstance, welcome, envelopeWithMessageId(welcome, "melody-outbox-41")); nil != handleErr {
+        t.Fatalf("redelivery: %v", handleErr)
+    }
+
+    if 1 != len(transport.sent) {
+        t.Fatalf("expected the redelivery after the clear acknowledged without a second mail, got %d mails", len(transport.sent))
     }
 }
 

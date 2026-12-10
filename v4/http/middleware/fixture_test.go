@@ -27,7 +27,7 @@ import (
 type rateLimitKernelEnvironmentSource struct{}
 
 func (instance *rateLimitKernelEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction}, nil
+    return map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction, config.SecretKey: "0123456789abcdef0123456789abcdef"}, nil
 }
 
 func servedRateLimitKernel(t *testing.T, configure func(router *http.Router, dispatcher eventcontract.EventDispatcher)) nethttp.Handler {

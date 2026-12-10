@@ -232,7 +232,7 @@ func runCommandAction(
         errorBanner := commandBanner{writer: commandErrorWriter(commandContext), noColor: resolvedOption.NoColor}
         causeChainDepth := errorLineCauseChainDepth(commandContext)
         causeChain, _ := exception.LogContext(aggregatedErr, exception.LogContextOptions{CauseChainDepth: 2 * causeChainDepth})["causeChain"].([]string)
-        errorBanner.printStatusLine(AnsiBackgroundRed, internal.AppendCauseChain(internal.EscapeControlCharacters(fmt.Sprintf("[error] %s", aggregatedErr.Error())), causeChain, causeChainDepth))
+        errorBanner.printStatusLine(AnsiBackgroundRed, internal.AppendCauseChain(internal.EscapeDiagnosticText(fmt.Sprintf("[error] %s", aggregatedErr.Error())), causeChain, causeChainDepth))
         return aggregatedErr
     }
 
@@ -276,8 +276,8 @@ func (instance commandBanner) printStatusLine(background string, text string) {
 
 /* the text embeds the command's error, which may echo client-derived values, so it is escaped apart from the verdict's colour */
 func (instance commandBanner) printLine(background string, textBeforeVerdict string, verdict string, failed bool, textAfterVerdict string) {
-    escapedBefore := internal.EscapeControlCharacters(textBeforeVerdict)
-    escapedAfter := internal.EscapeControlCharacters(textAfterVerdict)
+    escapedBefore := internal.EscapeDiagnosticText(textBeforeVerdict)
+    escapedAfter := internal.EscapeDiagnosticText(textAfterVerdict)
 
     if true == instance.noColor {
         _, _ = fmt.Fprintf(instance.writer, "%s%s%s\n", escapedBefore, verdict, escapedAfter)
@@ -360,7 +360,6 @@ func resolvedWriter(writer io.Writer) io.Writer {
     return writer
 }
 
-/* commandErrorWriter is the stream a failure is reported on: the command's error writer, which the engine defaults to standard error on every command it runs, and standard error itself for one left nil. A failure is never written where the command's document goes. */
 func commandErrorWriter(command *clicontract.CommandContext) io.Writer {
     if false == exception.IsNil(command.ErrWriter) {
         return command.ErrWriter

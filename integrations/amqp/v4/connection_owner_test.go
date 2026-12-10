@@ -177,3 +177,22 @@ func TestConnectionSource_ANilConnectionAndANilDialerAreRefusedAtTheDoor(t *test
         })
     }
 }
+
+func TestConnection_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    address := listenFakeBroker(t)
+
+    provider := NewProvider("melody", ProviderConfig{CloseTimeout: bound.Of(200 * time.Millisecond)})
+
+    connection, openErr := provider.Open(newReconnectRuntime(t.Context()), "amqp://guest:guest@"+address+"/?heartbeat=0")
+    if nil != openErr {
+        t.Fatalf("open the fake broker: %v", openErr)
+    }
+
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            t.Fatalf("expected a nil close context read as one without a deadline, got a panic: %v", recovered)
+        }
+    }()
+
+    _ = connection.CloseWithContext(nil)
+}

@@ -316,7 +316,7 @@ func (instance *keyRecordingLimiter) Refund(runtimeInstance containercontract.Ru
 type productionEnvironmentSource struct{}
 
 func (instance *productionEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction}, nil
+    return map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, melodyconfig.SecretKey: "0123456789abcdef0123456789abcdef"}, nil
 }
 
 func TestFirewallDoorRateLimit_TheLoginLimiterKeysTheClientTheKernelAttestsUnlessItsConfigNamesTheKey(t *testing.T) {

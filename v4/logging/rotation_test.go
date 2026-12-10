@@ -156,6 +156,7 @@ func TestNewReopenableFileWriter_ARotationFieldOutsideItsRuleIsRefusedNamingTheF
         "RotationConfig.MaxAge":         {MaxAge: bound.Of(time.Second)},
         "RotationConfig.MaxGenerations": {MaxGenerations: bound.Of(0)},
         "RotationConfig.Clock":          {Clock: typedNilClock},
+        "RotationConfig.Compress":       {MaxGenerations: bound.Of(1), Compress: true},
     }
 
     for field, rotation := range cases {

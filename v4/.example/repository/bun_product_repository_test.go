@@ -127,6 +127,9 @@ func TestBunProductRepository_UpdateOfTheDetailsLeavesThePictureKeyUnwritten(t *
     if false == strings.Contains(update, "`name` = 'Renamed'") || true == strings.Contains(update, "picture_key") || false == strings.Contains(update, "`version` = 4") {
         t.Fatalf("expected the details written under the next version and the picture key left, got %s", update)
     }
+    if "product/70726f642d37/stored" != product.PictureKey {
+        t.Fatalf("expected the updated product to answer the row's picture key read under the lock, got %q", product.PictureKey)
+    }
 }
 
 func TestBunProductRepository_AnUpdateNamingAnOlderVersionIsRefusedUnderTheRowLockAndWritesNothing(t *testing.T) {

@@ -4299,3 +4299,21 @@ func TestFileServer_AnIfMatchOrIfNoneMatchListSentOverSeveralLinesIsReadWhole(t 
         }
     }
 }
+
+func TestFileServer_AWholeBodyOverASourceThatMakesNoProgressAnswersErrNoProgress(t *testing.T) {
+    server := NewFileServer(Config{
+        Mode:       ModeEmbedded,
+        FileSystem: stallingFileSystem{FS: fstest.MapFS{"data.txt": &fstest.MapFile{Data: []byte("0123456789")}}},
+    })
+
+    statusCode, _, body, _ := serveReaderTestOpen(t, server, http.MethodGet, "/data.txt")
+    if http.StatusOK != statusCode {
+        t.Fatalf("expected 200, got %d", statusCode)
+    }
+
+    if readErr := readStallingBody(t, body); false == errors.Is(readErr, io.ErrNoProgress) {
+        t.Fatalf("expected io.ErrNoProgress, got %v", readErr)
+    }
+
+    _ = body.Close()
+}

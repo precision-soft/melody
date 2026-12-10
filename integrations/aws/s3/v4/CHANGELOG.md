@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `storage.go`: a multipart `Put`, of unknown size or of a known one past 16 MiB, refuses a body answering no byte and no error a hundred times in a row as `object storage body stalled`, the guard the size-checked path had, where it spun a core without end under a context with no deadline.
 - `storage.go`: a failed multipart `Put` aborts its own upload by id, where a cancelled one removed every incomplete upload of the key and so aborted a concurrent `Put` of the same key, and any other failure aborted nothing; the upload is driven part by part through `minio.Core`, each part with its `Content-MD5`, a known size read no further than one byte past it, a body cut mid-read refused, a body past ten thousand parts refused, and a known size above 5 TiB refused before anything is read. See the framework's `UPGRADE.md`.
 - `storage.go`: `Put` of a body of unknown size, a negative `size`, names a part size of 16 MiB, where the part size was left to the client, which sizes it for the largest object s3 holds and allocated a buffer of about 528 MiB for every such put; an object put this way is bounded at ten thousand parts, 156.25 GiB (160,000 MiB).
 - `plaintext_endpoint.go`: the plaintext endpoint warning names `Config.Insecure`, where it told the reader to set `Secure`, a field the fourth major no longer has.

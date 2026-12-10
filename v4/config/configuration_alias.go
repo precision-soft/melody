@@ -65,6 +65,8 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpSessionEmptyOnOutageKey, KernelHttpSessionEmptyOnOutage, ""),
         frameworkEnvironmentKey(HttpSessionCookieSecureKey, KernelHttpSessionCookieSecure, ""),
         frameworkEnvironmentKey(NamespaceKey, KernelNamespace, ""),
+        /* no default: outside development the boot refuses a missing one */
+        {Key: SecretKey, Parameter: KernelSecret, Field: SecretKey, Secret: true},
     }
 }
 

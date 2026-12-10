@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change** — `store.go`, `relay.go`, `repository.go`: `MarkSent`, `Reschedule`, `RescheduleUncharged` and `MarkDead` answer the new `ErrClaimLost` when their claim fence matched no row, where they answered nil; the relay leaves such a row to the instance holding it, no failure of the run and no `dead-lettered` or `send failed` record, and goes on with the batch.
+- **Behavioural change** — `relay_command.go`: `melody:outbox:relay --limit` refuses a negative value, which ran until interrupted as `0` does.
 - **Behavioural change**: on MySQL the schema's `headers` column is `LONGTEXT`, where a `TEXT` of 65,535 bytes refused, under a strict server, the enqueue of headers a raised `StoreConfig.Headers.MaxBytes` admits once their json escaping grows them; an existing table keeps its column, `ALTER TABLE melody_outbox MODIFY headers LONGTEXT NULL` its widening.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `store.go`: **Behavioural change**: `EnsureSchema` executes `SchemaStatements()`: the payload column is `LONGBLOB` on MySQL, where bun gave it `BLOB` and capped a message at 64 KiB, and the claim index is created with the table, and beside an existing table that lacks it on either dialect, on MySQL when `information_schema.STATISTICS` does not name it; a concurrent call that loses the index creation reads it back and accepts it on both dialects; a table that already exists keeps its columns, migrated by hand.

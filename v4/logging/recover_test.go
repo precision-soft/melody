@@ -18,7 +18,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* the marker tells a re-executed test binary that it is the child that has to survive the recovered exit error rather than the parent that watches it */
 const logOnRecoverExitProbeMarker = "MELODY_LOG_ON_RECOVER_EXIT_PROBE"
 
 func TestLogOnRecover_DoesNothingWhenNoPanic(t *testing.T) {
@@ -476,7 +475,6 @@ func TestResolveRecoveredExit_ForeignErrorCarriesThePanicStack(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child that exercises the shielded exit handler rather than the parent that watches its exit status */
 const exitHandlerShieldProbeMarker = "MELODY_EXIT_HANDLER_SHIELD_PROBE"
 
 type panickingProbeLogger struct{}
@@ -568,7 +566,6 @@ func TestLogOnRecoverAndExit_ShieldsTheHookAndTheRecord(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary which half of the budget probe it is: the hook is blocked in both, and what differs is whether the caller declared a budget at all */
 const exitHandlerBudgetProbeMarker = "MELODY_EXIT_HANDLER_BUDGET_PROBE"
 
 func TestLogOnRecoverAndExit_AnAbsentBudgetDoesNotDisarmTheShield(t *testing.T) {
@@ -649,7 +646,6 @@ func TestLogOnRecoverAndExit_AnAbsentBudgetDoesNotDisarmTheShield(t *testing.T) 
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child taking the exit that LogOnRecoverAndExit is named for */
 const logOnRecoverAndExitProbeMarker = "MELODY_LOG_ON_RECOVER_AND_EXIT_PROBE"
 
 func TestLogOnRecoverAndExit_TakesTheExitCodeOfTheRecoveredValue(t *testing.T) {
@@ -935,7 +931,6 @@ func TestLogOnRecoverAndExit_AcceptsTheRangeBoundsOnTheHealthyPass(t *testing.T)
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child taking the exit for a zero-value exit error */
 const zeroValueExitErrorProbeMarker = "MELODY_ZERO_VALUE_EXIT_ERROR_PROBE"
 
 func TestLogOnRecoverAndExit_ZeroValueExitErrorExitsWithTheCallersCode(t *testing.T) {
@@ -1095,7 +1090,6 @@ func TestWriteExitCertificate_PassesAnEmergencyOnlyThreshold(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child taking the exit whose certificate is asserted */
 const exitCertificateProbeMarker = "MELODY_EXIT_CERTIFICATE_PROBE"
 
 func TestLogOnRecoverAndExit_WritesTheCertificateForAnAlreadyLoggedError(t *testing.T) {
@@ -1205,7 +1199,6 @@ func TestRunShieldedStep_AnswersFalseForAStepThatPanicked(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child whose stderr has nowhere left to go */
 const exitEchoStalledProbeMarker = "MELODY_EXIT_ECHO_STALLED_PROBE"
 
 func TestLogOnRecoverAndExit_AStalledStderrDoesNotHoldTheExit(t *testing.T) {
@@ -1833,5 +1826,26 @@ func TestRunExitStepShieldedWithin_APanicEchoOnAStalledStderrDoesNotHoldAnUnlimi
         }
     case <-time.After(2 * time.Second):
         t.Fatal("the panic echo on a stalled stderr held the shield")
+    }
+}
+
+func TestRunExitStepShieldedWithin_RedactsACredentialInThePanicValueItReports(t *testing.T) {
+    readEnd, writeEnd, pipeErr := os.Pipe()
+    if nil != pipeErr {
+        t.Fatalf("pipe: %v", pipeErr)
+    }
+    savedStandardError := os.Stderr
+    os.Stderr = writeEnd
+
+    runExitStepShieldedWithin(time.Second, "probing", func(stepContext context.Context) {
+        panic("dial postgres://app:s3cr3t@db/app failed")
+    })
+
+    os.Stderr = savedStandardError
+    _ = writeEnd.Close()
+    written, _ := io.ReadAll(readEnd)
+
+    if true == strings.Contains(string(written), "s3cr3t") || false == strings.Contains(string(written), "postgres://xxxxx@db/app") {
+        t.Fatalf("expected the credential redacted, got %q", written)
     }
 }

@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Behavioural change** — `base_command.go`: a migration whose `Up` or `Down` panics fails its command with `migration panicked` (the panic value in the context, an error-valued panic as the cause) instead of ending the process: bun answers its walked group, so the migrations applied before the panic are reported under `data.migrations.applied`, and the lock is released; an `exception.Exit` keeps its panic and its code.
+- **Behavioural change** — `context.go`: `ContextConfig.Name` is refused at registration unless it is a lower-case ascii letter followed by lower-case ascii letters, digits, `_` or `-`, since it is typed in `db:<name>:*` and is the default manager name.
+- **Behavioural change** — `control_character.go`: the plain-text rendering also escapes the bidirectional controls U+202A–202E and U+2066–2069 and the zero-width U+200B–200F as `\uNNNN`, so a server's text cannot reorder what the terminal shows.
 - `command_create.go`: **Behavioural change**: `db:create` refuses a migration name given in several arguments, `db:create add invoice index`, where it kept the first word and dropped the rest; the readme names the five commands that reach the database, `db:create` opening none.
 - **Breaking** — `command_create.go`: `NewCreateGoCommand` is renamed `NewCreateCommand`, after the `*CreateCommand` it returns, as every other constructor of the family is named after its type.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
@@ -44,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `command_create.go`: a `db:create` without `--template` whose final rewrite fails before its rename removes bun's file, as the template branch did, so a re-run creates one migration, not a second.
 - `command_rollback.go`: a rollback whose un-mark failed and whose migrations table cannot be read afterwards reports the group under `rolledBackPossiblyStillRecorded` with a warning not to roll back again before checking the table, where it reported nothing and the next `db:rollback` ran the same `Down` again.
 - `context.go`: a migration context inherits `CommandConfig.CreateTemplatePath` from the base config handed to `RegisterContextCommands` unless it sets its own, as it inherits `UnlockTimeout`, where its `db:<name>:create` wrote bun's template.
 - `base_command.go`: every command constructor, `NewInitializeCommand`, `NewMigrateCommand`, `NewRollbackCommand`, `NewStatusCommand`, `NewUnlockCommand` and `NewCreateCommand`, refuses a nil migration set with a panic at construction, as `RegisterCommands` does, where the command failed only at its invocation.

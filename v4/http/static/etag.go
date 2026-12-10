@@ -15,7 +15,7 @@ import (
     "github.com/precision-soft/melody/v4/version"
 )
 
-/* GenerateEtag derives the entity tag from the size and the modification time at nanosecond resolution, or from the size and the build version for a filesystem with no modification time, as an embedded one is. The published tag is a truncated sha256 of that derivation, so it discloses neither. */
+/* GenerateEtag derives the entity tag from the size and the modification time, or the build version, hashed so it discloses neither. */
 func GenerateEtag(info fs.FileInfo, weak bool) string {
     if nil == info {
         return ""
@@ -40,7 +40,7 @@ func formatEtag(etag string, weak bool) string {
     return fmt.Sprintf("%q", etag)
 }
 
-/* preconditionsHold evaluates If-Match, else If-Unmodified-Since, ahead of If-None-Match as RFC 9110 orders them: If-Match by strong comparison, "*" met by any representation; If-Unmodified-Since, an unparsable date or an unknown modification time ignored, met when the file is not newer, to the second. */
+/* ordered as RFC 9110 orders them */
 func preconditionsHold(ifMatch string, ifUnmodifiedSince string, etag string, modified time.Time) bool {
     if "" != strings.TrimSpace(ifMatch) {
         for _, candidate := range strings.Split(ifMatch, ",") {
@@ -113,7 +113,7 @@ func (instance *FileServer) entityTag(relativePath string, fileInfo fs.FileInfo,
     return formatEtag(value, instance.config.weakEtag)
 }
 
-/* contentDigest is a truncated sha256 of a file's bytes, kept per path and size for the life of the server, since the bytes of a filesystem without modification times are fixed while it serves; one whose bytes change keeps the first digest, so such a filesystem must report modification times. */
+/* a filesystem without modification times serves fixed bytes, so the first digest is kept */
 func (instance *FileServer) contentDigest(relativePath string, fileInfo fs.FileInfo) (string, bool) {
     cacheKey := relativePath + "\x00" + strconv.FormatInt(fileInfo.Size(), 10)
     if nil != instance.contentTags {
@@ -129,7 +129,7 @@ func (instance *FileServer) contentDigest(relativePath string, fileInfo fs.FileI
 
     /* streamed, so a large embedded file is never held whole in memory */
     digest := sha256.New()
-    _, copyErr := io.Copy(digest, file)
+    _, copyErr := io.Copy(digest, &progressBoundedReader{reader: file})
     _ = file.Close()
     if nil != copyErr {
         return "", false

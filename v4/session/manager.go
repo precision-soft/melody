@@ -106,7 +106,7 @@ type ManagerConfig struct {
     /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out. */
     MaxSessionTtl bound.Duration
 
-    /* AbsoluteLifetime ends a session this long after its sign-in, the moment AdmitSession records an account on it, whatever its ttl, its own ttl or its touches: unlimited when left out, at least 1s; a session without a recorded account is not bound by it. */
+    /* AbsoluteLifetime ends a session this long after its sign-in, whatever its ttl. */
     AbsoluteLifetime bound.Duration
 }
 
@@ -116,16 +116,16 @@ const DefaultMaxSessionsPerAccount = 10
 /* SessionKeyAccount is the key the manager stores a session's account under beside its values: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyAccount = "_account"
 
-/* SessionKeyAdmissionPending marks the values of the save that precedes the session's admission, so a storage leaves the entry out of its account's index until Admit records it; Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+/* SessionKeyAdmissionPending marks the values of the save that precedes the session's admission. */
 const SessionKeyAdmissionPending = "_admissionPending"
 
 /* SessionKeyTtl is the key the manager stores a session's own ttl under beside its values, in bound's text form: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyTtl = "_ttl"
 
-/* SessionKeyWrittenAt is the key the manager stores the instant of a session's last save under beside its values, RFC 3339 in UTC with nanoseconds: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+/* SessionKeyWrittenAt is the key the manager stores the instant of a session's last save under. */
 const SessionKeyWrittenAt = "_writtenAt"
 
-/* SessionKeySignedInAt is the key the manager stores the instant of a session's sign-in under beside its values, RFC 3339 in UTC with nanoseconds: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
+/* SessionKeySignedInAt is the key the manager stores the instant of a session's sign-in under. */
 const SessionKeySignedInAt = "_signedInAt"
 
 func reservedSessionKeys() []string {
@@ -159,6 +159,47 @@ func SavedAccount(data map[string]any) string {
     account, _ := data[SessionKeyAccount].(string)
 
     return account
+}
+
+/* AdmittedValues answers the values Storage.Admit stores: a copy without SessionKeyAdmissionPending, and whether the values carried it. */
+func AdmittedValues(data map[string]any) (map[string]any, bool) {
+    if _, carried := data[SessionKeyAdmissionPending]; false == carried {
+        return data, false
+    }
+
+    admitted := make(map[string]any, len(data))
+    for key, value := range data {
+        if SessionKeyAdmissionPending != key {
+            admitted[key] = value
+        }
+    }
+
+    return admitted, true
+}
+
+/* ShortenedValues answers the values Storage.Shorten stores: a copy carrying recordedTtl at SessionKeyTtl, and whether that changed them; an absent recordedTtl changes nothing. */
+func ShortenedValues(data map[string]any, recordedTtl bound.Duration) (map[string]any, bool) {
+    if true == recordedTtl.IsAbsent() {
+        return data, false
+    }
+
+    ttlText, marshalErr := recordedTtl.MarshalText()
+    if nil != marshalErr {
+        return data, false
+    }
+
+    if current, isText := data[SessionKeyTtl].(string); true == isText && current == string(ttlText) {
+        return data, false
+    }
+
+    shortened := make(map[string]any, len(data)+1)
+    for key, value := range data {
+        shortened[key] = value
+    }
+
+    shortened[SessionKeyTtl] = string(ttlText)
+
+    return shortened, true
 }
 
 var managerTouchIntervalRule = bound.Rule[time.Duration]{
@@ -594,7 +635,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
             shortenTo = cutToRemaining(shortenTo, lifetimeLeft)
         }
 
-        instance.shortenClampedSession(runtimeInstance, sessionId, shortenTo)
+        instance.shortenClampedSession(runtimeInstance, sessionId, shortenTo, ttl)
     }
 
     return &Session{
@@ -636,9 +677,9 @@ func (instance *Manager) endSessionAtRead(runtimeInstance containercontract.Runt
     logger.Info(message, logContext)
 }
 
-/* shortenClampedSession brings the stored expiry under a lowered maximum without marking the session modified, so a request that only reads it saves nothing; a failure is a warning, the session's ttl staying clamped and the next shorten or save landing it. */
-func (instance *Manager) shortenClampedSession(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) {
-    _, shortenErr := instance.storage.Shorten(runtimeInstance, sessionId, ttl)
+/* not marked modified, so a request that only reads the session saves nothing */
+func (instance *Manager) shortenClampedSession(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, recordedTtl bound.Duration) {
+    _, shortenErr := instance.storage.Shorten(runtimeInstance, sessionId, ttl, sessioncontract.ShortenOptions{RecordedTtl: recordedTtl})
     if nil == shortenErr {
         return
     }

@@ -1888,12 +1888,15 @@ func TestContainerCommand_TheTeardownBlockNamesTheSerialGroup(t *testing.T) {
     b := &viewPairB{other: a}
     a.other = b
 
-    serviceContainer.MustRegister("pair.a", func(_ containercontract.Resolver) (*viewPairA, error) { return a, nil }, container.RegisterOptions{})
-    serviceContainer.MustRegister("pair.b", func(_ containercontract.Resolver) (*viewPairB, error) { return b, nil }, container.RegisterOptions{})
+    serviceContainer.MustRegister("pair.a", func(_ containercontract.Resolver) (*viewPairA, error) { return a, nil }, container.RegisterOptions{TypeRegistrationDisabled: true})
+    serviceContainer.MustRegister("pair.b", func(_ containercontract.Resolver) (*viewPairB, error) { return b, nil }, container.RegisterOptions{TypeRegistrationDisabled: true})
     serviceContainer.MustRegister("pair.alone", func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "alone"}, nil }, container.RegisterOptions{})
 
-    container.MustFromResolver[*viewPairA](t.Context(), serviceContainer, "pair.a")
-    container.MustFromResolver[*viewPairB](t.Context(), serviceContainer, "pair.b")
+    /* a walk keeps only what was filed before it, so each member is walked once the other is filed: the first installed again */
+    serviceContainer.MustOverrideProtectedInstance("pair.a", a, container.OverrideOptions{})
+    serviceContainer.MustOverrideProtectedInstance("pair.b", b, container.OverrideOptions{})
+    serviceContainer.MustOverrideProtectedInstance("pair.a", a, container.OverrideOptions{})
+
     container.MustFromResolver[*teardownViewStorage](t.Context(), serviceContainer, "pair.alone")
 
     rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer),

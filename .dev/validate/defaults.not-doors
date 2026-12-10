@@ -101,4 +101,6 @@ env:MELODY_NAMESPACE ~ the application's namespace, prefixing its queues, keys a
 env:MELODY_PROCESS_ROLE ~ selects which of the serving process's parts this process runs
 env:MELODY_PUBLIC_DIRECTORY ~ the directory static files are served from; the static guards, dot-prefixed elements and symlinks out of it, hold wherever it is
 env:MELODY_STATIC_EXCLUDED_PATHS ~ paths static serving leaves out; it narrows what is served and never widens it
+env:MELODY_SECRET ~ the framework secret's own value, a credential; it sets no limit and turns no refusal off, the boot judging it
 env:MELODY_STATIC_INDEX_FILE ~ the file a directory request is answered with
+v4/session/contract.ShortenOptions.RecordedTtl ~ the ttl a lowered maximum's shorten stores beside the moved expiry; the manager sets it, it guards nothing and loosens nothing

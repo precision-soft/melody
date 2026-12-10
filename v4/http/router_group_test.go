@@ -290,3 +290,17 @@ func TestRouteGroup_KeepsItsOwnCopyOfTheMaps(t *testing.T) {
         t.Fatalf("expected the group's default as built, got %+v", routeDefinition)
     }
 }
+
+func TestRouteGroup_AnEmptyDefaultKeyIsRefusedAsTheRoutesOwnIs(t *testing.T) {
+    group := NewRouter().Group(GroupConfig{PathPrefix: "/api", Defaults: map[string]string{"": "x"}})
+
+    testhelper.AssertPanicsWithError(t, func() {
+        group.Handle(
+            "/x",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                return EmptyResponse(200), nil
+            },
+            RouteOptions{Name: "a", Methods: []string{nethttp.MethodGet}},
+        )
+    }, "route default key may not be empty")
+}

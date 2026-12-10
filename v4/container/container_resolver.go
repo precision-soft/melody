@@ -19,6 +19,8 @@ import (
 type creationState struct {
     waitChannel     chan struct{}
     ownerContextId  uint64
+    /* the goroutine running the provider, so a later resolution on that same goroutine is known to block the creation it waits on */
+    ownerGoroutine  uint64
     lastCreationErr error
     /* the contexts blocked on waitChannel, so the owner drops their wait-graph edges under the lock that closes the channel; a stale edge would read as a cycle. A waiter that leaves early removes itself, so the count is the live waiters */
     waiterContextIds map[uint64]struct{}
@@ -29,7 +31,7 @@ type creationState struct {
 type createWithGuardLookupFunc func() (any, bool)
 type createWithGuardCreateFunc func(resolver containercontract.Resolver) (any, error, *providerDebugInfo)
 
-/* instanceStore is where a finished service is kept: the container's maps for a container provider, the driving scope for a scoped one. keep answers the value that ends up installed: an override that landed while the provider ran wins, overrideWins is raised, and the guard closes the value it built. */
+/* an override that landed while the provider ran wins */
 type instanceStore struct {
     keep func(value any) (keptValue any, overrideWins bool, err error)
 }
@@ -239,6 +241,7 @@ func (instance *container) serviceWithCreationGuardLocked(
     newState := &creationState{
         waitChannel:      make(chan struct{}),
         ownerContextId:   resolver.contextId,
+        ownerGoroutine:   currentGoroutineIdentifier(),
         lastCreationErr:  nil,
         waiterContextIds: make(map[uint64]struct{}),
     }
@@ -458,7 +461,6 @@ func (instance *container) serviceWithCreationGuardLocked(
     return createdValue, nil
 }
 
-/* refusalWithCloseFailure carries the failure of closing a value built too late on the refusal that answers its resolution: a melody refusal stays one, the close failure joined to its cause, so MustGet panics with it whole and errors.Is reaches both; without a close failure the refusal is answered as it is */
 func refusalWithCloseFailure(refusal error, closeErr error) error {
     if nil == closeErr {
         return refusal
@@ -472,7 +474,6 @@ func refusalWithCloseFailure(refusal error, closeErr error) error {
     return exception.NewError(melodyErr.Message(), melodyErr.Context(), errors.Join(melodyErr.CauseErr(), closeErr))
 }
 
-/* newCreationWaitCancelledError is the refusal of a waiter whose context ended before the creation finished; the cause is context.Cause, so errors.Is matches the cause set through WithCancelCause, or context.Canceled or context.DeadlineExceeded when none was set */
 func newCreationWaitCancelledError(ctx context.Context, creatingKey string, ownerContextId uint64, resolver *resolverContext) error {
     return exception.NewError(
         "service creation wait was cancelled by the caller context",
@@ -596,6 +597,28 @@ func (instance *container) ownsCreationInFlightLocked(
     for _, creations := range creationMaps {
         for _, state := range creations {
             if nil != state && contextId == state.ownerContextId {
+                return true
+            }
+        }
+    }
+
+    return false
+}
+
+/* ownsCreationOnGoroutineLocked answers whether the context owns a creation whose provider runs on the given goroutine, which a resolution on that goroutine blocks until it returns */
+func (instance *container) ownsCreationOnGoroutineLocked(
+    contextId uint64,
+    scopeInstance *scope,
+    goroutine uint64,
+) bool {
+    creationMaps := []map[string]*creationState{instance.creatingByName}
+    if nil != scopeInstance {
+        creationMaps = append(creationMaps, scopeInstance.creatingByName)
+    }
+
+    for _, creations := range creationMaps {
+        for _, state := range creations {
+            if nil != state && contextId == state.ownerContextId && goroutine == state.ownerGoroutine {
                 return true
             }
         }

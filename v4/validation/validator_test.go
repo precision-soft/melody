@@ -3751,3 +3751,38 @@ func TestValidator_EachLinkOfAPointerToInterfaceChainCostsTwoLevels(t *testing.T
         }
     }
 }
+
+type testRenderCountingMapKey struct {
+    name string
+}
+
+var testRenderCountingMapKeyRenders atomic.Int64
+
+func (instance testRenderCountingMapKey) String() string {
+    testRenderCountingMapKeyRenders.Add(1)
+
+    return instance.name
+}
+
+func TestValidator_AMapOfScalarValuesIsNotWalkedEntryByEntry(t *testing.T) {
+    validator := NewValidator(ValidatorConfig{})
+
+    type labelHolder struct {
+        Name   string                              `json:"name" validate:"notBlank"`
+        Labels map[testRenderCountingMapKey]string `json:"labels"`
+    }
+
+    testRenderCountingMapKeyRenders.Store(0)
+
+    validateErr := validator.Validate(testValidationRuntime(), labelHolder{
+        Name:   "named",
+        Labels: map[testRenderCountingMapKey]string{{name: "a"}: "1", {name: "b"}: "2", {name: "c"}: "3"},
+    }, ValidateOptions{})
+    if nil != validateErr {
+        t.Fatalf("unexpected error: %v", validateErr)
+    }
+
+    if renders := testRenderCountingMapKeyRenders.Load(); 0 != renders {
+        t.Fatalf("expected the scalar map not to be sorted or walked, its keys rendered %d times", renders)
+    }
+}

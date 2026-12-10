@@ -298,6 +298,13 @@ func (instance *capturingHolder) CloseWithContext(closeContext context.Context) 
 func registerCapturingPair(t *testing.T, serviceContainer containercontract.Container, recorder *closeOrderRecorder) {
     t.Helper()
 
+    registerCapturingPairInOrder(t, serviceContainer, recorder, false)
+}
+
+/* registerCapturingPairInOrder files the holder first when asked, so the walk of the holder runs before the storage it captured is filed */
+func registerCapturingPairInOrder(t *testing.T, serviceContainer containercontract.Container, recorder *closeOrderRecorder, holderFirst bool) {
+    t.Helper()
+
     captured := &closeOrderServiceB{recorder: recorder}
 
     if registerErr := serviceContainer.Register(
@@ -320,12 +327,22 @@ func registerCapturingPair(t *testing.T, serviceContainer containercontract.Cont
         t.Fatalf("unexpected register error: %v", registerErr)
     }
 
-    if _, getErr := FromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder"); nil != getErr {
-        t.Fatalf("unexpected get error: %v", getErr)
+    resolveHolder := func() {
+        if _, getErr := FromResolver[*capturingHolder](t.Context(), serviceContainer, "app.holder"); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+    }
+
+    if true == holderFirst {
+        resolveHolder()
     }
 
     if _, getErr := FromResolver[*closeOrderServiceB](t.Context(), serviceContainer, "app.storage"); nil != getErr {
         t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if false == holderFirst {
+        resolveHolder()
     }
 }
 
@@ -433,7 +450,7 @@ func defaultTeardownWalk() teardownWalkLimits {
     return teardownWalkLimits{depth: TeardownWalkDepthRule().Default, elements: TeardownWalkElementsRule().Default, nodes: TeardownWalkNodesRule().Default}
 }
 
-func walkHeldPointers(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}) []heldPointer {
+func walkHeldPointers(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}) []pointerIdentity {
     found, _ := heldPointerIdentities(root, opaqueIdentities, opaqueTypes, defaultTeardownWalk())
 
     return found

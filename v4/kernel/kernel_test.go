@@ -35,6 +35,7 @@ func newTestConfiguration(t *testing.T, environment string) configcontract.Confi
         &testEnvironmentSource{
             values: map[string]string{
                 config.EnvironmentNameKey: environment,
+                config.SecretKey:          "0123456789abcdef0123456789abcdef",
             },
         },
     )

@@ -309,7 +309,7 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
     return true, nil
 }
 
-func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Shorten"); nil != nilErr {
         return false, nilErr
     }
@@ -338,13 +338,20 @@ func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runti
     }
 
     entry, exists := instance.sessions[sessionId]
-    if false == exists || 0 == expiry {
+    if false == exists || (nil != entry.expiresAt && true == isLapsed(entry.expiresAt, now)) {
         return false, nil
     }
 
+    shortenedData, recorded := ShortenedValues(entry.data, options.RecordedTtl)
+    entry.data = shortenedData
+
     expiration := now.Add(expiry)
-    if nil != entry.expiresAt && (true == isLapsed(entry.expiresAt, now) || false == expiration.Before(*entry.expiresAt)) {
-        return false, nil
+    if 0 == expiry || (nil != entry.expiresAt && false == expiration.Before(*entry.expiresAt)) {
+        if true == recorded {
+            instance.sessions[sessionId] = entry
+        }
+
+        return recorded, nil
     }
 
     entry.expiresAt = &expiration
@@ -386,8 +393,13 @@ func (instance *InMemoryStorage) Admit(runtimeInstance containercontract.Runtime
         return sessioncontract.AdmitResult{}, errSessionNotStoredForAdmission(sessionId)
     }
 
-    if account != entry.admission.account {
-        entry.admission = instance.accountIndex.record(sessionId, account, entry.admission, now.UnixNano())
+    admittedData, settled := AdmittedValues(entry.data)
+    if account != entry.admission.account || true == settled {
+        entry.data = admittedData
+        if account != entry.admission.account {
+            entry.admission = instance.accountIndex.record(sessionId, account, entry.admission, now.UnixNano())
+        }
+
         instance.sessions[sessionId] = entry
     }
 

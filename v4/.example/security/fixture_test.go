@@ -12,6 +12,8 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -24,10 +26,39 @@ import (
     melodysessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
+type fixtureEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *fixtureEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return instance.values, nil
+}
+
 func plainRequest(t *testing.T) melodyhttpcontract.Request {
     t.Helper()
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+
+    /* the csrf secret of a session is derived from the framework secret the configuration holds */
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &fixtureEnvironmentSource{values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentDevelopment, melodyconfig.SecretKey: "example-test-framework-secret-0123456789"}})
+    if nil != environmentErr {
+        t.Fatalf("new environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("new configuration: %v", configurationErr)
+    }
+
+    melodycontainer.MustRegister[melodyconfigcontract.Configuration](
+        containerInstance,
+        melodyconfig.ServiceConfig,
+        func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
+            return configuration, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
     return melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/products/", nil), runtimeInstance, melodyhttp.RequestConfig{})

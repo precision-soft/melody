@@ -169,9 +169,9 @@ func requestOriginStatement(request httpcontract.Request, trustedOrigins []strin
         return true, "same-origin" != fetchSite && "none" != fetchSite
     }
 
-    /* "null", an opaque origin, parses to no host and is refused with any foreign one */
+    /* "null", an opaque origin, parses to no host: it names no origin the request's own could equal, an empty Host included */
     originUrl, parseErr := url.Parse(origin)
-    if nil != parseErr {
+    if nil != parseErr || "" == originUrl.Host {
         return true, true
     }
 

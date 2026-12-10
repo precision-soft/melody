@@ -53,7 +53,7 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
         }
 
-        if false == validDeviceIdentifier(body.DeviceIdentifier, deviceIdentifierMaximumBytes) {
+        if false == examplesecurity.ValidDeviceIdentifier(body.DeviceIdentifier, deviceIdentifierMaximumBytes) {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, deviceIdentifierRefusal(deviceIdentifierMaximumBytes)), nil
         }
         store, bindErr := examplesecurity.TokenStoreFromRuntime(runtimeInstance)
@@ -105,6 +105,12 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusInternalServerError, "the minted token did not resolve"), nil
         }
 
+        /* a minted credential keeps a record of its minter */
+        examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Info(
+            "an access token was issued to a device",
+            map[string]any{"userIdentifier": principal.UserIdentifier(), "deviceIdentifier": stored.DeviceIdentifier, "actor": service.ActorFromRuntime(runtimeInstance)},
+        )
+
         return melodyhttp.JsonResponse(nethttp.StatusCreated, IssuedToken{
             Token:            tokenString,
             DeviceIdentifier: stored.DeviceIdentifier,
@@ -120,13 +126,21 @@ func RevokeDevice(runtimeInstance melodycontainercontract.Runtime, request melod
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
     }
 
-    if false == validDeviceIdentifier(body.DeviceIdentifier, DeviceIdentifierMaximumBytesCeiling) {
+    if false == examplesecurity.ValidDeviceIdentifier(body.DeviceIdentifier, DeviceIdentifierMaximumBytesCeiling) {
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, deviceIdentifierRefusal(DeviceIdentifierMaximumBytesCeiling)), nil
     }
 
     userIdentifier := token.UserIdentifier()
 
-    return revokeAll(runtimeInstance, userIdentifier, body.DeviceIdentifier)
+    response, revokeErr := revokeAll(runtimeInstance, userIdentifier, body.DeviceIdentifier)
+    if nil == revokeErr {
+        examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+            "the access tokens of a device were revoked",
+            map[string]any{"userIdentifier": userIdentifier, "deviceIdentifier": body.DeviceIdentifier, "actor": service.ActorFromRuntime(runtimeInstance)},
+        )
+    }
+
+    return response, revokeErr
 }
 
 func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, body RevokeUserRequest) (melodyhttpcontract.Response, error) {

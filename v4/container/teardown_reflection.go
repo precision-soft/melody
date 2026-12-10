@@ -16,15 +16,9 @@ type teardownWalkLimits struct {
     nodes    int
 }
 
-/* heldPointer is one pointer a service was seen to hold: its identity and a reflect.Value of its target, which keeps the target alive so the address cannot be reused by another allocation. */
-type heldPointer struct {
-    identity  pointerIdentity
-    keepAlive reflect.Value
-}
-
 /* heldPointerIdentities answers which pointer identities a freshly built service value holds, transitively, so the teardown can order a provider that captured its collaborator. It is walked where the value is filed, not at teardown. Every word is read as memory another goroutine may be writing, so only pointer words and the struct and array layouts around them are read: interfaces, strings, slices, maps, funcs, chans and unsafe pointers are never entered, an atomic.Pointer excepted, which is read through its own atomic load, and a collaborator reached only through one of them keeps the order it had. The walk is breadth-first, so every pointer is entered once, at its shallowest depth; the second result reports that the node budget refused an item, so edges past it were not gained. */
-func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}, limits teardownWalkLimits) ([]heldPointer, bool) {
-    found := make([]heldPointer, 0)
+func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, opaqueTypes map[reflect.Type]struct{}, limits teardownWalkLimits) ([]pointerIdentity, bool) {
+    found := make([]pointerIdentity, 0)
     seen := make(map[pointerIdentity]struct{})
 
     type walkItem struct {
@@ -65,7 +59,7 @@ func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, o
 
         seen[identity] = struct{}{}
 
-        found = append(found, heldPointer{identity: identity, keepAlive: target})
+        found = append(found, identity)
 
         /* a service registered with TeardownReflectionDisabled is recorded as held and never entered */
         if _, opaque := opaqueIdentities[identity]; true == opaque {
@@ -213,7 +207,7 @@ func typeCanHoldIdentityUncached(valueType reflect.Type) bool {
     return false
 }
 
-/* releaseOpaqueIdentityLocked stops keeping a value its skipped node dropped, unless another skipped node still files it; a walk that recorded it as held keeps its own reference */
+/* releaseOpaqueIdentityLocked stops keeping a value its skipped node dropped, unless another skipped node still files it */
 func (instance *container) releaseOpaqueIdentityLocked(identity pointerIdentity) {
     for _, filedIdentity := range instance.opaqueIdentityByNodeKey {
         if identity == filedIdentity {
@@ -224,18 +218,22 @@ func (instance *container) releaseOpaqueIdentityLocked(identity pointerIdentity)
     delete(instance.opaqueIdentities, identity)
 }
 
-/* recordHeldIdentitiesLocked keeps what a service holds against its node, only under the waves. One pointer value is walked once however many nodes it is filed under and the record is shared; a re-filed node replaces its record. A node registered with TeardownReflectionDisabled is not walked: its value is kept as an identity other walks record and never enter. */
+/* recordHeldIdentitiesLocked keeps what a service holds against its node, only under the waves. One pointer value is walked once however many nodes it is filed under and the record is shared; a re-filed node replaces its record. A node registered with TeardownReflectionDisabled is not walked: its value is kept as an identity other walks record and never enter. Only the held identities that name a value filed by then are kept, as plain identities the container's own references keep from being reused; any other pointer the walk reached is dropped, so nothing the service later lets go of is kept alive. */
 func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any) {
     if false == instance.teardownInWaves {
         return
     }
 
     if nil == instance.heldIdentitiesByNodeKey {
-        instance.heldIdentitiesByNodeKey = make(map[string][]heldPointer)
-        instance.heldIdentitiesByValue = make(map[pointerIdentity][]heldPointer)
+        instance.heldIdentitiesByNodeKey = make(map[string][]pointerIdentity)
+        instance.heldIdentitiesByValue = make(map[pointerIdentity][]pointerIdentity)
+        instance.filedIdentities = make(map[pointerIdentity]struct{})
     }
 
     valueKey, hasPointer := pointerKeyOf(value)
+    if true == hasPointer {
+        instance.filedIdentities[valueKey] = struct{}{}
+    }
 
     if _, skipped := instance.reflectionSkippedNodeKeys[nodeKey]; true == skipped {
         delete(instance.heldIdentitiesByNodeKey, nodeKey)
@@ -266,7 +264,16 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
         }
     }
 
-    walked, budgetEnded := heldPointerIdentities(value, instance.opaqueIdentities, instance.opaqueTypes, instance.teardownWalk)
+    reached, budgetEnded := heldPointerIdentities(value, instance.opaqueIdentities, instance.opaqueTypes, instance.teardownWalk)
+
+    walked := make([]pointerIdentity, 0)
+
+    for _, identity := range reached {
+        if _, filed := instance.filedIdentities[identity]; true == filed {
+            walked = append(walked, identity)
+        }
+    }
+
     if true == budgetEnded {
         if nil == instance.teardownWalkBudgetEndedNodeKeys {
             instance.teardownWalkBudgetEndedNodeKeys = make(map[string]struct{})
@@ -279,6 +286,38 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
 
     if true == hasPointer {
         instance.heldIdentitiesByValue[valueKey] = walked
+    }
+}
+
+/* forgetEvictedIdentityLocked drops the identity of a value an override evicted once the container keeps it under no name and not for its teardown, from the filed set and from every record, since its address is free to be reused under another value; a type node only ever files a value a name or the teardown keeps */
+func (instance *container) forgetEvictedIdentityLocked(evicted any) {
+    evictedKey, hasPointer := pointerKeyOf(evicted)
+    if false == hasPointer || nil == instance.filedIdentities {
+        return
+    }
+
+    for _, filedValue := range instance.instances {
+        if filedKey, filedHasPointer := pointerKeyOf(filedValue); true == filedHasPointer && evictedKey == filedKey {
+            return
+        }
+    }
+
+    for _, replacedValue := range instance.replacedBuiltInstances {
+        if replacedKey, replacedHasPointer := pointerKeyOf(replacedValue); true == replacedHasPointer && evictedKey == replacedKey {
+            return
+        }
+    }
+
+    delete(instance.filedIdentities, evictedKey)
+
+    isEvicted := func(identity pointerIdentity) bool { return evictedKey == identity }
+
+    for nodeKey, held := range instance.heldIdentitiesByNodeKey {
+        instance.heldIdentitiesByNodeKey[nodeKey] = slices.DeleteFunc(slices.Clone(held), isEvicted)
+    }
+
+    for valueKey, held := range instance.heldIdentitiesByValue {
+        instance.heldIdentitiesByValue[valueKey] = slices.DeleteFunc(slices.Clone(held), isEvicted)
     }
 }
 
@@ -325,8 +364,8 @@ func (instance *container) teardownEdgesFromHeldIdentitiesLocked(valueOfNodeKey 
     heldCanonical := make(map[[2]string]struct{}, len(valueOfNodeKey))
 
     for nodeKey := range valueOfNodeKey {
-        for _, held := range instance.heldIdentitiesByNodeKey[nodeKey] {
-            heldNodeKey, isNode := nodeKeyOfIdentity[held.identity]
+        for _, heldIdentity := range instance.heldIdentitiesByNodeKey[nodeKey] {
+            heldNodeKey, isNode := nodeKeyOfIdentity[heldIdentity]
             if false == isNode {
                 continue
             }

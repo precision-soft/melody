@@ -16,7 +16,7 @@ type RecorderConfig struct {
     Logger      loggingcontract.Logger
 }
 
-/* NewRecorder builds a recorder over the storage; a nil or typed-nil storage, a typed-nil Logger and an owned storage carrying Close without CloseWithContext are refused. An AsyncStorage's drain goroutine ends only with its CloseWithContext, so a recorder built by hand over one sets OwnsStorage. */
+/* NewRecorder builds a recorder over the storage; a recorder built over an AsyncStorage sets OwnsStorage. */
 func NewRecorder(storage Storage, config RecorderConfig) *Recorder {
     if true == exception.IsNil(storage) {
         exception.Panic(exception.NewError("audit storage is nil", nil, nil))
@@ -55,7 +55,7 @@ func storageCarriesOnlyPlainClose(storage Storage) bool {
     return true == carriesPlainClose && false == carriesContextClose
 }
 
-/* Recorder writes an audit entry inside the caller's bun transaction, whose handle is the context it is given (WithDatabase, WithActor), so its doors take that context rather than a runtime: a runtime captured outside the transaction would record outside it. */
+/* Recorder writes an audit entry inside the caller's bun transaction, carried by the context it is given. */
 type Recorder struct {
     storage     Storage
     registry    *Registry
@@ -78,6 +78,11 @@ func (instance *Recorder) CloseWithContext(closeContext context.Context) error {
     })
     if false == isContextCloseable {
         return nil
+    }
+
+    /* a nil context means no deadline, as for the manager, so the storage is never handed one */
+    if nil == closeContext {
+        closeContext = context.Background()
     }
 
     return contextCloseable.CloseWithContext(closeContext)

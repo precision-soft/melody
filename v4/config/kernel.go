@@ -1,6 +1,7 @@
 package config
 
 import (
+    "crypto/rand"
     "os"
     "slices"
     "time"
@@ -84,6 +85,8 @@ type kernelConfiguration struct {
     logRotateCompress           bool
     cacheDirectoryMode          os.FileMode
     bootWarningsIgnored         []string
+    secret                      []byte
+    secretGenerated             bool
 }
 
 func (instance *kernelConfiguration) DefaultMode() string {
@@ -180,6 +183,50 @@ func checkedBootWarningsIgnored(codes []string) ([]string, error) {
     }
 
     return append([]string{}, codes...), nil
+}
+
+/* Secret answers a copy, so a caller cannot change the value every other reader sees. */
+func (instance *kernelConfiguration) Secret() []byte {
+    return append([]byte{}, instance.secret...)
+}
+
+func (instance *kernelConfiguration) SecretGenerated() bool {
+    return instance.secretGenerated
+}
+
+/* SecretMinimumBytes is the shortest MELODY_SECRET a process outside development boots with. */
+const SecretMinimumBytes = 32
+
+/* resolveKernelSecret refuses outside development a missing or short secret unless admitted, and draws a random one per process for a missing secret it admits; the refusal never carries the value */
+func resolveKernelSecret(secret string, environment string, weakSecretAdmitted bool) ([]byte, bool, error) {
+    strict := EnvironmentDevelopment != environment && false == weakSecretAdmitted
+
+    if "" == secret {
+        if true == strict {
+            return nil, false, exception.NewError(
+                "the framework secret is required outside development; set it to at least 32 random bytes",
+                exceptioncontract.Context{"environmentKey": SecretKey, "environment": environment, "minimumBytes": SecretMinimumBytes, "door": "ApplicationConfig.WeakSecretAdmitted"},
+                nil,
+            )
+        }
+
+        generated := make([]byte, SecretMinimumBytes)
+        if _, readErr := rand.Read(generated); nil != readErr {
+            return nil, false, exception.NewError("the framework secret could not be generated", exceptioncontract.Context{"environmentKey": SecretKey}, readErr)
+        }
+
+        return generated, true, nil
+    }
+
+    if true == strict && SecretMinimumBytes > len(secret) {
+        return nil, false, exception.NewError(
+            "the framework secret is shorter than its minimum outside development",
+            exceptioncontract.Context{"environmentKey": SecretKey, "environment": environment, "minimumBytes": SecretMinimumBytes, "secretBytes": len(secret), "door": "ApplicationConfig.WeakSecretAdmitted"},
+            nil,
+        )
+    }
+
+    return []byte(secret), false, nil
 }
 
 func (instance *kernelConfiguration) validate() error {

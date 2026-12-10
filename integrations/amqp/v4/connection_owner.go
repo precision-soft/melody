@@ -65,6 +65,10 @@ func (instance *Connection) CloseWithContext(closeContext context.Context) error
         return nil
     }
 
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.closeOnce.Do(func() {
         closeErr, _ := closeConnectionWithin(closeContext, teardownStretchWithin(closeContext, instance.closeTimeout), instance.closeTimeout, instance.raw)
         instance.closeErr = ignoringAlreadyClosed(closeErr)

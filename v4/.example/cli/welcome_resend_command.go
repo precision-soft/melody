@@ -301,13 +301,13 @@ func handedBackKeyOf(envelopeInstance melodymessagebuscontract.Envelope) string 
         return "id:" + messageId
     }
 
-    message := envelopeInstance.Message()
-    encoded, encodeErr := json.Marshal(message)
+    payload := envelopeInstance.Message()
+    encoded, encodeErr := json.Marshal(payload)
     if nil != encodeErr {
-        encoded = []byte(fmt.Sprintf("%#v", message))
+        encoded = []byte(fmt.Sprintf("%#v", payload))
     }
 
-    digest := sha256.Sum256(append([]byte(fmt.Sprintf("%T\x00", message)), encoded...))
+    digest := sha256.Sum256(append([]byte(fmt.Sprintf("%T\x00", payload)), encoded...))
 
     return "content:" + hex.EncodeToString(digest[:])
 }

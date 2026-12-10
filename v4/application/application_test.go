@@ -758,7 +758,7 @@ func newEnvironmentRefusalApplication(t *testing.T, mode string, environmentValu
         t.Fatalf("unexpected environment error: %v", environmentErr)
     }
 
-    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{})
+    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{WeakSecretAdmitted: true})
     if nil != configurationErr {
         t.Fatalf("unexpected configuration error: %v", configurationErr)
     }
@@ -913,7 +913,6 @@ func TestRegisterConfiguration_RefusesANameNothingConsumes(t *testing.T) {
     }, "unknown configuration name")
 }
 
-/* the marker tells a re-executed test binary that it is the child that must take the fatal exit rather than the parent that watches it; its value is the project directory whose log file the parent reads back */
 const runPanicPathProbeMarker = "MELODY_TEST_RUN_PANIC_PATH_PROBE"
 
 type panickingProbeApplicationCommand struct{}
@@ -1064,7 +1063,6 @@ func TestClose_SurvivesANilKernel(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child whose Boot must die and take the teardown hook with it rather than the parent that watches */
 const bootPanicTeardownProbeMarker = "MELODY_TEST_BOOT_PANIC_TEARDOWN_PROBE"
 
 func TestBoot_PanicPathRunsTheTeardownHook(t *testing.T) {
@@ -1133,7 +1131,6 @@ func TestBoot_PanicPathRunsTheTeardownHook(t *testing.T) {
     }
 }
 
-/* the marker tells a re-executed test binary that it is the child whose Boot must refuse a declared teardown dependency naming no service */
 const bootDanglingDeclarationProbeMarker = "MELODY_TEST_BOOT_DANGLING_DECLARATION_PROBE"
 
 func TestBoot_RefusesADeclaredTeardownDependencyNamingNoService(t *testing.T) {
@@ -2196,7 +2193,7 @@ func TestParameterRegistrar_AModuleMarksAParameterPublicThroughItsRegistrar(t *t
 
 func TestApplication_TheScopedServiceRegistrarAnswersTheConfiguredEnvironment(t *testing.T) {
     for _, environmentName := range []string{config.EnvironmentDevelopment, config.EnvironmentProduction} {
-        var registrar applicationcontract.ScopedServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName})
+        var registrar applicationcontract.ScopedServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName, config.SecretKey: applicationTestFrameworkSecret})
 
         if environmentName != registrar.Environment() {
             t.Fatalf("expected the scoped registrar to answer %q, got %q", environmentName, registrar.Environment())
@@ -2206,7 +2203,7 @@ func TestApplication_TheScopedServiceRegistrarAnswersTheConfiguredEnvironment(t 
 
 func TestApplication_TheServiceRegistrarAnswersTheConfiguredEnvironment(t *testing.T) {
     for _, environmentName := range []string{config.EnvironmentDevelopment, config.EnvironmentProduction} {
-        var registrar applicationcontract.ServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName})
+        var registrar applicationcontract.ServiceRegistrar = newEnvironmentKeyBootApplication(t, map[string]string{config.EnvironmentNameKey: environmentName, config.SecretKey: applicationTestFrameworkSecret})
 
         if environmentName != registrar.Environment() {
             t.Fatalf("expected the registrar to answer %q, got %q", environmentName, registrar.Environment())

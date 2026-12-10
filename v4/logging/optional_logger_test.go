@@ -1,6 +1,7 @@
 package logging_test
 
 import (
+    "context"
     "errors"
     "io"
     "os"
@@ -48,7 +49,7 @@ func TestResolveOptionalLogger_NilIsTheEmergencyLoggerEvenAfterItsClose(t *testi
         t.Fatalf("expected one emergency default, got %v / %v", first, second)
     }
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
 
     written := captureStandardError(t, func() {
         first.Error("a failure nobody else would see", nil)
@@ -135,14 +136,14 @@ func captureStandardError(t *testing.T, action func()) string {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
 
     written, readErr := io.ReadAll(readEnd)

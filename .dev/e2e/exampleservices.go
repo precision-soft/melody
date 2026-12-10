@@ -102,7 +102,7 @@ type exampleContainerDescription struct {
     TypeName string `json:"typeName"`
 }
 
-/* exampleProcessServiceInventoryOf answers the inventory one major's example is held to: the rows name their module path, and the fourth major adds the cipher of its integration module, the internal-auth signer, whose judged key id is kept under its lock, the catalogue schema it builds at boot, the prometheus registry the metrics module tears down, its four redis limiters and nonce guards and the catalogue's and the currencies' cache namespaces */
+/* exampleProcessServiceInventoryOf answers the inventory one major's example is held to: the rows name their module path, and the fourth major adds the cipher of its integration module, the internal-auth signer, whose judged key id is kept under its lock, the catalogue schema it builds at boot, the prometheus registry the metrics module tears down, its four redis limiters and nonce guards the catalogue's and the currencies' cache namespaces, the two layout-free stores and the welcome delivery repository */
 func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServiceClassification {
     inventory := make(map[string]processServiceClassification, len(exampleProcessServiceInventory)+1)
     for serviceName, classification := range exampleProcessServiceInventory {
@@ -123,6 +123,9 @@ func exampleProcessServiceInventoryOf(major exampleMajor) map[string]processServ
         inventory["service.session.storage"] = processServiceClassification{typeName: "*rueidis.SessionStorage", category: processServiceStore}
         inventory["service.example.cache.catalogue"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
         inventory["service.example.cache.currency"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
+        inventory["service.example.cache.welcome_email"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
+        inventory["service.example.cache.product_view"] = processServiceClassification{typeName: "*cache.Manager", category: processServiceStateless}
+        inventory["service.example.welcome_email_delivery_repository"] = processServiceClassification{typeName: "*repository.bunWelcomeEmailDeliveryRepository", category: processServiceStateless}
         inventory["service.outbox.transport"] = processServiceClassification{typeName: "*config.outboxRoutingTransport", category: processServiceConnection}
         inventory[exampleServiceNameOf(major, "opentelemetry.otlp.tracer_provider")] = processServiceClassification{typeName: "*otlp.TracerProviderHandle", category: processServiceConnection}
 

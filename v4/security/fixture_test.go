@@ -453,7 +453,7 @@ func newTestCompiledFirewallWithRoleHierarchy(name string, roleHierarchy *RoleHi
 type servedSecurityEnvironmentSource struct{}
 
 func (instance *servedSecurityEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction}, nil
+    return map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction, config.SecretKey: "0123456789abcdef0123456789abcdef"}, nil
 }
 
 func servedSecurityContainer(t *testing.T, kernelInstance *testKernel, logger loggingcontract.Logger) containercontract.Container {
@@ -676,6 +676,7 @@ type csrfProbe struct {
     body        string
     contentType string
     bodyReads   *atomic.Int64
+    emptyHost   bool
 }
 
 const csrfCappedMaxBodyBytes = 128
@@ -744,7 +745,7 @@ func (instance *csrfFixture) storedSession(t *testing.T, values map[string]any) 
         sessionInstance.Set(key, value)
     }
 
-    issuer := http.NewRequest(httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil), nil, http.RequestConfig{})
+    issuer := http.NewRequest(httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil), runtime.NewRequest(context.Background(), instance.container.NewScope()), http.RequestConfig{})
     if setErr := http.SetRequestSession(issuer, sessionInstance); nil != setErr {
         t.Fatalf("unexpected error: %v", setErr)
     }
@@ -787,6 +788,10 @@ func (instance *csrfFixture) serve(t *testing.T, probe csrfProbe) *httptest.Resp
 
     for name, value := range probe.headers {
         request.Header.Set(name, value)
+    }
+
+    if true == probe.emptyHost {
+        request.Host = ""
     }
 
     if "" != probe.sessionId {

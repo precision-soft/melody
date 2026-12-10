@@ -33,10 +33,14 @@ type LogTransport struct {
     logger loggingcontract.Logger
 }
 
-/* Send writes to the logger configured, else to the runtime's, else to the emergency logger, so a message is never dropped behind a successful send. It builds no wire message, so it answers the zero receipt. */
+/* Send writes to the logger configured, else to the runtime's, else to the emergency logger. */
 func (instance *LogTransport) Send(runtimeInstance containercontract.Runtime, message mailercontract.Message) (mailercontract.Receipt, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "mailer.LogTransport.Send"); nil != refuseErr {
         return mailercontract.Receipt{}, refuseErr
+    }
+
+    if judgeErr := judgeUndeliveredMessage(message); nil != judgeErr {
+        return mailercontract.Receipt{}, judgeErr
     }
 
     logger := instance.logger

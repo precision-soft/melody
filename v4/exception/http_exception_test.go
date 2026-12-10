@@ -290,3 +290,13 @@ func TestValidationFailed_FilesItsDetailUnderTheExportedContextKey(t *testing.T)
         t.Fatalf("expected the detail itself, got %#v", filed)
     }
 }
+
+func TestHttpException_AZeroValueAnswersAnInternalServerErrorStatus(t *testing.T) {
+    if nethttp.StatusInternalServerError != (&HttpException{}).StatusCode() {
+        t.Fatalf("expected 500 for the zero value, got %d", (&HttpException{}).StatusCode())
+    }
+
+    if 0 != (*HttpException)(nil).StatusCode() {
+        t.Fatalf("expected 0 for a nil receiver")
+    }
+}

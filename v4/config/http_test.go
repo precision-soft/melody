@@ -502,6 +502,14 @@ func TestNewHttpConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
             expectedMessage: "static index file is invalid",
         },
         {
+            name:            "a host without a port",
+            address:         "localhost",
+            defaultLocale:   "en",
+            publicDirectory: "public",
+            staticIndexFile: "index.html",
+            expectedMessage: "http address is invalid",
+        },
+        {
             name:            "a blank address",
             address:         "   ",
             defaultLocale:   "en",
@@ -541,6 +549,13 @@ func TestNewHttpConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
 
             if testCase.expectedMessage != httpErr.Error() {
                 t.Fatalf("expected %q, got %q", testCase.expectedMessage, httpErr.Error())
+            }
+
+            refusalContext := exception.FromError(httpErr).Context()
+            environmentKey, _ := refusalContext["environmentKey"].(string)
+            parameterName, _ := refusalContext["parameterName"].(string)
+            if false == strings.HasPrefix(environmentKey, "MELODY_") || false == strings.HasPrefix(parameterName, "kernel.") {
+                t.Fatalf("expected the refusal to name its key and parameter, got %v", refusalContext)
             }
         })
     }

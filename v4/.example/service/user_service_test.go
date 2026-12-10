@@ -129,6 +129,42 @@ func TestUserService_AuthenticateReadsTheAccountPastTheCache(t *testing.T) {
     }
 }
 
+type rolelessUsernameRepository struct {
+    repository.UserRepository
+}
+
+func (instance *rolelessUsernameRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (*entity.User, bool, error) {
+    user, found, findErr := instance.UserRepository.FindByUsername(runtimeInstance, username)
+    if nil == user {
+        return user, found, findErr
+    }
+
+    roleless := *user
+    roleless.Roles = nil
+
+    return &roleless, found, findErr
+}
+
+func TestUserService_AuthenticateRefusesARolelessAccountAsAWrongPassword(t *testing.T) {
+    backend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{CleanupInterval: melodybound.Of(time.Minute), Clock: melodyclock.NewSystemClock()})
+    manager := melodycache.NewManager(backend, examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    t.Cleanup(func() { _ = manager.CloseWithContext(context.Background()) })
+
+    userRepository, repositoryErr := repository.NewUserRepository(persistence.NewCatalogStorage(nil).WithAccountSeed(), &persistence.CatalogSchema{})
+    if nil != repositoryErr {
+        t.Fatalf("unexpected repository error: %v", repositoryErr)
+    }
+
+    userService := NewUserService(&rolelessUsernameRepository{UserRepository: userRepository}, manager, nil)
+
+    for _, password := range []string{"editor", "not-the-password"} {
+        user, authenticated, authenticateErr := userService.AuthenticateByUsernameAndPassword(exampleTestRuntime(), "editor", password)
+        if nil != authenticateErr || true == authenticated || nil != user {
+            t.Fatalf("expected a roleless account to be refused like a wrong password, without an error, for %q, got authenticated=%v user=%v err=%v", password, authenticated, user, authenticateErr)
+        }
+    }
+}
+
 type failingUsernameRepository struct {
     repository.UserRepository
 }

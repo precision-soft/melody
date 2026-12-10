@@ -3,8 +3,6 @@ package config
 import (
     "context"
     "database/sql"
-    "os"
-    "path/filepath"
     "testing"
     "time"
 
@@ -85,7 +83,7 @@ func TestLocalStorageDirectory_ReadsItsKey(t *testing.T) {
     }{
         {value: "/srv/objects", expected: "/srv/objects"},
         {value: " var/storage ", expected: "/tmp/melody/var/storage"},
-        {value: "", expected: filepath.Join(os.TempDir(), "melody-example-storage")},
+        {value: "", expected: "/tmp/melody/var/storage"},
     } {
         environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &stubEnvironmentSource{values: map[string]string{"APP_LOCAL_STORAGE_DIRECTORY": testCase.value}})
         if nil != environmentErr {

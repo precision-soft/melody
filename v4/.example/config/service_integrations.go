@@ -1,8 +1,6 @@
 package config
 
 import (
-    "os"
-    "path/filepath"
     "strings"
 
     melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
@@ -36,14 +34,17 @@ func (instance *Module) registerStorageService(registrar melodyapplicationcontra
     )
 }
 
-/* localStorageDirectory is APP_LOCAL_STORAGE_DIRECTORY, a relative value anchored to the project directory as APP_SESSION_FILE is, so a console run and the http process write one directory; the system's temporary directory under melody-example-storage when the key is empty */
+/* anchored to the project directory, so a console run and the http process write one directory */
 func (instance *Module) localStorageDirectory() string {
-    if directory := strings.TrimSpace(instance.parameterValue(parameterLocalStorageDirectory)); "" != directory {
-        return melodyconfig.AnchorPath(directory, instance.configuration.Kernel().ProjectDirectory())
+    directory := strings.TrimSpace(instance.parameterValue(parameterLocalStorageDirectory))
+    if "" == directory {
+        directory = defaultLocalStorageDirectory
     }
 
-    return filepath.Join(os.TempDir(), "melody-example-storage")
+    return melodyconfig.AnchorPath(directory, instance.configuration.Kernel().ProjectDirectory())
 }
+
+const defaultLocalStorageDirectory = "var/storage"
 
 func (instance *Module) registerLockerService(registrar melodyapplicationcontract.ServiceRegistrar) {
     /* the rueidis module registers the redis locker over the connection */
@@ -83,7 +84,6 @@ func (instance *Module) registerLockerService(registrar melodyapplicationcontrac
     )
 }
 
-/* registerArchiveLockerService publishes the archive's locker: with an archive wired, the advisory lock of the archive's database, resolved lazily through the archive handle's service; without one, the in-process locker, which is the whole exclusion an in-process archive needs. Without postgres the refresh records into its own process's archive, and the http server's history door answers an empty list. */
 func (instance *Module) registerArchiveLockerService(registrar melodyapplicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         persistence.ServiceArchiveLocker,
@@ -104,7 +104,7 @@ func (instance *Module) registerArchiveLockerService(registrar melodyapplication
 
             return melodypgsql.NewLocker(database, melodypgsql.LockerConfig{}), nil
         },
-        /* the framework's ServiceLocker registration above already claims the Locker contract on the type index, and this is a second implementation of it — asked for by name, because "the locker" of this application is that one and this is the archive's */
+        /* a second Locker implementation, asked for by name */
         melodycontainer.RegisterOptions{TypeRegistrationDisabled: true},
     )
 }

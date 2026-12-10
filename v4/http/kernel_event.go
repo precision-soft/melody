@@ -1,6 +1,7 @@
 package http
 
 import (
+    "reflect"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -17,6 +18,25 @@ import (
 func normalizedEventResponse(response httpcontract.Response) httpcontract.Response {
     if true == exception.IsNil(response) {
         return nil
+    }
+
+    return refuseNonComparableResponse(response)
+}
+
+/* refuseNonComparableResponse panics naming the type of a response the kernel could not tell apart by identity without panicking itself */
+func refuseNonComparableResponse(response httpcontract.Response) httpcontract.Response {
+    if nil == response {
+        return nil
+    }
+
+    if responseType := reflect.TypeOf(response); false == responseType.Comparable() {
+        exception.Panic(
+            exception.NewError(
+                "a response must be of a comparable type, a pointer for instance",
+                exceptioncontract.Context{"type": responseType.String()},
+                nil,
+            ),
+        )
     }
 
     return response
@@ -307,7 +327,7 @@ type KernelExceptionEvent struct {
     unavailableRetryAfter time.Duration
 }
 
-/* UnavailableRetryAfter is the Retry-After a marked infrastructure failure is answered with, the delay the kernel was configured with; a listener that builds its own response sets it with SetRetryAfter, one that answers through RenderExceptionResponse passes it in ExceptionRenderOptions. */
+/* UnavailableRetryAfter is the Retry-After a marked infrastructure failure is answered with. */
 func (instance *KernelExceptionEvent) UnavailableRetryAfter() time.Duration {
     return instance.unavailableRetryAfter
 }
@@ -328,7 +348,7 @@ func (instance *KernelExceptionEvent) Response() httpcontract.Response {
     return instance.response
 }
 
-/* SetResponse answers the event and ends the dispatch: the first responder wins, and a listener that must see every error sits at a higher priority; a listener running after a failure answers only through ListenerConfig.Failure.ReplacesResponseAfterFailure. */
+/* SetResponse answers the event and ends the dispatch: the first responder wins. */
 func (instance *KernelExceptionEvent) SetResponse(response httpcontract.Response) {
     response = normalizedEventResponse(response)
     if false == instance.admitAfterFailureWrite(afterFailureWriteResponse, instance.response, response, nil, response == instance.response) {

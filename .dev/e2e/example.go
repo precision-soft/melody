@@ -776,11 +776,12 @@ func assertExampleLoginFlow(major exampleMajor, client *exampleClient) {
     pass("[%s] the catalogue answered the ROLE_USER session with its viewer's roles", major.label)
 
     refusedPage := client.call("GET", "/products/", "text/html", "", "")
-    logoutExit := `href="/logout/">Log out<`
+    logoutExit := regexp.MustCompile(regexp.QuoteMeta(`href="/logout/">Log out<`))
     if true == major.firewallDoors {
-        logoutExit = `action="/logout/" class="d-inline"><button class="btn btn-primary" type="submit">Log out<`
+        /* the logout door checks the csrf token, so the refusal page's form carries the session's */
+        logoutExit = regexp.MustCompile(`action="/logout/" class="d-inline"><input name="_csrf_token" type="hidden" value="[A-Za-z0-9_-]+"/><button class="btn btn-primary" type="submit">Log out<`)
     }
-    if http.StatusForbidden != refusedPage.statusCode || false == strings.Contains(refusedPage.body, logoutExit) || false == strings.Contains(refusedPage.body, `href="/catalogue/">Home<`) {
+    if http.StatusForbidden != refusedPage.statusCode || false == logoutExit.MatchString(refusedPage.body) || false == strings.Contains(refusedPage.body, `href="/catalogue/">Home<`) {
         fail("[%s] /products/ answered %d to the ROLE_USER session without the refusal page's exits: %s", major.label, refusedPage.statusCode, exampleTruncate(refusedPage.body))
     }
     pass("[%s] the product list refused the ROLE_USER session with a page offering the catalogue and the logout", major.label)

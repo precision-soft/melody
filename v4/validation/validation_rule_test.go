@@ -434,3 +434,11 @@ func TestParseValidationTag_EveryRefusalNamesItsReason(t *testing.T) {
         }
     }
 }
+
+func TestParseValidationTag_ARepeatedParameterIsRefused(t *testing.T) {
+    _, parseErr := parseValidationTagUncached(`min(value=3,value=8)`)
+    melodyErr, isMelodyErr := parseErr.(*exception.Error)
+    if false == isMelodyErr || "repeated parameter" != melodyErr.Context()["reason"] || "value" != melodyErr.Context()["parameter"] {
+        t.Fatalf("expected a repeated parameter refused, got %v", parseErr)
+    }
+}

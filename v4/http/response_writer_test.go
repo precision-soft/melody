@@ -5,6 +5,7 @@ import (
     nethttp "net/http"
     "net/http/httptest"
     "strings"
+    "sync/atomic"
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -534,4 +535,46 @@ func TestWriteResponse_RefusesSwitchingProtocolsBeforeAnythingIsWritten(t *testi
     if false == body.closed.Load() {
         t.Fatal("expected the refused response's body closed")
     }
+}
+
+func TestWriteToHttpResponseWriter_AnswersABodilessStatusWithoutItsBodyOverARealConnection(t *testing.T) {
+    for _, statusCode := range []int{nethttp.StatusNoContent, nethttp.StatusNotModified} {
+        body := &closingStringReader{Reader: strings.NewReader("deleted")}
+        writeErrs := make(chan error, 1)
+        server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, httpRequest *nethttp.Request) {
+            response := &Response{statusCode: statusCode, headers: make(nethttp.Header), bodyReader: body}
+            response.Headers().Set("X-Trace", "1")
+            writeErrs <- WriteToHttpResponseWriter(nil, nil, writer, response)
+        }))
+
+        clientResponse, requestErr := server.Client().Get(server.URL)
+        if nil != requestErr {
+            server.Close()
+            t.Fatalf("%d: expected the response answered, got %v", statusCode, requestErr)
+        }
+        clientResponse.Body.Close()
+        server.Close()
+
+        if writeErr := <-writeErrs; nil != writeErr {
+            t.Fatalf("%d: expected no write error, got %v", statusCode, writeErr)
+        }
+
+        if statusCode != clientResponse.StatusCode || "1" != clientResponse.Header.Get("X-Trace") {
+            t.Fatalf("%d: expected the status and its headers, got %d %v", statusCode, clientResponse.StatusCode, clientResponse.Header)
+        }
+
+        if false == body.closed.Load() {
+            t.Fatalf("%d: expected the unwritten body closed", statusCode)
+        }
+    }
+}
+
+type closingStringReader struct {
+    *strings.Reader
+    closed atomic.Bool
+}
+
+func (instance *closingStringReader) Close() error {
+    instance.closed.Store(true)
+    return nil
 }

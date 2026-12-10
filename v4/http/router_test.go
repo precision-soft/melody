@@ -3,6 +3,7 @@ package http
 import (
     "context"
     "errors"
+    "fmt"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -1411,5 +1412,51 @@ func TestRouter_ABoundCatchAllWhoseEncodedSeparatorsSurroundADotDotGeneratesItsP
 
     if _, refusedErr := generator.GeneratePath("files.serve", httpcontract.PathOptions{Parameters: map[string]string{"path": "a/../b"}}); nil == refusedErr {
         t.Fatalf("expected a dot-dot segment of its own still refused")
+    }
+}
+
+func TestRouter_APercentSignInAStaticSegmentIsServedAndGeneratedEscaped(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    router.Handle(
+        "/sale/50%off",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return EmptyResponse(200), nil
+        },
+        RouteOptions{Name: "sale", Methods: []string{nethttp.MethodGet}},
+    )
+
+    generatedPath, generateErr := urlGenerator.GeneratePath("sale", httpcontract.PathOptions{})
+    if nil != generateErr || "/sale/50%25off" != generatedPath {
+        t.Fatalf("expected /sale/50%%25off, got %q %v", generatedPath, generateErr)
+    }
+
+    recorder := httptest.NewRecorder()
+    NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, generatedPath, nil))
+    if 200 != recorder.Code {
+        t.Fatalf("expected the generated path served, got %d", recorder.Code)
+    }
+}
+
+func TestRouter_Handle_RefusesAPercentEscapedStaticSegment(t *testing.T) {
+    for _, pattern := range []string{"/a%20b", "/files/%2Fx", "/x/y%7e", "/x/%252F"} {
+        func() {
+            defer func() {
+                recovered := recover()
+                if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "must be written decoded") {
+                    t.Fatalf("%s: expected the escaped static refused, got %v", pattern, recovered)
+                }
+            }()
+
+            NewRouter().Handle(
+                pattern,
+                func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                    return EmptyResponse(200), nil
+                },
+                RouteOptions{Methods: []string{nethttp.MethodGet}},
+            )
+        }()
     }
 }

@@ -98,8 +98,8 @@ type Application struct {
     bootWarnings              []internal.BootWarning
     /* the run writes the boot warnings when it starts and an exit handler when the process dies before that, so the two never write them twice */
     bootWarningsWritten       bool
-    /* disarmLogTransportWarning takes back the hook armLogTransportWarningAfterBoot installed, at the close */
-    disarmLogTransportWarning func()
+    /* disarmBuiltValueWarnings takes back the hooks armBuiltValueWarningsAfterBoot installed, at the close */
+    disarmBuiltValueWarnings []func()
     bootWarningRegistry       *internal.BootWarningRegistry
     /* the module that declared each code, so a second declaration names both owners */
     bootWarningOwners         map[string]string
@@ -229,10 +229,9 @@ func (instance *Application) Boot() kernelcontract.Kernel {
 
     instance.checkDefaultSessionStorageBound()
     instance.collectDefaultInMemoryBackendWarnings()
-    instance.collectTotpInMemoryReplayGuardOutsideDevelopment()
-    instance.collectHmacInMemoryNonceGuardOutsideDevelopment()
 
     instance.bootWarnings = append(instance.bootWarnings, ignoredProcessEnvironmentBootWarnings(configuration, os.Environ())...)
+    instance.collectGeneratedSecretWarning()
 
     instance.bootCli()
 
@@ -371,7 +370,7 @@ func (instance *Application) RegisterParameter(
     instance.registerParameter(name, value, false)
 }
 
-/* RegisterSecretParameter declares a parameter holding a credential. It is registered and resolved like any other; the marking only has it, and every parameter whose template reads it, rendered with its value redacted in the configuration listing. */
+/* RegisterSecretParameter declares a parameter holding a credential, rendered redacted in the configuration listing. */
 func (instance *Application) RegisterSecretParameter(
     name string,
     value any,
@@ -389,7 +388,7 @@ func (instance *Application) MarkParameterSecretOptional(name string) {
     instance.markParameterSecret(name, true)
 }
 
-/* MarkParameterPublic exempts a parameter and the environment key feeding it from ApplicationConfig.SecretNamePatterns; a name naming nothing at the end of the boot refuses it, and MarkParameterPublicOptional marks one this environment may not define. */
+/* MarkParameterPublic exempts a parameter and its environment key from ApplicationConfig.SecretNamePatterns. */
 func (instance *Application) MarkParameterPublic(name string) {
     instance.markParameterPublic(name, false)
 }
@@ -535,7 +534,7 @@ func (instance *Application) registerParameter(
     instance.configuration.RegisterRuntime(name, value)
 }
 
-/* Configuration exposes the loaded configuration before boot, so wiring code in the composition root can read parameters, the ones melody registers from the .env files included, without os.Getenv. A service resolved from the container reads config through the resolver. */
+/* Configuration exposes the loaded configuration before boot, for the composition root. */
 func (instance *Application) Configuration() configcontract.Configuration {
     return instance.configuration
 }
@@ -555,7 +554,7 @@ func (instance *Application) Mode() string {
     return instance.runtimeFlags.Mode()
 }
 
-/* Run serves the application once: a second call, or one after HttpHandler handed the handler out, panics naming the misuse, before anything is booted or marked serving. A handler build in progress is waited for, so a build that hands nothing out leaves Run to serve. */
+/* Run serves the application once; a second call, or one after HttpHandler, panics. */
 func (instance *Application) Run() {
     /* the build holds the mutex until it decided whether the handler is out, so the claim read here is never one a build may still release */
     instance.httpHandlerMutex.Lock()
@@ -860,8 +859,8 @@ func (instance *Application) writeBootWarnings(logger loggingcontract.Logger) {
     if nil != instance.configuration && false == exception.IsNil(instance.configuration.Kernel()) {
         ignored = instance.configuration.Kernel().BootWarningsIgnored()
 
-        instance.collectLogTransportOutsideDevelopment()
-        defer instance.armLogTransportWarningAfterBoot(logger, ignored)
+        instance.collectBuiltValueWarnings()
+        defer instance.armBuiltValueWarningsAfterBoot(logger, ignored)
     }
 
     for _, bootWarning := range instance.bootWarnings {
@@ -893,6 +892,24 @@ func (instance *Application) refuseHttpServingLimitsAtBoot() {
             exception.Panic(exception.FromError(staticErr))
         }
     }
+}
+
+/* a generated secret differs per process, so a second replica or a restart refuses every csrf token derived before it */
+func (instance *Application) collectGeneratedSecretWarning() {
+    if false == instance.configuration.Kernel().SecretGenerated() {
+        return
+    }
+
+    /* only the http process derives csrf tokens from the secret */
+    if nil != instance.runtimeFlags && config.ModeCli == instance.runtimeFlags.Mode() {
+        return
+    }
+
+    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+        Name:    internal.BootWarningNameKernelSecretGenerated,
+        Message: "`" + config.SecretKey + "` is unset, so the framework secret is a random value of this process: a second replica or a restart derives other csrf tokens; set it to at least 32 random bytes",
+        Context: loggingcontract.Context{"environmentKey": config.SecretKey, "environment": instance.configuration.Kernel().Environment()},
+    })
 }
 
 /* every built-in parameter has a development default, so such a binary would serve in dev with the debug tooling on */

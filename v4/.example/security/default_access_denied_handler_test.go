@@ -5,6 +5,7 @@ import (
     "io"
     nethttp "net/http"
     "net/http/httptest"
+    "regexp"
     "strings"
     "testing"
 
@@ -33,10 +34,35 @@ func TestDefaultAccessDeniedHandlerAnswersABrowserWithAnHtmlForbidden(t *testing
         t.Fatalf("the body could not be read: %v", readErr)
     }
 
-    for _, expected := range []string{`href="javascript:history.back()">Back<`, `href="/catalogue/">Home<`, `action="/logout/" class="d-inline"><button class="btn btn-primary" type="submit">Log out<`} {
+    for _, expected := range []string{`href="javascript:history.back()">Back<`, `href="/catalogue/">Home<`, `action="/logout/" class="d-inline"><input name="_csrf_token" type="hidden" value=""/><button class="btn btn-primary" type="submit">Log out<`} {
         if false == strings.Contains(string(body), expected) {
             t.Fatalf("expected the refusal page to offer %s, got %q", expected, string(body))
         }
+    }
+}
+
+func TestDefaultAccessDeniedHandlerSignsOutWithTheSessionsCsrfToken(t *testing.T) {
+    request, _ := requestCarryingSession(t)
+    request.HttpRequest().Header.Set("Accept", "text/html")
+
+    response, handleErr := NewDefaultAccessDeniedHandler("/catalogue/", "/logout/").Handle(nil, request, errors.New("denied"))
+    if nil != handleErr || nethttp.StatusForbidden != response.StatusCode() {
+        t.Fatalf("expected an html 403, got %v, %v", response, handleErr)
+    }
+
+    body, readErr := io.ReadAll(response.BodyReader())
+    if nil != readErr {
+        t.Fatalf("the body could not be read: %v", readErr)
+    }
+
+    matched := regexp.MustCompile(`<form method="post" action="/logout/" class="d-inline"><input name="_csrf_token" type="hidden" value="([A-Za-z0-9_-]+)"/>`).FindSubmatch(body)
+    if nil == matched {
+        t.Fatalf("expected the logout form to carry the csrf field, got %q", string(body))
+    }
+
+    verified, verifyErr := melodyhttp.VerifyCsrfToken(request, string(matched[1]))
+    if nil != verifyErr || false == verified {
+        t.Fatalf("expected the field to hold a token of the session, got %v, %v", verified, verifyErr)
     }
 }
 

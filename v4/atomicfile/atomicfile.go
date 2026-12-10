@@ -111,10 +111,29 @@ func Write(path string, payload []byte, config WriteConfig) error {
     }
 
     if directorySyncErr := syncDirectory(directory); nil != directorySyncErr {
-        return fmt.Errorf("%w: %w", ErrDirectorySync, directorySyncErr)
+        return &directorySyncError{path: path, directory: directory, causeErr: directorySyncErr}
     }
 
     return nil
+}
+
+/* directorySyncError keeps the text a caller printing the error shows and names the path through its context, as every other failure of Write does */
+type directorySyncError struct {
+    path      string
+    directory string
+    causeErr  error
+}
+
+func (instance *directorySyncError) Error() string {
+    return fmt.Sprintf("%s: %s", ErrDirectorySync.Error(), instance.causeErr.Error())
+}
+
+func (instance *directorySyncError) Unwrap() []error {
+    return []error{ErrDirectorySync, instance.causeErr}
+}
+
+func (instance *directorySyncError) Context() exceptioncontract.Context {
+    return exceptioncontract.Context{"path": instance.path, "directory": instance.directory}
 }
 
 func existingFileMode(path string) (os.FileMode, bool) {

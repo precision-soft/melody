@@ -251,7 +251,7 @@ func (instance *gatedConn) SetDeadline(t time.Time) error {
     return deadlineErr
 }
 
-/* OnPastDeadlineArmed runs the callback inside SetDeadline once a deadline already behind it is armed, before the caller goes on, so a test orders what the caller does next against what the expired deadline triggers elsewhere. */
+/* OnPastDeadlineArmed runs the callback inside SetDeadline once a deadline already behind it is armed. */
 func (instance *gatedConn) OnPastDeadlineArmed(callback func()) {
     instance.mutex.Lock()
     instance.pastDeadlineArmed = callback
@@ -770,14 +770,14 @@ func captureStandardError(t *testing.T, action func()) string {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
 
     written, readErr := io.ReadAll(readEnd)

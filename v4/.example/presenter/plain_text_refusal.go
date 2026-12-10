@@ -13,7 +13,7 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* renderEnvelopeWith serializes an envelope through the negotiated serializer, except a refusal for a text/plain client, which leads with its status and errors on one line, as the framework's error body does, where the serializer would write the envelope's fields in their order. A success keeps the serializer's rendering. */
+/* renderEnvelopeWith writes a refusal to a text/plain client as the framework's error body does. */
 func renderEnvelopeWith(
     statusCode int,
     payload ApiResponse[any],
@@ -131,7 +131,7 @@ func labelled(label string, text string) string {
 func escapeEntryText(text string) string {
     var builder strings.Builder
     for _, character := range text {
-        if true == unicode.IsControl(character) {
+        if true == unicode.IsControl(character) || '\u2028' == character || '\u2029' == character {
             quoted := strconv.QuoteRune(character)
             builder.WriteString(quoted[1 : len(quoted)-1])
 

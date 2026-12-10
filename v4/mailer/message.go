@@ -46,12 +46,11 @@ var structuredIdentifierHeaders = map[string]struct{}{
     "content-id":  {},
 }
 
-/* RenderMessage renders the message as the transports write it: an address that is not a bare addr-spec, a custom header set under two spellings and one of the headers the message's own fields write are refused, and the custom headers are written in the order of their names. */
+/* RenderMessage renders the message as the transports write it. */
 func RenderMessage(message mailercontract.Message) ([]byte, error) {
     return renderMessage(message, messageIdOf(message))
 }
 
-/* messageIdOf answers the Message-ID the wire message carries: the caller's own header, trimmed, when it set one with a value, else one minted for the sender, so the header and a receipt are one value. A message carrying the header under two spellings is refused by renderMessage. */
 func messageIdOf(message mailercontract.Message) string {
     if callerMessageId, _ := callerMessageIdOf(message.Headers); "" != callerMessageId {
         return callerMessageId
@@ -62,6 +61,19 @@ func messageIdOf(message mailercontract.Message) string {
     }
 
     return newMessageId(message.From.Email)
+}
+
+/* judgeUndeliveredMessage refuses, for a transport that delivers nothing, what the smtp transport would refuse: a message it cannot render or that names no recipient */
+func judgeUndeliveredMessage(message mailercontract.Message) error {
+    if _, renderErr := renderMessage(message, messageIdOf(message)); nil != renderErr {
+        return renderErr
+    }
+
+    if 0 == len(recipients(message)) {
+        return exception.NewError("mailer message has no recipients", nil, nil)
+    }
+
+    return nil
 }
 
 func renderMessage(message mailercontract.Message, messageId string) ([]byte, error) {
@@ -149,6 +161,12 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
         writeBodyEntity(&builder, message)
 
         return []byte(builder.String()), nil
+    }
+
+    for _, attachment := range message.Attachments {
+        if contentTypeErr := validateAttachmentContentType(attachment.ContentType); nil != contentTypeErr {
+            return nil, contentTypeErr
+        }
     }
 
     inlineAttachments, regularAttachments := partitionAttachments(message.Attachments)
@@ -470,7 +488,13 @@ func foldHeaderLine(name string, value string) string {
     lineLength := len(name) + 1
 
     for _, word := range strings.Split(value, " ") {
-        if lineLength+1+len(word) > maxHeaderLineLength {
+        /* an empty word is a space of a run or a trailing one: folding before it could leave a continuation line of white space only, obsolete syntax (RFC 5322 3.2.2), so it stays on the line until the hard limit */
+        foldLimit := maxHeaderLineLength
+        if "" == word {
+            foldLimit = maxHardHeaderLineLength
+        }
+
+        if lineLength+1+len(word) > foldLimit {
             builder.WriteString(lineBreak)
             builder.WriteString(" ")
             lineLength = 1
@@ -535,7 +559,7 @@ func writeAttachment(builder *strings.Builder, attachment mailercontract.Attachm
         contentType = "application/octet-stream"
     }
 
-    builder.WriteString("Content-Type: " + headerSanitizer.Replace(contentType) + lineBreak)
+    builder.WriteString("Content-Type: " + contentType + lineBreak)
     builder.WriteString("Content-Transfer-Encoding: base64" + lineBreak)
 
     if "" != attachment.ContentId {
@@ -554,6 +578,22 @@ func writeAttachment(builder *strings.Builder, attachment mailercontract.Attachm
     builder.WriteString(lineBreak)
     builder.WriteString(encodeBase64Lines(attachment.Content))
     builder.WriteString(lineBreak)
+}
+
+/* validateAttachmentContentType refuses a media type the attachment's Content-Type line would carry as 8-bit, control or overlong bytes, since that line is written unencoded and unfolded */
+func validateAttachmentContentType(contentType string) error {
+    for index := 0; index < len(contentType); index++ {
+        character := contentType[index]
+        if (character < 0x20 && '\t' != character) || 0x7E < character {
+            return exception.NewError("mailer attachment ContentType contains a control character or a byte outside printable ascii", map[string]any{"contentType": internal.BoundDiagnosticText(contentType)}, nil)
+        }
+    }
+
+    if len("Content-Type: ")+len(contentType) > maxHardHeaderLineLength {
+        return exception.NewError("mailer attachment ContentType is too long for one header line", map[string]any{"contentTypeBytes": len(contentType), "limitBytes": maxHardHeaderLineLength - len("Content-Type: ")}, nil)
+    }
+
+    return nil
 }
 
 /* validateHeaderName refuses a field name that is empty or carries a byte outside RFC 5322 ftext, the printable characters other than the colon */
@@ -616,7 +656,7 @@ func validateCustomHeaderTokens(name string, value string) error {
     return nil
 }
 
-/* validateInlineContentId refuses a Content-ID, a single msg-id token, that carries whitespace, a control character or a character outside printable ascii, or that is too long for one 998-octet continuation line with its leading space, since folding would corrupt it. */
+/* folding would corrupt a Content-ID, so one too long for a continuation line is refused */
 func validateInlineContentId(contentId string) error {
     for _, runeValue := range contentId {
         if ' ' == runeValue || '\t' == runeValue || '\r' == runeValue || '\n' == runeValue || runeValue < 0x20 || 0x7F == runeValue {

@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `otlp/tracer_provider.go`: an endpoint the url parse refuses, `user:token@collector:43x18`, hands on only the parse's reason as the cause, where the `*url.Error` it carried spelled the whole url, its credentials included, in the chain the journal writes.
+- `otlp/module.go`, `prometheus.go`: `CloseWithContext(nil)` closes as under a context without a deadline, where it panicked.
+- `otlp`: an endpoint carrying user information, `user:token@collector:4318`, is named with it written as `xxxxx` in the insecure collector boot warning and the two endpoint refusals, where the whole endpoint reached the journal.
 - `otlp/ignored_environment.go`: `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` are named by the `opentelemetry.otlp.ignoredEnvironment` warning, since the transport is `Config.Protocol` alone.
 - `otlp`: the `opentelemetry.otlp.ignoredEnvironment` warning names `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` and `OTEL_BSP_SCHEDULE_DELAY`, which `Config.Sampling` and `Config.BatchTimeout` override, defaults included, where they were overridden unnamed.
 - `otlp`: a `Config` without a `ServiceVersion` exports no `service.version` resource attribute, where it exported an empty one.

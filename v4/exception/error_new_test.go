@@ -105,3 +105,35 @@ func TestNewErrorWithLevel_OverridesLevel(t *testing.T) {
         t.Fatalf("unexpected level")
     }
 }
+
+type testNilReceiverCause struct {
+    message string
+}
+
+func (instance *testNilReceiverCause) Error() string {
+    return instance.message
+}
+
+func TestNewError_ATypedNilCauseIsStoredAsNoCause(t *testing.T) {
+    var typedNilCause *testNilReceiverCause
+
+    doors := map[string]func(string, exceptioncontract.Context, error) *Error{
+        "NewEmergency": NewEmergency,
+        "NewError":     NewError,
+        "NewWarning":   NewWarning,
+        "NewInfo":      NewInfo,
+    }
+
+    for doorName, door := range doors {
+        t.Run(doorName, func(t *testing.T) {
+            err := door("message", nil, typedNilCause)
+            if nil != err.Unwrap() {
+                t.Fatalf("expected no cause, got %#v", err.Unwrap())
+            }
+
+            if true == errors.Is(err, errors.ErrUnsupported) {
+                t.Fatalf("expected no match")
+            }
+        })
+    }
+}

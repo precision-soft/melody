@@ -78,6 +78,7 @@ func loginRuntimeForEnvironmentRecordingFailures(t *testing.T, environmentName s
     source := &stubAuthenticationEnvironmentSource{
         values: map[string]string{
             melodyconfig.EnvironmentNameKey: environmentName,
+            melodyconfig.SecretKey:          "example-test-framework-secret-0123456789",
         },
     }
 

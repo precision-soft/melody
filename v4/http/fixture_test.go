@@ -348,6 +348,8 @@ func newHttpTestContainerWithSessionStorageAndEnvironmentValues(
     )
 }
 
+const httpTestFrameworkSecret = "http-test-framework-secret-0123456789"
+
 func newHttpTestContainerWithSessionManagerAndEnvironmentValues(
     sessionManager sessioncontract.Manager,
     environmentValues map[string]string,
@@ -367,6 +369,7 @@ func newHttpTestContainerWithSessionManagerAndEnvironmentValues(
         func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
             values := map[string]string{
                 config.EnvironmentNameKey: config.EnvironmentDevelopment,
+                config.SecretKey:          httpTestFrameworkSecret,
             }
             for key, value := range environmentValues {
                 values[key] = value
@@ -790,14 +793,14 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
 
     written, readErr := io.ReadAll(readEnd)
@@ -813,8 +816,8 @@ func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containerco
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextBlockingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {

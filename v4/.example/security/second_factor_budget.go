@@ -28,14 +28,10 @@ func (instance *SecondFactorBudgetSpentError) Is(target error) bool {
     return ErrSecondFactorBudgetSpent == target
 }
 
-/* ErrSecondFactorBudgetUnavailable is the refusal of a sign-in whose second-factor budget could not be read: Authenticate returns it marked with exception.MarkInfrastructureFailure, so the door answers it 503 with Retry-After, the limiter's failure carried beside it. */
+/* ErrSecondFactorBudgetUnavailable is the refusal of a sign-in whose second-factor budget could not be read, answered 503. */
 var ErrSecondFactorBudgetUnavailable = errors.New("second factor budget unavailable")
 
-/* NewSecondFactorBudget fronts the second factor with a budget per account on the factors it PRESENTS, right ones included: the TOTP authenticator locks an account after five refused factors in five minutes, and this budget, five presented factors in fifteen minutes, is the example's tighter cap in front of that lockout.
-
-   The budget wraps the FIRST factor, since only there is the account known before a code is verified: a sign-in whose password is accepted and which carries a code or a recovery code spends one unit of that account's budget, and once the budget is spent the sign-in is refused before the code is read. A caller without the password spends nothing, so nobody can lock an account out without knowing its password; a sign-in carrying no code spends nothing either, since it only asks for the challenge.
-
-   A budget that cannot be read refuses the sign-in with ErrSecondFactorBudgetUnavailable, unless the limiter was built fail-open, in which case the code is read uncounted and the outage is journaled. */
+/* NewSecondFactorBudget fronts the second factor with a budget per account on the factors it presents, right ones included. */
 func NewSecondFactorBudget(
     primary melodysecuritycontract.Authenticator,
     limiter melodyhttpcontract.RateLimiter,
@@ -72,14 +68,51 @@ func (instance *SecondFactorBudget) Authenticate(runtimeInstance melodycontainer
         return token, nil
     }
 
-    if _, spendErr := instance.Spend(runtimeInstance, token.UserIdentifier()); nil != spendErr {
+    decision, spendErr := instance.Spend(runtimeInstance, token.UserIdentifier())
+    if nil != spendErr {
         return nil, spendErr
+    }
+
+    /* the sign-in refunds this unit when the factor behind could not be judged */
+    if attributes := request.Attributes(); nil != attributes {
+        attributes.Set(requestAttributeSecondFactorBudgetDecision, spentUnit{userIdentifier: token.UserIdentifier(), decision: decision})
     }
 
     return token, nil
 }
 
-/* Spend counts one presented second factor against the account, at the sign-in and at every other door that reads one, and answers a SecondFactorBudgetSpentError past the allowance; a budget whose store could not answer answers ErrSecondFactorBudgetUnavailable marked as an outage, unless the limiter is fail-open, in which case the code is read uncounted and the failure journaled here, and any other error of the limiter is returned as it is. The decision it answers names the unit Refund gives back. */
+/* refundUnjudged gives back the unit this request spent, for a sign-in whose second factor failed without being judged */
+func (instance *SecondFactorBudget) refundUnjudged(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) {
+    attributes := request.Attributes()
+    if nil == attributes {
+        return
+    }
+
+    value, exists := attributes.Get(requestAttributeSecondFactorBudgetDecision)
+    if false == exists {
+        return
+    }
+
+    unit, isUnit := value.(spentUnit)
+    if false == isUnit {
+        return
+    }
+
+    attributes.Remove(requestAttributeSecondFactorBudgetDecision)
+
+    if refundErr := instance.Refund(runtimeInstance, unit.userIdentifier, unit.decision); nil != refundErr {
+        journalBudgetFailure(runtimeInstance, "second factor budget refund after an unjudged sign-in factor failed", refundErr)
+    }
+}
+
+type spentUnit struct {
+    userIdentifier string
+    decision       melodyhttpcontract.RateLimitDecision
+}
+
+const requestAttributeSecondFactorBudgetDecision = "example.login.second_factor_budget_decision"
+
+/* Spend counts one presented second factor against the account. */
 func (instance *SecondFactorBudget) Spend(runtimeInstance melodycontainercontract.Runtime, userIdentifier string) (melodyhttpcontract.RateLimitDecision, error) {
     decision, allowErr := instance.limiter.Allow(runtimeInstance, secondFactorBudgetKey(userIdentifier), melodyhttpcontract.AllowOptions{})
     if nil != allowErr {
@@ -113,7 +146,7 @@ func (instance *SecondFactorBudget) Refund(runtimeInstance melodycontainercontra
     return instance.limiter.Refund(runtimeInstance, secondFactorBudgetKey(userIdentifier), 1, melodyhttpcontract.RefundOptions{Window: decision.Window})
 }
 
-/* Release asks the store to give an account its whole budget back once a second factor it presented was accepted, so the codes a user mistyped before the right one do not count against the next sign-in, and returns a failure to do so: the mistyped codes then count until the window lapses. */
+/* Release gives an account its whole budget back once a second factor it presented was accepted. */
 func (instance *SecondFactorBudget) Release(runtimeInstance melodycontainercontract.Runtime, userIdentifier string) error {
     return instance.limiter.Reset(runtimeInstance, secondFactorBudgetKey(userIdentifier))
 }

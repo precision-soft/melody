@@ -252,7 +252,8 @@ jobs:
                         TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue \
                         TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql \
                         TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledBackOneNoneOnMySql \
-                        TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql)
+                        TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql \
+                        TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken)
                     echo "::endgroup::"
                     # the same names in the same order as LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING in all.sh
                     echo "::group::live v4/.example repository on mysql"
@@ -260,7 +261,10 @@ jobs:
                         TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql \
                         TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql \
                         TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql \
-                        TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql)
+                        TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_SendsOncePerMessageIdAndTheRecordIsTheDatabasesOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_AFailedSendLeavesTheIdFreeForTheRedeliveryOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_TwoConsumersOfOneIdSendItOnceOnMySql)
                     echo "::endgroup::"
                     # the same names as LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING in all.sh
                     echo "::group::live v4/.example product pictures on localstack"

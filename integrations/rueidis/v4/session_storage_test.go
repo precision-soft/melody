@@ -848,6 +848,83 @@ func TestSessionStorage_Admit_MovesAnIdToItsNewAccount(t *testing.T) {
     }
 }
 
+func landSaveAfterTheRead(t *testing.T, storage *SessionStorage, sessionId string, data map[string]any, ttl bound.Duration) {
+    t.Helper()
+
+    previous := sessionValuesReadObserved
+    t.Cleanup(func() {
+        sessionValuesReadObserved = previous
+    })
+
+    sessionValuesReadObserved = func() {
+        sessionValuesReadObserved = previous
+
+        if saveErr := storage.Save(sessionStorageRuntime(), sessionId, data, ttl); nil != saveErr {
+            t.Errorf("the save landing after the read: %v", saveErr)
+        }
+    }
+}
+
+func requireStoredMarker(t *testing.T, storage *SessionStorage, sessionId string, expected string, step string) map[string]any {
+    t.Helper()
+
+    loaded, found, loadErr := storage.Load(sessionStorageRuntime(), sessionId)
+    if nil != loadErr || false == found {
+        t.Fatalf("%s: expected the entry kept, got %v, %v", step, found, loadErr)
+    }
+
+    if expected != loaded["marker"] {
+        t.Fatalf("%s: expected the values of the save that landed after the read kept, got %v", step, loaded)
+    }
+
+    return loaded
+}
+
+func TestSessionStorage_AShortenOverAStaleReadKeepsTheValuesOfTheSaveThatLandedAndStillMovesTheExpiry(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    if saveErr := storage.Save(sessionStorageRuntime(), "stale-shorten", map[string]any{"marker": "first"}, bound.Of(2*time.Hour)); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    landSaveAfterTheRead(t, storage, "stale-shorten", map[string]any{"marker": "second"}, bound.Of(2*time.Hour))
+
+    if _, shortenErr := storage.Shorten(sessionStorageRuntime(), "stale-shorten", bound.Of(time.Hour), sessioncontract.ShortenOptions{RecordedTtl: bound.Of(time.Hour)}); nil != shortenErr {
+        t.Fatalf("shorten: %v", shortenErr)
+    }
+
+    loaded := requireStoredMarker(t, storage, "stale-shorten", "second", "shorten")
+    if _, recorded := loaded[session.SessionKeyTtl]; true == recorded {
+        t.Fatalf("expected the ttl the shorten computed over the stale read never written, got %v", loaded)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, "stale-shorten", 59*time.Minute, time.Hour, "the shorten over a stale read")
+}
+
+func TestSessionStorage_AnAdmitOverAStaleReadKeepsTheValuesOfTheSaveThatLandedAndStillMovesTheAccount(t *testing.T) {
+    client := liveSessionClient(t)
+    storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
+
+    if saveErr := storage.Save(sessionStorageRuntime(), "stale-admit", map[string]any{"marker": "first", session.SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    landSaveAfterTheRead(t, storage, "stale-admit", map[string]any{"marker": "second", session.SessionKeyAdmissionPending: true}, bound.Of(time.Hour))
+
+    mustAdmitSession(t, storage, "stale-admit", "stale-account", bound.Of(1))
+
+    loaded := requireStoredMarker(t, storage, "stale-admit", "second", "admit")
+    if _, pending := loaded[session.SessionKeyAdmissionPending]; false == pending {
+        t.Fatalf("expected the admission computed over the stale read never written, got %v", loaded)
+    }
+
+    account, accountErr := client.Do(context.Background(), client.B().Hget().Key(storage.sessionKey("stale-admit")).Field("account").Build()).ToString()
+    if nil != accountErr || sessionKeyDigest("stale-account") != account {
+        t.Fatalf("expected the entry admitted under its account, got %q, %v", account, accountErr)
+    }
+}
+
 func requireIndexExpiry(t *testing.T, client redisclient.Client, storage *SessionStorage, account string, minimum time.Duration, maximum time.Duration, step string) {
     t.Helper()
 
@@ -1799,7 +1876,7 @@ func TestSessionStorage_AFullStoreStillSavesTouchesAndShortensAStoredSession(t *
         t.Fatalf("expected a stored session touched at the cap, got %t %v", touched, touchErr)
     }
 
-    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held", bound.Of(30*time.Minute)); nil != shortenErr || false == shortened {
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held", bound.Of(30*time.Minute), sessioncontract.ShortenOptions{}); nil != shortenErr || false == shortened {
         t.Fatalf("expected a stored session shortened at the cap, got %t %v", shortened, shortenErr)
     }
 
@@ -1988,7 +2065,7 @@ func TestSessionStorage_AnUnlimitedCapKeepsNoLiveSet(t *testing.T) {
         t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
     }
 
-    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held-1", bound.Of(time.Minute)); nil != shortenErr || false == shortened {
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "held-1", bound.Of(time.Minute), sessioncontract.ShortenOptions{}); nil != shortenErr || false == shortened {
         t.Fatalf("unexpected shorten answer: %t %v", shortened, shortenErr)
     }
 
@@ -2220,7 +2297,7 @@ func TestSessionStorage_TheLiveScoreFollowsSaveTouchAndShorten(t *testing.T) {
     }
     requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the touch")
 
-    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "read", bound.Of(2*time.Hour)); nil != shortenErr || false == shortened {
+    if shortened, shortenErr := storage.Shorten(sessionStorageRuntime(), "read", bound.Of(2*time.Hour), sessioncontract.ShortenOptions{}); nil != shortenErr || false == shortened {
         t.Fatalf("unexpected shorten answer: %t %v", shortened, shortenErr)
     }
     requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the shorten")
@@ -2477,6 +2554,19 @@ func TestSessionStorage_AnUncappedAdmissionDropsLapsedMembersBehindMoreThanABatc
         member := sessionKeyDigest(fmt.Sprintf("lapsed-%d", index))
         if _, scoreErr := client.Do(context.Background(), client.B().Zscore().Key(indexKey).Member(member).Build()).AsFloat64(); false == redisclient.IsRedisNil(scoreErr) {
             t.Fatalf("expected the lapsed member %d dropped from an index whose oldest batch is live, got %v", index, scoreErr)
+        }
+    }
+}
+
+func TestSessionStorage_Admit_AnAnswerOfAnotherShapeIsUnreadableNotAnOutage(t *testing.T) {
+    if nil != admitAnswerShapeRefusal(make([]redisclient.RedisMessage, 2)) {
+        t.Fatalf("expected a two-element answer admitted to be read")
+    }
+
+    for _, length := range []int{0, 1, 3} {
+        shapeErr := admitAnswerShapeRefusal(make([]redisclient.RedisMessage, length))
+        if nil == shapeErr || true == exception.IsInfrastructureFailure(shapeErr) || false == strings.Contains(shapeErr.Error(), "admit failed") {
+            t.Fatalf("expected an answer of %d elements refused unmarked, got %v", length, shapeErr)
         }
     }
 }

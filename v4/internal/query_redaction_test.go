@@ -242,3 +242,41 @@ func TestRedactUrlUserInfoInText_ADigitsPasswordHoldingARawQueryOrFragmentDelimi
         }
     }
 }
+
+func TestRedactUrlUserInfoInText_APasswordHoldingASlashAndAnotherDelimiterOrAnAtAndASlashIsRedactedWhole(t *testing.T) {
+    for text, expected := range map[string]string{
+        "dial postgres://app:p/a b@db:5432/app failed":   "dial postgres://xxxxx@db:5432/app failed",
+        `dial "postgres://app:p/a"b@db:5432/app" failed`: `dial "postgres://xxxxx@db:5432/app" failed`,
+        "dial postgres://app:p/a<b@db/app failed":        "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:p@ss/w@db/app failed":       "dial postgres://xxxxx@db/app failed",
+        "dial postgres://db:5432/app b@c failed":         "dial postgres://db:5432/app b@c failed",
+        "see https://registry.example.com/@scope/pkg":    "see https://registry.example.com/@scope/pkg",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+
+    if redacted := RedactUrlUserInfoForDiagnostics("postgres://app:p@ss/w@db/app"); "postgres://db/app" != redacted {
+        t.Fatalf("expected the password's tail redacted, got %q", redacted)
+    }
+}
+
+func TestRedactUrlUserInfoInText_AGoSqlDsnPasswordHoldingASpaceIsRedacted(t *testing.T) {
+    for text, expected := range map[string]string{
+        "open app:pa ss@tcp(db:3306)/x failed":         "open xxxxx@tcp(db:3306)/x failed",
+        "error: open app:pa ss wd@tcp(db:3306)/x":      "error: open xxxxx@tcp(db:3306)/x",
+        "dsn=app:pa\tss@/x":                            "dsn=xxxxx@/x",
+        "open app:secret@tcp(db:3306)/x failed":        "open xxxxx@tcp(db:3306)/x failed",
+        "mail admin@/x failed":                         "mail admin@/x failed",
+        "time 10:30\nmail admin@/x":                    "time 10:30\nmail admin@/x",
+        "dial https://db:5432/app as x@/y":             "dial https://db:5432/app as x@/y",
+        "open app:pw x //h:p@/db":                      "open xxxxx@/db",
+        "open a:b then app:secret@tcp(db)/x":           "open a:b then xxxxx@tcp(db)/x",
+        "a:b\nss@tcp(db)/x":                            "a:b\nss@tcp(db)/x",
+    } {
+        if redacted := RedactUrlUserInfoInText(text); expected != redacted {
+            t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}

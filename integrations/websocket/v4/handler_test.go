@@ -2215,27 +2215,97 @@ func (instance *levelCapturingLogger) Error(message string, context loggingcontr
     instance.errors = append(instance.errors, message)
 }
 
-func TestStreamHandler_ARefusedUpgradeIsLoggedAtWarning(t *testing.T) {
+func TestStreamHandler_AHandshakeTheLibraryWouldRefuseIsAnsweredBeforeTheHubUnrecorded(t *testing.T) {
     logger := &levelCapturingLogger{}
-    handler := NewStreamHandler(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), StreamHandlerConfig{})
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    defer hub.CloseWithContext(context.Background())
 
+    held, subscribeErr := hub.Subscribe("demo", melodyhttp.SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("subscribe: %v", subscribeErr)
+    }
+    defer hub.Unsubscribe(held)
+
+    handler := NewStreamHandler(hub, StreamHandlerConfig{TopicResolver: func(request httpcontract.Request) string { return "demo" }, OriginPatterns: []string{"*.allowed.example"}})
+
+    handlerErrs := make(chan error, 4)
     server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
         runtimeInstance := runtimeWithLogger(request.Context(), logger)
-        handler(runtimeInstance, writer, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{}))
+        _, handlerErr := handler(runtimeInstance, writer, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{}))
+        handlerErrs <- handlerErr
     }))
     defer server.Close()
 
-    response, getErr := nethttp.DefaultClient.Do(upgradeRequestFrom(t, server.URL, "13", "http://elsewhere.example"))
-    if nil != getErr {
-        t.Fatalf("get: %v", getErr)
+    badKey := upgradeRequestFrom(t, server.URL, "13", "")
+    badKey.Header.Set("Sec-WebSocket-Key", "short")
+
+    for name, testCase := range map[string]struct {
+        request *nethttp.Request
+        status  int
+    }{
+        "foreign origin": {request: upgradeRequestFrom(t, server.URL, "13", "http://elsewhere.example"), status: nethttp.StatusForbidden},
+        "old version":    {request: upgradeRequestFrom(t, server.URL, "8", ""), status: nethttp.StatusBadRequest},
+        "bad key":        {request: badKey, status: nethttp.StatusBadRequest},
+    } {
+        response, getErr := nethttp.DefaultClient.Do(testCase.request)
+        if nil != getErr {
+            t.Fatalf("%s: get: %v", name, getErr)
+        }
+        response.Body.Close()
+
+        if handlerErr := <-handlerErrs; testCase.status != response.StatusCode || nil != handlerErr {
+            t.Fatalf("%s: expected %d before the full hub is read, got %d and %v", name, testCase.status, response.StatusCode, handlerErr)
+        }
     }
-    response.Body.Close()
+
+    for _, origin := range []string{"https://app.allowed.example", server.URL} {
+        response, getErr := nethttp.DefaultClient.Do(upgradeRequestFrom(t, server.URL, "13", origin))
+        if nil != getErr {
+            t.Fatalf("%s: get: %v", origin, getErr)
+        }
+        response.Body.Close()
+
+        var refusal *exception.HttpException
+        if handlerErr := <-handlerErrs; false == errors.As(handlerErr, &refusal) || nethttp.StatusTooManyRequests != refusal.StatusCode() {
+            t.Fatalf("expected the origin %s to reach the full hub, got %v", origin, handlerErr)
+        }
+    }
 
     logger.mutex.Lock()
     defer logger.mutex.Unlock()
 
-    if 1 != len(logger.warnings) || 0 != len(logger.errors) {
-        t.Fatalf("expected the refused upgrade at warning and nothing at error, got warnings %v errors %v", logger.warnings, logger.errors)
+    if 2 != len(logger.warnings) || 0 != len(logger.errors) {
+        t.Fatalf("expected the refused handshakes unrecorded and only the full hub journaled, got warnings %v errors %v", logger.warnings, logger.errors)
+    }
+}
+
+func TestStreamHandler_AnHttp10UpgradeIsAnswered426BeforeTheHubUnrecorded(t *testing.T) {
+    logger := &levelCapturingLogger{}
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
+    defer hub.CloseWithContext(context.Background())
+
+    held, subscribeErr := hub.Subscribe("demo", melodyhttp.SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("subscribe: %v", subscribeErr)
+    }
+    defer hub.Unsubscribe(held)
+
+    handler := NewStreamHandler(hub, StreamHandlerConfig{TopicResolver: func(request httpcontract.Request) string { return "demo" }})
+
+    request := upgradeRequestFrom(t, "http://example.com/stream", "13", "")
+    request.Proto, request.ProtoMajor, request.ProtoMinor = "HTTP/1.0", 1, 0
+
+    recorder := httptest.NewRecorder()
+    runtimeInstance := runtimeWithLogger(context.Background(), logger)
+    if _, handlerErr := handler(runtimeInstance, recorder, melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{})); nil != handlerErr || nethttp.StatusUpgradeRequired != recorder.Code {
+        t.Fatalf("expected 426 before the full hub is read, got %d and %v", recorder.Code, handlerErr)
+    }
+
+    logger.mutex.Lock()
+    defer logger.mutex.Unlock()
+
+    if 0 != len(logger.warnings) || 0 != len(logger.errors) {
+        t.Fatalf("expected the refused handshake unrecorded, got warnings %v errors %v", logger.warnings, logger.errors)
     }
 }
 

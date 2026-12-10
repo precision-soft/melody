@@ -1276,3 +1276,45 @@ func TestReplaySessionJournal_AHeaderOrARecordWithoutTheMarkerReadsAsTheTornTail
         }
     }
 }
+
+func TestFileStorage_Journal_TheShortenedTtlAndTheSettledAdmissionSurviveTheReplay(t *testing.T) {
+    for _, journaled := range []bool{true, false} {
+        path := filepath.Join(t.TempDir(), "sessions.json")
+        frozenClock := conformanceClock()
+        open := func() *FileStorage {
+            if true == journaled {
+                return newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
+            }
+
+            storage, openErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock, JournalDisabled: true})
+            if nil != openErr {
+                t.Fatalf("unexpected open error: %v", openErr)
+            }
+
+            return storage
+        }
+
+        storage := open()
+        if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"id": "held", SessionKeyTtl: "720h0m0s", SessionKeyAccount: "account", SessionKeyAdmissionPending: true}, bound.Of(720*time.Hour)); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        mustAdmit(t, storage, "held", "account", bound.Of(1))
+
+        if shortened, shortenErr := storage.Shorten(sessionRuntime(), "held", bound.Of(48*time.Hour), sessioncontract.ShortenOptions{RecordedTtl: bound.Of(48 * time.Hour)}); nil != shortenErr || false == shortened {
+            t.Fatalf("expected the shorten to write, got %t %v", shortened, shortenErr)
+        }
+
+        abandonFileStorage(storage)
+        replayed := open()
+
+        data, exists, loadErr := replayed.Load(sessionRuntime(), "held")
+        if _, marked := data[SessionKeyAdmissionPending]; nil != loadErr || false == exists || true == marked || "48h0m0s" != data[SessionKeyTtl] || "held" != data["id"] {
+            t.Fatalf("journaled %t: expected the replay to keep the settled admission and the recorded ttl, got %v %t %v", journaled, data, exists, loadErr)
+        }
+
+        frozenClock.Advance(48*time.Hour + time.Second)
+        requireHeld(t, replayed, map[string]bool{"held": false})
+        _ = replayed.CloseWithContext(context.Background())
+    }
+}

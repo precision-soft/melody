@@ -47,6 +47,11 @@ func newWithLevel(
     causeErr error,
     level loggingcontract.Level,
 ) *Error {
+    /* a typed-nil cause stored as is would answer a non-nil Unwrap whose methods run on a nil receiver */
+    if true == IsNil(causeErr) {
+        causeErr = nil
+    }
+
     return &Error{
         message:       message,
         context:       copyStringMap(context),

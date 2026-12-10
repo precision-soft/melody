@@ -9,6 +9,7 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* maxInterpolationDepth bounds the nesting of plural and select blocks a message renders: a cycle guard, since every level is a recursion on the goroutine stack and no translated sentence nests a tenth as deep, so no deployment tunes it. */
@@ -480,7 +481,8 @@ func toFloat(value any) (float64, bool) {
         }
         return parsed, true
     case string:
-        parsed, parseErr := strconv.ParseFloat(typed, 64)
+        /* the decimal grammar of the other numeric doors: "Inf", "NaN", "0x10" and "1e3" are text, not numbers */
+        parsed, _, parseErr := internal.Float64(typed, "plural")
         if nil != parseErr {
             return 0, false
         }

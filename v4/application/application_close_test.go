@@ -255,7 +255,7 @@ func (instance *overrunSleeper) CloseWithContext(closeContext context.Context) e
 func captureEmergencyLogger(t *testing.T, action func()) string {
     t.Helper()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
 
     readEnd, writeEnd, pipeErr := os.Pipe()
     if nil != pipeErr {
@@ -270,7 +270,7 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
 
     _ = writeEnd.Close()
     os.Stderr = originalStderr

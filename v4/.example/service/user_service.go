@@ -3,12 +3,12 @@ package service
 import (
     "context"
     "errors"
-    "fmt"
     "slices"
     "strings"
 
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
+    examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/security"
     melodybound "github.com/precision-soft/melody/v4/bound"
@@ -17,6 +17,8 @@ import (
     "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
 )
 
 const (
@@ -367,8 +369,14 @@ func (instance *UserService) AuthenticateByUsernameAndPassword(
         return nil, false, nil
     }
 
+    /* refused as a wrong password is, so the answer never confirms the password of an account that holds no role */
     if 0 == len(user.Roles) {
-        return nil, false, fmt.Errorf("user has no roles")
+        examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+            "a sign-in with the right password was refused: the account holds no role",
+            exceptioncontract.Context{"userId": user.Id},
+        )
+
+        return nil, false, nil
     }
 
     return user, true, nil

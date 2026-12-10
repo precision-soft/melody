@@ -18,7 +18,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* DefaultScopeTeardownTimeout is how long a scope's CloseWithContext gives its scoped services when ContainerConfig.ScopeTeardownTimeout is left out. It stays under config.DefaultHttpShutdownTimeout, since a request scope still closing when a shutdown's wait ends is reported as left open. */
+/* DefaultScopeTeardownTimeout stays under config.DefaultHttpShutdownTimeout, so a request scope closes before the shutdown's wait ends. */
 const DefaultScopeTeardownTimeout = 3 * time.Second
 
 /* ScopeTeardownTimeoutRule resolves ContainerConfig.ScopeTeardownTimeout: 3s when left out, at least 1ms, unlimited admitted. */
@@ -59,7 +59,7 @@ const DefaultTeardownWalkNodes = 65_536
 /* DefaultCloseFailureStackBytes is how many bytes of a stack or a recovered value one failure keeps when ContainerConfig.CloseFailureStackBytes is left out. */
 const DefaultCloseFailureStackBytes = 2048
 
-/* TeardownWalkDepthRule resolves ContainerConfig.TeardownWalk.Depth: 12 when left out, at least 1, unlimited refused, since the walk descends a service's value by reflection and a bound is what keeps a deep value from costing the creation unbounded time. */
+/* TeardownWalkDepthRule resolves ContainerConfig.TeardownWalk.Depth. */
 func TeardownWalkDepthRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:    "ContainerConfig.TeardownWalk.Depth",
@@ -116,7 +116,7 @@ type ContainerConfig struct {
     TeardownSequential bool
     /* TeardownWalk bounds the walk that infers the teardown edges under the waves. */
     TeardownWalk TeardownWalkConfig
-    /* CloseFailureStackBytes bounds the bytes of the stack and of the recovered value one failed close contributes to the teardown error, and one panicking provider to its resolution's failure, cut on a rune boundary and the cut named: 2,048 when left out, at least 4, unlimited admitted. */
+    /* CloseFailureStackBytes bounds the stack and recovered value bytes one failed close or panicking provider contributes. */
     CloseFailureStackBytes bound.Count
 }
 
@@ -240,8 +240,10 @@ type container struct {
     /* the hand-declared edges, kept beside the graph they were written into so a refusal can quote them */
     declaredTeardownEdges []declaredTeardownEdge
     /* what each built service was seen to hold, recorded at construction under the waves; heldIdentitiesByValue keys the same record by the value walked */
-    heldIdentitiesByNodeKey map[string][]heldPointer
-    heldIdentitiesByValue   map[pointerIdentity][]heldPointer
+    heldIdentitiesByNodeKey map[string][]pointerIdentity
+    heldIdentitiesByValue   map[pointerIdentity][]pointerIdentity
+    /* the identities of the values filed so far, the only ones a walk keeps */
+    filedIdentities map[pointerIdentity]struct{}
     /* reflectionSkippedNodeKeys are the nodes registered with TeardownReflectionDisabled; opaqueIdentities are their filed values, which a walk records and never enters, kept alive so an address is not reused under them */
     reflectionSkippedNodeKeys map[string]struct{}
     opaqueIdentities          map[pointerIdentity]any
@@ -257,8 +259,13 @@ type container struct {
     teardownInWaves bool
     /* teardownFinished is the second closing state: isClosed refuses new creations for the whole teardown, and teardownFinished refuses every resolution once the last Close returned, so a service's own Close can still resolve its dependencies */
     teardownFinished bool
+    /* closeStateMutex guards closeFinishedChannel and closingGoroutine; closeErr is written before closeFinishedChannel closes and read after */
+    closeStateMutex sync.Mutex
+    /* made by the first close and closed when its teardown returned */
+    closeFinishedChannel chan struct{}
+    /* the goroutine running the first close's teardown, so a close reached from a closing service answers at once instead of waiting on itself */
+    closingGoroutine uint64
     closeErr         error
-    closeOnce        sync.Once
     /* teardownDeadline is the record of a teardown that ran past its deadline, nil otherwise; TeardownDeadlineOverrun answers it */
     teardownDeadline exceptioncontract.Context
     /* read and written under lazyHandleMutex alone, never under mutex */
@@ -523,7 +530,8 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
     }
 
     /* a built instance being replaced goes to the graveyard, closed once by the teardown after everything that still uses it; an evicted override stays its installer's */
-    if replacedValue, replacedExists := instance.instances[serviceName]; true == replacedExists {
+    replacedValue, replacedExists := instance.instances[serviceName]
+    if true == replacedExists {
         if _, wasBuilt := instance.builtServiceNames[serviceName]; true == wasBuilt {
             instance.replacedBuiltInstances = append(instance.replacedBuiltInstances, replacedValue)
             instance.replacedBuiltClosers = append(instance.replacedBuiltClosers, instance.closerByNodeKey[containerNameNodeKey(serviceName)])
@@ -552,6 +560,11 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
                 break
             }
         }
+    }
+
+    /* the container keeps no evicted override, so its address is free for a value filed later */
+    if true == replacedExists {
+        instance.forgetEvictedIdentityLocked(replacedValue)
     }
 
     return nil
@@ -697,7 +710,7 @@ func (instance *container) phaseTypesForServiceName(serviceName string) []reflec
     return boundTypes
 }
 
-/* phaseTypeReservedForAnotherName answers the reserved name a type is bound to when it is not serviceName, for a registration of the type under serviceName to refuse; a caller holding the container's lock took it before the reservation's, the only order the two are held in */
+/* a caller holding the container's lock took it before the reservation's, the only order the two are held in */
 func (instance *container) phaseTypeReservedForAnotherName(canonicalType reflect.Type, serviceName string) (string, bool) {
     instance.phaseReservationMutex.RLock()
     defer instance.phaseReservationMutex.RUnlock()
@@ -836,7 +849,7 @@ func (instance *container) registerDependencyLocked(dependentKey string, depende
     acquireProvisionalEdge(instance.provisionalDependencyEdges, dependentKey, dependencyKey)
 }
 
-/* ringNodeKeyLocked folds a type node onto the one name registered under its type, so a ring closed partly by name and partly by type is seen as one ring; a type with no name or several keeps its own node. A prospective fold answers for a type a registration in progress is about to change. */
+/* ringNodeKeyLocked folds a type node onto its one name, so a ring closed partly by name and partly by type is one ring. */
 func (instance *container) ringNodeKeyLocked(nodeKey string, prospectiveFolds map[string]string) string {
     if false == strings.HasPrefix(nodeKey, containerTypeNodeKeyPrefix) {
         return nodeKey
@@ -859,7 +872,6 @@ func (instance *container) ringNodeKeyLocked(nodeKey string, prospectiveFolds ma
     return containerNameNodeKey(serviceNames[0])
 }
 
-/* foldedDependencyGraphLocked answers the edges the resolutions and the declarations recorded, every node folded: the name form of a declaration is already in the graph, and the type form counts once it folds onto its one name, as the plan expands it. */
 func (instance *container) foldedDependencyGraphLocked(prospectiveFolds map[string]string, prospectiveType reflect.Type) map[string]map[string]struct{} {
     foldedEdges := make(map[string]map[string]struct{}, len(instance.dependencyGraph))
     for graphDependent, dependencySet := range instance.dependencyGraph {
@@ -915,7 +927,7 @@ func (instance *container) refuseDependencyRingLocked(dependentKey string, depen
     return newCircularDependencyError(dependentKey, dependencyKey)
 }
 
-/* refuseRegistrationRingLocked refuses a registration whose declarations, or whose type turning on a declaration already recorded, would close a ring. Every edge the registration adds touches the new service, so a new ring passes through it. The container mutex is held. */
+/* every edge the registration adds touches the new service, so a new ring passes through it */
 func (instance *container) refuseRegistrationRingLocked(serviceName string, serviceType reflect.Type, options RegisterOptions) error {
     serviceNodeKey := containerNameNodeKey(serviceName)
 
@@ -963,7 +975,7 @@ func newCircularDependencyError(dependentKey string, dependencyKey string) error
     )
 }
 
-/* holdProvisionalEdge writes an edge a resolution in flight holds and answers its release, called under the same lock: an acquiring release keeps the edge, a failing one takes it back unless another resolution still holds it or a resolution or a declaration acquired it meanwhile. An edge already acquired is not held. */
+/* holdProvisionalEdge writes an edge a resolution in flight holds and answers its release. */
 func holdProvisionalEdge(graph map[string]map[string]struct{}, provisional map[string]map[string]int, dependentKey string, dependencyKey string) func(acquired bool) {
     if "" == dependentKey || "" == dependencyKey {
         return func(bool) {}

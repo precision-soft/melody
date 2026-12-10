@@ -13,23 +13,21 @@ const providerDateResolution = time.Second
 /* providerAgeCeilingSeconds is the largest Age a cache may send, 2^31 seconds (RFC 9111, section 1.2.2). */
 const providerAgeCeilingSeconds = 2147483648
 
-/* providerClockReading is the provider's clock read against this one, from one answer. A rate document is stamped on the provider's clock and the catalogue orders readings on this one, so a provider whose clock is set back does not have its honest readings judged older. The offset is the answer's Date plus Age against the moment the answer was in flight, carried with its uncertainty, and an offset inside the uncertainty is zero. The flag is false when the answer carried no readable date: the stamp is then taken as it came, or at the arrival when it lies after it. The offset is trusted only within a bound (see exceeds), because from one answer a late clock cannot be told from a replay that kept its Date; inside the bound a replay is at most five minutes old and the next honest reading replaces it. */
+/* providerClockReading is the provider's clock read against this one, from one answer. */
 type providerClockReading struct {
     Measured    bool
     Offset      time.Duration
     Uncertainty time.Duration
-    /* AnsweredAt is the provider's clock at the moment it answered, the latest instant a reading in that answer
-       can have been taken at, on the provider's own clock. */
+    /* AnsweredAt is the provider's clock when it answered, the latest instant a reading in the answer was taken at. */
     AnsweredAt time.Time
-    /* ReceivedAt is this clock when the answer arrived, the latest instant on THIS clock a reading in the answer
-       can have been taken at. */
+    /* ReceivedAt is this clock when the answer arrived, the same bound on this clock. */
     ReceivedAt time.Time
     /* Date and Age are the two headers as the answer carried them, kept for the refusal that names them. */
     Date string
     Age  string
 }
 
-/* readProviderClock measures the provider's clock from one answer's headers, the request having left at sentAt and the answer arrived at receivedAt, both on this clock. The Age is honoured because a cache keeps the origin's Date on an answer it hands out again; an Age that is not a non-negative integer is ignored, and one at or past the ceiling makes the answer's clock unreadable, judged as an answer that carried no date. The provider's instant is read at the middle of the span Date and Age leave open: one second for a Date alone, two with an Age. */
+/* readProviderClock honours Age, since a cache keeps the origin's Date on an answer it hands out again. */
 func readProviderClock(headers nethttp.Header, sentAt time.Time, receivedAt time.Time) providerClockReading {
     dateValue := strings.TrimSpace(headers.Get("Date"))
     ageValue := strings.TrimSpace(headers.Get("Age"))
@@ -58,8 +56,7 @@ func readProviderClock(headers nethttp.Header, sentAt time.Time, receivedAt time
         roundTrip = 0
     }
 
-    /* each half is read at its middle: the provider's instant at half its resolution past what it wrote, and
-       this clock at half the round trip past the request leaving */
+    /* each half is read at its middle: half the provider's resolution, half the round trip */
     providerAnswer := providerDate.Add(resolution / 2)
     localAnswer := sentAt.Add(roundTrip / 2)
     uncertainty := resolution/2 + roundTrip/2
@@ -94,7 +91,7 @@ func (instance providerClockReading) exceeds(bound time.Duration) bool {
     return magnitude-instance.Uncertainty > bound
 }
 
-/* onThisClock moves an instant stamped on the provider's clock onto this one. When the answer carried no readable date, a stamp ahead of the answer's arrival is taken at the arrival, since a reading cannot be taken after it reached this application; the stamp still names the reading. */
+/* a reading cannot be taken after it reached this application */
 func (instance providerClockReading) onThisClock(providerInstant time.Time) time.Time {
     if false == instance.Measured {
         if false == instance.ReceivedAt.IsZero() && true == providerInstant.After(instance.ReceivedAt) {

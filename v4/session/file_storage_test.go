@@ -8,6 +8,7 @@ import (
     "math"
     "os"
     "path/filepath"
+    "reflect"
     "strconv"
     "strings"
     "sync"
@@ -1306,7 +1307,7 @@ func TestFileStorage_TouchShortenAndAdmit_KeepTheirWriteWhenTheFlushFailsAfterTh
         t.Fatalf("expected the touch persisted before the failed flush to stand, got %v %d", wrote, storage.sessionById["touched"].ExpiresAt)
     }
 
-    wrote, shortenErr := storage.Shorten(sessionRuntime(), "touched", bound.Of(time.Minute))
+    wrote, shortenErr := storage.Shorten(sessionRuntime(), "touched", bound.Of(time.Minute), sessioncontract.ShortenOptions{})
     requirePersisted("shorten", shortenErr)
 
     if false == wrote || storage.sessionById["touched"].ExpiresAt > time.Now().Add(2*time.Minute).UnixNano() {
@@ -2459,6 +2460,123 @@ func TestFileStorage_Admit_RestoresTheEntryTheOrderAndTheEvictedWhenTheFlushFail
     if _, restored := storage.sessionById["first"]; false == restored {
         t.Fatal("expected the session the failed admission would have evicted restored")
     }
+
+    requireFileAccountIndexMirrorsEntries(t, storage)
+}
+
+func requireFileAccountIndexMirrorsEntries(t *testing.T, storage *FileStorage) {
+    t.Helper()
+
+    expected := map[string]map[string]struct{}{}
+    for sessionId, entry := range storage.sessionById {
+        if "" == entry.Account {
+            continue
+        }
+
+        if _, exists := expected[entry.Account]; false == exists {
+            expected[entry.Account] = map[string]struct{}{}
+        }
+
+        expected[entry.Account][sessionId] = struct{}{}
+    }
+
+    if false == reflect.DeepEqual(expected, storage.idsByAccount) {
+        t.Fatalf("expected the account index %v, got %v", expected, storage.idsByAccount)
+    }
+}
+
+func TestFileStorage_Admit_AStorageOverAFileIndexesTheSessionsItReads(t *testing.T) {
+    frozenClock := conformanceClock()
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock, JournalDisabled: true})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+
+    if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    if _, admitErr := storage.Admit(sessionRuntime(), "held", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)}); nil != admitErr {
+        t.Fatalf("unexpected admit error: %v", admitErr)
+    }
+
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    fileInstance, openErr := os.OpenFile(path, os.O_RDWR, 0o600)
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %v", openErr)
+    }
+    defer fileInstance.Close()
+
+    overFile, overFileErr := NewFileStorageOverFile(fileInstance, FileStorageConfig{Clock: frozenClock})
+    if nil != overFileErr {
+        t.Fatalf("unexpected storage error: %v", overFileErr)
+    }
+
+    requireFileAccountIndexMirrorsEntries(t, overFile)
+
+    if 1 != len(overFile.idsByAccount["account"]) {
+        t.Fatalf("expected the session read from the file indexed, got %v", overFile.idsByAccount)
+    }
+}
+
+func TestFileStorage_Admit_TheAccountIndexFollowsEveryWriteAndTheReopen(t *testing.T) {
+    frozenClock := conformanceClock()
+    path := filepath.Join(t.TempDir(), "sessions.json")
+
+    storage, storageErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock})
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+
+    for index, account := range []string{"a", "a", "a", "b", "b"} {
+        sessionId := fmt.Sprintf("%s-%d", account, index)
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"k": index}, bound.Of(time.Hour)); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        if _, admitErr := storage.Admit(sessionRuntime(), sessionId, account, sessioncontract.AdmitOptions{Limit: bound.Of(2)}); nil != admitErr {
+            t.Fatalf("unexpected admit error: %v", admitErr)
+        }
+
+        requireFileAccountIndexMirrorsEntries(t, storage)
+    }
+
+    if 2 != len(storage.idsByAccount["a"]) || 2 != len(storage.idsByAccount["b"]) {
+        t.Fatalf("expected two sessions held per account, got %v", storage.idsByAccount)
+    }
+
+    if _, moveErr := storage.Admit(sessionRuntime(), "b-4", "a", sessioncontract.AdmitOptions{Limit: bound.Of(5)}); nil != moveErr {
+        t.Fatalf("unexpected admit error: %v", moveErr)
+    }
+
+    requireFileAccountIndexMirrorsEntries(t, storage)
+
+    if deleteErr := storage.Delete(sessionRuntime(), "a-2", sessioncontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    requireFileAccountIndexMirrorsEntries(t, storage)
+
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    reopened, reopenErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock})
+    if nil != reopenErr {
+        t.Fatalf("unexpected reopen error: %v", reopenErr)
+    }
+    defer reopened.CloseWithContext(context.Background())
+
+    if 0 == len(reopened.idsByAccount) {
+        t.Fatal("expected the reopened storage to index its held sessions")
+    }
+
+    requireFileAccountIndexMirrorsEntries(t, reopened)
 }
 
 func TestFileStorage_AFailedSnapshotReplaceIsAnInfrastructureFailure(t *testing.T) {
@@ -2564,7 +2682,7 @@ func TestFileStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testing.T
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if shortened, shortenErr := storage.Shorten(sessionRuntime(), "shortened", bound.Of(time.Minute)); nil != shortenErr || false == shortened {
+    if shortened, shortenErr := storage.Shorten(sessionRuntime(), "shortened", bound.Of(time.Minute), sessioncontract.ShortenOptions{}); nil != shortenErr || false == shortened {
         t.Fatalf("expected the entry shortened, got %t %v", shortened, shortenErr)
     }
 

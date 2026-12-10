@@ -630,7 +630,7 @@ func TestStatusCommand_AReportCutShortIsRefused(t *testing.T) {
     }
 }
 
-func TestMigrationCommands_APanicKeepsPrecedenceOverAFailedUnlock(t *testing.T) {
+func TestMigrationCommands_APanickingMigrationFailsItsCommandAndKeepsPrecedenceOverAFailedUnlock(t *testing.T) {
     for _, rollback := range []bool{false, true} {
         name := "migrate"
         if true == rollback {
@@ -666,16 +666,19 @@ func TestMigrationCommands_APanicKeepsPrecedenceOverAFailedUnlock(t *testing.T) 
             buffer := &bytes.Buffer{}
 
             var recovered any
+            var dispatchErr error
             func() {
                 defer func() { recovered = recover() }()
 
-                if dispatchErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "--format=json"}, buffer, melodycli.DispatchOptions{}); nil != dispatchErr {
-                    t.Errorf("expected the command to panic before it returned, got %v", dispatchErr)
-                }
+                dispatchErr = melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "--format=json"}, buffer, melodycli.DispatchOptions{})
             }()
 
-            if panicValue != recovered {
-                t.Fatalf("expected the migration's own panic to reach the caller, got %v", recovered)
+            if nil != recovered {
+                t.Fatalf("expected the migration's panic to fail its command, got the panic %v", recovered)
+            }
+
+            if false == errors.Is(dispatchErr, panicValue) || false == strings.Contains(dispatchErr.Error(), "migration panicked") {
+                t.Fatalf("expected the command to fail with the panic as its cause, got %v", dispatchErr)
             }
 
             var document map[string]any
@@ -684,13 +687,47 @@ func TestMigrationCommands_APanicKeepsPrecedenceOverAFailedUnlock(t *testing.T) 
             }
 
             rendered := buffer.String()
-            if false == strings.Contains(rendered, command.Name()+" panicked") || false == strings.Contains(rendered, panicValue.Error()) {
+            if false == strings.Contains(rendered, "migration panicked") {
                 t.Fatalf("expected the document to name the panic, got %s", rendered)
             }
             if false == strings.Contains(rendered, "unlock failed after panic") || 0 > recorder.firstIndexMatching(isUnlockDelete) {
                 t.Fatalf("expected the unlock failure kept beside the panic, got %s", rendered)
             }
         })
+    }
+}
+
+func TestMigrateCommand_APanickingMigrationReportsTheMigrationsAppliedBeforeIt(t *testing.T) {
+    database, _ := newFakeBunDatabase()
+
+    applied := func(context.Context, *migrate.Migrator, *migrate.Migration) error {
+        return nil
+    }
+    panicking := func(context.Context, *migrate.Migrator, *migrate.Migration) error {
+        panic("second migration panicked")
+    }
+    migrations := migrate.NewMigrations()
+    migrations.Add(migrate.Migration{Name: "20240101000000", Comment: "first", Up: applied, Down: applied})
+    migrations.Add(migrate.Migration{Name: "20240102000000", Comment: "second", Up: panicking, Down: applied})
+
+    buffer := &bytes.Buffer{}
+    command := NewMigrateCommand(migrations, resolvedDefaultOptions)
+
+    var recovered any
+    var dispatchErr error
+    func() {
+        defer func() { recovered = recover() }()
+
+        dispatchErr = melodycli.DispatchCommand(context.Background(), command, newRuntimeWithDatabase(t, database), []string{command.Name(), "--format=json"}, buffer, melodycli.DispatchOptions{})
+    }()
+
+    if nil != recovered || nil == dispatchErr || false == strings.Contains(dispatchErr.Error(), "20240102000000: up: migration panicked") {
+        t.Fatalf("expected the second migration's panic as the command's failure, got the panic %v and the error %v", recovered, dispatchErr)
+    }
+
+    rendered := buffer.String()
+    if false == strings.Contains(rendered, `"migrations":{"applied":["20240101000000"]}`) {
+        t.Fatalf("expected the applied block to name the first migration only, got %s", rendered)
     }
 }
 

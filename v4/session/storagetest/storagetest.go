@@ -56,7 +56,7 @@ type Config struct {
     /* WritesFenced runs the rows of a write-back refused for DeleteOptions.Retention and AdmitOptions.Retention, for a storage that fences writes across instances; one that leaves the fence to the manager's own memory keeps it unset. */
     WritesFenced bool
 
-    /* MaxValueBytesUnsupported leaves out the row of a session past its size bound: for a storage that never encodes its values, or an application's own storage that keeps no size cap, which says why beside the flag. A storage that encodes its values bounds one session and runs the row. */
+    /* MaxValueBytesUnsupported leaves out the row of a session past its size bound. */
     MaxValueBytesUnsupported bool
 }
 
@@ -326,6 +326,7 @@ func conformanceRows() []conformanceRow {
         {name: "touch writes nothing a second inside the interval and writes a second past it", run: rowTouchWritesNothingInsideTheIntervalAndWritesPastIt},
         {name: "touch has nothing to move under an unlimited ttl", run: rowTouchHasNothingToMoveUnderAnUnlimitedTtl},
         {name: "shorten brings a later or unlimited expiry in and never lengthens or creates", run: rowShortenBringsALaterOrUnlimitedExpiryIn},
+        {name: "shorten stores the recorded ttl in the same write and creates nothing", run: rowShortenStoresTheRecordedTtl},
         {name: "admit past the limit removes the account's oldest and answers them", run: rowAdmitPastTheLimitRemovesTheAccountsOldest},
         {name: "admit forgets lapsed and deleted sessions before counting", run: rowAdmitForgetsLapsedAndDeletedSessionsBeforeCounting},
         {name: "admit is idempotent for a pair already recorded", run: rowAdmitIsIdempotentForAPairAlreadyRecorded},
@@ -338,6 +339,7 @@ func conformanceRows() []conformanceRow {
         {name: "admit never evicts the id being admitted past a lowered limit", run: rowAdmitNeverEvictsTheIdBeingAdmitted},
         {name: "save keeps the account an entry was admitted under", run: rowSaveKeepsTheAccountAnEntryWasAdmittedUnder},
         {name: "the save before an admission leaves the entry out of the index", run: rowTheSaveBeforeAnAdmissionLeavesTheEntryOutOfTheIndex},
+        {name: "admit takes the admission marker out of the stored values", run: rowAdmitTakesTheAdmissionMarkerOut},
         {name: "a lapsed entry saved again is counted under the account its values carry", run: rowALapsedEntrySavedAgainIsCountedUnderItsAccount},
         {name: "a lapsed entry saved again is the newest of its account", run: rowALapsedEntrySavedAgainIsTheNewestOfItsAccount},
         {name: "a full storage refuses a new id and frees a place at a delete and a lapse", full: true, run: rowAFullStorageRefusesANewId},
@@ -369,7 +371,7 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
         _, touchErr := storage.Touch(refused, "", bound.Duration{}, -time.Second)
         requireRuntimeRefused(t, "Touch", touchErr)
 
-        _, shortenErr := storage.Shorten(refused, "", bound.Duration{})
+        _, shortenErr := storage.Shorten(refused, "", bound.Duration{}, sessioncontract.ShortenOptions{})
         requireRuntimeRefused(t, "Shorten", shortenErr)
 
         _, admitErr := storage.Admit(refused, "", "", sessioncontract.AdmitOptions{})
@@ -380,7 +382,7 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
 func everyDoor(storage sessioncontract.Storage, runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) map[string]error {
     _, _, loadErr := storage.Load(runtimeInstance, sessionId)
     _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, 0)
-    _, shortenErr := storage.Shorten(runtimeInstance, sessionId, ttl)
+    _, shortenErr := storage.Shorten(runtimeInstance, sessionId, ttl, sessioncontract.ShortenOptions{})
     _, admitErr := storage.Admit(runtimeInstance, sessionId, "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
 
     return map[string]error{
@@ -425,7 +427,7 @@ func rowABadIdAndARefusedTtlAreJudgedBeforeADoneContext(t *testing.T, table *sui
     _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Duration{}, 0)
     requireErrorMessage(t, touchErr, "the session ttl is required")
 
-    _, shortenErr := storage.Shorten(cancelledRuntime(), contractSessionId, bound.Duration{})
+    _, shortenErr := storage.Shorten(cancelledRuntime(), contractSessionId, bound.Duration{}, sessioncontract.ShortenOptions{})
     requireErrorMessage(t, shortenErr, "the session ttl is required")
 }
 
@@ -463,7 +465,7 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
     _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Of(2*time.Hour), 0)
     requireBareContextError(t, "Touch", touchErr)
 
-    _, shortenErr := storage.Shorten(cancelledRuntime(), idOf("shortened"), bound.Of(time.Minute))
+    _, shortenErr := storage.Shorten(cancelledRuntime(), idOf("shortened"), bound.Of(time.Minute), sessioncontract.ShortenOptions{})
     requireBareContextError(t, "Shorten", shortenErr)
 
     _, admitErr := storage.Admit(cancelledRuntime(), idOf("admitted"), "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
@@ -641,16 +643,16 @@ func rowShortenBringsALaterOrUnlimitedExpiryIn(t *testing.T, table *suite) {
     for _, sessionId := range []string{"later", "unlimited", "earlier", "deleted", "missing"} {
         expected := "later" == sessionId || "unlimited" == sessionId
 
-        if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf(sessionId), bound.Of(48*time.Hour)); nil != shortenErr || expected != shortened {
+        if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf(sessionId), bound.Of(48*time.Hour), sessioncontract.ShortenOptions{}); nil != shortenErr || expected != shortened {
             t.Fatalf("expected %s shortened %t, got %t %v", sessionId, expected, shortened, shortenErr)
         }
     }
 
-    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("later"), bound.Of(48*time.Hour)); nil != shortenErr || true == shortened {
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("later"), bound.Of(48*time.Hour), sessioncontract.ShortenOptions{}); nil != shortenErr || true == shortened {
         t.Fatalf("expected a second shorten to the same end to write nothing, got %t %v", shortened, shortenErr)
     }
 
-    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("later"), bound.UnlimitedDuration()); nil != shortenErr || true == shortened {
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("later"), bound.UnlimitedDuration(), sessioncontract.ShortenOptions{}); nil != shortenErr || true == shortened {
         t.Fatalf("expected nothing to shorten under an unlimited ttl, got %t %v", shortened, shortenErr)
     }
 
@@ -665,6 +667,54 @@ func rowShortenBringsALaterOrUnlimitedExpiryIn(t *testing.T, table *suite) {
     harness.Advance(47 * time.Hour)
 
     requireHeld(t, storage, map[string]bool{"later": false, "unlimited": false})
+}
+
+/* a ttl rewritten only at the next save would make every read under a lowered maximum shorten again */
+func rowShortenStoresTheRecordedTtl(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    storage := harness.Storage
+    recorded := sessioncontract.ShortenOptions{RecordedTtl: bound.Of(48 * time.Hour)}
+
+    for _, sessionId := range []string{"later", "earlier", "deleted"} {
+        ttl := bound.Of(720 * time.Hour)
+        if "earlier" == sessionId {
+            ttl = bound.Of(time.Hour)
+        }
+
+        storeValues(t, storage, sessionId, map[string]any{"id": sessionId, session.SessionKeyTtl: "720h0m0s"}, ttl)
+    }
+    remove(t, storage, "deleted")
+
+    for _, sessionId := range []string{"later", "earlier"} {
+        if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf(sessionId), bound.Of(48*time.Hour), recorded); nil != shortenErr || false == shortened {
+            t.Fatalf("expected %s written, got %t %v", sessionId, shortened, shortenErr)
+        }
+
+        data, exists, loadErr := storage.Load(liveRuntime(), idOf(sessionId))
+        if nil != loadErr || false == exists || "48h0m0s" != data[session.SessionKeyTtl] || sessionId != data["id"] {
+            t.Fatalf("expected %s stored with the recorded ttl and its values, got %v %t %v", sessionId, data, exists, loadErr)
+        }
+    }
+
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("later"), bound.Of(48*time.Hour), recorded); nil != shortenErr || true == shortened {
+        t.Fatalf("expected a second shorten to the same end and ttl to write nothing, got %t %v", shortened, shortenErr)
+    }
+
+    for _, sessionId := range []string{"deleted", "missing"} {
+        if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf(sessionId), bound.Of(48*time.Hour), recorded); nil != shortenErr || true == shortened {
+            t.Fatalf("expected %s neither written nor created, got %t %v", sessionId, shortened, shortenErr)
+        }
+    }
+
+    harness.Advance(time.Hour + time.Second)
+
+    requireHeld(t, storage, map[string]bool{"later": true, "earlier": false, "deleted": false, "missing": false})
+
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("earlier"), bound.Of(48*time.Hour), sessioncontract.ShortenOptions{RecordedTtl: bound.Of(time.Hour)}); nil != shortenErr || true == shortened {
+        t.Fatalf("expected a lapsed entry neither written nor revived, got %t %v", shortened, shortenErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"earlier": false})
 }
 
 func rowAdmitPastTheLimitRemovesTheAccountsOldest(t *testing.T, table *suite) {
@@ -847,6 +897,32 @@ func rowTheSaveBeforeAnAdmissionLeavesTheEntryOutOfTheIndex(t *testing.T, table 
     table.requireEvicted(t, storage, table.admit(t, storage, "admitted", "account", bound.Of(1)))
 
     table.requireEvicted(t, storage, table.admit(t, storage, "pending", "account", bound.Of(1)), "admitted")
+}
+
+/* a marker left in the stored entry makes every later read owe the admission again */
+func rowAdmitTakesTheAdmissionMarkerOut(t *testing.T, table *suite) {
+    storage := table.fresh(t, FactoryOptions{}).Storage
+
+    storeValues(t, storage, "first", map[string]any{"id": "first", session.SessionKeyAccount: "account", session.SessionKeyAdmissionPending: true}, bound.Of(time.Hour))
+    table.admit(t, storage, "first", "account", bound.Of(2))
+
+    storeValues(t, storage, "second", map[string]any{"id": "second", session.SessionKeyAccount: "account"}, bound.Of(time.Hour))
+    table.admit(t, storage, "second", "account", bound.Of(2))
+    storeValues(t, storage, "second", map[string]any{"id": "second", session.SessionKeyAccount: "account", session.SessionKeyAdmissionPending: true}, bound.Of(time.Hour))
+    table.admit(t, storage, "second", "account", bound.Of(2))
+
+    for _, sessionId := range []string{"first", "second"} {
+        data, exists, loadErr := storage.Load(liveRuntime(), idOf(sessionId))
+        if nil != loadErr || false == exists {
+            t.Fatalf("expected %s held, got %t %v", sessionId, exists, loadErr)
+        }
+
+        if _, carried := data[session.SessionKeyAdmissionPending]; true == carried || "account" != data[session.SessionKeyAccount] || sessionId != data["id"] {
+            t.Fatalf("expected %s stored without the admission marker and with its values, got %v", sessionId, data)
+        }
+    }
+
+    table.requireEvicted(t, storage, table.admit(t, storage, "first", "account", bound.Of(2)))
 }
 
 func rowALapsedEntrySavedAgainIsCountedUnderItsAccount(t *testing.T, table *suite) {

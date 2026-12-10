@@ -180,6 +180,7 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     rejectMalformedMethodsAndSchemes(options.Methods, options.Schemes, normalizedPattern)
     rejectDuplicateParameterName(parts, normalizedPattern)
     rejectForeignParameterSyntax(parts, normalizedPattern)
+    rejectPercentEscapedStaticSegment(parts, normalizedPattern)
     rejectIncoherentLocaleDeclaration(parts, normalizedPattern, options.Locales, defaults)
     rejectMalformedExposureAttributes(options.Attributes, options.Name, normalizedPattern)
     rejectReservedAttributes(options.Attributes, normalizedPattern)
@@ -339,7 +340,36 @@ func rejectForeignParameterSyntax(parts []string, normalizedPattern string) {
     }
 }
 
-/* rejectIncoherentLocaleDeclaration refuses a route that declares Locales while neither its pattern nor its defaults carry "_locale", or whose default "_locale" is not one of them, which could never match, and a pattern carrying ":_locale" with no Locales list, which would publish a client-chosen locale unvalidated. */
+/* rejectPercentEscapedStaticSegment refuses a static segment carrying a %XX escape: statics are matched against the decoded segment, so "/a%20b" would be served only as "/a%2520b" */
+func rejectPercentEscapedStaticSegment(parts []string, normalizedPattern string) {
+    for _, part := range parts {
+        if true == strings.HasPrefix(part, ":") || true == strings.HasPrefix(part, "*") {
+            continue
+        }
+
+        for index := 0; index+2 < len(part); index++ {
+            if '%' != part[index] || false == isHexDigit(part[index+1]) || false == isHexDigit(part[index+2]) {
+                continue
+            }
+
+            exception.Panic(
+                exception.NewError(
+                    "route static segment must be written decoded, not percent-escaped",
+                    map[string]any{
+                        "pattern": normalizedPattern,
+                        "segment": part,
+                    },
+                    nil,
+                ),
+            )
+        }
+    }
+}
+
+func isHexDigit(character byte) bool {
+    return ('0' <= character && '9' >= character) || ('a' <= character && 'f' >= character) || ('A' <= character && 'F' >= character)
+}
+
 func rejectIncoherentLocaleDeclaration(
     parts []string,
     normalizedPattern string,

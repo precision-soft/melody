@@ -518,6 +518,33 @@ func TestTablePrinter_EscapesControlCharactersInTheTextChannels(t *testing.T) {
     }
 }
 
+func TestTablePrinter_KeepsAZeroWidthJoinerInACellAndATitle(t *testing.T) {
+    envelope := NewEnvelope(NewMeta("cmd", MetaConfig{StartedAt: time.Now()}))
+    envelope.Table = &TableData{
+        SummaryLines: []string{"summary \u200c kept"},
+        Blocks: []TableBlock{
+            {
+                Columns: []string{"NAME"},
+                Rows:    [][]string{{"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"}},
+            },
+        },
+    }
+
+    buffer := &bytes.Buffer{}
+
+    printErr := NewTablePrinter(TablePrinterConfig{}).Print(buffer, envelope, Options{})
+    if nil != printErr {
+        t.Fatalf("expected no error, got %v", printErr)
+    }
+
+    written := buffer.String()
+    for _, expected := range []string{"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "summary \u200c kept"} {
+        if false == strings.Contains(written, expected) {
+            t.Fatalf("expected %q kept as written, got %q", expected, written)
+        }
+    }
+}
+
 func TestTablePrinter_EscapedCellsStayAligned(t *testing.T) {
     envelope := NewEnvelope(NewMeta("cmd", MetaConfig{StartedAt: time.Now()}))
     envelope.Table = &TableData{

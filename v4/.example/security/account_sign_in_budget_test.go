@@ -223,3 +223,17 @@ func TestAccountSignInBudget_ASpentBudgetJournalsTheAddressItsClientAddressResol
         t.Fatalf("expected the charged address named, got %v", journal.contexts)
     }
 }
+
+func TestAccountSignInBudget_HandsTheLoginFailureLineTheAccountsDigest(t *testing.T) {
+    for name, config := range map[string]AccountSignInBudgetConfig{"counted": {}, "disabled": {Disabled: true}} {
+        limiter := &scriptedRuntimeLimiter{t: t, allowed: true}
+        request := passwordRequest(t, "EDITOR", "wrong")
+
+        _, _ = accountBudgetOverPassword(limiter, config).Authenticate(withItsRuntime(request))
+
+        digest, exists := request.Attributes().Get(RequestAttributeLoginAccountDigest)
+        if false == exists || strings.TrimPrefix(AccountSignInBudgetKey("editor"), "account:") != digest {
+            t.Fatalf("%s: expected the folded name's digest on the request, got %v", name, digest)
+        }
+    }
+}

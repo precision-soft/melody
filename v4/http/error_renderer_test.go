@@ -309,6 +309,17 @@ func TestRenderErrorResponse_AnswersATextPlainClientWithReadableLines(t *testing
     }
 }
 
+func TestRenderErrorResponse_ATextPlainBodyKeepsAZeroWidthJoinerAndEscapesALineSeparator(t *testing.T) {
+    request := testhelper.NewHttpTestRequestWithAccept(nethttp.MethodGet, "http://example.com/fail", "text/plain")
+
+    response := renderErrorResponse(newErrorRendererTextAndJsonRuntime(), request, nethttp.StatusBadRequest, "family \U0001F468\u200d\U0001F469 noted\u2028forged", nil)
+
+    body := readResponseBody(t, response)
+    if false == strings.HasPrefix(body, "400 family \U0001F468\u200d\U0001F469 noted\\u2028forged\n") {
+        t.Fatalf("expected the joiner kept and the line separator escaped, got %q", body)
+    }
+}
+
 func TestRenderErrorResponse_ListsTheDebugEntriesOfATextPlainErrorByKey(t *testing.T) {
     request := testhelper.NewHttpTestRequestWithAccept(nethttp.MethodGet, "http://example.com/fail", "text/plain")
 

@@ -1079,3 +1079,37 @@ func TestLock_AcquireRefusesANilRuntimeNamingTheDoor(t *testing.T) {
         }
     }
 }
+
+func TestMysqlLock_AReleaseOnASessionThatNoLongerHoldsTheLockIsAnError(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping mysql lock integration test")
+    }
+
+    sqldb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer sqldb.Close()
+
+    locker := NewLocker(bun.NewDB(sqldb, mysqldialect.New()), LockerConfig{})
+    runtimeInstance := newLockRuntime()
+
+    lock := mustCreateLock(locker.CreateLock("melody_lock_release_not_held_test", lockcontract.CreateLockOptions{}))
+    if acquired, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr || false == acquired {
+        t.Fatalf("acquire: %v %v", acquired, acquireErr)
+    }
+
+    pinned := lock.(*mysqlLock)
+    if _, execErr := pinned.connection.ExecContext(context.Background(), "DO RELEASE_ALL_LOCKS()"); nil != execErr {
+        t.Fatalf("release all: %v", execErr)
+    }
+
+    if releaseErr := lock.Release(runtimeInstance); nil == releaseErr || false == strings.Contains(releaseErr.Error(), "does not hold the lock") {
+        t.Fatalf("expected the release refused for a session that holds nothing, got %v", releaseErr)
+    }
+
+    if releaseErr := lock.Release(runtimeInstance); nil != releaseErr {
+        t.Fatalf("expected a second release a no-op, got %v", releaseErr)
+    }
+}

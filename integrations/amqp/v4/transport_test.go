@@ -3875,6 +3875,7 @@ func TestConnect_TheAttemptWordIsReadUnderTheMutex(t *testing.T) {
 
                 return liveDialer(dialContext)
             },
+            dialTimeout: transportDialTimeoutRule.Default,
             publishHalf: publishHalf{joinBound: closeJoinTimeout},
         }
 
@@ -5698,5 +5699,86 @@ func TestTransport_APendingChannelOpenNoLongerRefusesOnceItsConnectionClosed(t *
         }
 
         time.Sleep(10 * time.Millisecond)
+    }
+}
+
+func TestTransport_AnUnansweredConsumeOrCancelEndsAtTheCallTimeoutAndResetsTheChannel(t *testing.T) {
+    dsn := os.Getenv("AMQP_DSN")
+    if "" == dsn {
+        t.Skip("AMQP_DSN not set; skipping amqp integration test")
+    }
+
+    provider := NewProvider("melody", ProviderConfig{})
+    connectionOwner, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    defer connectionOwner.CloseWithContext(context.Background())
+
+    unanswered := make(chan struct{})
+    defer close(unanswered)
+
+    previousStart, previousCancel := startConsumer, cancelConsumer
+    t.Cleanup(func() { startConsumer, cancelConsumer = previousStart, previousCancel })
+
+    for _, call := range []string{"consume", "cancel"} {
+        transport := NewTransport("melody.amqp.v4.consumer-bound", NewMessageRegistry(), borrowedSource(connectionOwner.Raw()), TransportConfig{
+            CallTimeout: bound.Of(100 * time.Millisecond),
+        })
+
+        startConsumer, cancelConsumer = previousStart, previousCancel
+        if "consume" == call {
+            startConsumer = func(*amqp091.Channel, string, string) (<-chan amqp091.Delivery, error) {
+                <-unanswered
+
+                return nil, nil
+            }
+        } else {
+            cancelConsumer = func(*amqp091.Channel, string) error {
+                <-unanswered
+
+                return nil
+            }
+        }
+
+        startedAt := time.Now()
+        channel, _, consumerTag, deliveries, subscribeErr := transport.subscribe(context.Background())
+        if "cancel" == call {
+            if nil != subscribeErr {
+                t.Fatalf("subscribe: %v", subscribeErr)
+            }
+
+            startedAt = time.Now()
+            transport.releaseConsumer(newReconnectRuntime(context.Background()), channel, consumerTag, deliveries)
+        } else if false == errors.Is(subscribeErr, errConsumerCallTimedOut) {
+            t.Fatalf("expected the unanswered consume to end at the call timeout, got %v", subscribeErr)
+        }
+
+        if held := time.Since(startedAt); 2*time.Second < held {
+            t.Fatalf("expected the unanswered %s bounded by the call timeout, held %s", call, held)
+        }
+
+        transport.mutex.Lock()
+        kept := transport.consumeChannel
+        transport.mutex.Unlock()
+        if nil != kept {
+            t.Fatalf("expected the channel of the unanswered %s reset", call)
+        }
+
+        _ = transport.CloseWithContext(context.Background())
+    }
+}
+
+func TestTransport_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    instance := &Transport{
+        queue:       "orders",
+        registry:    NewMessageRegistry(),
+        closeSignal: make(chan struct{}),
+        reconnect:   defaultReconnect,
+        publishHalf: publishHalf{joinBound: closeJoinTimeout},
+    }
+
+    if closeErr := instance.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
 }

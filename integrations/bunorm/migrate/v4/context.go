@@ -1,6 +1,8 @@
 package migrate
 
 import (
+    "regexp"
+
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/uptrace/bun/migrate"
@@ -13,7 +15,7 @@ type ContextConfig struct {
     Command    CommandConfig
 }
 
-/* effectiveConfig resolves one context's command config: explicit context fields win, then the base config, then the defaults; CommandPrefix derives from the context name when neither the context nor the base pins it. ManagerName is resolved separately and does NOT inherit the base pin: an explicit per-context Command.ManagerName wins, otherwise it defaults to the context name, so a context always targets its own database rather than the base-pinned one. */
+/* ManagerName does not inherit the base pin: it defaults to the context name. */
 func effectiveConfig(contextConfig ContextConfig, baseConfig CommandConfig) CommandConfig {
     resolved := contextConfig.Command
 
@@ -55,12 +57,27 @@ func effectiveConfig(contextConfig ContextConfig, baseConfig CommandConfig) Comm
     return resolved
 }
 
+/* a context name is typed in db:<name>:* and is the default manager name, so a space, a colon or upper case would make a family untypable or shadow another one */
+var contextNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_\-]*$`)
+
 func validateContexts(contexts []ContextConfig) {
     seen := make(map[string]bool, len(contexts))
 
     for _, contextConfig := range contexts {
         if "" == contextConfig.Name {
             exception.Panic(exception.NewError("migration context name is empty", nil, nil))
+        }
+
+        if false == contextNamePattern.MatchString(contextConfig.Name) {
+            exception.Panic(
+                exception.NewError(
+                    "migration context name is not a lower-case ascii letter followed by lower-case ascii letters, digits, '_' or '-'",
+                    exceptioncontract.Context{
+                        "context": escapeControlCharacters(contextConfig.Name, false),
+                    },
+                    nil,
+                ),
+            )
         }
 
         if nil == contextConfig.Migrations {

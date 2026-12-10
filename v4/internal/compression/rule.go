@@ -7,6 +7,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
@@ -25,6 +26,7 @@ const (
     RefusalExcludedContentType Refusal = "excludedContentType"
     RefusalNotAccepted         Refusal = "notAccepted"
     RefusalBelowMinimumSize    Refusal = "belowMinimumSize"
+    RefusalBodilessStatus      Refusal = "bodilessStatus"
 )
 
 /* Rules is what decides whether a response is gzipped, shared by the compression middleware and the static file server's compressed cache. */
@@ -88,8 +90,12 @@ func ResolveLevel(level int, field string) (int, error) {
     return level, nil
 }
 
-/* Decide answers why the candidate is sent as it is, or RefusalNone for one to gzip. A response already coded, a 206 or any response carrying Content-Range names bytes of its own representation; RFC 9111 forbids changing the coding of a no-transform response. */
+/* Decide answers why the candidate is sent as it is, or RefusalNone for one to gzip. */
 func (instance Rules) Decide(candidate Candidate) Refusal {
+    if false == internal.StatusAllowsBody(candidate.StatusCode) {
+        return RefusalBodilessStatus
+    }
+
     if false == instance.CredentialsAdmitted && true == candidate.RequestCarriesCredentials {
         return RefusalCredentials
     }

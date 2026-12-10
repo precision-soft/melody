@@ -51,7 +51,7 @@ func TestEnsureMigratedRunsInitLockMigrateUnlockInOrder(t *testing.T) {
         )
     }
 
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the eight tables and the fingerprint table to be created, got %d", createCount)
     }
 }
@@ -63,7 +63,7 @@ func TestEnsureMigratedRunsOncePerHandle(t *testing.T) {
         t.Fatalf("expected the migration run to succeed, got %v", ensureErr)
     }
 
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the first resolution to apply the set, got %d creates", createCount)
     }
 
@@ -164,7 +164,7 @@ func TestEnsureMigratedRefusesAfterTheRetryWindowNamingTheRemedy(t *testing.T) {
     if retryErr := EnsureMigrated(context.Background(), database); nil != retryErr {
         t.Fatalf("expected the retried resolution to succeed, got %v", retryErr)
     }
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the retried resolution to migrate, got %d creates", createCount)
     }
 }
@@ -220,7 +220,7 @@ func TestEnsureMigratedSerializesConcurrentResolutions(t *testing.T) {
     if lockCount := recorder.countMatching(isMigrationLockInsert); 1 != lockCount {
         t.Fatalf("expected exactly one lock acquisition across the resolutions, got %d", lockCount)
     }
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the set to be applied exactly once, got %d creates", createCount)
     }
 }
@@ -268,7 +268,7 @@ func TestEnsureMigratedReportsAFailedUnlockAsTheVerdict(t *testing.T) {
         t.Fatal("expected the release failure to stay reachable as the cause")
     }
 
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the set to have been applied before the release failed, got %d creates", createCount)
     }
 
@@ -362,7 +362,7 @@ func TestEnsureMigratedForgetsTheRefusalOnceItsWindowHasPassed(t *testing.T) {
     if healedErr := EnsureMigrated(context.Background(), database); nil != healedErr {
         t.Fatalf("expected the resolution after the window to try the database again, got %v", healedErr)
     }
-    if createCount := recorder.countMatching(isExampleCreateTable); 9 != createCount {
+    if createCount := recorder.countMatching(isExampleCreateTable); 10 != createCount {
         t.Fatalf("expected the healed resolution to migrate, got %d creates", createCount)
     }
 }
@@ -1039,5 +1039,211 @@ func TestEnsureMigrated_AHandleWaitingForItsLockDoesNotHoldAnother(t *testing.T)
     cancel()
     if waitErr := <-waited; false == errors.Is(waitErr, context.Canceled) {
         t.Fatalf("expected the waiting handle to end with its context, got %v", waitErr)
+    }
+}
+
+func TestEnsureMigratedWaitsForAResetInProgressInsteadOfReadingItsBookkeeping(t *testing.T) {
+    shortenMigrationLockRetryInterval(t)
+
+    database, recorder := newFakeBunDatabase()
+
+    attempts := refuseLockInsertTimes(recorder, lockRowExists(), 3)
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == isResetMarkerSelect(query) {
+            /* the reset stands while the lock is refused and is gone once the lock is free */
+            if 3 >= attempts() {
+                columns, rows := resetMarkerRows(1)
+
+                return columns, rows, nil
+            }
+
+            columns, rows := resetMarkerRows(0)
+
+            return columns, rows, nil
+        }
+
+        if true == isMigrationStatusSelect(query) {
+            columns, rows := appliedStatusRows()
+
+            return columns, rows, nil
+        }
+
+        return []string{}, nil, nil
+    }
+
+    if ensureErr := EnsureMigrated(context.Background(), database); nil != ensureErr {
+        t.Fatalf("expected the resolution to wait out the reset and pass, got %v", ensureErr)
+    }
+
+    if 4 != attempts() {
+        t.Fatalf("expected the half-truncated bookkeeping never read as current while the reset stood, the lock asked %d times", attempts())
+    }
+
+    if 1 != recorder.countMatching(isMigrationLockDelete) {
+        t.Fatal("expected the lock the resolution finally took to be released")
+    }
+}
+
+func TestEnsureMigratedRefusesAResetThatOutlivesTheWindowNamingTheUnlockAndTheResetCommands(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    previousWindow := migrationLockRetryWindow
+    migrationLockRetryWindow = 0
+    defer func() {
+        migrationLockRetryWindow = previousWindow
+    }()
+
+    lockHeld := lockRowExists()
+    recorder.execHook = func(query string) error {
+        if true == isMigrationLockInsert(query) {
+            return lockHeld
+        }
+
+        return nil
+    }
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == isResetMarkerSelect(query) {
+            columns, rows := resetMarkerRows(1)
+
+            return columns, rows, nil
+        }
+
+        if true == isMigrationStatusSelect(query) {
+            columns, rows := appliedStatusRows()
+
+            return columns, rows, nil
+        }
+
+        return []string{}, nil, nil
+    }
+
+    ensureErr := EnsureMigrated(context.Background(), database)
+
+    var refusal *exception.Error
+    if false == errors.As(ensureErr, &refusal) {
+        t.Fatalf("expected a crashed reset's lock refused once the window passed, got %v", ensureErr)
+    }
+    if migrationUnlockCommand != refusal.Context()["unlockCommand"] || resetCommand != refusal.Context()["resetCommand"] {
+        t.Fatalf("expected the refusal to name the unlock and the reset commands, got %v", refusal.Context())
+    }
+    if false == errors.Is(ensureErr, lockHeld) {
+        t.Fatal("expected the bun lock error to stay reachable as the cause")
+    }
+}
+
+func TestEnsureMigratedRefusesAMarkerUnderAFreeLockNamingTheResetCommand(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == isResetMarkerSelect(query) {
+            columns, rows := resetMarkerRows(1)
+
+            return columns, rows, nil
+        }
+
+        if true == isMigrationStatusSelect(query) {
+            columns, rows := pendingStatusRows()
+
+            return columns, rows, nil
+        }
+
+        return []string{}, nil, nil
+    }
+
+    ensureErr := EnsureMigrated(context.Background(), database)
+
+    var refusal *exception.Error
+    if false == errors.As(ensureErr, &refusal) || resetCommand != refusal.Context()["resetCommand"] {
+        t.Fatalf("expected an unfinished reset refused naming the reset command, got %v", ensureErr)
+    }
+
+    if createCount := recorder.countMatching(isExampleCreateTable); 0 != createCount {
+        t.Fatalf("expected nothing migrated over an unfinished reset, got %d creates", createCount)
+    }
+
+    if 1 != recorder.countMatching(isMigrationLockDelete) {
+        t.Fatal("expected the lock released")
+    }
+}
+
+func TestResetHoldsItsMarkerFromBeforeTheFirstDropUntilTheSchemaIsBackAndRemovesItBeforeTheLock(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    if resetErr := Reset(context.Background(), database); nil != resetErr {
+        t.Fatalf("expected the reset to succeed, got %v", resetErr)
+    }
+
+    queries := recorder.recordedQueries()
+
+    lockIndex, markerIndex, markerRemovedIndex, unlockIndex := -1, -1, -1, -1
+    for position, query := range queries {
+        switch {
+        case true == isResetMarkerInsert(query):
+            markerIndex = position
+        case true == isMigrationLockInsert(query) && -1 == lockIndex:
+            lockIndex = position
+        case true == isResetMarkerDelete(query):
+            markerRemovedIndex = position
+        case true == isMigrationLockDelete(query):
+            unlockIndex = position
+        }
+    }
+
+    schemaDropIndex := indexOfQueryContaining(queries, "DROP TABLE IF EXISTS `melody_example_v4_category`")
+    schemaCreateIndex := indexOfQueryContaining(queries, "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`")
+
+    if false == (0 <= lockIndex && lockIndex < markerIndex && markerIndex < schemaDropIndex && schemaCreateIndex < markerRemovedIndex && markerRemovedIndex < unlockIndex) {
+        t.Fatalf("expected lock < marker < drop and create < marker removed < unlock, got %d %d %d %d %d %d: %v", lockIndex, markerIndex, schemaDropIndex, schemaCreateIndex, markerRemovedIndex, unlockIndex, queries)
+    }
+}
+
+func TestResetThatFailsKeepsItsMarkerAndReleasesTheLock(t *testing.T) {
+    for _, failingPrefix := range []string{"DROP TABLE", "TRUNCATE TABLE bun_migrations", "DELETE FROM bun_migrations", "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`"} {
+        database, recorder := newFakeBunDatabase()
+
+        stepRefused := errors.New("step refused")
+        recorder.execHook = func(query string) error {
+            if true == strings.HasPrefix(query, failingPrefix) {
+                return stepRefused
+            }
+
+            return nil
+        }
+
+        resetErr := Reset(context.Background(), database)
+        if nil == resetErr && 0 == indexOfQueryContaining(recorder.recordedQueries(), failingPrefix)+1 {
+            continue
+        }
+        if false == errors.Is(resetErr, stepRefused) {
+            t.Fatalf("%s: expected the reset to fail on the refused step, got %v", failingPrefix, resetErr)
+        }
+
+        if 0 != recorder.countMatching(isResetMarkerDelete) {
+            t.Fatalf("%s: expected the marker kept by a reset that failed half way", failingPrefix)
+        }
+
+        if 1 != recorder.countMatching(isMigrationLockDelete) {
+            t.Fatalf("%s: expected the migration lock released", failingPrefix)
+        }
+    }
+}
+
+func TestResetTakesOverTheMarkerACrashedResetLeftAndRemovesIt(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    recorder.execHook = func(query string) error {
+        if true == isResetMarkerInsert(query) {
+            return lockRowExists()
+        }
+
+        return nil
+    }
+
+    if resetErr := Reset(context.Background(), database); nil != resetErr {
+        t.Fatalf("expected the reset to finish over a marker a crashed one left, got %v", resetErr)
+    }
+
+    if 1 != recorder.countMatching(isResetMarkerDelete) {
+        t.Fatal("expected the marker removed once the schema is back")
     }
 }

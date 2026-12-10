@@ -271,3 +271,50 @@ func TestEscapeControlCharacters_SpellsTheEscapesWithoutAFormattedPrintPerRune(t
         t.Fatalf("expected the escape to allocate only for the builder, got %v allocations per call", allocations)
     }
 }
+
+func invisibleRunes() []rune {
+    invisible := []rune{}
+    for currentRune := rune(0x200b); currentRune <= 0x200f; currentRune++ {
+        invisible = append(invisible, currentRune)
+    }
+    for currentRune := rune(0x202a); currentRune <= 0x202e; currentRune++ {
+        invisible = append(invisible, currentRune)
+    }
+    for currentRune := rune(0x2066); currentRune <= 0x2069; currentRune++ {
+        invisible = append(invisible, currentRune)
+    }
+
+    return invisible
+}
+
+func TestEscapeDiagnosticText_EscapesTheBidirectionalAndZeroWidthRunes(t *testing.T) {
+    for _, currentRune := range invisibleRunes() {
+        expected := fmt.Sprintf(`a\u%04xb`, currentRune)
+        if escaped := EscapeDiagnosticText("a" + string(currentRune) + "b"); expected != escaped {
+            t.Fatalf("U+%04X: expected %q, got %q", currentRune, expected, escaped)
+        }
+    }
+
+    if escaped := EscapeDiagnosticText("a\x1b\u2028b\n"); `a\x1b\u2028b\n` != escaped {
+        t.Fatalf("expected the control set escaped too, got %q", escaped)
+    }
+
+    for _, currentRune := range []rune{0x200a, 0x2010, 0x2027, 0x202f, 0x2065, 0x206a} {
+        value := "a" + string(currentRune) + "b"
+        if escaped := EscapeDiagnosticText(value); value != escaped {
+            t.Fatalf("U+%04X: expected it kept, got %q", currentRune, escaped)
+        }
+    }
+}
+
+func TestEscapeControlCharacters_KeepsTheBidirectionalAndZeroWidthRunes(t *testing.T) {
+    for _, currentRune := range invisibleRunes() {
+        value := "a" + string(currentRune) + "b"
+        if escaped := EscapeControlCharacters(value); value != escaped {
+            t.Fatalf("U+%04X: expected it kept, got %q", currentRune, escaped)
+        }
+        if escaped := EscapeControlCharactersKeepingNewlines(value); value != escaped {
+            t.Fatalf("U+%04X keeping newlines: expected it kept, got %q", currentRune, escaped)
+        }
+    }
+}

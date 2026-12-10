@@ -3239,7 +3239,6 @@ func TestApplicationHttpHandler_HandingNothingOut_LeavesTheApplicationUnclaimed(
     })
 }
 
-/* the marker tells a re-executed test binary that it is the child whose boot is refused inside HttpHandler */
 const httpHandlerBootFailureProbeMarker = "MELODY_TEST_HTTP_HANDLER_BOOT_FAILURE_PROBE"
 
 func TestApplicationHttpHandler_ABootFailureIsAnsweredAsAnError_AndTearsTheContainerDown(t *testing.T) {
@@ -3569,7 +3568,7 @@ func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance cont
     return false, nil
 }
 
-func (instance *loadFailingApplicationSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *loadFailingApplicationSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 

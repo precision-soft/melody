@@ -1044,7 +1044,7 @@ func TestInMemoryStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testi
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if shortened, shortenErr := storage.Shorten(sessionRuntime(), "shortened", bound.Of(time.Minute)); nil != shortenErr || false == shortened {
+    if shortened, shortenErr := storage.Shorten(sessionRuntime(), "shortened", bound.Of(time.Minute), sessioncontract.ShortenOptions{}); nil != shortenErr || false == shortened {
         t.Fatalf("expected the entry shortened, got %t %v", shortened, shortenErr)
     }
 

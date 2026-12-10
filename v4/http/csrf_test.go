@@ -2,6 +2,8 @@ package http
 
 import (
     "context"
+    "crypto/hmac"
+    "crypto/sha256"
     "encoding/base64"
     "errors"
     nethttp "net/http"
@@ -12,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 func TestCsrfToken_IssuesTheSecretOnceAndMasksEveryAnswer(t *testing.T) {
@@ -201,8 +204,11 @@ func TestRegenerateRequestSession_KeepsEveryOtherValue(t *testing.T) {
 }
 
 func csrfTestRequest() *Request {
-    request := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), nil, RequestConfig{})
-    _ = SetRequestSession(request, mustSession(newCountingSessionManager().NewSession(sessionRuntime())))
+    manager := newCountingSessionManager()
+    serviceContainer := newHttpTestContainerWithSessionManager(manager)
+
+    request := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), runtime.NewRequest(context.Background(), serviceContainer.NewScope()), RequestConfig{})
+    _ = SetRequestSession(request, mustSession(manager.NewSession(sessionRuntime())))
 
     return request
 }
@@ -215,4 +221,74 @@ func csrfRotationRequest() *Request {
     request.Attributes().Set(requestAttributeSession, newRequestSession(sessionRuntime(), manager, request, &errorCountingLogger{}, "", false, httpcontract.SessionPolicy{}))
 
     return request
+}
+
+func TestCsrfToken_TheFirstSecretIsTheFrameworkSecretsHmacOfTheSessionId(t *testing.T) {
+    request := csrfTestRequest()
+    sessionInstance, _ := RequestSession(request)
+
+    token, tokenErr := CsrfToken(request)
+    if nil != tokenErr {
+        t.Fatalf("unexpected error: %v", tokenErr)
+    }
+
+    mac := hmac.New(sha256.New, []byte(httpTestFrameworkSecret))
+    mac.Write([]byte("melody.csrf.v1\x00"))
+    mac.Write([]byte(sessionInstance.Id()))
+    if base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) != sessionInstance.String(SessionKeyCsrf) {
+        t.Fatalf("expected the derived secret stored, got %q", sessionInstance.String(SessionKeyCsrf))
+    }
+
+    /* a concurrent request of the same session, whose copy holds no secret yet */
+    sameSession := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), request.RuntimeInstance(), RequestConfig{})
+    copyOfTheSession := mustSession(newCountingSessionManager().NewSession(sessionRuntime()))
+    _ = SetRequestSession(sameSession, &idOverridingSession{Session: copyOfTheSession, id: sessionInstance.Id()})
+
+    if verified, verifyErr := VerifyCsrfToken(sameSession, token); nil != verifyErr || true == verified {
+        t.Fatalf("expected a copy holding no secret to verify nothing before it mints, got %t %v", verified, verifyErr)
+    }
+
+    if _, mintErr := CsrfToken(sameSession); nil != mintErr {
+        t.Fatalf("unexpected error: %v", mintErr)
+    }
+
+    if verified, verifyErr := VerifyCsrfToken(sameSession, token); nil != verifyErr || false == verified {
+        t.Fatalf("expected the token minted by the other copy to verify against the derived secret, got %t %v", verified, verifyErr)
+    }
+}
+
+func TestRotateCsrfToken_StoresARandomSecretOtherThanTheDerivedOne(t *testing.T) {
+    request := csrfTestRequest()
+    sessionInstance, _ := RequestSession(request)
+
+    if _, tokenErr := CsrfToken(request); nil != tokenErr {
+        t.Fatalf("unexpected error: %v", tokenErr)
+    }
+    derived := sessionInstance.String(SessionKeyCsrf)
+
+    if rotateErr := RotateCsrfToken(request); nil != rotateErr {
+        t.Fatalf("unexpected error: %v", rotateErr)
+    }
+
+    if rotated := sessionInstance.String(SessionKeyCsrf); "" == rotated || derived == rotated {
+        t.Fatalf("expected the rotation to store another secret, got %q after %q", rotated, derived)
+    }
+}
+
+func TestCsrfToken_ARuntimeWithoutAConfigurationIsAnError(t *testing.T) {
+    request := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), nil, RequestConfig{})
+    _ = SetRequestSession(request, mustSession(newCountingSessionManager().NewSession(sessionRuntime())))
+
+    if token, tokenErr := CsrfToken(request); nil == tokenErr || "" != token {
+        t.Fatalf("expected no csrf secret without the framework secret, got %q %v", token, tokenErr)
+    }
+}
+
+type idOverridingSession struct {
+    sessioncontract.Session
+    id string
+}
+
+func (instance *idOverridingSession) Id() string {
+    return instance.id
 }

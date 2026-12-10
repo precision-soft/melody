@@ -315,8 +315,8 @@ func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *contextBlockingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *contextBlockingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -327,8 +327,8 @@ func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *contextRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *contextRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -470,7 +470,6 @@ func (instance *recordingJournalLogger) CauseChainDepth() int {
     return 8
 }
 
-/* abandonFileStorage releases the path lock the way a process that dies does, leaving the journal as it stands */
 func abandonFileStorage(storage *FileStorage) {
     releaseSessionFileStorageLock(storage.lockFile)
     storage.lockFile = nil

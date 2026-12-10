@@ -1,12 +1,16 @@
 package http
 
 import (
+    "crypto/hmac"
     "crypto/rand"
+    "crypto/sha256"
     "crypto/subtle"
     "encoding/base64"
     nethttp "net/http"
 
+    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -35,7 +39,7 @@ func IsSafeMethod(method string) bool {
     return false
 }
 
-/* CsrfToken answers a masked csrf token of the request's session, issuing its secret on the first call; every answer is another text that verifies against the same secret. A session the storage could not answer is the error. */
+/* CsrfToken answers a masked csrf token of the request's session, derived so concurrent first calls agree. */
 func CsrfToken(request httpcontract.Request) (string, error) {
     sessionInstance, sessionErr := csrfSession(request)
     if nil != sessionErr {
@@ -44,11 +48,12 @@ func CsrfToken(request httpcontract.Request) (string, error) {
 
     secret, hasSecret := csrfSecret(sessionInstance)
     if false == hasSecret {
-        secret = make([]byte, csrfSecretLength)
-        if _, readErr := rand.Read(secret); nil != readErr {
-            return "", exception.NewError("the csrf secret could not be generated", nil, readErr)
+        derived, deriveErr := initialCsrfSecret(request, sessionInstance.Id())
+        if nil != deriveErr {
+            return "", deriveErr
         }
 
+        secret = derived
         sessionInstance.Set(SessionKeyCsrf, base64.RawURLEncoding.EncodeToString(secret))
     }
 
@@ -91,16 +96,42 @@ func VerifyCsrfToken(request httpcontract.Request, presented string) (bool, erro
     return 1 == subtle.ConstantTimeCompare(unmasked, secret), nil
 }
 
-/* RotateCsrfToken drops the session's csrf secret, so no token issued before verifies; the next CsrfToken issues another. */
+/* RotateCsrfToken stores a random csrf secret in the session, so no token issued before verifies; a derived one would be the session's first secret again. */
 func RotateCsrfToken(request httpcontract.Request) error {
     sessionInstance, sessionErr := csrfSession(request)
     if nil != sessionErr {
         return sessionErr
     }
 
-    sessionInstance.Delete(SessionKeyCsrf)
+    secret := make([]byte, csrfSecretLength)
+    if _, readErr := rand.Read(secret); nil != readErr {
+        return exception.NewError("the csrf secret could not be generated", nil, readErr)
+    }
+
+    sessionInstance.Set(SessionKeyCsrf, base64.RawURLEncoding.EncodeToString(secret))
 
     return nil
+}
+
+const csrfSecretDerivationLabel = "melody.csrf.v1\x00"
+
+/* initialCsrfSecret is HMAC-SHA256 of the session id under the framework secret, one 32-byte value per session */
+func initialCsrfSecret(request httpcontract.Request, sessionId string) ([]byte, error) {
+    configuration, configurationErr := config.ConfigFromRuntime(request.RuntimeInstance())
+    if nil != configurationErr || true == exception.IsNil(configuration) || true == exception.IsNil(configuration.Kernel()) {
+        return nil, exception.NewError("the csrf secret needs the framework secret, and the request's runtime holds no configuration", nil, configurationErr)
+    }
+
+    frameworkSecret := configuration.Kernel().Secret()
+    if 0 == len(frameworkSecret) {
+        return nil, exception.NewError("the csrf secret needs the framework secret, and it is empty", exceptioncontract.Context{"environmentKey": config.SecretKey}, nil)
+    }
+
+    mac := hmac.New(sha256.New, frameworkSecret)
+    mac.Write([]byte(csrfSecretDerivationLabel))
+    mac.Write([]byte(sessionId))
+
+    return mac.Sum(nil), nil
 }
 
 func csrfSession(request httpcontract.Request) (sessioncontract.Session, error) {

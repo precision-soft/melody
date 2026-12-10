@@ -29,7 +29,7 @@ func authTokenTestKeys() []melodysecuritycontract.JwtKey {
 }
 
 func newAuthTokenTestCommand() *AuthenticationTokenCommand {
-    return NewAuthenticationTokenCommand(authTokenTestKeys(), "test-2")
+    return NewAuthenticationTokenCommand(authTokenTestKeys(), "test-2", 64)
 }
 
 func TestAuthenticationTokenCommandPrintsTheTokenOnTheCommandWriter(t *testing.T) {
@@ -208,5 +208,24 @@ func TestAuthenticationTokenCommand_RefusesTheProcessesOwnTokenStore(t *testing.
 
     if 0 != captured.Len() {
         t.Fatalf("expected no token printed, got %q", captured.String())
+    }
+}
+
+func TestAuthenticationTokenCommand_RefusesAPaddedUserAndADeviceRevokeDeviceWouldRefuse(t *testing.T) {
+    for name, flags := range map[string]map[string]string{
+        "padded user":           {"user": "user-2 "},
+        "user with a tab":       {"user": "user\t2"},
+        "device with a space":   {"user": "alice", "device": "kitchen tablet"},
+        "device past the bound": {"user": "alice", "device": strings.Repeat("d", 65)},
+    } {
+        captured := &bytes.Buffer{}
+        if runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(flags, captured)); nil == runErr || 0 != captured.Len() {
+            t.Fatalf("%s: expected the mint refused with nothing printed, got %v and %q", name, runErr, captured.String())
+        }
+    }
+
+    captured := &bytes.Buffer{}
+    if runErr := newAuthTokenTestCommand().Run(exampleTestRuntime(), newStringFlagContext(map[string]string{"user": "alice", "device": strings.Repeat("d", 64)}, captured)); nil != runErr {
+        t.Fatalf("expected a device at the bound minted, got %v", runErr)
     }
 }

@@ -4,6 +4,7 @@ import (
     nethttp "net/http"
     "reflect"
     "sort"
+    "regexp"
     "strconv"
     "strings"
 
@@ -49,7 +50,7 @@ func Generate(
     }
 
     for routeIndex, routeDefinition := range routeDefinitions {
-        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
             path, _ := convertPattern(expansion.pattern)
 
             for _, method := range routeMethods(routeDefinition) {
@@ -79,7 +80,7 @@ func Generate(
 
         methods := routeMethods(routeDefinition)
 
-        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
             path, pathParameters := convertPattern(expansion.pattern)
 
             pathItem := document.Paths[path]
@@ -238,7 +239,7 @@ func refuseDivergingParameterNames(routeDefinitions []httpcontract.RouteDefiniti
     holders := make(map[string]pathHolder)
 
     for _, routeDefinition := range routeDefinitions {
-        for _, expansion := range expandOptionalTailSegment(routeDefinition.Pattern()) {
+        for _, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
             path, _ := convertPattern(expansion.pattern)
             hierarchy := templateHierarchyOf(path)
 
@@ -467,13 +468,23 @@ type patternExpansion struct {
 }
 
 /* the router ends a route wherever only optional segments remain and "in: path" forbids "required: false", so the pattern is described once per prefix from which only optional segments remain, then whole */
-func expandOptionalTailSegment(pattern string) []patternExpansion {
+func expandOptionalTailSegment(pattern string, requirements map[string]string) []patternExpansion {
     segments := strings.Split(pattern, "/")
+
+    /* a catch-all ends the path and matches an empty rest unless its requirement refuses one, so it is an optional tail too */
+    catchAllName, catchAllIndex := catchAllSegmentOf(segments)
+    if 0 <= catchAllIndex {
+        segments = segments[:catchAllIndex+1]
+    }
 
     runStart := len(segments)
     parameterNames := make([]string, len(segments))
     for 0 < runStart {
         parameterName, optional := optionalTailParameterName(segments[runStart-1])
+        if runStart-1 == catchAllIndex {
+            parameterName = catchAllName
+            optional = catchAllAdmitsAnEmptyRest(catchAllName, requirements)
+        }
         if false == optional {
             break
         }
@@ -497,6 +508,45 @@ func expandOptionalTailSegment(pattern string) []patternExpansion {
     }
 
     return append(expansions, patternExpansion{pattern: pattern})
+}
+
+/* catchAllSegmentOf answers the name convertPattern gives the first catch-all segment and its index, or -1 */
+func catchAllSegmentOf(segments []string) (string, int) {
+    for index, segment := range segments {
+        if false == strings.HasPrefix(segment, "*") {
+            continue
+        }
+
+        name := segment[1:]
+        catchAll := index == len(segments)-1
+        if true == strings.HasSuffix(name, "...") {
+            name = strings.TrimSuffix(name, "...")
+            catchAll = true
+        }
+
+        if false == catchAll {
+            continue
+        }
+
+        if "" == name {
+            name = "parameter" + strconv.Itoa(index)
+        }
+
+        return name, index
+    }
+
+    return "", -1
+}
+
+func catchAllAdmitsAnEmptyRest(name string, requirements map[string]string) bool {
+    requirement, exists := requirements[name]
+    if false == exists {
+        return true
+    }
+
+    requiredRegex, compileErr := regexp.Compile("^(?:" + requirement + ")$")
+
+    return nil == compileErr && true == requiredRegex.MatchString("")
 }
 
 func optionalTailParameterName(segment string) (string, bool) {

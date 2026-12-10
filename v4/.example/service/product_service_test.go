@@ -29,7 +29,26 @@ func viewCounterUnderTest(t *testing.T, window time.Duration) (*ProductService, 
     manager := melodycache.NewManager(backend, examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
     t.Cleanup(func() { _ = manager.CloseWithContext(context.Background()) })
 
-    return NewProductService(nil, nil, nil, manager, nil, clockInstance, window), manager, clockInstance
+    productRepository, productRepositoryErr := repository.NewProductRepository(persistence.NewCatalogStorage(nil), &persistence.CatalogSchema{})
+    if nil != productRepositoryErr {
+        t.Fatalf("build the product repository: %v", productRepositoryErr)
+    }
+
+    return NewProductService(productRepository, nil, nil, manager, manager, nil, clockInstance, window), manager, clockInstance
+}
+
+func TestProductService_RecordViewOfAProductDeletedSinceItsReadLeavesNoCounter(t *testing.T) {
+    productService, manager, _ := viewCounterUnderTest(t, time.Hour)
+
+    if views := recordViewOrFail(t, productService, "prod-deleted-meanwhile"); (ProductViews{}) != views {
+        t.Fatalf("expected no counts for a product that is gone, got %+v", views)
+    }
+
+    for _, key := range []string{CacheKeyProductViews("prod-deleted-meanwhile"), CacheKeyProductDailyViews("prod-deleted-meanwhile")} {
+        if _, exists, readErr := manager.GetCounter(exampleTestRuntime(), key); nil != readErr || true == exists {
+            t.Fatalf("expected no counter left under %s, got exists=%t (%v)", key, exists, readErr)
+        }
+    }
 }
 
 func recordViewOrFail(t *testing.T, productService *ProductService, id string) ProductViews {
@@ -158,7 +177,7 @@ func (instance *windowRefusingCache) GetCounter(runtimeInstance melodycontainerc
 
 func TestProductService_AWindowCounterRefusedIsAnswered(t *testing.T) {
     _, manager, clockInstance := viewCounterUnderTest(t, time.Hour)
-    productService := NewProductService(nil, nil, nil, &windowRefusingCache{Cache: manager}, nil, clockInstance, time.Hour)
+    productService := NewProductService(nil, nil, nil, &windowRefusingCache{Cache: manager}, &windowRefusingCache{Cache: manager}, nil, clockInstance, time.Hour)
 
     if views, recordErr := productService.RecordView(exampleTestRuntime(), "prod-1"); false == errors.Is(recordErr, errWindowCounterRefused) || (ProductViews{}) != views {
         t.Fatalf("expected the window counter's refusal answered with no counts, got %+v (%v)", views, recordErr)
@@ -178,7 +197,7 @@ func TestProductService_RefusesAReferenceThatNamesNothing(t *testing.T) {
     }
 
     productRepository := newInMemoryProductRepositoryForTest(t)
-    productService := NewProductService(productRepository, NewCategoryService(categoryRepository, productRepository, newTtlRecordingCache(), nil), currencyService, newTtlRecordingCache(), nil, &frozenClock{instant: currencyQuoteInstant}, time.Hour)
+    productService := NewProductService(productRepository, NewCategoryService(categoryRepository, productRepository, newTtlRecordingCache(), nil), currencyService, newTtlRecordingCache(), newTtlRecordingCache(), nil, &frozenClock{instant: currencyQuoteInstant}, time.Hour)
 
     if _, createErr := productService.Create(runtimeInstance, "prod-probe", "Probe", "d", "cat-absent", 1, "cur-eur", 1); false == errors.Is(createErr, repository.ErrUnknownCategory) {
         t.Fatalf("a create naming no category answered %v", createErr)
@@ -215,7 +234,7 @@ func (instance *paddingProductRepository) FindById(runtimeInstance melodycontain
 
 func TestProductService_FindByIdAnswersAPaddedIdentifierAsAbsentAndCachesNothingUnderIt(t *testing.T) {
     cacheInstance := newTtlRecordingCache()
-    productService := NewProductService(&paddingProductRepository{ProductRepository: newInMemoryProductRepositoryForTest(t)}, nil, nil, cacheInstance, nil, &frozenClock{instant: currencyQuoteInstant}, time.Hour)
+    productService := NewProductService(&paddingProductRepository{ProductRepository: newInMemoryProductRepositoryForTest(t)}, nil, nil, cacheInstance, cacheInstance, nil, &frozenClock{instant: currencyQuoteInstant}, time.Hour)
 
     assertPaddedIdentifierAnsweredAbsent(t, cacheInstance, CacheKeyProductById, func(id string) (bool, error) {
         _, found, findErr := productService.FindById(exampleTestRuntime(), id)
@@ -303,7 +322,7 @@ func TestProductService_ARefusedUpdateLeavesTheStoredEntityUntouched(t *testing.
         t.Fatalf("build the product repository: %v", productRepositoryErr)
     }
 
-    productService := NewProductService(&refusingUpdateProductRepository{ProductRepository: productRepository}, catalogue.category, catalogue.currency, catalogue.cache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), melodyclock.NewSystemClock(), time.Hour)
+    productService := NewProductService(&refusingUpdateProductRepository{ProductRepository: productRepository}, catalogue.category, catalogue.currency, catalogue.cache, catalogue.cache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), melodyclock.NewSystemClock(), time.Hour)
 
     before, _, _ := productRepository.FindById(exampleTestRuntime(), "prod-1")
     name := before.Name
@@ -335,7 +354,7 @@ func (instance *slowProductRepository) FindById(runtimeInstance melodycontainerc
 }
 
 func TestProductService_TheReadDoorsEndOnTheCallersContext(t *testing.T) {
-    productService := NewProductService(&slowProductRepository{}, nil, nil, newTtlRecordingCache(), nil, melodyclock.NewSystemClock(), time.Hour)
+    productService := NewProductService(&slowProductRepository{}, nil, nil, newTtlRecordingCache(), newTtlRecordingCache(), nil, melodyclock.NewSystemClock(), time.Hour)
 
     assertACanceledContextEndsTheRead(t, "List", func(ctx context.Context) error {
         _, listErr := productService.List(exampleTestRuntimeUnder(ctx))
@@ -362,7 +381,7 @@ func TestTheCatalogueListIsAnsweredTypedFromACacheWrittenByAnotherProcess(t *tes
         t.Fatalf("set: %v", setErr)
     }
 
-    products, listErr := NewProductService(nil, nil, nil, reader, nil, nil, time.Hour).List(exampleTestRuntime())
+    products, listErr := NewProductService(nil, nil, nil, reader, reader, nil, nil, time.Hour).List(exampleTestRuntime())
     if nil != listErr || 1 != len(products) || *stored[0] != *products[0] {
         t.Fatalf("expected the stored list answered typed, got %#v (%v)", products, listErr)
     }
@@ -371,7 +390,7 @@ func TestTheCatalogueListIsAnsweredTypedFromACacheWrittenByAnotherProcess(t *tes
 func TestProductService_TheDeleteHandsTheRepositoryTheCallersActor(t *testing.T) {
     recording := &actorRecordingProductRepository{ProductRepository: newInMemoryProductRepositoryForTest(t)}
     dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
-    productService := NewProductService(recording, nil, nil, newTtlRecordingCache(), dispatcher, melodyclock.NewSystemClock(), time.Hour)
+    productService := NewProductService(recording, nil, nil, newTtlRecordingCache(), newTtlRecordingCache(), dispatcher, melodyclock.NewSystemClock(), time.Hour)
 
     if _, deleteErr := productService.DeleteById(editorRuntime(t, "editor-7"), nil, "prod-1"); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
@@ -379,5 +398,32 @@ func TestProductService_TheDeleteHandsTheRepositoryTheCallersActor(t *testing.T)
 
     if false == slices.Equal([]string{"editor-7"}, recording.actorList) {
         t.Fatalf("expected the delete under the caller's actor, got %v", recording.actorList)
+    }
+}
+
+func TestProductService_TheViewCountersOutliveAClearOfTheCataloguesCache(t *testing.T) {
+    clockInstance := &frozenClock{instant: currencyQuoteInstant}
+    catalogue := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: clockInstance}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    views := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: clockInstance}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    t.Cleanup(func() {
+        _ = catalogue.CloseWithContext(context.Background())
+        _ = views.CloseWithContext(context.Background())
+    })
+
+    productRepository, productRepositoryErr := repository.NewProductRepository(persistence.NewCatalogStorage(nil), &persistence.CatalogSchema{})
+    if nil != productRepositoryErr {
+        t.Fatalf("build the product repository: %v", productRepositoryErr)
+    }
+
+    productService := NewProductService(productRepository, nil, nil, catalogue, views, nil, clockInstance, time.Hour)
+    recordViewOrFail(t, productService, "prod-1")
+
+    /* example:cache:clear --namespace catalogue, and a deploy that changed the layout token, both leave the catalogue's cache without the product view store's keys */
+    if clearErr := catalogue.Clear(exampleTestRuntime()); nil != clearErr {
+        t.Fatalf("clear: %v", clearErr)
+    }
+
+    if counted := recordViewOrFail(t, productService, "prod-1"); 2 != counted.Total || 2 != counted.Daily {
+        t.Fatalf("expected the second read counted on the first, got %+v", counted)
     }
 }

@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `token_store.go`, `cache/backend.go`: `PurgeExpired`, `Clear` and `ClearByPrefix` ask each node the client knows its `ROLE` and `SCAN` the masters alone: a replica is no longer walked, and one that does not answer no longer fails the walk when a master that answered names it its replica by the address the client knows it by; a node that does not answer and that no master names fails the walk naming its address, a client whose nodes are all replicas is refused, and a node that answers `ROLE` with a server error, an ACL user without `@admin` included, is walked as before. One more round trip per node and per walk.
+- `session_storage.go`: **Breaking**, following the storage contract: `SessionStorage.Shorten` takes `sessioncontract.ShortenOptions` and stores `RecordedTtl` at `_ttl`, and `SessionStorage.Admit` takes `_admissionPending` out of the stored values; each reads the values, rewrites them in Go and swaps them inside its script only while the stored values are still the ones it read, so a save landing in between keeps its own; one more round trip per admission and per shorten.
 - **Breaking** — `token_store.go`: `TokenStoreConfig.MaximumClockSkew` defaults to 30s, where the third major's tolerance was 0, and 0 is now strict: the future-issue refusal always runs, so at 0 a token whose issue instant sits any amount ahead of the verifying clock is refused, where 0 skipped the check. The skew governs that check alone: revocation compares generations and reads no clock.
 - **Breaking** — `go.mod`: the module requires go 1.26, its go directive raised from `1.25.0` to `1.26.0`, the floor the whole fourth major declares; a consumer builds it with Go 1.26 or later.
 - `session_storage.go`: a `Save` past `SessionStorageConfig.MaxValueBytes` carries `session.ErrSessionValueTooLarge` as its cause, the file storage's too, and passes the conformance row of a session past its size bound.
@@ -105,6 +107,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `server_sent_event_backplane.go`: `CloseWithContext(nil)` closes as under a context without a deadline, where it panicked.
+- `session_storage.go`: an admission script answer of another shape than its two integers is answered as an unreadable reply, unmarked, where it was marked an infrastructure failure and answered `503` as an outage.
 - `token_store.go`: the generation hash carries an `incarnation` drawn when it is created, stamped on every token a `Put` stores and compared by `Lookup`, so a token stamped at generation zero is refused once its user's hash was lost and created again, where it matched the new zero counter and resolved after its revocation; a hash no `RevokeAll` raised expires with the user's tokens; `Put` reads the generations before it removes a token it replaces, so a generation key of another type refuses the write with the old entry kept.
 - `session_storage.go`: an admission under an unlimited cap sweeps one batch of the account's index from a rank drawn at random, so a lapsed member behind more than a batch of live ones is dropped too, where only the oldest batch was read.
 - `token_store.go`: `PurgeExpired` walks every node of the client on that node's own cursor, as the cache backend does, where a cluster client routed each step of the one `SCAN` to an arbitrary node and stale index members were left behind.

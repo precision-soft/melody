@@ -533,15 +533,15 @@ func TestGenerateCommand_AStdoutJournalDoesNotCarryTheWarningAheadOfTheDocument(
     }
     previousStderr := os.Stderr
     os.Stderr = writeEnd
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     defer func() {
         os.Stderr = previousStderr
-        logging.CloseEmergencyLogger()
+        logging.CloseEmergencyLogger(context.Background())
     }()
 
     output, runErr := runOpenApiGenerateCommand(t, NewGenerateCommand(), withoutInfo)
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = previousStderr
     writeEnd.Close()
     emergency, readErr := io.ReadAll(readEnd)

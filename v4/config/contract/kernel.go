@@ -64,6 +64,12 @@ type KernelConfiguration interface {
     /* Namespace is the application namespace every store family derives its default names from: MELODY_NAMESPACE as the deployment set it, else the application's own, else melody. */
     Namespace() string
 
+    /* Secret is MELODY_SECRET, the framework secret keyed derivations read, or a random value drawn once per process when it is unset in development or admitted unset by ApplicationConfig.WeakSecretAdmitted; see .documentation/package/CONFIG.md. */
+    Secret() []byte
+
+    /* SecretGenerated answers whether Secret is the random per-process value drawn because MELODY_SECRET is unset. */
+    SecretGenerated() bool
+
     /* SupportedFormatVersions is the format versions of the payloads the framework wrote that it reads back: ApplicationConfig.SupportedFormatVersions resolved, the current version always among them. */
     SupportedFormatVersions() []serializercontract.FormatVersion
 }

@@ -26,3 +26,15 @@ func TestFprintTable_EscapesControlCharactersInTheRows(t *testing.T) {
         t.Fatalf("expected the column as wide as the escaped name, got %q", lines[1])
     }
 }
+
+func TestFprintTable_EscapesTheLineSeparatorsAndKeepsAZeroWidthJoiner(t *testing.T) {
+    var output bytes.Buffer
+    if printErr := fprintTable(&output, []string{"Name"}, [][]string{{"a\u2028b\u2029c\u200dd"}}); nil != printErr {
+        t.Fatalf("print: %v", printErr)
+    }
+
+    lines := strings.Split(strings.TrimSuffix(output.String(), "\n"), "\n")
+    if 3 != len(lines) || `a\u2028b\u2029c`+"\u200d"+`d` != strings.TrimRight(lines[2], " ") {
+        t.Fatalf("expected the separators escaped and the joiner kept, got %q", output.String())
+    }
+}

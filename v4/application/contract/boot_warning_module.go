@@ -27,9 +27,10 @@ const (
     BootWarningNameTotpInMemoryReplayGuard                    = internal.BootWarningNameTotpInMemoryReplayGuard
     BootWarningNameHmacInMemoryNonceGuard                     = internal.BootWarningNameHmacInMemoryNonceGuard
     BootWarningNameStaticCompressedCacheUnavailable           = internal.BootWarningNameStaticCompressedCacheUnavailable
+    BootWarningNameKernelSecretGenerated                      = internal.BootWarningNameKernelSecretGenerated
 )
 
-/* BootWarning is a hazard a module's configuration admits, written once into the configured journal beside the framework's own boot warnings. Name is the stable dotted code the module declared; Context names the configuration and never a value that may be a secret. */
+/* BootWarning is a hazard a module's configuration admits, written once beside the framework's boot warnings. */
 type BootWarning struct {
     Name    string
     Message string
@@ -39,14 +40,14 @@ type BootWarning struct {
 /* BootWarningConfig is how a declared boot warning code is written; it holds no field yet, and every zero value is the default. */
 type BootWarningConfig struct{}
 
-/* BootWarningRegistrar is handed to a module before the configuration resolves. A declared code is one MELODY_BOOT_WARNINGS_IGNORED may list, in the http and the cli process alike; a warning added under it is written with the framework's boot warnings and honours that key. */
+/* BootWarningRegistrar is handed to a module before the configuration resolves. */
 type BootWarningRegistrar interface {
     DeclareBootWarning(name string, config BootWarningConfig)
 
     AddBootWarning(warning BootWarning)
 }
 
-/* BootWarningModule declares the boot warning codes a module writes and adds the warnings its configuration calls for. A name held by the framework or by another module, a warning under a name the module did not declare, and an empty message fail the boot. */
+/* BootWarningModule declares the boot warning codes a module writes and adds its warnings. */
 type BootWarningModule interface {
     Module
     RegisterBootWarnings(registrar BootWarningRegistrar)
@@ -59,7 +60,7 @@ type HttpRouteBootWarningRegistrar interface {
     PathCoverage(path string) securitycontract.PathCoverage
 }
 
-/* HttpRouteBootWarningModule adds the boot warnings that depend on the compiled security configuration or on the registered routes, which RegisterBootWarnings runs too early to see; it runs after RegisterHttpRoutes, in the http and the cli process alike. */
+/* HttpRouteBootWarningModule adds the boot warnings that depend on the compiled security configuration or the routes. */
 type HttpRouteBootWarningModule interface {
     BootWarningModule
     RegisterHttpRouteBootWarnings(registrar HttpRouteBootWarningRegistrar)

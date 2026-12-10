@@ -28,12 +28,7 @@ func (instance *CurrencyRefreshRatesCommand) Flags() []melodyclicontract.Flag {
     return nil
 }
 
-/* Run is what the schedule calls. It asks for no --force the way the reset does: a refresh overwrites a
-   number that is meant to be overwritten, and the state it replaces is reproduced by running it again.
-
-   What it does insist on is a non-zero exit when the provider could not be read. A schedule that treats a
-   silent zero as success would report a working refresh over an application whose rates have not moved for
-   days, which is the one failure of this command that nobody would otherwise see. */
+/* Run asks no --force, since a refresh is reproducible, and exits non-zero on an unread provider, so a schedule never reports stale rates as a working refresh. */
 func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
     if refuseErr := refuseWithoutCatalogueDatabase(runtimeInstance, instance.Name(), "the rates"); nil != refuseErr {
         return refuseErr
@@ -43,10 +38,7 @@ func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainer
 
     outcome, refreshErr := refreshService.Refresh(runtimeInstance)
 
-    /* a run that refused some quotes still wrote the others, and one a backend stopped part way wrote the
-       ones before it: the table below is the only place the operator reads how many, so it is printed
-       whenever the sweep touched a currency, and the failure takes the exit code after it. A failure that
-       touched none — the provider unread, the document refused whole — has no table to show. */
+    /* a partial sweep still wrote some rates, so its table is printed before the failure takes the exit code */
     if nil != refreshErr && 0 == outcome.Updated+outcome.Unchanged+outcome.Stale+outcome.Refused {
         return refreshErr
     }
@@ -59,7 +51,7 @@ func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainer
         return nil
     }
 
-    /* the columns keep the order the live band reads them in (instant, attempts, updated, skipped), then UNCHANGED for a provider between two moves, STALE for a replayed document and REFUSED for a quote the catalogue would not take, with the run's exit code naming the refused currencies; the provider's clock closes the row, the offset its stamps are moved by onto this clock or "unmeasured" for an answer that carried no date */
+    /* the columns keep the order the live band reads them in */
     headers := []string{
         "AS_OF",
         "ATTEMPTS",
@@ -95,8 +87,7 @@ func (instance *CurrencyRefreshRatesCommand) Run(runtimeInstance melodycontainer
     return errors.Join(refreshErr, tableErr)
 }
 
-/* providerClockColumn renders how the provider's stamps were moved onto this clock: the offset, signed, with
-   "+0s" for a clock that agrees with this one, and "unmeasured" when the answer carried no date. */
+/* providerClockColumn renders the signed provider clock offset, "unmeasured" when the answer carried no date. */
 func providerClockColumn(outcome service.RateRefreshOutcome) string {
     if false == outcome.ProviderClockMeasured {
         return "unmeasured"

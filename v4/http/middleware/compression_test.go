@@ -2045,3 +2045,33 @@ func TestCompressionMiddleware_ANotModifiedOrHeadAnswerCarriesTheValidatorItsGzi
         })
     }
 }
+
+func TestCompressionMiddleware_LeavesABodilessStatusUncodedEvenWithABody(t *testing.T) {
+    for _, statusCode := range []int{nethttp.StatusNoContent, nethttp.StatusNotModified} {
+        handler := CompressionMiddleware(CompressionConfig{Level: 6, MinSize: bound.Of(10)})(
+            func(
+                runtimeInstance containercontract.Runtime,
+                writer nethttp.ResponseWriter,
+                request httpcontract.Request,
+            ) (httpcontract.Response, error) {
+                response := http.TextResponse(statusCode, strings.Repeat("melody ", 200))
+                response.Headers().Set("ETag", `"v1"`)
+                response.Headers().Set("Content-Length", "1400")
+
+                return response, nil
+            },
+        )
+
+        request := httptest.NewRequest(nethttp.MethodGet, "/", nil)
+        request.Header.Set("Accept-Encoding", "gzip")
+
+        resultResponse, err := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+        if nil != err {
+            t.Fatalf("%d: unexpected error: %v", statusCode, err)
+        }
+
+        if "" != resultResponse.Headers().Get("Content-Encoding") {
+            t.Fatalf("%d: expected no Content-Encoding on a bodiless status, got %q", statusCode, resultResponse.Headers().Get("Content-Encoding"))
+        }
+    }
+}

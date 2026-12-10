@@ -70,10 +70,11 @@ func newHttpConfiguration(
     serverLimits httpServerLimits,
 ) (*httpConfiguration, error) {
     if "" == strings.TrimSpace(address) {
-        return nil, exception.NewError("http address may not be empty", nil, nil)
+        return nil, exception.NewError("http address may not be empty", httpRefusalContext(HttpAddressKey, KernelHttpAddress, nil), nil)
     }
 
-    if false == strings.Contains(address, ":") {
+    /* a bare port is the one shorthand: a host without a port is refused as an address, not read as a port */
+    if true == isBarePort(address) {
         address = ":" + address
     }
 
@@ -317,16 +318,16 @@ func (instance *httpConfiguration) validate() error {
 func (instance *httpConfiguration) validateAddress() error {
     address := instance.address
     if "" == address {
-        return exception.NewError("http address may not be empty", nil, nil)
+        return exception.NewError("http address may not be empty", httpRefusalContext(HttpAddressKey, KernelHttpAddress, nil), nil)
     }
 
     _, portString, splitHostPortErr := net.SplitHostPort(address)
     if nil != splitHostPortErr {
         return exception.NewError(
             "http address is invalid",
-            exceptioncontract.Context{
+            httpRefusalContext(HttpAddressKey, KernelHttpAddress, exceptioncontract.Context{
                 "address": address,
-            },
+            }),
             splitHostPortErr,
         )
     }
@@ -336,10 +337,10 @@ func (instance *httpConfiguration) validateAddress() error {
     if nil != atoiErr {
         return exception.NewError(
             "http port is invalid",
-            exceptioncontract.Context{
+            httpRefusalContext(HttpAddressKey, KernelHttpAddress, exceptioncontract.Context{
                 "address": address,
                 "port":    portString,
-            },
+            }),
             nil,
         )
     }
@@ -348,10 +349,10 @@ func (instance *httpConfiguration) validateAddress() error {
     if 1 > port || 65535 < port {
         return exception.NewError(
             "http port is out of range",
-            exceptioncontract.Context{
+            httpRefusalContext(HttpAddressKey, KernelHttpAddress, exceptioncontract.Context{
                 "address": address,
                 "port":    portString,
-            },
+            }),
             nil,
         )
     }
@@ -362,15 +363,15 @@ func (instance *httpConfiguration) validateAddress() error {
 func (instance *httpConfiguration) validateDefaultLocale() error {
     defaultLocale := instance.defaultLocale
     if "" == defaultLocale {
-        return exception.NewError("default locale may not be empty", nil, nil)
+        return exception.NewError("default locale may not be empty", httpRefusalContext(DefaultLocaleKey, KernelDefaultLocale, nil), nil)
     }
 
     if false == defaultLocalePattern.MatchString(defaultLocale) {
         return exception.NewError(
             "default locale is invalid",
-            exceptioncontract.Context{
+            httpRefusalContext(DefaultLocaleKey, KernelDefaultLocale, exceptioncontract.Context{
                 "defaultLocale": defaultLocale,
-            },
+            }),
             nil,
         )
     }
@@ -381,15 +382,15 @@ func (instance *httpConfiguration) validateDefaultLocale() error {
 func (instance *httpConfiguration) validatePublicDirectory() error {
     publicDirectory := instance.publicDirectory
     if "" == publicDirectory {
-        return exception.NewError("public directory may not be empty", nil, nil)
+        return exception.NewError("public directory may not be empty", httpRefusalContext(PublicDirectoryKey, KernelPublicDirectory, nil), nil)
     }
 
     if true == strings.Contains(publicDirectory, "..") {
         return exception.NewError(
             "public directory is invalid",
-            exceptioncontract.Context{
+            httpRefusalContext(PublicDirectoryKey, KernelPublicDirectory, exceptioncontract.Context{
                 "publicDirectory": publicDirectory,
-            },
+            }),
             nil,
         )
     }
@@ -400,15 +401,15 @@ func (instance *httpConfiguration) validatePublicDirectory() error {
 func (instance *httpConfiguration) validateStaticIndexFile() error {
     staticIndexFile := instance.staticIndexFile
     if "" == staticIndexFile {
-        return exception.NewError("static index file may not be empty", nil, nil)
+        return exception.NewError("static index file may not be empty", httpRefusalContext(StaticIndexFileKey, KernelStaticIndexFile, nil), nil)
     }
 
     if true == strings.Contains(staticIndexFile, "/") || true == strings.Contains(staticIndexFile, `\`) {
         return exception.NewError(
             "static index file is invalid",
-            exceptioncontract.Context{
+            httpRefusalContext(StaticIndexFileKey, KernelStaticIndexFile, exceptioncontract.Context{
                 "staticIndexFile": staticIndexFile,
-            },
+            }),
             nil,
         )
     }
@@ -422,9 +423,9 @@ func (instance *httpConfiguration) validateStaticExcludedPaths() error {
         if "" == excludedPath {
             return exception.NewError(
                 "static excluded path may not be empty",
-                exceptioncontract.Context{
+                httpRefusalContext(StaticExcludedPathsKey, KernelStaticExcludedPaths, exceptioncontract.Context{
                     "staticExcludedPaths": instance.staticExcludedPaths,
-                },
+                }),
                 nil,
             )
         }
@@ -432,9 +433,10 @@ func (instance *httpConfiguration) validateStaticExcludedPaths() error {
         if false == strings.HasPrefix(excludedPath, "/") {
             return exception.NewError(
                 "static excluded path must begin with a slash",
-                exceptioncontract.Context{
+                httpRefusalContext(StaticExcludedPathsKey, KernelStaticExcludedPaths, exceptioncontract.Context{
+                    "index":        index,
                     "excludedPath": excludedPath,
-                },
+                }),
                 nil,
             )
         }
@@ -442,17 +444,40 @@ func (instance *httpConfiguration) validateStaticExcludedPaths() error {
         if true == internal.CarriesPercentEscapeOtherThanSeparator(excludedPath) {
             return exception.NewError(
                 "static excluded path carries a percent escape: request paths are matched decoded, with %2F for a separator inside a segment, so the entry excludes only a path whose name holds the percent sign literally; write it decoded",
-                exceptioncontract.Context{
-                    "environmentKey": StaticExcludedPathsKey,
-                    "index":          index,
-                    "excludedPath":   excludedPath,
-                },
+                httpRefusalContext(StaticExcludedPathsKey, KernelStaticExcludedPaths, exceptioncontract.Context{
+                    "index":        index,
+                    "excludedPath": excludedPath,
+                }),
                 nil,
             )
         }
     }
 
     return nil
+}
+
+/* every http refusal names the key and the parameter that fed the value, as the kernel refusals do */
+func httpRefusalContext(environmentKey string, parameterName string, values exceptioncontract.Context) exceptioncontract.Context {
+    context := exceptioncontract.Context{
+        "environmentKey": environmentKey,
+        "parameterName":  parameterName,
+    }
+
+    for key, value := range values {
+        context[key] = value
+    }
+
+    return context
+}
+
+func isBarePort(address string) bool {
+    for _, character := range address {
+        if '0' > character || '9' < character {
+            return false
+        }
+    }
+
+    return true
 }
 
 /* empty once trimmed is no list, not one empty entry naming everything */

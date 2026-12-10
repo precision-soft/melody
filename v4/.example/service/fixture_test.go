@@ -514,7 +514,7 @@ func newCatalogueUnderTest(t *testing.T, refusing bool) *catalogueUnderTest {
     currencyService := NewCurrencyService(currencyRepository, productRepository, cacheInstance, dispatcher, clockInstance)
 
     return &catalogueUnderTest{
-        product:  NewProductService(productRepository, categoryService, currencyService, cacheInstance, dispatcher, clockInstance, time.Hour),
+        product:  NewProductService(productRepository, categoryService, currencyService, cacheInstance, cacheInstance, dispatcher, clockInstance, time.Hour),
         category: categoryService,
         currency: currencyService,
         cache:    cacheInstance,

@@ -99,7 +99,7 @@ type Relay struct {
     lockerOutage atomic.Bool
 }
 
-/* RunOnce answers the published count, 0 when another instance holds the lease; a nil runtime, or one carrying no context, is refused naming the door; a failed batch hands its unreached rows back, and a cut send comes back due at once, uncharged, as the run's error. */
+/* RunOnce answers the published count, 0 when another instance holds the lease. */
 func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Relay.RunOnce"); nil != refuseErr {
         return 0, refuseErr
@@ -339,9 +339,9 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
 
         keepLease()
 
-        holdErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        holdErr := withoutLostClaim(instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
             return instance.config.Repository.Reschedule(resolutionRuntime, held.Id, held.Attempts, failure.retryAt, heldError, held.ClaimToken)
-        })
+        }))
         if nil != holdErr {
             return heldIndex + 1, exception.NewError(
                 "outbox relay hold write failed after a failed send - the held row re-surfaces after the visibility timeout, the rows after it are released",
@@ -395,7 +395,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
 
     if deliveryAttempts > instance.config.MaxDeliveryAttempts {
         /* past the delivery cap the row keeps crashing or hanging the relay before resolve, so it is dead-lettered as poison */
-        return false, nil, instance.markDead(runtimeInstance, pending, pending.Attempts, "exceeded max delivery attempts (poison crashing the relay between claim and resolve)")
+        return false, nil, withoutLostClaim(instance.markDead(runtimeInstance, pending, pending.Attempts, "exceeded max delivery attempts (poison crashing the relay between claim and resolve)"))
     }
 
     var message any
@@ -460,9 +460,9 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     if nil == sendErr {
         instance.endOutage(runtimeInstance)
 
-        return true, nil, instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        return true, nil, withoutLostClaim(instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
             return instance.config.Repository.MarkSent(resolutionRuntime, pending.Id, pending.ClaimToken)
-        })
+        }))
     }
 
     storedError := storedLastError(storedErrorPrefix, sendErr)
@@ -489,10 +489,12 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
 
     attempts := pending.Attempts + 1
     if attempts >= instance.config.MaxAttempts {
-        deadErr := resolutionWriteOutcome(
-            instance.markDead(runtimeInstance, pending, attempts, storedError),
-            storedError,
-        )
+        markErr := instance.markDead(runtimeInstance, pending, attempts, storedError)
+        if true == errors.Is(markErr, ErrClaimLost) {
+            return false, nil, nil
+        }
+
+        deadErr := resolutionWriteOutcome(markErr, storedError)
 
         /* the record follows the resolution: a row whose write failed never reached the state it would name */
         if nil == deadErr && false == sendPanic {
@@ -504,12 +506,14 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
 
     availableAt := time.Now().Add(instance.nextBackoff(attempts))
 
-    rescheduleErr := resolutionWriteOutcome(
-        instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, attempts, availableAt, storedError, pending.ClaimToken)
-        }),
-        storedError,
-    )
+    writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, attempts, availableAt, storedError, pending.ClaimToken)
+    })
+    if true == errors.Is(writeErr, ErrClaimLost) {
+        return false, nil, nil
+    }
+
+    rescheduleErr := resolutionWriteOutcome(writeErr, storedError)
 
     if nil == rescheduleErr && false == sendPanic {
         instance.reportFailedSend(runtimeInstance, pending, attempts, sendErr, exceptioncontract.Context{"availableAt": availableAt})
@@ -536,12 +540,14 @@ func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pe
 }
 
 func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runtime, unavailable unavailableSend, availableAt time.Time, mayReport bool) error {
-    handBackErr := resolutionWriteOutcome(
-        instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.RescheduleUncharged(resolutionRuntime, unavailable.pending.Id, availableAt, unavailable.storedError, unavailable.pending.ClaimToken)
-        }),
-        unavailable.storedError,
-    )
+    writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        return instance.config.Repository.RescheduleUncharged(resolutionRuntime, unavailable.pending.Id, availableAt, unavailable.storedError, unavailable.pending.ClaimToken)
+    })
+    if true == errors.Is(writeErr, ErrClaimLost) {
+        return nil
+    }
+
+    handBackErr := resolutionWriteOutcome(writeErr, unavailable.storedError)
 
     if nil == handBackErr && true == mayReport && true == instance.outageReported.CompareAndSwap(false, true) {
         instance.reportFailedSend(runtimeInstance, unavailable.pending, unavailable.pending.Attempts, unavailable.sendErr, exceptioncontract.Context{"availableAt": availableAt, "transportUnavailable": true})
@@ -641,6 +647,7 @@ func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pendi
     markErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, attempts, storedError, pending.ClaimToken)
     })
+    /* a lost claim is answered as it is, so no caller names a dead-lettering it did not make */
     if nil != markErr {
         return markErr
     }
@@ -687,7 +694,17 @@ func storedLastError(prefix string, err error) string {
     return rendered
 }
 
+/* a write that lost its claim left the row to the instance holding it, which resolves it, so it is no failure of this run */
+func withoutLostClaim(writeErr error) error {
+    if true == errors.Is(writeErr, ErrClaimLost) {
+        return nil
+    }
+
+    return writeErr
+}
+
 func resolutionWriteOutcome(writeErr error, deliveryError string) error {
+    writeErr = withoutLostClaim(writeErr)
     if nil == writeErr {
         return nil
     }

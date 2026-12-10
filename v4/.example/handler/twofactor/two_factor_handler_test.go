@@ -1076,3 +1076,95 @@ func TestEnrollAndConfirmStampCreatedAtInUtcUnderAClockEastOfUtc(t *testing.T) {
         t.Fatalf("expected the pending and the active enrollment inserted, got %d in %q", inserts, connector.recorded())
     }
 }
+
+type failingNonceGuard struct{}
+
+func (instance failingNonceGuard) Remember(melodycontainercontract.Runtime, string, bound.Duration) (bool, error) {
+    return false, errors.New("the replay guard is unreachable")
+}
+
+func TestConfirmHandler_SpendsNothingOnAnAnswerThatJudgesNoCode(t *testing.T) {
+    for name, arrange := range map[string]func(t *testing.T) (*store2fa.Store, map[string]string){
+        "nothing pending": func(t *testing.T) (*store2fa.Store, map[string]string) {
+            store, _ := enrolledStore(t, "", "")
+
+            return store, map[string]string{melodysecurity.DefaultTotpCodeHeaderName: "123456"}
+        },
+        "a set-up replaced since": func(t *testing.T) (*store2fa.Store, map[string]string) {
+            store, _, _ := pendingFixture(t)
+
+            return store, map[string]string{melodysecurity.DefaultTotpCodeHeaderName: "123456", PendingHeaderName: "0000000000000000"}
+        },
+    } {
+        store, headers := arrange(t)
+        budget := &countingFactorBudget{allowance: 5}
+
+        if response := confirmWith(t, ConfirmHandler(fixedStore(store), nil, budget), headers); nethttp.StatusConflict != response.StatusCode() {
+            t.Fatalf("%s: expected 409, got %d", name, response.StatusCode())
+        }
+
+        if 0 != budget.spent {
+            t.Fatalf("%s: expected no unit spent on a door that judged no code, got %d", name, budget.spent)
+        }
+    }
+}
+
+func TestConfirmHandler_RefundsTheUnitOfACodeThatWasNotJudgedOrDidNotMoveTheSetUp(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        arrange func(connector *enrollmentConnector)
+        guard   melodysecuritycontract.NonceGuard
+        status  int
+    }{
+        "replay guard unreachable": {arrange: func(*enrollmentConnector) {}, guard: failingNonceGuard{}, status: nethttp.StatusInternalServerError},
+        "confirmation write failed": {arrange: func(connector *enrollmentConnector) {
+            connector.insertErr = errors.New("the factor could not be written")
+        }, status: nethttp.StatusInternalServerError},
+        "a factor became active": {arrange: func(connector *enrollmentConnector) {
+            connector.enrolledIdentifier = "alice"
+            connector.sealedSecret = connector.pendingSealedSecret
+        }, status: nethttp.StatusConflict},
+    } {
+        store, connector, secret := pendingFixture(t)
+        testCase.arrange(connector)
+        budget := &countingFactorBudget{allowance: 5}
+
+        code, _ := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
+        response := confirmWith(t, ConfirmHandler(fixedStore(store), testCase.guard, budget), map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code})
+        if testCase.status != response.StatusCode() {
+            t.Fatalf("%s: expected %d, got %d", name, testCase.status, response.StatusCode())
+        }
+
+        if 1 != budget.refunds || 0 != budget.spent {
+            t.Fatalf("%s: expected the unit refunded, got %d refunds and %d spent", name, budget.refunds, budget.spent)
+        }
+    }
+}
+
+func TestVerifyHandler_SpendsNothingWithoutAnEnrollmentAndRefundsAnUnjudgedCode(t *testing.T) {
+    secret, secretErr := totp.GenerateSecret()
+    if nil != secretErr {
+        t.Fatalf("generating the fixture secret failed: %v", secretErr)
+    }
+
+    code, _ := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
+
+    unenrolled, _ := enrolledStore(t, "", "")
+    budget := &countingFactorBudget{allowance: 5}
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/verify", "alice", map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code})
+    response, handlerErr := VerifyHandler(fixedStore(unenrolled), nil, budget)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusUnauthorized != response.StatusCode() || 0 != budget.spent {
+        t.Fatalf("expected an account without a factor refused 401 with nothing spent, got %v, %v, %d spent", response, handlerErr, budget.spent)
+    }
+
+    enrolled, _ := enrolledStore(t, "alice", secret)
+    budget = &countingFactorBudget{allowance: 5}
+    request, runtimeInstance = authenticatedTwoFactorRequest(t, "/twofactor/verify", "alice", map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code})
+    response, handlerErr = VerifyHandler(fixedStore(enrolled), failingNonceGuard{}, budget)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusInternalServerError != response.StatusCode() {
+        t.Fatalf("expected an unreachable replay guard answered 500, got %v, %v", response, handlerErr)
+    }
+
+    if 1 != budget.refunds || 0 != budget.spent {
+        t.Fatalf("expected the unjudged code's unit refunded, got %d refunds and %d spent", budget.refunds, budget.spent)
+    }
+}

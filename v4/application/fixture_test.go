@@ -56,12 +56,17 @@ func bootServingTestApplicationWithEnvironment(t *testing.T, environmentName str
     return applicationInstance
 }
 
-/* newServingTestApplicationWithEnvironment is bootServingTestApplicationWithEnvironment without the boot, for a test whose boot is refused through HttpHandler */
+const applicationTestFrameworkSecret = "application-test-framework-secret-0123"
+
 func newServingTestApplicationWithEnvironment(t *testing.T, environmentName string, environmentLines string, applicationConfig ApplicationConfig, prepare func(applicationInstance *Application)) *Application {
     t.Helper()
 
     directory := t.TempDir()
-    environment := []byte(config.EnvironmentNameKey + "=" + environmentName + "\n" + environmentLines)
+    secretLine := config.SecretKey + "=" + applicationTestFrameworkSecret + "\n"
+    if true == strings.Contains(environmentLines, config.SecretKey+"=") {
+        secretLine = ""
+    }
+    environment := []byte(config.EnvironmentNameKey + "=" + environmentName + "\n" + secretLine + environmentLines)
     staticFile := []byte("body{}")
 
     if writeErr := os.WriteFile(filepath.Join(directory, ".env"), environment, 0o600); nil != writeErr {

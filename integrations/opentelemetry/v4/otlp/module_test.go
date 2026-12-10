@@ -462,3 +462,11 @@ func TestModule_NameIsTheExportedModuleName(t *testing.T) {
         t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
     }
 }
+
+func TestTracerProviderHandle_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    handle := &TracerProviderHandle{provider: sdktrace.NewTracerProvider()}
+
+    if closeErr := handle.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
+    }
+}

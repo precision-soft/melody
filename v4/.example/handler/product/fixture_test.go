@@ -73,7 +73,7 @@ func newProductDoorFixtureOver(t *testing.T, wrap func(stores productDoorStores)
     t.Helper()
 
     environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &stubEnvironmentSource{
-        values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction},
+        values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, melodyconfig.SecretKey: "example-test-framework-secret-0123456789"},
     })
     if nil != environmentErr {
         t.Fatalf("new environment: %v", environmentErr)
@@ -116,7 +116,7 @@ func newProductDoorFixtureOver(t *testing.T, wrap func(stores productDoorStores)
     dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: clockInstance})
     categoryService := service.NewCategoryService(stores.categories, stores.products, cacheInstance, dispatcher)
     currencyService := service.NewCurrencyService(stores.currencies, stores.products, cacheInstance, dispatcher, clockInstance)
-    productService := service.NewProductService(stores.products, categoryService, currencyService, cacheInstance, dispatcher, clockInstance, time.Hour)
+    productService := service.NewProductService(stores.products, categoryService, currencyService, cacheInstance, cacheInstance, dispatcher, clockInstance, time.Hour)
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
@@ -221,7 +221,6 @@ func (instance *productDoorFixture) callAt(t *testing.T, handler melodyhttpcontr
     return status, responseBody
 }
 
-/* serve hands the request to the door under a signed-in viewer holding the roles, and answers the status, the headers and the body */
 func (instance *productDoorFixture) serve(t *testing.T, handler melodyhttpcontract.Handler, httpRequest *nethttp.Request, roleList []string, parameters map[string]string) (int, nethttp.Header, string) {
     t.Helper()
 

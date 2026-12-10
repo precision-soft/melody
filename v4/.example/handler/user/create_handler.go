@@ -17,6 +17,13 @@ import (
     melodysecurity "github.com/precision-soft/melody/v4/security"
 )
 
+type CreateUserRequest struct {
+    Username string   `json:"username"`
+    Email    string   `json:"email"`
+    Password string   `json:"password"`
+    Roles    []string `json:"roles"`
+}
+
 func ApiCreateHandler() melodyhttpcontract.Handler {
     createUser := melodyhttp.JsonHandler(
         func(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, dto CreateUserRequest) (melodyhttpcontract.Response, error) {

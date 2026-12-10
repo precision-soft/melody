@@ -298,7 +298,6 @@ func mustLoadConfiguredLocation(name string) *time.Location {
     return location
 }
 
-/* loadLocation reads an IANA zone name, naming the refusal rather than handing on the standard library's own, which travels in the context: an invalid name and a zone file found but unreadable are both "unknown" to the caller and told apart there. */
 func loadLocation(name string) (*time.Location, error) {
     location, loadErr := time.LoadLocation(name)
     if nil != loadErr {
@@ -365,10 +364,10 @@ func (instance *RunnerCommand) Run(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
 ) error {
-    instance.declareSchedule(runtimeInstance)
-
+    /* resolved first, so the record says whether a tick is deduplicated, not only whether it was asked */
     dedupRun := instance.resolveTickDedupRun(runtimeInstance)
     instance.tickDedupRun.Store(dedupRun)
+    instance.declareSchedule(runtimeInstance, dedupRun)
     instance.warnWithoutTickDedupLocker(runtimeInstance, dedupRun)
     instance.warnOverALockerThatIsNotASharedLease(runtimeInstance, dedupRun)
 
@@ -410,8 +409,8 @@ func (instance *RunnerCommand) Run(
     )
 }
 
-/* declareSchedule writes what this process drives before it drives anything, so a scheduler whose configuration is empty or filtered away is visible; the empty case is a warning. */
-func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract.Runtime) {
+/* declareSchedule writes what this process drives first, so an empty or filtered-away schedule is visible. */
+func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract.Runtime, dedupRun *tickDedupRun) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
     if nil == logger {
         return
@@ -428,18 +427,19 @@ func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract
 
     scheduled := make([]map[string]any, 0, len(instance.entries))
     for _, entry := range instance.entries {
-        tickDedup := "on"
-        if true == instance.tickDedup.disabled || true == entry.tickDedup.disabled {
-            tickDedup = "off"
+        declared := map[string]any{
+            "command":   entry.commandName,
+            "schedule":  entry.schedule,
+            "arguments": entry.reportedArguments,
+            "tickDedup": "off",
         }
 
-        scheduled = append(scheduled, map[string]any{
-            "command":       entry.commandName,
-            "schedule":      entry.schedule,
-            "arguments":     entry.reportedArguments,
-            "tickDedup":     tickDedup,
-            "tickDedupHold": entry.tickDedup.hold.String(),
-        })
+        if nil != dedupRun && false == entry.tickDedup.disabled {
+            declared["tickDedup"] = "on"
+            declared["tickDedupHold"] = entry.tickDedup.hold.String()
+        }
+
+        scheduled = append(scheduled, declared)
     }
 
     logger.Info(
@@ -914,7 +914,7 @@ func wallMinuteTime(index int64, location *time.Location) time.Time {
     return utc
 }
 
-/* reconcileWallClock is the vixie-cron virtual-time algorithm: a forward jump below RunnerConfig.ClockJumpResetThreshold catches fixed-time entries up, a backward one evaluates wildcard entries only, a larger one re-anchors without catch-up; pure, so callers own every side effect. */
+/* reconcileWallClock is the vixie-cron virtual-time algorithm; pure, so callers own every side effect. */
 func reconcileWallClock(previousTarget time.Time, current time.Time, resetThreshold time.Duration) ([]minuteEvaluation, time.Time, string) {
     /* a skipped spring-forward minute keeps its utc form, since every minute becomes the document's timestamp */
     currentMinute := current.Truncate(time.Minute)

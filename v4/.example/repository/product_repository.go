@@ -32,7 +32,7 @@ type ProductRepository interface {
     /* DeleteById answers the deleted product's picture key beside whether a product was deleted */
     DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error)
 
-    /* ReplacePicture stores the key as the picture of the product created at createdAt and answers the key it replaced, the details of the product left as they are; a product of that id created at another instant is answered not found. An error that is ErrPictureKeyNotRecorded failed before the key could be committed; any other may have followed the commit. */
+    /* ReplacePicture stores the key as the picture of the product created at createdAt and answers the key it replaced. */
     ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (PictureReplacement, bool, error)
 
     PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error)
@@ -42,9 +42,9 @@ type ProductRepository interface {
     HoldingReferences(action func() error) error
 }
 
-/* ErrPictureKeyNotRecorded marks a ReplacePicture failure known to precede the commit, so the key is recorded on no row */
 var ErrProductVersionConflict = errors.New("the product was saved by another editor since it was read")
 
+/* ErrPictureKeyNotRecorded marks a ReplacePicture failure known to precede the commit, so the key is recorded on no row */
 var ErrPictureKeyNotRecorded = errors.New("the picture key was not recorded")
 
 type PictureReplacement struct {

@@ -66,7 +66,7 @@ type GenerateReport struct {
     BindTargetsUnchecked bool
 }
 
-/* Generate scans every declared package and renders the registration source, in gofmt's form. It fails on the first constructor whose scalar argument no bind covers: an unfilled scalar has no safe default, and letting it through would move the failure to a runtime far from its cause. */
+/* Generate scans every declared package and renders the registration source; an unbound scalar argument fails it. */
 func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     if nil == request || nil == request.BindSet {
         return "", nil, exception.NewError("a bind set is required to generate the wiring", nil, nil)
@@ -197,7 +197,9 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     containerIdentityKeys := make(map[string]bool)
     pendingScoped := make([]pendingScopedProvider, 0)
 
-    for _, packageBinding := range request.BindSet.Packages() {
+    packageBindings := request.BindSet.Packages()
+    scanResults := make([]*ScanResult, 0, len(packageBindings))
+    for _, packageBinding := range packageBindings {
         /* an empty import path renders an import of "", and an empty directory scans the whole project tree as one package */
         if "" == packageBinding.ImportPath() || "" == packageBinding.Directory() {
             return "", nil, exception.NewError(
@@ -214,6 +216,14 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
         if nil != scanErr {
             return "", nil, scanErr
         }
+
+        scanResults = append(scanResults, scanResult)
+    }
+
+    attachReturnFieldsAcrossBindings(scanResults)
+
+    for packageIndex, packageBinding := range packageBindings {
+        scanResult := scanResults[packageIndex]
 
         report.Skipped = append(report.Skipped, scanResult.Skipped...)
         report.SkippedVendorDirectories = append(report.SkippedVendorDirectories, scanResult.SkippedVendorDirectories...)
@@ -326,7 +336,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
 /* renderedSourceDiagnosticBytes bounds the rendered source a formatting refusal carries: the head names the package and the first providers, enough to find the generator defect */
 const renderedSourceDiagnosticBytes = 4096
 
-/* registrationKeysFor derives every key the emitted registration claims in the container, each with its lifetime, so two constructors claiming one key fail at generation. The two lifetimes do not collide: a scoped registration deliberately shadows the container one and is emitted with ReplacesContainerService. */
+/* a scoped registration deliberately shadows the container one */
 func registrationKeysFor(constructor *Constructor) []string {
     lifetime := "container"
     if true == constructor.IsScoped {
@@ -341,7 +351,7 @@ func registrationKeysFor(constructor *Constructor) []string {
     return keys
 }
 
-/* serviceIdentityKeys are the identities a registration claims without its lifetime, what the container refuses a duplicate on. The returned type is always among them, since the container's default option registers the type strictly as well, so a named registration claims its constant and its type. A type registration's derived name is not keyed, since a constant's value is not read from the source. */
+/* the returned type is always claimed, since the container's default option registers it strictly */
 func serviceIdentityKeys(constructor *Constructor) []string {
     keys := make([]string, 0, 2)
 
@@ -379,7 +389,7 @@ type pendingScopedProvider struct {
     resolvedArguments []*resolvedArgument
 }
 
-/* viewTypes are the runtime-bound views, a value of one request, run or delivery that no provider registers, so a constructor asking for one is refused at generation rather than at its first resolution; every view the framework declares is listed here */
+/* no provider registers a view, so a constructor asking for one is refused at generation */
 var viewTypes = map[string]bool{
     "github.com/precision-soft/melody/integrations/bunorm/v4.Bound": true,
     "github.com/precision-soft/melody/v4/cache.Bound":               true,
@@ -470,6 +480,24 @@ func refuseLifetime(constructor *Constructor) error {
     }
 
     return lifetimeRefusal("a process service that takes its resolution cannot keep a context: mark the constructor //melody:scoped, or take the context at each call", keepsContextDirective, constructor, nil, keptField)
+}
+
+/* a constructor may return a struct another binding of the set declares: its fields are attached from every scanned package, so the kept-context refusal reads them too */
+func attachReturnFieldsAcrossBindings(scanResults []*ScanResult) {
+    structFields := make(map[string][]*FieldReference)
+    for _, scanResult := range scanResults {
+        for key, fields := range scanResult.structFields {
+            structFields[key] = fields
+        }
+    }
+
+    for _, scanResult := range scanResults {
+        for _, constructor := range scanResult.Constructors {
+            if nil == constructor.ReturnFields {
+                constructor.ReturnFields = structFields[structKey(constructor.ReturnType)]
+            }
+        }
+    }
 }
 
 /* lifetimeRefusal names the door that admits the refused shape, none where no door does */
@@ -674,7 +702,7 @@ func collectUnusedBinds(bindSet *BindSet, usedBinds map[string]bool, unusedDirec
     return unused
 }
 
-/* normalizeBuildTags trims each tag and drops an empty one. A build context carries plain tag identifiers, so a negation or a space-separated pair is refused: it would match no file, and the tagged services would silently stay missing while strict reports success. */
+/* a negation or a space-separated pair would match no file and leave the services silently missing */
 func normalizeBuildTags(tags []string) ([]string, error) {
     buildTags := make([]string, 0, len(tags))
 

@@ -335,7 +335,7 @@ func (instance *jsonLogger) CloseWithContext(closeContext context.Context) error
     return closer.Close()
 }
 
-/* Closed reports whether CloseWithContext really closed the underlying writer, after which every Log call is dropped; a console logger never reports true. The read is lock-free, so the exit handler asking it is never queued behind a Write into a stalled writer. */
+/* Closed reports whether CloseWithContext closed the underlying writer, after which every Log call is dropped. */
 func (instance *jsonLogger) Closed() bool {
     return instance.closed.Load()
 }
@@ -396,7 +396,16 @@ func normalizeJsonContextMap(
     remainingDepth int,
     seen map[jsonContextVisitKey]struct{},
 ) any {
-    key := jsonContextVisitKey{pointer: reflect.ValueOf(value).Pointer()}
+    return normalizeJsonContextMapVisitedAs(value, jsonContextVisitKey{pointer: reflect.ValueOf(value).Pointer()}, remainingDepth, seen)
+}
+
+/* a copied map is keyed on the container it was copied from: the copy is new at every level, so its own address would never repeat */
+func normalizeJsonContextMapVisitedAs(
+    value map[string]any,
+    key jsonContextVisitKey,
+    remainingDepth int,
+    seen map[jsonContextVisitKey]struct{},
+) any {
     if _, visited := seen[key]; true == visited {
         return normalizeJsonContextCycleMarker
     }
@@ -412,7 +421,16 @@ func normalizeJsonContextSlice(
     remainingDepth int,
     seen map[jsonContextVisitKey]struct{},
 ) any {
-    pointer := reflect.ValueOf(value).Pointer()
+    return normalizeJsonContextSliceVisitedAs(value, reflect.ValueOf(value).Pointer(), remainingDepth, seen)
+}
+
+/* a copied slice is keyed on the backing array it was copied from; an array copied by value has no address and cannot hold itself */
+func normalizeJsonContextSliceVisitedAs(
+    value []any,
+    pointer uintptr,
+    remainingDepth int,
+    seen map[jsonContextVisitKey]struct{},
+) any {
     if 0 != pointer {
         key := jsonContextVisitKey{pointer: pointer, length: uintptr(len(value)) + 1}
         if _, visited := seen[key]; true == visited {
@@ -501,7 +519,7 @@ func plainJsonContextContainer(value any) jsonContextContainer {
     return jsonContextContainer{kind: jsonContextContainerNone}
 }
 
-/* normalizeJsonValue renders every error in the context as its message at any depth, since the encoder marshals an error as an empty object; a typed nil renders as null. It descends the map and slice shapes and walks every other container as the encoder writes it, so every text is redacted. */
+/* the encoder marshals an error as an empty object */
 func normalizeJsonValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
     if nil == value {
         return nil
@@ -598,7 +616,7 @@ func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonCont
             copied[iterator.Key().String()] = iterator.Value().Interface()
         }
 
-        return normalizeJsonContextMap(copied, remainingDepth, seen)
+        return normalizeJsonContextMapVisitedAs(copied, jsonContextVisitKey{pointer: reflectedValue.Pointer()}, remainingDepth, seen)
 
     case reflect.Slice, reflect.Array:
         if reflect.Uint8 == reflectedValue.Type().Elem().Kind() || (reflect.Slice == reflectedValue.Kind() && true == reflectedValue.IsNil()) {
@@ -610,7 +628,12 @@ func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonCont
             copied[index] = reflectedValue.Index(index).Interface()
         }
 
-        return normalizeJsonContextSlice(copied, remainingDepth, seen)
+        originalPointer := uintptr(0)
+        if reflect.Slice == reflectedValue.Kind() {
+            originalPointer = reflectedValue.Pointer()
+        }
+
+        return normalizeJsonContextSliceVisitedAs(copied, originalPointer, remainingDepth, seen)
 
     case reflect.Struct:
         return normalizeEncodedValue(value, remainingDepth, seen)
@@ -626,7 +649,6 @@ func normalizeStringShapedValue(value any, remainingDepth int, seen map[jsonCont
     return value
 }
 
-/* normalizeEncodedValue walks a struct, a pointer or a map of another key as the encoder writes it, its field tags and marshalers included: encoded, decoded into the plain shapes and walked under the same depth; a value the encoder refuses is handed on, so the record falls back key by key and never writes it */
 func normalizeEncodedValue(value any, remainingDepth int, seen map[jsonContextVisitKey]struct{}) any {
     encoded, marshalErr := marshalJsonContextContained(value)
     if nil != marshalErr {

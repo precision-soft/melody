@@ -26,6 +26,11 @@ type AdmitOptions struct {
     Retention bound.Duration
 }
 
+/* ShortenOptions.RecordedTtl is the ttl Shorten stores at session.SessionKeyTtl in the same write, so a load under a lowered maximum shortens an entry once; absent leaves the stored ttl as it is. */
+type ShortenOptions struct {
+    RecordedTtl bound.Duration
+}
+
 /* AdmitResult is what an admission removed; see .documentation/package/SESSION.md. */
 type AdmitResult struct {
     EvictedCount int
@@ -46,10 +51,10 @@ type Storage interface {
     /* Touch moves the expiry of a live entry to now plus ttl when it is nearer than ttl minus interval, and answers whether it wrote; a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to move. */
     Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error)
 
-    /* Shorten moves a live entry's expiry nearer, never further; see .documentation/package/SESSION.md. */
-    Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error)
+    /* Shorten moves a live entry's expiry nearer, never further, and stores options.RecordedTtl at session.SessionKeyTtl in the same write, answering whether it wrote; see .documentation/package/SESSION.md. */
+    Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options ShortenOptions) (bool, error)
 
-    /* Admit records the stored entry under the account and removes the account's oldest entries past options.Limit, answering how many it removed and the ids it can name, in one critical section per account; an empty account and an id the storage does not hold are refused. */
+    /* Admit records the stored entry under the account and removes the account's oldest entries past options.Limit. */
     Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options AdmitOptions) (AdmitResult, error)
 
     CloseWithContext(closeContext context.Context) error

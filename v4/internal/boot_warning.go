@@ -25,6 +25,7 @@ const (
     BootWarningNameTotpInMemoryReplayGuard                    = "security.totp.inMemoryReplayGuard"
     BootWarningNameHmacInMemoryNonceGuard                     = "security.hmac.inMemoryNonceGuard"
     BootWarningNameStaticCompressedCacheUnavailable           = "http.static.compressedCacheUnavailable"
+    BootWarningNameKernelSecretGenerated                      = "kernel.secretGenerated"
 )
 
 /* BootWarningRegistry holds the codes one application writes: the framework's own rows, then the ones its modules declare at boot, so two applications in one process never see each other's declarations */
@@ -52,6 +53,7 @@ func NewBootWarningRegistry() *BootWarningRegistry {
             BootWarningNameTotpInMemoryReplayGuard,
             BootWarningNameHmacInMemoryNonceGuard,
             BootWarningNameStaticCompressedCacheUnavailable,
+            BootWarningNameKernelSecretGenerated,
         },
     }
 }
@@ -82,7 +84,7 @@ func (instance *BootWarningRegistry) Known(name string) bool {
     return false
 }
 
-/* BootWarning is one hazard a configuration admits and the framework does not refuse, written once into the configured journal. Every boot warning of the framework has this shape: Name is a stable dotted identifier, Message says what the configuration does and what follows from it, and Context names the configuration (the keys "firewall", "entry", "configurationKey" and "serviceName"), and never a value that may be a secret; "cause" carries a failure's own text, which its author keeps free of secrets. */
+/* BootWarning is one hazard a configuration admits and the framework does not refuse, written once into the journal. */
 type BootWarning struct {
     Name    string
     Message string

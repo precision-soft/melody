@@ -122,6 +122,15 @@ func TestRefuseForgedRequest_AnUnparseableOriginIsCrossSite(t *testing.T) {
     }
 }
 
+func TestRefuseForgedRequest_AnOriginWithoutAHostIsCrossSiteOnARequestWithoutAHost(t *testing.T) {
+    fixture := newCsrfFixture(t, nil)
+    sessionId, _ := fixture.storedSession(t, csrfSignedIn)
+
+    for _, origin := range []string{"null", "foo", "http://"} {
+        expectCsrfStatus(t, fixture.serve(t, csrfProbe{sessionId: sessionId, headers: map[string]string{"Origin": origin}, emptyHost: true}), nethttp.StatusForbidden, origin)
+    }
+}
+
 func TestRefuseForgedRequest_StatedCrossSite_AValidTokenDoesNotRescue(t *testing.T) {
     fixture := newCsrfFixture(t, nil)
     sessionId, token := fixture.storedSession(t, csrfSignedIn)

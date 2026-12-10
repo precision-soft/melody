@@ -286,6 +286,57 @@ func TestScope_CloseIsIdempotent(t *testing.T) {
     }
 }
 
+type goexitScopeCloser struct{}
+
+func (instance *goexitScopeCloser) CloseWithContext(closeContext context.Context) error {
+    runtime.Goexit()
+
+    return nil
+}
+
+func TestScope_ACloseAfterATeardownThatNeverReturnedReportsIt(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    registerErr := serviceContainer.RegisterScoped(
+        "app.goexit",
+        func(resolver containercontract.Resolver) (*goexitScopeCloser, error) {
+            return &goexitScopeCloser{}, nil
+        },
+        RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    scopeInstance := serviceContainer.NewScope()
+    if _, getErr := scopeInstance.Get(t.Context(), "app.goexit"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    firstReturned := make(chan bool, 1)
+    go func() {
+        returned := false
+        defer func() {
+            firstReturned <- returned
+        }()
+
+        _ = scopeInstance.CloseWithContext(context.Background())
+        returned = true
+    }()
+
+    if true == <-firstReturned {
+        t.Fatalf("expected the first close to end through runtime.Goexit")
+    }
+
+    laterContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+
+    laterErr := scopeInstance.CloseWithContext(laterContext)
+    if nil == laterErr || false == strings.Contains(laterErr.Error(), "ended without returning") {
+        t.Fatalf("expected a later close to report the teardown that never returned, got %v", laterErr)
+    }
+}
+
 func TestScope_OverrideAfterCloseReturnsError(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
 
@@ -3032,18 +3083,19 @@ func TestScope_ASecondCloseWaitsForTheFirstToFinish(t *testing.T) {
 
     close(closer.release)
 
-    if firstErr := <-firstDone; nil == firstErr {
+    firstErr := <-firstDone
+    if nil == firstErr {
         t.Fatalf("expected the first close to carry the service's failure, got %v", firstErr)
     }
 
-    if secondErr := <-secondDone; nil != secondErr {
-        t.Fatalf("expected the second close to answer nil once the first finished, got %v", secondErr)
+    if secondErr := <-secondDone; firstErr != secondErr {
+        t.Fatalf("expected the second close to answer the first close's failure once it finished, got %v", secondErr)
     }
 
     expiredContext, cancel := context.WithCancel(context.Background())
     cancel()
-    if thirdErr := scopeInstance.CloseWithContext(expiredContext); nil != thirdErr {
-        t.Fatalf("expected a close after the first finished to answer nil, got %v", thirdErr)
+    if thirdErr := scopeInstance.CloseWithContext(expiredContext); firstErr != thirdErr {
+        t.Fatalf("expected a close after the first finished to answer its failure, got %v", thirdErr)
     }
 }
 
@@ -3320,4 +3372,42 @@ func TestOverrideInstance_RefusesAnotherNameUnderAReservedPhaseType(t *testing.T
     if _, getErr := requestScope.GetByType(context.Background(), reflect.TypeOf(&phaseTypedValue{})); nil != getErr {
         t.Fatalf("expected the phase value answered by type, got %v", getErr)
     }
+}
+
+func TestScope_ASecondCloseAnswersTheFirstCloseFailure(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    closeFailure := errors.New("the scoped close failed")
+    registerErr := serviceContainer.RegisterScoped(
+        "app.failing",
+        func(resolver containercontract.Resolver) (*failingScopeCloser, error) {
+            return &failingScopeCloser{closeErr: closeFailure}, nil
+        },
+        RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    scopeInstance := serviceContainer.NewScope()
+    if _, getErr := scopeInstance.Get(t.Context(), "app.failing"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    firstErr := scopeInstance.CloseWithContext(context.Background())
+    if nil == firstErr {
+        t.Fatalf("expected the first close to report the failure")
+    }
+
+    if secondErr := scopeInstance.CloseWithContext(context.Background()); firstErr != secondErr {
+        t.Fatalf("expected the second close to answer the first close's failure, got %v", secondErr)
+    }
+}
+
+type failingScopeCloser struct {
+    closeErr error
+}
+
+func (instance *failingScopeCloser) CloseWithContext(closeContext context.Context) error {
+    return instance.closeErr
 }

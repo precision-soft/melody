@@ -136,3 +136,17 @@ func TestFrameworkDefault_IsTextAndReadsLikeASetKey(t *testing.T) {
         t.Fatalf("expected false, got %v (%v)", boolValue, boolErr)
     }
 }
+
+func TestRegisterDefaultParameters_AKeylessKernelParameterNamesNoEnvironmentKey(t *testing.T) {
+    configuration, configurationErr := newOverriddenConfiguration(map[string]string{}, nil, map[string]string{})
+    if nil != configurationErr {
+        t.Fatalf("unexpected error: %v", configurationErr)
+    }
+
+    for _, name := range []string{KernelProjectDirectory, KernelLogsDirectory, KernelCacheDirectory} {
+        parameter := configuration.getInternalParameter(name)
+        if "" != parameter.EnvironmentKey() || "" != parameter.diagnosticContext()["environmentKey"] || name != parameter.diagnosticContext()["parameterName"] || name != parameter.conversionName() {
+            t.Fatalf("expected %s named by its name and no key, got %q %v", name, parameter.EnvironmentKey(), parameter.diagnosticContext())
+        }
+    }
+}

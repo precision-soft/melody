@@ -9,7 +9,7 @@ import (
     "unicode/utf8"
 )
 
-/* fprintTable renders into the command's own writer and answers the first write that failed, so a table the operator never received does not exit zero. Every cell is written with its control characters escaped, since a name is editor-supplied text and a newline or a terminal escape in it would forge a row or repaint the operator's terminal. The widths are counted in runes of the escaped text, not bytes: a multi-byte name padded by its byte length shifts every separator to its right and misaligns the table. */
+/* fprintTable answers the first failed write, so a table the operator never received does not exit zero. */
 func fprintTable(writer io.Writer, headers []string, rows [][]string) error {
     headers = escapeControlCells(headers)
     escapedRows := make([][]string, 0, len(rows))
@@ -59,7 +59,7 @@ func escapeControlCells(cells []string) []string {
 func escapeControl(text string) string {
     var builder strings.Builder
     for _, character := range text {
-        if true == unicode.IsControl(character) {
+        if true == unicode.IsControl(character) || '\u2028' == character || '\u2029' == character {
             quoted := strconv.QuoteRune(character)
             builder.WriteString(quoted[1 : len(quoted)-1])
 

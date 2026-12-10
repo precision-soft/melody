@@ -492,7 +492,7 @@ func (instance *Module) describeOpenApiTwoFactor() {
         Tags:        []string{OpenApiTagTwoFactor},
         RequestType: melodyopenapi.TypeOf[handlertwofactor.EnrollRequest](),
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(openApiSuccess[handlertwofactor.EnrollPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusTooManyRequests),
+        Responses:   openApiResponses(openApiSuccess[handlertwofactor.EnrollPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusTooManyRequests),
     })
 
     instance.openApiRegistry.Describe(route.TwoFactorConfirmName, melodyopenapi.Descriptor{
@@ -500,7 +500,7 @@ func (instance *Module) describeOpenApiTwoFactor() {
         Description: "The code travels in the " + melodysecurity.DefaultTotpCodeHeaderName + " header; no pending set-up answers 409.",
         Tags:        []string{OpenApiTagTwoFactor},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(openApiSuccess[handlertwofactor.ConfirmPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusConflict, openApiStatusTooManyRequests),
+        Responses:   openApiResponses(openApiSuccess[handlertwofactor.ConfirmPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusConflict, openApiStatusTooManyRequests),
     })
 
     instance.openApiRegistry.Describe(route.TwoFactorStatusName, melodyopenapi.Descriptor{
@@ -515,7 +515,7 @@ func (instance *Module) describeOpenApiTwoFactor() {
         Description: "The code travels in the " + melodysecurity.DefaultTotpCodeHeaderName + " header; a recovery code in the " + melodysecurity.DefaultTotpRecoveryHeaderName + " header is refused 400, since it is redeemed at sign-in or to replace an enrollment.",
         Tags:        []string{OpenApiTagTwoFactor},
         Security:    openApiSessionWrite(),
-        Responses:   openApiResponses(openApiSuccess[handlertwofactor.VerifyPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusTooManyRequests),
+        Responses:   openApiResponses(openApiSuccess[handlertwofactor.VerifyPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusTooManyRequests),
     })
 }
 

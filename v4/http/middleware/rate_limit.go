@@ -8,6 +8,7 @@ import (
     "net"
     nethttp "net/http"
     "net/netip"
+    "slices"
     "sort"
     "strconv"
     "sync"
@@ -512,7 +513,7 @@ func (instance *SlidingWindowLimiter) Reset(runtimeInstance containercontract.Ru
     return nil
 }
 
-/* Refund drops up to units of the key's most recent marks inside its window, the ones the caller's own calls left, while the mark options.Window names is still inside it; a key not held, or whose named mark slid out, is left as it is. */
+/* Refund drops up to units of the key's most recent marks while the window options.Window names is still held. */
 func (instance *SlidingWindowLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "middleware.SlidingWindowLimiter.Refund"); nil != refusalErr {
         return refusalErr
@@ -544,6 +545,11 @@ func (instance *SlidingWindowLimiter) Refund(runtimeInstance containercontract.R
 
     markedAt, parseErr := strconv.ParseInt(string(options.Window), 10, 64)
     if nil != parseErr || false == time.Unix(0, markedAt).After(windowStart) {
+        return nil
+    }
+
+    /* a Reset since drops the named mark, so the marks a later call left are not taken for it */
+    if false == slices.ContainsFunc(window.requests[liveFrom:], func(mark time.Time) bool { return markedAt == mark.UnixNano() }) {
         return nil
     }
 
@@ -911,7 +917,7 @@ func IpRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
     })
 }
 
-/* UserRateLimit charges each user userId reads a sliding-window budget of limit requests per UserLimitConfig.Window, under the key "user:<id>"; a request with an empty id is charged to its client address, and a budget below 1 or a nil userId is refused naming the argument. */
+/* UserRateLimit charges each user a sliding-window budget of limit requests per UserLimitConfig.Window. */
 func UserRateLimit(limit int, userId KeyExtractor, config UserLimitConfig) httpcontract.Middleware {
     window := resolveQuickLimitWindow(config.Window, userLimitWindowRule)
 

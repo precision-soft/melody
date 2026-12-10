@@ -3,6 +3,7 @@ package subscriber
 import (
     "time"
 
+    examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyevent "github.com/precision-soft/melody/v4/event"
     melodyeventcontract "github.com/precision-soft/melody/v4/event/contract"
@@ -14,7 +15,7 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* NewSecurityAuthenticationEventSubscriber names a failure's client through clientAddress, the resolver the login door's limiter charges, nil reading melodymiddleware.KernelAttestedClientIp */
+/* NewSecurityAuthenticationEventSubscriber names the client of a success and a failure through clientAddress, the resolver the login door's limiter charges, nil reading melodymiddleware.KernelAttestedClientIp */
 func NewSecurityAuthenticationEventSubscriber(clientAddress func(request melodyhttpcontract.Request) string) *SecurityAuthenticationEventSubscriber {
     if nil == clientAddress {
         clientAddress = melodymiddleware.KernelAttestedClientIp
@@ -52,9 +53,11 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginSuccess() melodyev
         requestInstance := payloadInstance.Request()
         path := ""
         method := ""
+        clientAddress := ""
         if nil != requestInstance && nil != requestInstance.HttpRequest() && nil != requestInstance.HttpRequest().URL {
             path = requestInstance.HttpRequest().URL.Path
             method = requestInstance.HttpRequest().Method
+            clientAddress = instance.clientAddress(requestInstance)
         }
 
         token := payloadInstance.Token()
@@ -73,6 +76,7 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginSuccess() melodyev
                 "path":           path,
                 "userIdentifier": userIdentifier,
                 "roles":          roles,
+                "clientAddress":  clientAddress,
                 "occurredAt":     eventValue.Timestamp().UTC().Format(time.RFC3339),
             },
         )
@@ -115,6 +119,7 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
                 "method":        method,
                 "path":          path,
                 "error":         errString,
+                "account":       accountDigestOf(requestInstance),
                 "clientAddress": clientAddress,
                 "occurredAt":    eventValue.Timestamp().UTC().Format(time.RFC3339),
             },
@@ -122,6 +127,25 @@ func (instance *SecurityAuthenticationEventSubscriber) onLoginFailure() melodyev
 
         return nil
     }
+}
+
+/* accountDigestOf answers the digest the sign-in budget keyed the attempt on, empty for a door that named no account */
+func accountDigestOf(requestInstance melodyhttpcontract.Request) string {
+    if nil == requestInstance || nil == requestInstance.Attributes() {
+        return ""
+    }
+
+    value, exists := requestInstance.Attributes().Get(examplesecurity.RequestAttributeLoginAccountDigest)
+    if false == exists {
+        return ""
+    }
+
+    digest, isText := value.(string)
+    if false == isText {
+        return ""
+    }
+
+    return digest
 }
 
 var _ melodyeventcontract.EventSubscriber = (*SecurityAuthenticationEventSubscriber)(nil)

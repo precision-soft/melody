@@ -73,7 +73,7 @@ func productListRuntimeOver(t *testing.T, requestContext context.Context, journa
 
     categoryService := service.NewCategoryService(stores.categories, stores.products, cacheInstance, nil)
     currencyService := service.NewCurrencyService(stores.currencies, stores.products, cacheInstance, nil, clockInstance)
-    productService := service.NewProductService(stores.products, categoryService, currencyService, cacheInstance, nil, clockInstance, time.Hour)
+    productService := service.NewProductService(stores.products, categoryService, currencyService, cacheInstance, cacheInstance, nil, clockInstance, time.Hour)
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })

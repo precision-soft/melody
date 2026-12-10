@@ -3,6 +3,7 @@ package config
 import (
     "context"
     "errors"
+    "fmt"
     "os"
     "slices"
     "strings"
@@ -470,5 +471,76 @@ func TestKernelConfiguration_AMalformedRotationKeyRefusesTheBootNamingTheKey(t *
 func TestValidateEnvironment_TheSharedListIsExactlyTheEnvironmentConstants(t *testing.T) {
     if supported := internal.SupportedEnvironments(); false == slices.Equal([]string{EnvironmentDevelopment, EnvironmentProduction}, supported) {
         t.Fatalf("the environments config admits and the middleware pipeline reads diverge from the constants: %v", supported)
+    }
+}
+
+func TestKernelSecret_OutsideDevelopmentAMissingOrShortSecretIsRefusedUnlessAdmitted(t *testing.T) {
+    for _, testCase := range []struct {
+        name     string
+        secret   string
+        admitted bool
+        refused  bool
+    }{
+        {"missing", "", false, true},
+        {"one byte short", strings.Repeat("s", SecretMinimumBytes-1), false, true},
+        {"at the minimum", strings.Repeat("s", SecretMinimumBytes), false, false},
+        {"missing, admitted", "", true, false},
+        {"short, admitted", "short", true, false},
+    } {
+        values := map[string]string{EnvironmentNameKey: EnvironmentProduction}
+        if "" != testCase.secret {
+            values[SecretKey] = testCase.secret
+        }
+
+        environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: values})
+        if nil != environmentErr {
+            t.Fatalf("%s: unexpected environment error: %v", testCase.name, environmentErr)
+        }
+
+        configuration, configurationErr := NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{WeakSecretAdmitted: testCase.admitted})
+        if true == testCase.refused {
+            if nil == configurationErr || false == strings.Contains(configurationErr.Error(), "framework secret") {
+                t.Fatalf("%s: expected the secret refused, got %v", testCase.name, configurationErr)
+            }
+
+            if "" != testCase.secret && true == strings.Contains(fmt.Sprintf("%+v", exception.LogContext(configurationErr, exception.LogContextOptions{})), testCase.secret) {
+                t.Fatalf("%s: expected the refusal not to carry the value", testCase.name)
+            }
+
+            continue
+        }
+
+        if nil != configurationErr {
+            t.Fatalf("%s: unexpected refusal: %v", testCase.name, configurationErr)
+        }
+
+        secret := configuration.Kernel().Secret()
+        if "" == testCase.secret && (SecretMinimumBytes != len(secret) || false == configuration.Kernel().SecretGenerated()) {
+            t.Fatalf("%s: expected a generated %d-byte secret, got %d bytes, generated %t", testCase.name, SecretMinimumBytes, len(secret), configuration.Kernel().SecretGenerated())
+        }
+
+        if "" != testCase.secret && (testCase.secret != string(secret) || true == configuration.Kernel().SecretGenerated()) {
+            t.Fatalf("%s: expected the configured secret answered", testCase.name)
+        }
+    }
+}
+
+func TestKernelSecret_DevelopmentDrawsOnePerProcessAndTheParameterIsSecret(t *testing.T) {
+    first := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentDevelopment})
+    second := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentDevelopment})
+
+    if false == first.Kernel().SecretGenerated() || string(first.Kernel().Secret()) == string(second.Kernel().Secret()) || string(first.Kernel().Secret()) != string(first.Kernel().Secret()) {
+        t.Fatal("expected a random secret per configuration, stable within one")
+    }
+
+    answered := first.Kernel().Secret()
+    answered[0] ^= 0xff
+    if answered[0] == first.Kernel().Secret()[0] {
+        t.Fatal("expected Secret to answer a copy")
+    }
+
+    short := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentDevelopment, SecretKey: "short"})
+    if "short" != string(short.Kernel().Secret()) || false == short.MustGet(KernelSecret).IsSecret() {
+        t.Fatal("expected development to keep a short secret, marked secret")
     }
 }

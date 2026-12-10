@@ -5,18 +5,23 @@ import (
     "unicode/utf8"
 )
 
-/* EscapeControlCharacters replaces every control character with its visible escape — \n, \r, \t, \xNN for the other C0 ones, DEL and the C1 block, \uNNNN for the two Unicode line separators — so text of unknown origin cannot repaint a terminal or forge a log record. A byte that is not valid UTF-8 is rendered as \xNN of that byte, so the result is always valid UTF-8; a genuine U+FFFD passes through. */
+/* EscapeControlCharacters replaces every control character with its visible escape. */
 func EscapeControlCharacters(value string) string {
-    return escapeControlCharacters(value, false)
+    return escapeControlCharacters(value, false, false)
 }
 
 /* EscapeControlCharactersKeepingNewlines is EscapeControlCharacters with a newline kept as a real line break, for consumers that render multi-line values. */
 func EscapeControlCharactersKeepingNewlines(value string) string {
-    return escapeControlCharacters(value, true)
+    return escapeControlCharacters(value, true, false)
 }
 
-func escapeControlCharacters(value string, keepNewline bool) string {
-    if false == containsControlCharacter(value, keepNewline) {
+/* EscapeDiagnosticText is EscapeControlCharacters that also escapes the invisible runes that reorder or hide text. */
+func EscapeDiagnosticText(value string) string {
+    return escapeControlCharacters(value, false, true)
+}
+
+func escapeControlCharacters(value string, keepNewline bool, escapeInvisible bool) string {
+    if false == containsControlCharacter(value, keepNewline, escapeInvisible) {
         return value
     }
 
@@ -35,7 +40,7 @@ func escapeControlCharacters(value string, keepNewline bool) string {
 
         index += width
 
-        if false == isEscapedControlRune(currentRune, keepNewline) {
+        if false == isEscapedRune(currentRune, keepNewline, escapeInvisible) {
             builder.WriteRune(currentRune)
 
             continue
@@ -47,11 +52,11 @@ func escapeControlCharacters(value string, keepNewline bool) string {
     return builder.String()
 }
 
-func containsControlCharacter(value string, keepNewline bool) bool {
+func containsControlCharacter(value string, keepNewline bool, escapeInvisible bool) bool {
     for index := 0; index < len(value); {
         currentRune, width := utf8.DecodeRuneInString(value[index:])
 
-        if true == isInvalidByte(currentRune, width) || true == isEscapedControlRune(currentRune, keepNewline) {
+        if true == isInvalidByte(currentRune, width) || true == isEscapedRune(currentRune, keepNewline, escapeInvisible) {
             return true
         }
 
@@ -81,6 +86,14 @@ const lineSeparatorRune rune = 0x2028
 
 const paragraphSeparatorRune rune = 0x2029
 
+func isEscapedRune(currentRune rune, keepNewline bool, escapeInvisible bool) bool {
+    if true == isEscapedControlRune(currentRune, keepNewline) {
+        return true
+    }
+
+    return true == escapeInvisible && true == isInvisibleRune(currentRune)
+}
+
 func isEscapedControlRune(currentRune rune, keepNewline bool) bool {
     if '\n' == currentRune {
         return false == keepNewline
@@ -97,6 +110,11 @@ func isEscapedControlRune(currentRune rune, keepNewline bool) bool {
 
     /* the only runes outside the control blocks that a Unicode line splitter reads as a record boundary */
     return lineSeparatorRune == currentRune || paragraphSeparatorRune == currentRune
+}
+
+/* isInvisibleRune reports the runes EscapeDiagnosticText adds to the control set: the zero-width space, joiners and marks U+200B–200F, the bidirectional embeddings and overrides U+202A–202E and the isolates U+2066–2069. */
+func isInvisibleRune(currentRune rune) bool {
+    return (0x200b <= currentRune && 0x200f >= currentRune) || (0x202a <= currentRune && 0x202e >= currentRune) || (0x2066 <= currentRune && 0x2069 >= currentRune)
 }
 
 func writeControlRuneSpelling(builder *strings.Builder, currentRune rune) {
@@ -130,7 +148,7 @@ func writeControlRuneSpelling(builder *strings.Builder, currentRune rune) {
 
 const c1LeadByte byte = 0xc2
 
-/* EscapeJsonC1Block rewrites every C1 rune of an encoded json document as its \u00NN escape and leaves every other byte as it was; encoding/json emits the C1 block raw. The rewrite is exact because a C1 rune can only stand inside a string literal. */
+/* EscapeJsonC1Block rewrites every C1 rune of an encoded json document as its \u00NN escape. */
 func EscapeJsonC1Block(document []byte) []byte {
     if false == containsJsonC1Rune(document) {
         return document

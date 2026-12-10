@@ -7,9 +7,11 @@ import (
     "io"
     "mime"
     "mime/multipart"
+    nethttp "net/http"
     goruntime "runtime"
     "strings"
     "testing"
+    "testing/fstest"
 )
 
 func TestParseRangeHeader_ReadsTheThreeForms(t *testing.T) {
@@ -351,5 +353,25 @@ func TestParseRangeHeader_ACommaFloodStopsAtMaxRangesWithoutSlicingEveryElement(
 
     if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 1024*1024 {
         t.Fatalf("expected the parse to stop before slicing every element, %d bytes allocated over 50 parses", allocated)
+    }
+}
+
+func TestFileServer_ARangeOverASourceThatMakesNoProgressAnswersErrNoProgress(t *testing.T) {
+    server := NewFileServer(Config{
+        Mode:       ModeEmbedded,
+        FileSystem: stallingFileSystem{FS: fstest.MapFS{"data.txt": &fstest.MapFile{Data: []byte("0123456789")}}},
+    })
+
+    for _, rangeHeader := range []string{"bytes=0-3", "bytes=0-1,5-6"} {
+        statusCode, _, body, _ := serveReaderTestOpen(t, server, nethttp.MethodGet, "/data.txt", "Range", rangeHeader)
+        if nethttp.StatusPartialContent != statusCode {
+            t.Fatalf("%s: expected 206, got %d", rangeHeader, statusCode)
+        }
+
+        if readErr := readStallingBody(t, body); false == errors.Is(readErr, io.ErrNoProgress) {
+            t.Fatalf("%s: expected io.ErrNoProgress, got %v", rangeHeader, readErr)
+        }
+
+        _ = body.Close()
     }
 }

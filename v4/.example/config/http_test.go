@@ -673,7 +673,7 @@ func TestCatalogueProductCount_AnswersTheProductServicesCountAndARefusedResoluti
 
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     melodycontainer.MustRegister(containerInstance, service.ServiceProductService, func(resolver melodycontainercontract.Resolver) (*service.ProductService, error) {
-        return service.NewProductService(productRepository, nil, nil, nil, nil, nil, time.Hour), nil
+        return service.NewProductService(productRepository, nil, nil, nil, nil, nil, nil, time.Hour), nil
     }, melodycontainer.RegisterOptions{})
 
     count, countErr := catalogueProductCount(melodyruntime.NewRun(context.Background(), containerInstance.NewScope()))
@@ -731,7 +731,7 @@ func TestLoginPage_NamesTheSeededAccountsInDevelopmentOnly(t *testing.T) {
         t.Fatalf("expected development to name the seeded accounts, got %q", hint)
     }
 
-    if hint := moduleWithEnvironment(t, map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction}).loginSeededCredentialsHint(); "" != hint {
+    if hint := moduleWithEnvironment(t, map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, melodyconfig.SecretKey: "example-test-framework-secret-0123456789"}).loginSeededCredentialsHint(); "" != hint {
         t.Fatalf("expected production, which seeds no account, to name none, got %q", hint)
     }
 }

@@ -1152,7 +1152,6 @@ type notEmptyOnStructRequest struct {
     } `json:"inline" validate:"notEmpty"`
 }
 
-/* isImpossibleObject asks whether a member excludes every value, not whether it carries a keyword pair */
 func isImpossibleObject(schema *Schema) bool {
     if nil == schema {
         return false
@@ -1723,12 +1722,12 @@ func TestBuildSchema_PointerMinFieldStaysOptional(t *testing.T) {
     }
 }
 
-func TestApplyValidation_PosixClassKeepsTheClassIntact(t *testing.T) {
+func TestApplyValidation_PosixClassIsNamedAsOneRuleNotEmitted(t *testing.T) {
     schema := &Schema{Type: "string"}
     applyValidation(schema, `regex=[[:alpha:],]`, nil)
 
-    if "[[:alpha:],]" != schema.Pattern {
-        t.Fatalf("expected the POSIX-class regex to reach the schema pattern intact, got pattern=%q maxLength=%v allOf=%v", schema.Pattern, schema.MaxLength, schema.AllOf)
+    if "" != schema.Pattern || nil != schema.MaxLength || nil != schema.AllOf || false == strings.Contains(schema.Description, "`regex`") {
+        t.Fatalf("expected the POSIX-class regex, which ECMA-262 does not read, named as one rule and not emitted, got pattern=%q maxLength=%v allOf=%v description=%q", schema.Pattern, schema.MaxLength, schema.AllOf, schema.Description)
     }
 }
 
@@ -1752,7 +1751,10 @@ func TestBuildSchema_CollatingEquivalenceOpenersStayLiteralInsideClass(t *testin
     }{
         {"plain", "[a,b[.c]"},
         {"equiv", "[a,b[=c]"},
-        {"posix", "[[:alpha:],b[.c]"},
+    }
+
+    if posix := schema.Properties["posix"]; nil == posix || "" != posix.Pattern || nil != posix.AllOf || false == strings.Contains(posix.Description, "`regex`") {
+        t.Fatalf("expected the POSIX-class pattern named as one regex rule and not emitted, got %+v", posix)
     }
 
     for _, testCase := range cases {
@@ -3581,7 +3583,6 @@ func schemaAccepts(schema *Schema, components map[string]*Schema, value reflect.
     return true
 }
 
-/* declaredDivergence lists the values schema.go declares it advertises while the validator refuses them */
 func declaredDivergence(tag string, fieldType reflect.Type, value reflect.Value) bool {
     if true == lockstepTagNamesAnUnmodeledRule(tag) {
         return true
@@ -3902,5 +3903,36 @@ func TestBuildSchema_ATypeWithItsOwnCodecIsDescribedByTheCodecNotItsKind(t *test
 
     if payload := holder.Properties["payload"]; nil == payload || "" != payload.Type {
         t.Fatalf("expected the payload field published unconstrained, got %+v", payload)
+    }
+}
+
+func TestApplyValidation_ARegexOnlyRe2ReadsIsNamedNotEmitted(t *testing.T) {
+    for _, pattern := range []string{`(?i)^a$`, `^a\z`, `^[[:alpha:]]+$`, `^(?P<name>a)$`, `^\pL+$`, `^\x{41}$`, `\Aa`} {
+        schema := &Schema{Type: "string"}
+        applyValidation(schema, "regex(pattern="+pattern+")", nil)
+
+        if "" != schema.Pattern || false == strings.Contains(schema.Description, "`regex`") {
+            t.Fatalf("%s: expected no pattern and the rule named, got %q %q", pattern, schema.Pattern, schema.Description)
+        }
+    }
+
+    for _, pattern := range []string{`^[a-z]+$`, `^(?:ab)+\d{2}\.\x41$`, `^\w\s\b$`} {
+        schema := &Schema{Type: "string"}
+        applyValidation(schema, "regex(pattern="+pattern+")", nil)
+
+        if pattern != schema.Pattern || "" != schema.Description {
+            t.Fatalf("%s: expected the pattern emitted, got %q %q", pattern, schema.Pattern, schema.Description)
+        }
+    }
+}
+
+func TestApplyValidation_ARuleTheMirrorDoesNotModelIsNamedOnAReference(t *testing.T) {
+    components := map[string]*Schema{"Address": {Type: "object"}}
+    schema := &Schema{Reference: "#/components/schemas/Address"}
+
+    applyValidation(schema, "customConstraint", components)
+
+    if false == strings.Contains(schema.Description, "`customConstraint`") || 1 != len(schema.AllOf) || "#/components/schemas/Address" != schema.AllOf[0].Reference || "" != schema.Reference {
+        t.Fatalf("expected the rule named beside the reference wrapped in allOf, got %+v", schema)
     }
 }

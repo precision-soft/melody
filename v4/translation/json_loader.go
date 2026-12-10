@@ -1,8 +1,11 @@
 package translation
 
 import (
+    "bytes"
     "context"
     "encoding/json"
+    "errors"
+    "io"
     "os"
     "path/filepath"
     "sort"
@@ -78,8 +81,19 @@ func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcon
             )
         }
 
-        var messages map[string]string
-        if unmarshalErr := json.Unmarshal(payload, &messages); nil != unmarshalErr {
+        messages, unmarshalErr := decodeCatalogMessages(payload)
+
+        /* encoding/json keeps the last of two equal keys silently, which would drop a message nobody sees go */
+        var repeatedErr *repeatedCatalogMessageIdError
+        if true == errors.As(unmarshalErr, &repeatedErr) {
+            return nil, exception.NewError(
+                "translation file repeats a message id",
+                map[string]any{"file": name, "directory": instance.directory, "messageId": repeatedErr.messageId},
+                nil,
+            )
+        }
+
+        if nil != unmarshalErr {
             return nil, exception.NewError(
                 "could not parse the translation file",
                 map[string]any{"file": name, "directory": instance.directory},
@@ -172,4 +186,59 @@ func (instance *JsonDirectoryLoader) refuseDoneContext(ctx context.Context) erro
     }
 
     return nil
+}
+
+var errCatalogDocumentNotAnObject = errors.New("a translation file holds one json object of message ids to messages")
+
+/* decodeCatalogMessages reads the one object a catalog file holds token by token, so a repeated message id is seen and a null or any other document is refused rather than registered as an empty catalog */
+type repeatedCatalogMessageIdError struct {
+    messageId string
+}
+
+func (instance *repeatedCatalogMessageIdError) Error() string {
+    return "the translation file repeats a message id"
+}
+
+func decodeCatalogMessages(payload []byte) (map[string]string, error) {
+    decoder := json.NewDecoder(bytes.NewReader(payload))
+
+    openToken, tokenErr := decoder.Token()
+    if nil != tokenErr {
+        return nil, tokenErr
+    }
+
+    if delimiter, isDelimiter := openToken.(json.Delim); false == isDelimiter || '{' != delimiter {
+        return nil, errCatalogDocumentNotAnObject
+    }
+
+    messages := make(map[string]string)
+    for true == decoder.More() {
+        keyToken, keyErr := decoder.Token()
+        if nil != keyErr {
+            return nil, keyErr
+        }
+
+        messageId, _ := keyToken.(string)
+
+        var message string
+        if decodeErr := decoder.Decode(&message); nil != decodeErr {
+            return nil, decodeErr
+        }
+
+        if _, repeated := messages[messageId]; true == repeated {
+            return nil, &repeatedCatalogMessageIdError{messageId: messageId}
+        }
+
+        messages[messageId] = message
+    }
+
+    if _, closeErr := decoder.Token(); nil != closeErr {
+        return nil, closeErr
+    }
+
+    if _, trailingErr := decoder.Token(); io.EOF != trailingErr {
+        return nil, errCatalogDocumentNotAnObject
+    }
+
+    return messages, nil
 }

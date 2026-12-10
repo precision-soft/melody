@@ -1,22 +1,23 @@
 package internal
 
-import (
-    "sync/atomic"
-)
+var inMemoryHmacNonceGuardRecord builtRecord
 
-var inMemoryHmacNonceGuardsBuilt atomic.Int64
-
-/* RecordInMemoryHmacNonceGuardBuilt counts an HMAC token source built on its default in-process nonce guard; the boot reads the count to warn of one outside the development environment */
+/* RecordInMemoryHmacNonceGuardBuilt counts an HMAC token source built on its default in-process nonce guard. */
 func RecordInMemoryHmacNonceGuardBuilt() {
-    inMemoryHmacNonceGuardsBuilt.Add(1)
+    inMemoryHmacNonceGuardRecord.record()
 }
 
 /* ForgetInMemoryHmacNonceGuardBuilt takes back one count, for a test whose recorded source leaves with the test */
 func ForgetInMemoryHmacNonceGuardBuilt() {
-    inMemoryHmacNonceGuardsBuilt.Add(-1)
+    inMemoryHmacNonceGuardRecord.forget()
 }
 
 /* InMemoryHmacNonceGuardsBuilt is process-wide, as InMemoryTotpReplayGuardsBuilt is */
 func InMemoryHmacNonceGuardsBuilt() int64 {
-    return inMemoryHmacNonceGuardsBuilt.Load()
+    return inMemoryHmacNonceGuardRecord.count()
+}
+
+/* ArmInMemoryHmacNonceGuardBuiltAfterBoot is ArmLogTransportBuiltAfterBoot for the HMAC nonce guard */
+func ArmInMemoryHmacNonceGuardBuiltAfterBoot(hook func()) func() {
+    return inMemoryHmacNonceGuardRecord.armAfterBoot(hook)
 }

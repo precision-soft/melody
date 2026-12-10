@@ -47,7 +47,7 @@ func (instance *Application) closeBeforeExit(closeContext context.Context) {
     _ = instance.close(closeContext)
 }
 
-/* close tears the application down and returns the teardown failure only when this call discovered it; a container someone else closed answers its memoized error, whose exit code belongs to that close. Only the claim's winner enters the container, and a loser waits for the winner's whole teardown, so the closedness probe can only mean a close from outside this application. */
+/* close returns the teardown failure only when this call discovered it. */
 func (instance *Application) close(closeContext context.Context) error {
     /* a boot that died before the kernel was assembled has nothing to tear down, and this runs inside the exit handler that must not panic; read through the interface, since a typed nil passes a plain comparison */
     if true == exception.IsNil(instance.kernel) {
@@ -58,8 +58,8 @@ func (instance *Application) close(closeContext context.Context) error {
         _ = instance.finishBoot()
     }
 
-    if nil != instance.disarmLogTransportWarning {
-        instance.disarmLogTransportWarning()
+    for _, disarm := range instance.disarmBuiltValueWarnings {
+        disarm()
     }
 
     performed := false
@@ -77,7 +77,7 @@ func (instance *Application) close(closeContext context.Context) error {
     return performErr
 }
 
-/* performClose winds a handed-out http handler down before the container, whose services its requests and hooks still use, and joins the wind-down's failure with the teardown's; the teardown runs under what is left of the caller's context, so the caller's deadline and cancel reach every closer */
+/* performClose winds the http handler down before the container, whose services its requests still use. */
 func (instance *Application) performClose(closeContext context.Context) error {
     windDownErr := instance.windDownHandedOutHttpHandler(closeContext)
 
@@ -128,12 +128,12 @@ func (instance *Application) performTeardown(closeContext context.Context) error
         if nil != serviceContainerCloseErr {
             emergencyLogger.Emergency("failed to close service container", exception.LogContext(serviceContainerCloseErr, exception.LogContextOptions{}))
 
-            logging.CloseEmergencyLogger()
+            _ = logging.CloseEmergencyLogger(closeContext)
 
             return serviceContainerCloseErr
         }
 
-        /* a teardown that overran its deadline and failed nothing returns nil, so the container's record of who spent the budget is read here, under the same discoverer-only rule, and written as a warning; a Container without that door, or a close with no deadline, leaves no record */
+        /* a teardown that overran its deadline and failed nothing returns nil, so the overrun is read here */
         overrunReporter, reportsOverrun := serviceContainer.(interface {
             TeardownDeadlineOverrun() exceptioncontract.Context
         })
@@ -144,7 +144,7 @@ func (instance *Application) performTeardown(closeContext context.Context) error
         }
     }
 
-    logging.CloseEmergencyLogger()
+    _ = logging.CloseEmergencyLogger(closeContext)
 
     return nil
 }

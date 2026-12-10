@@ -502,6 +502,8 @@ func TestParameterOverride_APortOrAnExcludedPathCutFromASecretIsNeverQuoted(t *t
     }{
         {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:9x9Zq7", "9x9Zq7"},
         {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:98765432", "98765432"},
+        {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:99999", "99999"},
+        {map[string]string{KernelHttpAddress: "%env(APP_TOKEN)%"}, "10.0.0.1:abc", "abc"},
         {map[string]string{KernelStaticExcludedPaths: "/assets,%env(APP_TOKEN)%"}, "S3cr3tPath", "S3cr3tPath"},
     } {
         _, overrideErr := newOverriddenConfiguration(
@@ -522,9 +524,9 @@ func TestParameterOverride_APortOrAnExcludedPathCutFromASecretIsNeverQuoted(t *t
 }
 
 func TestRedactedSecretValues_AShortTextInsideASecretIsKept(t *testing.T) {
-    refusal := exception.NewError("refused", map[string]any{"scheme": "http", "port": "9x9Zq7"}, nil)
+    refusal := exception.NewError("refused", map[string]any{"scheme": "http", "port": "99"}, nil)
 
-    context := exception.FromError(redactedSecretValues(refusal, []string{"http://user:pass@host:9x9Zq7"})).Context()
+    context := exception.FromError(redactedSecretValues(refusal, []string{"http://user:pass@host:99"})).Context()
     if "http" != context["scheme"] || "xxxxx" != context["port"] {
         t.Fatalf("expected the short scheme kept and the port cut from the secret redacted, got %v", context)
     }

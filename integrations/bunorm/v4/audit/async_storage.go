@@ -14,7 +14,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* AsyncStorageConfig declares the storage's queue: BufferSize, the entries the queue holds before a save is refused as ErrAsyncStorageQueueFull, 1024 when left out, at least 1, unlimited refused; Logger, the dead-letter logger, the emergency logger when nil, a typed nil refused. */
+/* AsyncStorageConfig declares the storage's queue size and dead-letter logger. */
 type AsyncStorageConfig struct {
     BufferSize bound.Count
     Logger     loggingcontract.Logger
@@ -62,6 +62,9 @@ type AsyncStorage struct {
     wait      sync.WaitGroup
     mutex     sync.RWMutex
     closed    bool
+    /* closeDone closes once closeErr holds the first close's answer */
+    closeDone chan struct{}
+    closeErr  error
 
     workerContext context.Context
     workerCancel  context.CancelFunc
@@ -243,25 +246,42 @@ func (instance *AsyncStorage) closeGracesWithin(closeContext context.Context) (d
 
 const asyncStorageCloseMarginDivisor = 8
 
-/* CloseWithContext drains the queue, then cancels the worker, within the caller's deadline; see the README. */
+/* CloseWithContext drains the queue, then cancels the worker, within the caller's deadline, a nil context meaning no deadline; a later call waits for the first one's answer within its own context. See the README. */
 func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     /* only a context already ended here is one the caller ended before the close began */
     entryErr := closeContext.Err()
 
     drainGrace, cancellationGrace, bounded := instance.closeGracesWithin(closeContext)
 
     instance.mutex.Lock()
-    alreadyClosed := instance.closed
-    if false == alreadyClosed {
-        instance.closed = true
-        close(instance.queue)
+    if true == instance.closed {
+        closeDone := instance.closeDone
+        instance.mutex.Unlock()
+
+        select {
+        case <-closeDone:
+            return instance.closeErr
+        case <-closeContext.Done():
+            return exception.NewError("async audit storage is still closing under an earlier call; this call's context ended before that close answered", nil, context.Cause(closeContext))
+        }
     }
+    instance.closed = true
+    instance.closeDone = make(chan struct{})
+    close(instance.queue)
     instance.mutex.Unlock()
 
-    if true == alreadyClosed {
-        return nil
-    }
+    closeErr := instance.drainAndStop(closeContext, entryErr, drainGrace, cancellationGrace, bounded)
+    instance.closeErr = closeErr
+    close(instance.closeDone)
 
+    return closeErr
+}
+
+func (instance *AsyncStorage) drainAndStop(closeContext context.Context, entryErr error, drainGrace time.Duration, cancellationGrace time.Duration, bounded bool) error {
     if outstanding, _ := instance.counterSnapshot(); 0 == outstanding {
         return nil
     }

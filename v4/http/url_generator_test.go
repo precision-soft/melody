@@ -1,6 +1,8 @@
 package http
 
 import (
+    "errors"
+    "fmt"
     nethttp "net/http"
     "net/url"
     "reflect"
@@ -11,6 +13,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
@@ -579,5 +582,69 @@ func TestGeneratePath_RefusesAPathTheKernelWouldRefuseAsNonCanonical(t *testing.
         if nil != err || testCase.path != generated {
             t.Fatalf("expected %q, got %q, error %v", testCase.path, generated, err)
         }
+    }
+}
+
+func TestGeneratePath_RefusesALocaleTheRouteDoesNotServe(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    handler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        return EmptyResponse(200), nil
+    }
+    router.Handle("/:_locale/about", handler, RouteOptions{Name: "about", Methods: []string{nethttp.MethodGet}, Locales: []string{"en", "ro"}})
+    router.Handle("/contact", handler, RouteOptions{Name: "contact", Methods: []string{nethttp.MethodGet}, Locales: []string{"en"}, Defaults: map[string]string{RouteAttributeLocale: "en"}})
+
+    for _, locale := range []string{"en", "ro"} {
+        generatedPath, err := urlGenerator.GeneratePath("about", httpcontract.PathOptions{Parameters: map[string]string{RouteAttributeLocale: locale}})
+        if nil != err {
+            t.Fatalf("%s: expected the path, got %v", locale, err)
+        }
+
+        if _, matched := router.Match(nethttp.MethodGet, generatedPath, "", ""); false == matched {
+            t.Fatalf("%s: expected the generated path %s served", locale, generatedPath)
+        }
+    }
+
+    _, err := urlGenerator.GeneratePath("about", httpcontract.PathOptions{Parameters: map[string]string{RouteAttributeLocale: "de"}})
+    if nil == err || false == strings.Contains(err.Error(), "route locale is not one the route serves") {
+        t.Fatalf("expected a locale outside Locales refused, got %v", err)
+    }
+
+    if _, err := urlGenerator.GeneratePath("contact", httpcontract.PathOptions{}); nil != err {
+        t.Fatalf("expected the default locale admitted, got %v", err)
+    }
+}
+
+func TestGeneratePath_AFailureNamesTheSuppliedParametersWithoutTheirValuesAndBoundsTheValue(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    handler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        return EmptyResponse(200), nil
+    }
+    router.Handle("/reset/:token/:user", handler, RouteOptions{Name: "reset", Methods: []string{nethttp.MethodGet}})
+    router.Handle("/code/:code", handler, RouteOptions{Name: "code", Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"code": `\d+`}})
+
+    _, missingErr := urlGenerator.GeneratePath("reset", httpcontract.PathOptions{Parameters: map[string]string{"token": "secret-token"}})
+    var missing *exception.Error
+    if false == errors.As(missingErr, &missing) {
+        t.Fatalf("expected a melody error, got %v", missingErr)
+    }
+
+    if false == reflect.DeepEqual([]string{"token"}, missing.Context()["availableParameters"]) || true == strings.Contains(fmt.Sprint(missing.Context()), "secret-token") {
+        t.Fatalf("expected the parameter names only, got %v", missing.Context())
+    }
+
+    _, requirementErr := urlGenerator.GeneratePath("code", httpcontract.PathOptions{Parameters: map[string]string{"code": strings.Repeat("x", 4096)}})
+    var requirement *exception.Error
+    if false == errors.As(requirementErr, &requirement) {
+        t.Fatalf("expected a melody error, got %v", requirementErr)
+    }
+
+    if value, _ := requirement.Context()["value"].(string); internal.DiagnosticTextMaxLength+64 < len(value) {
+        t.Fatalf("expected the value bounded, got %d bytes", len(value))
     }
 }

@@ -1716,13 +1716,13 @@ func TestNewContainerLogger_HandsTheFourKeysToTheWriter(t *testing.T) {
             config.LogPathKey:                 logPath,
             config.LogRotateMaxBytesKey:       "1048576",
             config.LogRotateMaxAgeKey:         "1h",
-            config.LogRotateMaxGenerationsKey: "1",
+            config.LogRotateMaxGenerationsKey: "2",
             config.LogRotateCompressKey:       "true",
         },
     )
 
     rotation := kernelLogFileConfig(applicationInstance.configuration.Kernel()).Rotation
-    if bound.Of(1048576) != rotation.MaxBytes || bound.Of(time.Hour) != rotation.MaxAge || bound.Of(1) != rotation.MaxGenerations || false == rotation.Compress {
+    if bound.Of(1048576) != rotation.MaxBytes || bound.Of(time.Hour) != rotation.MaxAge || bound.Of(2) != rotation.MaxGenerations || false == rotation.Compress {
         t.Fatalf("expected the four keys in the writer's rotation, got %+v", rotation)
     }
 
@@ -1736,7 +1736,7 @@ func TestNewContainerLogger_HandsTheFourKeysToTheWriter(t *testing.T) {
     defer func() { _ = applicationInstance.kernel.ServiceContainer().CloseWithContext(context.Background()) }()
 
     filler := strings.Repeat("r", 64*1024)
-    for index := 0; 40 > index; index++ {
+    for index := 0; 70 > index; index++ {
         logger.Emergency(filler, nil)
     }
 
@@ -1744,8 +1744,10 @@ func TestNewContainerLogger_HandsTheFourKeysToTheWriter(t *testing.T) {
         t.Fatalf("expected the journal rotated past 1 MiB: %v", statErr)
     }
 
-    if _, statErr := os.Stat(logPath + ".2"); nil == statErr {
-        t.Fatalf("expected one generation kept")
+    for _, droppedPath := range []string{logPath + ".3", logPath + ".3" + logging.RotationCompressedSuffix} {
+        if _, statErr := os.Stat(droppedPath); nil == statErr {
+            t.Fatalf("expected two generations kept, found %s", droppedPath)
+        }
     }
 }
 
@@ -1900,7 +1902,7 @@ func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontr
     return false, nil
 }
 
-func (instance *ttlRecordingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *ttlRecordingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -1963,8 +1965,9 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
         t.Fatalf("expected the configured touch interval handed to the storage, got %v", storage.touchIntervals)
     }
 
-    if 2 != len(storage.admitOptions) {
-        t.Fatalf("expected the sign-in's admission and the one the read recovers for an entry still stored pending, got %+v", storage.admitOptions)
+    /* the admission takes the pending mark out of the stored entry, so the read owes none */
+    if 1 != len(storage.admitOptions) {
+        t.Fatalf("expected the sign-in's admission alone, got %+v", storage.admitOptions)
     }
 
     for _, admitOptions := range storage.admitOptions {

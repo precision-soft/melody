@@ -163,15 +163,15 @@ func callWithin[T any](budget time.Duration, call func() (T, error), abandon fun
 
 /* what the call answers after ctx ended is handed to abandon */
 func callWithinContext[T any](ctx context.Context, budget time.Duration, call func() (T, error), abandon func(T)) (T, bool, error) {
-    return callWithinContextSettling(ctx, budget, call, nil, func(value T, callErr error) {
+    return callWithinContextSettling(ctx, budget, call, func(value T, callErr error) {
         if nil != abandon && nil == callErr {
             abandon(value)
         }
     })
 }
 
-/* abandoned runs before settle can, so a caller recording the abandon never sees its settle first */
-func callWithinContextSettling[T any](ctx context.Context, budget time.Duration, call func() (T, error), abandoned func(), settle func(T, error)) (T, bool, error) {
+/* past the budget or the context the call is left to settle on its own goroutine, settle receiving its answer whenever it comes */
+func callWithinContextSettling[T any](ctx context.Context, budget time.Duration, call func() (T, error), settle func(T, error)) (T, bool, error) {
     answered := make(chan replayCallResult[T], 1)
 
     go func() {
@@ -192,10 +192,6 @@ func callWithinContextSettling[T any](ctx context.Context, budget time.Duration,
         timedOut = true
     case <-ctx.Done():
         contextErr = context.Cause(ctx)
-    }
-
-    if nil != abandoned {
-        abandoned()
     }
 
     go func() {

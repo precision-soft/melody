@@ -15,8 +15,9 @@ type fakeRoute struct {
     name        string
     pattern     string
     methods     []string
-    priority    int
-    requestType reflect.Type
+    priority     int
+    requestType  reflect.Type
+    requirements map[string]string
 }
 
 func (instance fakeRoute) Name() string                    { return instance.name }
@@ -24,7 +25,7 @@ func (instance fakeRoute) Pattern() string                 { return instance.pat
 func (instance fakeRoute) Methods() []string               { return instance.methods }
 func (instance fakeRoute) Host() string                    { return "" }
 func (instance fakeRoute) Schemes() []string               { return nil }
-func (instance fakeRoute) Requirements() map[string]string { return nil }
+func (instance fakeRoute) Requirements() map[string]string { return instance.requirements }
 func (instance fakeRoute) Defaults() map[string]string     { return nil }
 func (instance fakeRoute) Locales() []string               { return nil }
 func (instance fakeRoute) Priority() int                   { return instance.priority }
@@ -1339,4 +1340,35 @@ func TestVerifyDescriptors_RefusesARequirementNamingAnUndescribedScheme(t *testi
         },
         "an openapi descriptor names a security scheme the registry does not describe",
     )
+}
+
+func TestGenerate_ATrailingCatchAllIsMirroredAtItsParentPath(t *testing.T) {
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "files.read", pattern: "/files/*path", methods: []string{"GET"}},
+        fakeRoute{name: "assets.read", pattern: "/assets/*rest.../thumbnail", methods: []string{"GET"}},
+        fakeRoute{name: "images.read", pattern: "/images/*name", methods: []string{"GET"}, requirements: map[string]string{"name": ".+"}},
+    }
+
+    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+
+    for path, operationId := range map[string]string{
+        "/files":          "files.read.without.path",
+        "/files/{path}":   "files.read",
+        "/assets":         "assets.read.without.rest",
+        "/assets/{rest}":  "assets.read",
+        "/images/{name}":  "images.read",
+    } {
+        operation := document.Paths[path].Get
+        if nil == operation || operationId != operation.OperationId {
+            t.Fatalf("expected %s under %s, got %+v (paths %v)", operationId, path, operation, keysOf(document.Paths))
+        }
+    }
+
+    if 0 != len(document.Paths["/files"].Get.Parameters) {
+        t.Fatalf("expected the parent path without the catch-all parameter, got %+v", document.Paths["/files"].Get.Parameters)
+    }
+
+    if _, exists := document.Paths["/images"]; true == exists {
+        t.Fatalf("expected no parent for a catch-all whose requirement refuses an empty rest")
+    }
 }

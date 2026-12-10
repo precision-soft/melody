@@ -359,3 +359,21 @@ func TestFormatMessage_APluralOverAValueThatIsNoNumberWritesItsTextForThePound(t
         t.Fatalf("expected the value's text in place of the pound, got %q", formatted)
     }
 }
+
+func TestEvaluatePlural_AStringOutsideTheDecimalGrammarSelectsOtherAndPrintsItsText(t *testing.T) {
+    pattern := "{count, plural, one {# message} other {# messages}}"
+
+    for value, expected := range map[string]string{
+        "Inf":      "Inf messages",
+        "nan":      "nan messages",
+        "infinity": "infinity messages",
+        "0x1":      "0x1 messages",
+        "1e0":      "1e0 messages",
+        "1":        "1 message",
+        "5":        "5 messages",
+    } {
+        if result := formatMessage(pattern, map[string]any{"count": value}, "en"); expected != result {
+            t.Fatalf("count=%q: expected %q, got %q", value, expected, result)
+        }
+    }
+}

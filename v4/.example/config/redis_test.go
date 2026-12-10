@@ -10,6 +10,9 @@ import (
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodyrueidiscache "github.com/precision-soft/melody/integrations/rueidis/v4/cache"
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
+    melodycache "github.com/precision-soft/melody/v4/cache"
+    melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
+    "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -102,6 +105,59 @@ func TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys(t *testing.T) {
         modules := newRedisInfrastructure(namespace, moduleInstance.redisProvider, melodyrueidis.ConnectionParameters{}, nil).Modules()
         if 2 != len(modules) || false == strings.HasPrefix(cacheKeyPrefix(namespace), namespace+":cache:") || namespace+":token" != redisTokenStoreKeyPrefix(namespace) {
             t.Fatalf("%s: expected the cache and token prefixes inside the namespace", namespace)
+        }
+    }
+}
+
+func TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken(t *testing.T) {
+    address := os.Getenv("REDIS_ADDRESS")
+    if "" == address {
+        t.Skip("REDIS_ADDRESS not set; skipping the redis store test")
+    }
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{address}})
+    if nil != clientErr {
+        t.Fatalf("could not connect to redis: %v", clientErr)
+    }
+    defer client.Close()
+
+    namespace := "melody-example-v4-stores"
+    moduleInstance := moduleWithEnvironment(t, map[string]string{melodyconfig.NamespaceKey: namespace})
+    moduleInstance.redisProvider = melodyrueidis.NewProvider(moduleInstance.namespace(), melodyrueidis.ProviderConfig{})
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    containerInstance.MustRegister(
+        melodyrueidis.ServiceConnection,
+        func(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
+            return melodyrueidis.NewConnection(client, namespace), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    containerInstance.MustRegister(
+        melodycache.ServiceCacheSerializer,
+        func(resolver melodycontainercontract.Resolver) (melodycachecontract.Serializer, error) {
+            return examplecache.NewGobSerializer(), nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    moduleInstance.registerStoreCaches(containerRegistrar{Container: containerInstance})
+    defer func() { _ = containerInstance.CloseWithContext(context.Background()) }()
+
+    runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+    key := "mark-" + t.Name()
+
+    for _, store := range examplecache.Stores() {
+        serviceName, _ := examplecache.StoreServiceName(store)
+        storeCache := melodyruntime.MustFromRuntime[melodycachecontract.Cache](runtimeInstance, serviceName)
+        if _, incrementErr := storeCache.Increment(runtimeInstance, key, 1, melodycachecontract.CounterOptions{Ttl: bound.Of(time.Minute)}); nil != incrementErr {
+            t.Fatalf("%s: increment: %v", store, incrementErr)
+        }
+
+        storedKey := namespace + ":" + store + ":" + key
+        exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(storedKey).Build()).AsInt64()
+        _ = client.Do(context.Background(), client.B().Del().Key(storedKey).Build()).Error()
+        if nil != existsErr || 1 != exists {
+            t.Fatalf("%s: expected the mark under %q, with no layout token, got %d %v", store, storedKey, exists, existsErr)
         }
     }
 }

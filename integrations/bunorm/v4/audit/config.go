@@ -51,10 +51,10 @@ type RegistryConfig struct {
     TransactionTable    string
     GlobalIgnoredFields []string
 
-    /* EncryptedColumnsUnmasked records a field typed as an encrypted column with its plaintext, for every entity of the registry; the zero value masks it to <redacted>, since the trail then holds in clear what the column stores sealed. A field tagged audit:"redact" stays masked either way. */
+    /* EncryptedColumnsUnmasked records an encrypted column's plaintext in the trail; the zero value masks it. */
     EncryptedColumnsUnmasked bool
 
-    /* IndexesUnmanaged leaves the audit tables' indexes to the application's migrations, where a build on a large trail runs online (CREATE INDEX CONCURRENTLY on PostgreSQL) or under a role EnsureSchema does not hold; IndexNames answers the names EnsureSchema would give them. */
+    /* IndexesUnmanaged leaves the audit tables' indexes to the application's migrations. */
     IndexesUnmanaged bool
 }
 
@@ -104,6 +104,10 @@ func (instance *Registry) Register(entity string, options EntityOptions) *Regist
 func (instance *Registry) EnsureSchema(runtimeInstance containercontract.Runtime, database *bun.DB) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Registry.EnsureSchema"); nil != nilErr {
         return nilErr
+    }
+
+    if nil == database {
+        return exception.NewError("audit schema database is nil", map[string]any{"argument": "database"}, nil)
     }
 
     ctx := runtimeInstance.Context()
@@ -166,7 +170,7 @@ func (instance *Registry) ensureSchemaOn(ctx context.Context, database bun.IDB, 
 /* auditIndexMaximumLength is PostgreSQL's identifier limit, below MySQL's 64 */
 const auditIndexMaximumLength = 63
 
-/* IndexNames answers the names EnsureSchema gives an audit table's two indexes, by row and by transaction, so an operator can build them ahead of a boot: the table name and a suffix, a name past the identifier limit cut and told apart by a hash of the whole. */
+/* IndexNames answers the names EnsureSchema gives an audit table's two indexes. */
 func IndexNames(table string) (string, string) {
     return auditIndexName(table, "entity_idx"), auditIndexName(table, "transaction_idx")
 }
@@ -184,7 +188,7 @@ func auditIndexName(table string, suffix string) string {
     return table[:auditIndexMaximumLength-len(suffix)-len(hash)-2] + "_" + hash + "_" + suffix
 }
 
-/* the table and the index are named unquoted, as the create and the inserts name the table, so PostgreSQL folds a mixed-case name the same way for all of them, both being plain identifiers; PostgreSQL creates an absent index in one statement, under the schema lock, and MySQL, which has no such form, reads its duplicate-name refusal, the index already there or created by a replica in between, as done */
+/* unquoted, as the create and the inserts name the table, so PostgreSQL folds a mixed-case name alike */
 func ensureAuditIndex(ctx context.Context, database bun.IDB, dialectName dialect.Name, table string, indexName string, columns string) error {
     if dialect.MySQL != dialectName {
         _, createErr := database.NewRaw("CREATE INDEX IF NOT EXISTS ? ON ? ("+columns+")", bun.Safe(indexName), bun.Safe(table)).Exec(ctx)

@@ -110,6 +110,19 @@ func TestValidateContexts_PanicsOnDuplicateName(t *testing.T) {
     })
 }
 
+func TestValidateContexts_PanicsOnANameOutsideTheGrammar(t *testing.T) {
+    for _, name := range []string{"a b", "x:migrate", "Payment", "1archive", "_archive", "-archive", "archive\n", "arch\u00efve"} {
+        assertPanics(t, func() {
+            validateContexts([]ContextConfig{{Name: name, Migrations: migrate.NewMigrations()}})
+        })
+    }
+
+    validateContexts([]ContextConfig{
+        {Name: "archive", Migrations: migrate.NewMigrations()},
+        {Name: "platform_primary-2", Migrations: migrate.NewMigrations()},
+    })
+}
+
 func TestValidateContexts_AcceptsDistinctContexts(t *testing.T) {
     validateContexts([]ContextConfig{
         {Name: "platform", Migrations: migrate.NewMigrations()},

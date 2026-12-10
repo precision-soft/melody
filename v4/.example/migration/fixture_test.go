@@ -136,7 +136,23 @@ func isMigrationLockDelete(query string) bool {
 }
 
 func isMigrationStatusSelect(query string) bool {
-    return strings.HasPrefix(query, "SELECT") && strings.Contains(query, "bun_migrations")
+    return strings.HasPrefix(query, "SELECT") && strings.Contains(query, "bun_migrations") && false == isResetMarkerSelect(query)
+}
+
+func isResetMarkerSelect(query string) bool {
+    return strings.HasPrefix(query, "SELECT") && strings.Contains(query, resetMarkerName)
+}
+
+func isResetMarkerInsert(query string) bool {
+    return true == isMigrationLockInsert(query) && strings.Contains(query, resetMarkerName)
+}
+
+func isResetMarkerDelete(query string) bool {
+    return true == isMigrationLockDelete(query) && strings.Contains(query, resetMarkerName)
+}
+
+func resetMarkerRows(count int64) ([]string, [][]driver.Value) {
+    return []string{"count"}, [][]driver.Value{{count}}
 }
 
 func isExampleCreateTable(query string) bool {
@@ -238,7 +254,7 @@ func (instance *fakeConnection) QueryContext(ctx context.Context, query string, 
     }
 
     /* a COUNT select always answers a row on a real server, so the double answers one */
-    if true == isCatalogueCountSelect(query) {
+    if true == isCatalogueCountSelect(query) || true == isResetMarkerSelect(query) {
         return &fakeRows{columns: []string{"count"}, rows: [][]driver.Value{{int64(0)}}}, nil
     }
 

@@ -10,4 +10,6 @@ type UrlGenerationRouteDefinition interface {
     Defaults() map[string]string
 
     Requirements() map[string]*regexp.Regexp
+
+    Locales() []string
 }

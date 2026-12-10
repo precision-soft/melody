@@ -22,6 +22,7 @@ import (
     "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
 )
 
 const (
@@ -369,7 +370,7 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
     }
 }
 
-/* RedisTokenStore holds the connection and the settings of the store — the key prefix, the scan batch, the clock, the skew bound and the per-call timeout — all fixed at construction. The tokens and the revocation generations live in redis, so one store serves concurrent callers without a lock. */
+/* RedisTokenStore keeps its state in redis, so one store serves concurrent callers without a lock. */
 type RedisTokenStore struct {
     connection         *Connection
     prefix             string
@@ -380,6 +381,9 @@ type RedisTokenStore struct {
     maxIdentifierBytes int
 
     maxDeviceGenerations int
+
+    /* readNodeRole asks a node ROLE; nil is redisnode.ReadRole, a test replaces it to stand a replica in */
+    readNodeRole func(ctx context.Context, node rueidis.Client) (redisnode.Role, error)
 }
 
 func (instance *RedisTokenStore) runtimeCallContext(parentContext context.Context) (context.Context, context.CancelFunc) {
@@ -582,8 +586,13 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
     pruned := 0
     pattern := redisglob.Escape(instance.userKeyPrefix()) + "*"
 
-    /* a keyless SCAN on a cluster client lands on an arbitrary node, so each node is walked on its own cursor */
-    for _, node := range client.Nodes() {
+    walkedNodes, walkedErr := instance.walkedNodes(parentContext, client)
+    if nil != walkedErr {
+        return 0, walkedErr
+    }
+
+    /* a keyless SCAN on a cluster client lands on an arbitrary node, so each master is walked on its own cursor; a replica holds a copy of its master's keys */
+    for _, node := range walkedNodes {
         cursor := uint64(0)
 
         for {
@@ -617,6 +626,26 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
     }
 
     return pruned, nil
+}
+
+/* walkedNodes asks every node rueidis knows its ROLE and answers the masters, plus a node whose role the server would not tell; a replica is skipped, and one that does not answer is skipped when a master names it */
+func (instance *RedisTokenStore) walkedNodes(parentContext context.Context, client rueidis.Client) ([]rueidis.Client, error) {
+    readNodeRole := instance.readNodeRole
+    if nil == readNodeRole {
+        readNodeRole = redisnode.ReadRole
+    }
+
+    walkedNodes, walkedErr := redisnode.Walked(client.Nodes(), func(address string, node rueidis.Client) (redisnode.Role, error) {
+        roleContext, roleCancel := instance.runtimeCallContext(parentContext)
+        defer roleCancel()
+
+        return readNodeRole(roleContext, node)
+    })
+    if nil != walkedErr {
+        return nil, instance.storeFailure("redis token store purge role read failed", nil, parentContext, nil, walkedErr)
+    }
+
+    return walkedNodes, nil
 }
 
 func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, client rueidis.Client, indexKey string) (int, error) {
@@ -771,7 +800,7 @@ func (instance *RedisTokenStore) Lookup(
     return claims, true, nil
 }
 
-/* RevokeAll raises the user's generation, or the device's alone under a DeviceIdentifier, by one HINCRBY, and answers the generation it left current: every token stamped before it is revoked, and every token Put after it carries the new one. The counters never expire. */
+/* RevokeAll raises the user's generation, or the device's alone, revoking every token stamped before it. */
 func (instance *RedisTokenStore) RevokeAll(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,

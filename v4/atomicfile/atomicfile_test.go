@@ -8,6 +8,7 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
 func temporaryLeftovers(t *testing.T, directory string) []string {
@@ -199,6 +200,11 @@ func TestWrite_AFailedDirectorySyncIsMarkedAndLeavesTheDestinationInPlace(t *tes
     writeErr := Write(path, []byte("after"), WriteConfig{})
     if false == errors.Is(writeErr, ErrDirectorySync) || "the directory entry could not be fsynced after the rename: fsync refused" != writeErr.Error() {
         t.Fatalf("expected the directory sync marker, got %v", writeErr)
+    }
+
+    var provider exceptioncontract.ContextProvider
+    if false == errors.As(writeErr, &provider) || path != provider.Context()["path"] || directory != provider.Context()["directory"] {
+        t.Fatalf("expected the failure to name the path and its directory, got %v", provider)
     }
 
     if content, _ := os.ReadFile(path); "after" != string(content) {

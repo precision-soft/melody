@@ -473,6 +473,29 @@ func TestRelayCommand_ADeadlineExplainedErrorStillExitsClean(t *testing.T) {
     }
 }
 
+func TestRelayCommand_ANegativeLimitIsRefused(t *testing.T) {
+    for spelling, refused := range map[string]bool{"-1": true, "0": false, "3": false} {
+        actionRan := false
+
+        engineCommand := &clicontract.CommandContext{
+            Name:  "probe",
+            Flags: (&RelayCommand{}).Flags(),
+            ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {
+            },
+            Action: func(context.Context, *clicontract.CommandContext) error {
+                actionRan = true
+
+                return nil
+            },
+        }
+
+        runErr := engineCommand.Run(context.Background(), []string{"probe", "--" + RelayLimitFlagName + "=" + spelling})
+        if refused != (nil != runErr) || refused == actionRan {
+            t.Fatalf("--%s=%s: expected refused %v, got the error %v and the action ran %v", RelayLimitFlagName, spelling, refused, runErr, actionRan)
+        }
+    }
+}
+
 /* with the engine's inferred base --limit=010 would read as eight and --limit=08 would be refused */
 func TestRelayCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
     for _, flagName := range []string{RelayLimitFlagName} {

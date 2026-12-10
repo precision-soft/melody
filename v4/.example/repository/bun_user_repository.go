@@ -342,7 +342,7 @@ func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontrac
             return updateErr
         }
 
-        recordErr := instance.recorder.RecordUpdate(ctx, persistence.AuditEntityUser, trimmedId, before, after)
+        recordErr := recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityUser, trimmedId, before, after)
         if nil != recordErr {
             return recordErr
         }

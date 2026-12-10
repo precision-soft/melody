@@ -28,7 +28,7 @@ type ModuleConfig struct {
     TracerName string
     Propagator propagation.TextMapPropagator
 
-    /* InboundTraceContextTrusted is the tracing middleware's TracingMiddlewareConfig.InboundTraceContextTrusted; behind a handler decorator, whose span the middleware takes as its parent, the decorator's HandlerDecoratorConfig.InboundTraceContextTrusted must be set too. */
+    /* InboundTraceContextTrusted is TracingMiddlewareConfig.InboundTraceContextTrusted; a handler decorator needs its own flag too. */
     InboundTraceContextTrusted bool
 }
 
@@ -51,7 +51,7 @@ func (instance *Module) Description() string {
     return "exports traces to an OTLP collector and registers the tracing middleware"
 }
 
-/* RegisterServices registers the tracer provider as a container service, built once and closed by the container's shutdown, which flushes the batch span processor. The container reaches the handle through CloseWithContext, so the flush runs under the teardown's deadline. */
+/* RegisterServices registers the tracer provider, flushed under the teardown's deadline by the container's shutdown. */
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         ServiceTracerProvider,
@@ -67,7 +67,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     )
 }
 
-/* RegisterHttpMiddlewares resolves the tracer provider, which instantiates it so the container tracks it for shutdown, and installs the tracing middleware; the boot calls every module's RegisterServices before any module's RegisterHttpMiddlewares, so the service is registered here. */
+/* RegisterHttpMiddlewares resolves the tracer provider, so the container tracks it for shutdown, and installs the tracing middleware. */
 func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpMiddlewareRegistrar) {
     handle := runtime.MustFromRuntime[*TracerProviderHandle](kernelInstance.BootRuntime(), ServiceTracerProvider)
 
@@ -97,6 +97,10 @@ func (instance *TracerProviderHandle) TracerProvider() *sdktrace.TracerProvider 
 
 /* CloseWithContext hands the teardown's own context to the provider's Shutdown, refusing one already spent. */
 func (instance *TracerProviderHandle) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     if nil != closeContext.Err() {
         return exception.NewError(
             "otlp tracer provider was not shut down: its close was reached with the deadline already spent, and a shutdown driven under one is answered by locking the provider shut with every span processor still running",

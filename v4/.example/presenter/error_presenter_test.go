@@ -49,6 +49,7 @@ func runtimeForEnvironment(t *testing.T, environmentName string) *containerRunti
     source := &stubEnvironmentSource{
         values: map[string]string{
             melodyconfig.EnvironmentNameKey: environmentName,
+            melodyconfig.SecretKey:          "example-test-framework-secret-0123456789",
         },
     }
 

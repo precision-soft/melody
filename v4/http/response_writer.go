@@ -9,6 +9,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -84,6 +85,11 @@ func WriteToHttpResponseWriter(
     }
 
     if false == exception.IsNil(request) && nil != request.HttpRequest() && nethttp.MethodHead == request.HttpRequest().Method {
+        return nil
+    }
+
+    /* net/http refuses any body byte of a 204 or a 304, so the answer is complete without it */
+    if false == internal.StatusAllowsBody(statusCode) {
         return nil
     }
 

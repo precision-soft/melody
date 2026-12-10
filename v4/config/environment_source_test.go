@@ -986,3 +986,19 @@ func TestEnvironmentSource_ASecondStatementOnALineKeepsItsSingleQuotedValueLiter
         t.Fatalf("expected both statements read, the single-quoted one literal, got %q", values)
     }
 }
+
+func TestLoad_ARefusalOfAnUnquotedValueNamesOnlyTheKeyGodotenvRewrote(t *testing.T) {
+    for _, content := range []string{
+        "DB_PASSWORD=caf\xe9\nAPP_MARK=�$APP_NAME\nAPP_NAME=shop\n",
+        "DB_PASSWORD=caf\xe9\nAPP_MARK=�${APP_NAME}\nAPP_NAME=shop\n",
+        "DB_PASSWORD=caf\xe9\nAPP_MARK=\"�\\nline\"\n",
+        "DB_PASSWORD=caf\xe9\nAPP_MARK=�\\$x\n",
+    } {
+        _, loadErr := writeDotEnvFiles(t, map[string]string{".env": "MELODY_ENV=dev\n" + content}).Load(context.Background())
+
+        refusal := findEnvironmentSourceError(loadErr, "an unquoted env value is not valid UTF-8")
+        if nil == refusal || "[DB_PASSWORD]" != fmt.Sprint(refusal.Context()["keys"]) {
+            t.Fatalf("%q: expected the refusal naming DB_PASSWORD alone, got %v %v", content, loadErr, refusal)
+        }
+    }
+}

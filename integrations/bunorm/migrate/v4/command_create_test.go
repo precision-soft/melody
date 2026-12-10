@@ -655,6 +655,21 @@ func TestCreateCommand_AFailedFinalWriteWithATemplateLeavesNoFile(t *testing.T) 
     expectNoCreatedFile(t, directory)
 }
 
+func TestCreateCommand_AFailedFinalWriteWithoutATemplateLeavesNoFile(t *testing.T) {
+    previous := writeMigrationFile
+    t.Cleanup(func() { writeMigrationFile = previous })
+    writeMigrationFile = func(destination string, content []byte) error {
+        return errors.New("rename refused by the filesystem")
+    }
+
+    directory, _, runErr := runCreateInto(t, resolvedDefaultOptions, "create_users")
+    if nil == runErr || false == strings.Contains(runErr.Error(), "rename refused by the filesystem") {
+        t.Fatalf("expected the write failure, got: %v", runErr)
+    }
+
+    expectNoCreatedFile(t, directory)
+}
+
 func TestCreateCommand_AnEmptyTemplateValueOverAConfiguredPathWritesBunsTemplate(t *testing.T) {
     bunDirectory := t.TempDir()
     bunFile, bunErr := migrate.NewMigrator(nil, migrate.NewMigrations(migrate.WithMigrationsDirectory(bunDirectory))).CreateGoMigration(context.Background(), "create_users")

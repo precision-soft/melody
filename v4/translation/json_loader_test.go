@@ -266,3 +266,37 @@ func TestJsonDirectoryLoader_RefusesATypedNilContext(t *testing.T) {
         t.Fatalf("expected a typed-nil context refused, got %v", loadErr)
     }
 }
+
+func TestJsonDirectoryLoader_RefusesADocumentThatIsNotOneObject(t *testing.T) {
+    for _, content := range []string{`null`, `[]`, `"text"`, `{"greeting": "hello"} {}`, `{"greeting": 1}`} {
+        directory := t.TempDir()
+        writeCatalogFile(t, directory, "messages.en.json", content)
+
+        _, loadErr := NewJsonDirectoryLoader(directory).Load(context.Background())
+        melodyErr, isMelodyErr := loadErr.(*exception.Error)
+        if false == isMelodyErr || "could not parse the translation file" != melodyErr.Error() || "messages.en.json" != melodyErr.Context()["file"] {
+            t.Fatalf("%s: expected the document refused, got %v", content, loadErr)
+        }
+    }
+}
+
+func TestJsonDirectoryLoader_RefusesARepeatedMessageId(t *testing.T) {
+    directory := t.TempDir()
+    writeCatalogFile(t, directory, "messages.en.json", `{"greeting": "hello", "farewell": "bye", "greeting": "hi"}`)
+
+    _, loadErr := NewJsonDirectoryLoader(directory).Load(context.Background())
+    melodyErr, isMelodyErr := loadErr.(*exception.Error)
+    if false == isMelodyErr || "translation file repeats a message id" != melodyErr.Error() || "greeting" != melodyErr.Context()["messageId"] {
+        t.Fatalf("expected the repeated message id refused, got %v", loadErr)
+    }
+}
+
+func TestJsonDirectoryLoader_AnEmptyObjectIsAnEmptyCatalog(t *testing.T) {
+    directory := t.TempDir()
+    writeCatalogFile(t, directory, "messages.en.json", `{}`)
+
+    catalogs, loadErr := NewJsonDirectoryLoader(directory).Load(context.Background())
+    if nil != loadErr || 1 != len(catalogs) {
+        t.Fatalf("expected one empty catalog, got %v %v", catalogs, loadErr)
+    }
+}

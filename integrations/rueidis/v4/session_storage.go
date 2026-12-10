@@ -128,7 +128,7 @@ local function enterIndex(indexKey, account, member, sessionPrefix)
 end
 `
 
-/* one member per stored session, scored by its expiry on the server's clock, and one "r:" member per place a rotation reserved; a refusal reads a bounded share of a whole pass, and a whole pass that found every member held lets refusals read one batch until its window ends */
+/* a whole pass that found every member held lets refusals read one batch until its window ends */
 const sessionLiveFunctions = `
 local function liveNow()
     local now = redis.call("time")
@@ -341,8 +341,13 @@ local remaining = redis.call("pttl", KEYS[1])
 if remaining == -2 then
     return 0
 end
-if remaining ~= -1 and remaining <= tonumber(ARGV[1]) then
-    return 0
+local wrote = 0
+if ARGV[6] ~= "" and redis.call("hget", KEYS[1], "values") == ARGV[6] then
+    redis.call("hset", KEYS[1], "values", ARGV[7])
+    wrote = 1
+end
+if ARGV[1] == "0" or (remaining ~= -1 and remaining <= tonumber(ARGV[1])) then
+    return wrote
 end
 redis.call("pexpire", KEYS[1], ARGV[1])
 liveEnter(liveKey, ARGV[5], tonumber(ARGV[1]))
@@ -353,7 +358,7 @@ end
 return 1
 `)
 
-/* the store holds no id the manager could fence, so an evicted entry is fenced here; an uncapped admission drops the gone members of one batch of the index, starting at a rank the caller draws at random, so the batches cover the whole index whatever order its members lapse in, and an account signing in again and again keeps an index near the size of its live sessions */
+/* the batch starts at a random rank, so the batches cover the whole index whatever order its members lapse in */
 var sessionAdmitScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
 local liveKey = ""
 if ARGV[8] ~= "0" then
@@ -361,6 +366,9 @@ if ARGV[8] ~= "0" then
 end
 if redis.call("exists", KEYS[1]) == 0 then
     return {0, 0}
+end
+if ARGV[11] ~= "" and redis.call("hget", KEYS[1], "values") == ARGV[11] then
+    redis.call("hset", KEYS[1], "values", ARGV[12])
 end
 local remaining = redis.call("pttl", KEYS[1])
 local previous = redis.call("hget", KEYS[1], "account")
@@ -464,7 +472,7 @@ type SessionStorageConfig struct {
     /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(); nil is the current version and FormatVersion3. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
-    /* MaxSessions bounds the sessions held across every instance sharing the prefix: DefaultSessionStorageMaxSessions when left out, at least 1, bound.UnlimitedCount() for no cap; at the cap a new id is refused with session.ErrStorageFull, marked an infrastructure failure, and nothing is evicted. */
+    /* MaxSessions bounds the sessions held across every instance sharing the prefix; at the cap a new id is refused. */
     MaxSessions bound.Count
 
     /* MaxSessionsAuditBatch bounds the members one refused save audits; see the README. */
@@ -878,8 +886,8 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
     return 1 == written, nil
 }
 
-/* Shorten moves the store's own expiry in one script, so an entry deleted or rotated meanwhile is never recreated. */
-func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+/* Shorten moves the store's own expiry in one script, so an entry deleted or rotated meanwhile is never recreated; the stored ttl is rewritten only over the values it read, so a save landing in between keeps its own. */
+func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Shorten"); nil != nilErr {
         return false, nilErr
     }
@@ -901,7 +909,7 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
         return false, doneErr
     }
 
-    if 0 == expiry {
+    if 0 == expiry && true == options.RecordedTtl.IsAbsent() {
         return false, nil
     }
 
@@ -911,11 +919,18 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
     }
     defer cancel()
 
+    readValues, rewrittenValues, readErr := instance.rewrittenValues(callContext, client, sessionId, func(data map[string]any) (map[string]any, bool) {
+        return session.ShortenedValues(data, options.RecordedTtl)
+    })
+    if nil != readErr {
+        return false, instance.failure("shorten", runtimeInstance.Context(), callContext, readErr)
+    }
+
     written, shortenErr := sessionShortenScript.Exec(
         callContext,
         client,
         []string{instance.sessionKey(sessionId), instance.liveKey()},
-        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId)},
+        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId), readValues, rewrittenValues},
     ).AsInt64()
     if nil != shortenErr {
         return false, instance.failure("shorten", runtimeInstance.Context(), callContext, shortenErr)
@@ -962,6 +977,11 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
     }
     defer cancel()
 
+    readValues, admittedValues, readErr := instance.rewrittenValues(callContext, client, sessionId, session.AdmittedValues)
+    if nil != readErr {
+        return sessioncontract.AdmitResult{}, instance.failure("admit", runtimeInstance.Context(), callContext, readErr)
+    }
+
     answer, admitErr := sessionAdmitScript.Exec(
         callContext,
         client,
@@ -977,14 +997,16 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
             instance.capArgument(),
             strconv.Itoa(sessionLiveAuditBatch),
             strconv.FormatUint(rand.Uint64N(1<<53), 10),
+            readValues,
+            admittedValues,
         },
     ).ToArray()
     if nil != admitErr {
         return sessioncontract.AdmitResult{}, instance.failure("admit", runtimeInstance.Context(), callContext, admitErr)
     }
 
-    if 2 != len(answer) {
-        return sessioncontract.AdmitResult{}, instance.failure("admit", runtimeInstance.Context(), callContext, errors.New("the admission script answered an unexpected reply"))
+    if shapeErr := admitAnswerShapeRefusal(answer); nil != shapeErr {
+        return sessioncontract.AdmitResult{}, shapeErr
     }
 
     admitted, admittedErr := answer[0].AsInt64()
@@ -1002,6 +1024,15 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
     }
 
     return sessioncontract.AdmitResult{EvictedCount: int(evicted)}, nil
+}
+
+/* a reply of another shape is an answer that cannot be read, as a reply of another type is, never an outage */
+func admitAnswerShapeRefusal(answer []rueidis.RedisMessage) error {
+    if 2 == len(answer) {
+        return nil
+    }
+
+    return exception.NewError("redis session storage admit failed", exceptioncontract.Context{"door": "admit", "length": len(answer)}, errors.New("the admission script answered an unexpected reply"))
 }
 
 /* CloseWithContext refuses every later call; the connection is the container's and stays open. */
@@ -1093,6 +1124,40 @@ func sessionKeyDigest(value string) string {
     sum := sha256.Sum256([]byte(value))
 
     return hex.EncodeToString(sum[:])
+}
+
+/* sessionValuesReadObserved runs once the values a rewrite reads are read; a test replaces it to land a save before the script runs */
+var sessionValuesReadObserved = func() {}
+
+/* rewrittenValues answers the stored values as read and as rewrite changes them, both empty when the entry is gone, does not decode or rewrite changes nothing; the script writes the second only over the first */
+func (instance *SessionStorage) rewrittenValues(callContext context.Context, client rueidis.Client, sessionId string, rewrite func(map[string]any) (map[string]any, bool)) (string, string, error) {
+    encoded, getErr := client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
+    if nil != getErr {
+        if true == rueidis.IsRedisNil(getErr) {
+            return "", "", nil
+        }
+
+        return "", "", getErr
+    }
+
+    sessionValuesReadObserved()
+
+    values, decodeErr := session.DecodeValues(encoded, instance.supportedFormatVersions, instance.logger)
+    if nil != decodeErr {
+        return "", "", nil
+    }
+
+    rewritten, changed := rewrite(values)
+    if false == changed {
+        return "", "", nil
+    }
+
+    reencoded, encodeErr := session.EncodeValues(rewritten)
+    if nil != encodeErr || (0 != instance.maxValueBytes && len(reencoded) > instance.maxValueBytes) {
+        return "", "", nil
+    }
+
+    return string(encoded), string(reencoded), nil
 }
 
 /* a positive ttl under one millisecond must not become 0, which the scripts read as no expiry */

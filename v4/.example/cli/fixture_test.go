@@ -471,6 +471,34 @@ func newResetRuntimeWithArchive(
         melodycontainer.RegisterOptions{},
     )
 
+    welcomeEmail, welcomeEmailErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.StoreWelcomeEmail)
+    if nil != welcomeEmailErr {
+        t.Fatalf("welcome email store: %v", welcomeEmailErr)
+    }
+
+    productView, productViewErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.StoreProductView)
+    if nil != productViewErr {
+        t.Fatalf("product view store: %v", productViewErr)
+    }
+
+    melodycontainer.MustRegister(
+        serviceContainer,
+        examplecache.ServiceWelcomeEmailCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.WelcomeEmailCache, error) {
+            return welcomeEmail, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    melodycontainer.MustRegister(
+        serviceContainer,
+        examplecache.ServiceProductViewCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.ProductViewCache, error) {
+            return productView, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
     return melodyruntime.NewRun(context.Background(), serviceContainer.NewScope()), cacheInstance
 }
 

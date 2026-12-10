@@ -5,6 +5,7 @@ import (
 
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
 func newCliConfiguration(name string, description string) (*cliConfiguration, error) {
@@ -38,7 +39,10 @@ func (instance *cliConfiguration) validate() error {
     if "" == instance.name {
         return exception.NewError(
             "cli name may not be empty",
-            nil,
+            exceptioncontract.Context{
+                "environmentKey": CliNameKey,
+                "parameterName":  KernelCliName,
+            },
             nil,
         )
     }

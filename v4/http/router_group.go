@@ -68,11 +68,8 @@ func (instance *RouteGroup) Handle(pattern string, handler httpcontract.Handler,
 
     defaults := copyGroupMap(options.Defaults)
 
+    /* an empty key goes on to be refused, as the route's own is */
     for key, value := range instance.defaults {
-        if "" == key {
-            continue
-        }
-
         _, exists := defaults[key]
         if true == exists {
             continue

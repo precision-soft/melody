@@ -41,7 +41,7 @@ func newScopeResolverContext(containerInstance *container, scopeInstance *scope)
     }
 }
 
-/* resolutionStack is the live chain of node keys one resolution is building, shared by every view of it so the cycle detection reads one chain. types runs parallel to keys, the canonical type of a type node and nil for a name node, compared by identity. */
+/* resolutionStack is shared by every view of one resolution, so the cycle detection reads one chain. */
 type resolutionStack struct {
     /* a goroutine a provider starts may reach the chain through a retained view while it still resolves; outside the Lazy contract, but no memory race */
     mutex sync.Mutex
@@ -81,6 +81,8 @@ type resolverContext struct {
     kind containercontract.Kind
     /* providerReturned is set once the provider that received this view has returned; from then on the live chain belongs to the resolution above it, and a resolution through the view starts a chain of its own */
     providerReturned atomic.Bool
+    /* handedOutBy is the provider's view a goroutine view was taken from: while that provider runs it may wait on its goroutine */
+    handedOutBy *resolverContext
 }
 
 /* the suspension rides on the view, so the caller above keeps seeing the scope */
@@ -112,6 +114,11 @@ func (instance *resolverContext) ForGoroutine() containercontract.Resolver {
         ownerKey:          instance.ownerKey,
         scopeSuspended:    instance.scopeSuspended,
         kind:              instance.lateKind(),
+        handedOutBy:       instance,
+    }
+
+    if nil != instance.handedOutBy {
+        goroutineView.handedOutBy = instance.handedOutBy
     }
 
     goroutineView.providerReturned.Store(true)
@@ -119,7 +126,7 @@ func (instance *resolverContext) ForGoroutine() containercontract.Resolver {
     return goroutineView
 }
 
-/* the new chain is recorded as awaited by the resolution that handed this view out, so a cycle closed through the retained view is refused rather than waiting on its own caller's creation */
+/* recorded as awaited only when the resolution above provably waits on it */
 func (instance *resolverContext) lateResolution() (*resolverContext, func()) {
     if false == instance.providerReturned.Load() {
         return nil, nil
@@ -138,11 +145,18 @@ func (instance *resolverContext) lateResolution() (*resolverContext, func()) {
 
     containerInstance := instance.containerInstance
 
+    handingProviderRuns := nil != instance.handedOutBy && false == instance.handedOutBy.providerReturned.Load()
+
     containerInstance.mutex.RLock()
-    ancestorBuilding := containerInstance.ownsCreationInFlightLocked(instance.contextId, instance.scopeInstance)
+    ancestorWaits := false
+    if true == handingProviderRuns {
+        ancestorWaits = containerInstance.ownsCreationInFlightLocked(instance.contextId, instance.scopeInstance)
+    } else {
+        ancestorWaits = containerInstance.ownsCreationOnGoroutineLocked(instance.contextId, instance.scopeInstance, currentGoroutineIdentifier())
+    }
     containerInstance.mutex.RUnlock()
 
-    if false == ancestorBuilding {
+    if false == ancestorWaits {
         return lateResolver, func() {}
     }
 
@@ -944,7 +958,6 @@ func (instance *resolverContext) MustGetByType(ctx context.Context, targetType r
     return value
 }
 
-/* panicNamingServiceType is the panic of every Must door resolving a type: a melody error whole, the type written under the type key only where no nested failure named one, as panicNamingService writes the name, and a foreign error wrapped naming the type. */
 func panicNamingServiceType(getByTypeErr error, targetType reflect.Type) {
     typeString := ""
     if nil != targetType {

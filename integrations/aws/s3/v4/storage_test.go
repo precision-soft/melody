@@ -2205,3 +2205,22 @@ func TestPutMultipart_AContextEndingWhileAPartIsReadStopsReadingTheBody(t *testi
         }
     }
 }
+
+func TestPutMultipart_GivesUpOnABodyThatNeverYieldsAndNeverFails(t *testing.T) {
+    server := newScriptedMultipartServer(t)
+    store := server.storage(t, StorageConfig{})
+    settled := make(chan error, 1)
+
+    go func() {
+        settled <- store.putMultipart(context.Background(), "k", "k", io.MultiReader(strings.NewReader("partial"), &stalledBodyReader{}), -1, "")
+    }()
+
+    select {
+    case putErr := <-settled:
+        if nil == putErr || false == strings.Contains(putErr.Error(), "stalled") || 0 != len(server.recorded()) {
+            t.Fatalf("expected a stalled body refused before anything is sent, got %v %v", putErr, server.recorded())
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatalf("a multipart body that returns (0, nil) forever was never given up on")
+    }
+}

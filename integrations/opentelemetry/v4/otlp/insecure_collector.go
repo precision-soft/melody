@@ -45,7 +45,7 @@ func insecureCollectorWarningOf(endpoint string, config Config) (applicationcont
     return applicationcontract.BootWarning{
         Name:    InsecureCollectorBootWarningName,
         Message: insecureCollectorWarningMessage,
-        Context: loggingcontract.Context{"endpoint": endpoint},
+        Context: loggingcontract.Context{"endpoint": diagnosticEndpoint(endpoint)},
     }, true
 }
 
@@ -67,4 +67,24 @@ func journalBootWarning(runtimeInstance containercontract.Runtime, warning appli
     }
 
     logger.Warning(warning.Message, journalContext)
+}
+
+/* diagnosticEndpoint writes the user information of an endpoint, up to the last @ of its authority, as xxxxx, so a token given as user:token@collector never reaches a warning or a refusal */
+func diagnosticEndpoint(endpoint string) string {
+    authorityStart := 0
+    if schemeEnd := strings.Index(endpoint, "://"); 0 <= schemeEnd {
+        authorityStart = schemeEnd + len("://")
+    }
+
+    authorityEnd := len(endpoint)
+    if pathStart := strings.IndexAny(endpoint[authorityStart:], "/?#"); 0 <= pathStart {
+        authorityEnd = authorityStart + pathStart
+    }
+
+    userInfoEnd := strings.LastIndex(endpoint[authorityStart:authorityEnd], "@")
+    if 0 > userInfoEnd {
+        return endpoint
+    }
+
+    return endpoint[:authorityStart] + "xxxxx" + endpoint[authorityStart+userInfoEnd:]
 }

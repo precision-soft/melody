@@ -3,6 +3,7 @@ package cron
 import (
     "regexp"
     "strings"
+    "unicode"
 
     melodyconfig "github.com/precision-soft/melody/v4/config"
 )
@@ -10,7 +11,7 @@ import (
 /* RedactedArgumentValue stands for the value of a secret flag in the runner's journal line and documents */
 const RedactedArgumentValue = "<redacted>"
 
-/* reportedArgumentsOf answers the arguments the runner reports: a flag whose name matches a default secret name pattern, read as the last word of a key so --dsn and --key match *_DSN and *_KEY, has its value, inline after = or the next argument whatever it begins with, written as RedactedArgumentValue */
+/* reportedArgumentsOf redacts the value of a flag whose name matches a secret name pattern. */
 func reportedArgumentsOf(arguments []string, unredacted bool) []string {
     if nil == arguments || true == unredacted {
         return arguments
@@ -53,9 +54,9 @@ func reportedArgumentsOf(arguments []string, unredacted bool) []string {
     return reported
 }
 
-/* flagNameIsSecret reads a flag name as the configuration reads a key, upper case with - and . as _, behind a word separator, since a flag names the last words of a key: --dsn is read as a *_DSN key */
+/* a flag names the last words of a key: --dsn is read as *_DSN and --accessKey as *_ACCESS_KEY */
 func flagNameIsSecret(name string, patterns []string) bool {
-    key := strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(name))
+    key := strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(splitCamelCaseFlagName(name)))
     if "" == key {
         return false
     }
@@ -69,6 +70,27 @@ func flagNameIsSecret(name string, patterns []string) bool {
     }
 
     return false
+}
+
+/* splitCamelCaseFlagName puts a _ at every camelCase boundary, a lower letter before an upper one and the last upper letter of an acronym before a lower one, as the configuration splits a key's words */
+func splitCamelCaseFlagName(name string) string {
+    characters := []rune(name)
+    var builder strings.Builder
+    builder.Grow(len(name) + 4)
+
+    for index, character := range characters {
+        if 0 < index && true == unicode.IsUpper(character) {
+            previous := characters[index-1]
+            acronymEnd := true == unicode.IsUpper(previous) && index+1 < len(characters) && true == unicode.IsLower(characters[index+1])
+            if true == unicode.IsLower(previous) || true == acronymEnd {
+                builder.WriteRune('_')
+            }
+        }
+
+        builder.WriteRune(character)
+    }
+
+    return builder.String()
 }
 
 /* secretPatternMatches matches the default patterns' form: a literal with an optional leading and trailing * */

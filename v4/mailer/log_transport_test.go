@@ -211,14 +211,14 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
     }
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
 
     action()
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     _ = writeEnd.Close()
 
     written, readErr := io.ReadAll(readEnd)
@@ -285,5 +285,17 @@ func TestNewLogTransport_RecordsItselfForTheBootWarningOutsideDevelopment(t *tes
 
     if before+1 != internal.LogTransportsBuilt() {
         t.Fatalf("expected the log transport recorded, got %d after %d", internal.LogTransportsBuilt(), before)
+    }
+}
+
+func TestLogTransport_RefusesAMessageTheSmtpTransportCouldNotRenderAndLogsNothing(t *testing.T) {
+    for name, message := range undeliverableMessages() {
+        logger := &capturingLogger{}
+        if _, sendErr := NewLogTransport(LogTransportConfig{Logger: logger}).Send(testRuntime(), message); nil == sendErr {
+            t.Fatalf("%s: expected the message refused, as the smtp transport refuses it", name)
+        }
+        if 0 != len(logger.entries) {
+            t.Fatalf("%s: expected a refused message not logged, got %v", name, logger.entries)
+        }
     }
 }

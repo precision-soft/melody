@@ -5,6 +5,7 @@ import (
     "os"
     "sync"
 
+    "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -24,19 +25,26 @@ func EmergencyLogger() loggingcontract.Logger {
     return emergencyLoggerInstance
 }
 
-func CloseEmergencyLogger() {
+/* CloseEmergencyLogger waits for a write still in flight at most as long as closeContext (a nil one waits unbounded); the logger is let go first, so EmergencyLogger is never queued behind the wait. */
+func CloseEmergencyLogger(closeContext context.Context) error {
     emergencyLoggerMutex.Lock()
-    defer emergencyLoggerMutex.Unlock()
+    closingLogger := emergencyLoggerInstance
+    emergencyLoggerInstance = nil
+    emergencyLoggerMutex.Unlock()
 
-    if nil == emergencyLoggerInstance {
-        return
+    if nil == closingLogger {
+        return nil
     }
 
-    if closer, isCloser := emergencyLoggerInstance.(interface {
+    if true == exception.IsNil(closeContext) {
+        closeContext = context.Background()
+    }
+
+    if closer, isCloser := closingLogger.(interface {
         CloseWithContext(closeContext context.Context) error
     }); true == isCloser {
-        _ = closer.CloseWithContext(context.Background())
+        return closer.CloseWithContext(closeContext)
     }
 
-    emergencyLoggerInstance = nil
+    return nil
 }

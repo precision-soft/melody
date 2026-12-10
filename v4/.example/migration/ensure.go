@@ -21,7 +21,11 @@ const (
     migrationLocksTable           = "bun_migration_locks"
     migrationUnlockCommand        = "db:unlock"
     archiveMigrationUnlockCommand = "db:archive:unlock"
+    resetCommand                  = "example:db:reset --force"
 )
+
+/* resetMarkerName keys the row a reset holds in the locks table, beside the migration lock's, from before its first drop until its schema is back: bookkeeping read while it stands may be half truncated */
+const resetMarkerName = "bun_migrations_reset"
 
 /* the unlock must not ride the caller's context */
 const migrationUnlockTimeout = 5 * time.Second
@@ -64,7 +68,7 @@ func EnsureMigrated(ctx context.Context, database *bun.DB) error {
     return ensureMigratedSet(ctx, database, Migrations, catalogMigrationSetName, migrationUnlockCommand, melodymysql.IsDuplicateKey, expectedSchemaOf(schemaUpStatementList), catalogueSchemaSetRecord)
 }
 
-/* EnsureArchiveMigrated applies the ArchiveMigrations set to the archive database, through the same funnel EnsureMigrated runs — only the set and the unlock remedy differ, because the archive's lock lives in the archive's own database and is cleared by db:archive:unlock, not db:unlock. */
+/* EnsureArchiveMigrated applies ArchiveMigrations to the archive database, whose lock db:archive:unlock clears. */
 func EnsureArchiveMigrated(ctx context.Context, database *bun.DB) error {
     return ensureMigratedSet(ctx, database, ArchiveMigrations, archiveMigrationSetName, archiveMigrationUnlockCommand, melodypgsql.IsDuplicateKey, expectedSchemaOf(archiveUpStatementList), archiveSchemaSetRecord)
 }
@@ -103,7 +107,7 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
 
     lockStartedAt := time.Now()
 
-    locked, lockErr := acquireMigrationLock(ctx, migrator, setName, unlockCommand, lockHeld)
+    locked, lockErr := acquireMigrationLock(ctx, database, migrator, setName, unlockCommand, lockHeld)
     if nil != lockErr {
         /* only a refusal that COST the wait is remembered, and that is the whole of the harm */
         if migrationLockRetryWindow <= time.Since(lockStartedAt) && nil == ctx.Err() {
@@ -116,7 +120,7 @@ func ensureMigratedSet(ctx context.Context, database *bun.DB, migrationSet *migr
     }
 
     if true == locked {
-        if migrateErr := migrateWhileLocked(ctx, migrator, unlockCommand); nil != migrateErr {
+        if migrateErr := migrateWhileLocked(ctx, database, migrator, setName, unlockCommand); nil != migrateErr {
             return migrationStepFailure(setName, "applying the set", unlockCommand, migrateErr)
         }
     }
@@ -177,7 +181,7 @@ func migrationStepFailure(setName string, step string, unlockCommand string, cau
 }
 
 /* acquireMigrationLock answers whether the lock was taken */
-func acquireMigrationLock(ctx context.Context, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) (bool, error) {
+func acquireMigrationLock(ctx context.Context, database *bun.DB, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) (bool, error) {
     startedAt := time.Now()
 
     for {
@@ -195,15 +199,30 @@ func acquireMigrationLock(ctx context.Context, migrator *migrate.Migrator, setNa
             return false, migrationStepFailure(setName, "taking the migration lock", unlockCommand, lockErr)
         }
 
-        /* the status read can fail while the lock holder is mid-migration; an unreadable status keeps the wait going instead of concluding anything from it */
-        pending, statusErr := hasUnappliedMigration(ctx, migrator)
-        if nil == statusErr && false == pending {
-            return false, nil
+        /* a reset in progress, or an unreadable marker or status, keeps the wait going instead of concluding anything from the bookkeeping */
+        resetting, markerErr := resetMarkerStands(ctx, database)
+        if nil == markerErr && false == resetting {
+            pending, statusErr := hasUnappliedMigration(ctx, migrator)
+            if nil == statusErr && false == pending {
+                return false, nil
+            }
         }
 
         if migrationLockRetryWindow <= time.Since(startedAt) {
             if false == held {
                 return false, migrationStepFailure(setName, "taking the migration lock through the retry window", unlockCommand, lockErr)
+            }
+            if true == resetting {
+                return false, exception.NewError(
+                    "migration: a database reset holds the migration lock; it is still running, or a crashed one left it behind and the unlock command then the reset command recover it",
+                    exceptioncontract.Context{
+                        "set":           setName,
+                        "locksTable":    migrationLocksTable,
+                        "unlockCommand": unlockCommand,
+                        "resetCommand":  resetCommand,
+                    },
+                    lockErr,
+                )
             }
             return false, exception.NewError(
                 "migration: the migration lock is held; another migration is running, or a crashed one left it behind",
@@ -259,8 +278,26 @@ func hasUnappliedMigration(ctx context.Context, migrator *migrate.Migrator) (boo
     return 0 < len(status.Unapplied()), nil
 }
 
+/* resetMarkerStands answers whether a reset's marker row is in the locks table */
+func resetMarkerStands(ctx context.Context, database *bun.DB) (bool, error) {
+    count, countErr := database.NewSelect().
+        TableExpr("?", bun.Ident(migrationLocksTable)).
+        Where("? = ?", bun.Ident("table_name"), resetMarkerName).
+        Count(ctx)
+    if nil != countErr {
+        return false, countErr
+    }
+
+    return 0 < count, nil
+}
+
+/* newResetMarker is a migrator whose lock row is the reset's marker, so the marker is written and removed as bun writes and removes the lock */
+func newResetMarker(database *bun.DB, migrationSet *migrate.Migrations) *migrate.Migrator {
+    return migrate.NewMigrator(database, migrationSet, migrate.WithTableName(resetMarkerName), migrate.WithLocksTableName(migrationLocksTable))
+}
+
 /* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process */
-func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockCommand string) (migrateErr error) {
+func migrateWhileLocked(ctx context.Context, database *bun.DB, migrator *migrate.Migrator, setName string, unlockCommand string) (migrateErr error) {
     defer func() {
         unlockContext, cancelUnlock := context.WithTimeout(
             context.WithoutCancel(ctx),
@@ -281,6 +318,24 @@ func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockC
             ))
         }
     }()
+
+    /* a marker under a free lock is a reset that did not finish: its bookkeeping says nothing of what the tables hold */
+    resetting, markerErr := resetMarkerStands(ctx, database)
+    if nil != markerErr {
+        return markerErr
+    }
+    if true == resetting {
+        return exception.NewError(
+            "migration: a database reset did not finish; the reset command finishes it",
+            exceptioncontract.Context{
+                "set":          setName,
+                "locksTable":   migrationLocksTable,
+                "resetMarker":  resetMarkerName,
+                "resetCommand": resetCommand,
+            },
+            nil,
+        )
+    }
 
     _, migrateErr = migrator.Migrate(ctx)
 
@@ -324,7 +379,7 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
         return lockErr
     }
 
-    return resetWhileLocked(ctx, migrator, migrationSet, unlockCommand)
+    return resetWhileLocked(ctx, migrator, newResetMarker(database, migrationSet), migrationSet, unlockCommand, lockHeld)
 }
 
 func acquireResetLock(ctx context.Context, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) error {
@@ -357,10 +412,28 @@ func acquireResetLock(ctx context.Context, migrator *migrate.Migrator, setName s
 }
 
 /* bun's Reset would drop the lock table and the lock with it */
-func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, migrationSet *migrate.Migrations, unlockCommand string) (resetErr error) {
+func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, resetMarker *migrate.Migrator, migrationSet *migrate.Migrations, unlockCommand string, lockHeld func(error) bool) (resetErr error) {
+    markerWritten := false
+    schemaBack := false
+
     defer func() {
         unlockContext, cancelUnlock := context.WithTimeout(context.WithoutCancel(ctx), migrationUnlockTimeout)
         defer cancelUnlock()
+
+        /* the marker goes first, so a lock released while it stands is read as the unfinished reset it would be; a reset that failed keeps it, its schema half gone */
+        if true == markerWritten && true == schemaBack {
+            if markerErr := resetMarker.Unlock(unlockContext); nil != markerErr {
+                resetErr = errors.Join(resetErr, exception.NewError(
+                    "migration: the reset marker could not be removed; every boot refuses until the reset command runs again",
+                    exceptioncontract.Context{
+                        "locksTable":   migrationLocksTable,
+                        "resetMarker":  resetMarkerName,
+                        "resetCommand": resetCommand,
+                    },
+                    markerErr,
+                ))
+            }
+        }
 
         if unlockErr := migrator.Unlock(unlockContext); nil != unlockErr {
             resetErr = errors.Join(resetErr, exception.NewError(
@@ -373,6 +446,12 @@ func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, migration
             ))
         }
     }()
+
+    /* a marker a crashed reset left is this reset's own from here on */
+    if markerErr := resetMarker.Lock(ctx); nil != markerErr && false == lockHeld(markerErr) {
+        return markerErr
+    }
+    markerWritten = true
 
     /* the down of the set is run before the bookkeeping goes, rather than through the migrator's rollback */
     for _, migrationInstance := range migrationSet.Sorted() {
@@ -390,6 +469,7 @@ func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, migration
     }
 
     _, migrateErr := migrator.Migrate(ctx)
+    schemaBack = nil == migrateErr
 
     return migrateErr
 }

@@ -37,7 +37,7 @@ const (
     rangeIgnoredPastMaxRanges  = "the Range header names more ranges than RangeConfig.MaxRanges"
 )
 
-/* parseRangeHeader reads the Range lines of a request against a representation of size bytes. What is not a byte range set of one line is ignored with its reason, as a set naming more than maxRanges ranges, counted before merging; a set none of whose ranges reaches the file is unsatisfiable, and a range past the end is dropped from one that is not. */
+/* sets naming more than maxRanges ranges are counted before merging */
 func parseRangeHeader(lines []string, size int64, maxRanges int) ([]byteRange, rangeOutcome, string) {
     if 0 == len(lines) {
         return nil, rangeAbsent, ""
@@ -157,7 +157,7 @@ func parseRangePosition(text string) (int64, bool) {
     return value, true
 }
 
-/* coalesceRanges merges ranges that overlap, touch, or lie at most gap bytes apart, until no two are left to merge, since one merge can bridge two kept ranges; the result keeps the order of first appearance and its parts are disjoint, so their bytes add up to at most the representation's size. */
+/* repeated until no two are left, since one merge can bridge two kept ranges */
 func coalesceRanges(ranges []byteRange, gap int64) []byteRange {
     merged := make([]byteRange, 0, len(ranges))
 
@@ -198,7 +198,6 @@ func rangesWithinGap(first byteRange, second byteRange, gap int64) bool {
     return second.start <= first.end()+gap && first.start <= second.end()+gap
 }
 
-/* ifRangeAdmits reports whether the If-Range validator still names the selected representation: an absent header admits; an entity tag admits only when both tags are strong and byte-equal, and a date only when it equals the Last-Modified sent, to the second. */
 func ifRangeAdmits(headerValue string, entityTag string, lastModified string) bool {
     validator := strings.TrimSpace(headerValue)
     if "" == validator {
@@ -230,6 +229,43 @@ func ifRangeAdmits(headerValue string, entityTag string, lastModified string) bo
     return true == validatorTime.Equal(lastModifiedTime)
 }
 
+/* maxConsecutiveEmptyReads bounds a source answering (0, nil), which would otherwise spin a goroutine forever */
+const maxConsecutiveEmptyReads = 100
+
+/* progressBoundedReader hands the reader's bytes on and answers io.ErrNoProgress after maxConsecutiveEmptyReads (0, nil) reads in a row */
+type progressBoundedReader struct {
+    reader     io.Reader
+    emptyReads int
+}
+
+func (instance *progressBoundedReader) Read(buffer []byte) (int, error) {
+    readCount, readErr := instance.reader.Read(buffer)
+    if 0 < readCount || nil != readErr || 0 == len(buffer) {
+        instance.emptyReads = 0
+        return readCount, readErr
+    }
+
+    instance.emptyReads = instance.emptyReads + 1
+    if maxConsecutiveEmptyReads <= instance.emptyReads {
+        return 0, io.ErrNoProgress
+    }
+
+    return 0, nil
+}
+
+type progressBoundedFile struct {
+    progressBoundedReader
+    closer io.Closer
+}
+
+func newProgressBoundedFile(file io.ReadCloser) *progressBoundedFile {
+    return &progressBoundedFile{progressBoundedReader: progressBoundedReader{reader: file}, closer: file}
+}
+
+func (instance *progressBoundedFile) Close() error {
+    return instance.closer.Close()
+}
+
 /* rangeSegment is one span of the source, preceded by the bytes framing it */
 type rangeSegment struct {
     preamble []byte
@@ -249,6 +285,7 @@ type rangeBody struct {
     trailerOffset  int
     positioned     bool
     remaining      int64
+    emptyReads     int
 
     closeOnce sync.Once
     closeErr  error
@@ -296,7 +333,13 @@ func (instance *rangeBody) Read(buffer []byte) (int, error) {
             }
 
             if 0 < readCount {
+                instance.emptyReads = 0
                 return readCount, nil
+            }
+
+            instance.emptyReads = instance.emptyReads + 1
+            if maxConsecutiveEmptyReads <= instance.emptyReads {
+                return 0, io.ErrNoProgress
             }
 
             continue

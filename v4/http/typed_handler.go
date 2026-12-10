@@ -24,7 +24,7 @@ type JsonHandlerRefusal struct {
     Cause error
 }
 
-/* JsonHandlerErrorResponder renders the refusals JsonHandler makes before the handler runs, handed the refusal. A responder that answers no response leaves the refusal to the framework; a server failure (500, or 503 for one the framework answers unavailable) it answers is still logged at Error. */
+/* JsonHandlerErrorResponder renders the refusals JsonHandler makes before the handler runs. */
 type JsonHandlerErrorResponder func(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
@@ -36,7 +36,7 @@ type JsonHandlerConfig struct {
     /* ErrorResponder renders the refusals made before the handler runs, handed the refusal; nil leaves them to the framework. */
     ErrorResponder JsonHandlerErrorResponder
 
-    /* MediaTypeUnchecked reads the body whatever its Content-Type, where a missing type or one that is neither application/json nor a +json type is refused 415; the route's RouteOptions.Protection.JsonMediaTypeUnchecked does the same for every binding of the route. */
+    /* MediaTypeUnchecked reads the body whatever its Content-Type. */
     MediaTypeUnchecked bool
 }
 
@@ -125,15 +125,11 @@ func jsonHandlerError(
         request,
         JsonHandlerRefusal{Status: status, Message: message, Cause: refusalErr},
     )
-    if nil != responderErr {
-        return nil, responderErr
-    }
-
-    if true == exception.IsNil(response) {
+    if nil == responderErr && true == exception.IsNil(response) {
         return nil, refusalErr
     }
 
-    /* the responder's answer keeps the failure from the kernel's journal, so a server failure is filed here */
+    /* the responder's answer or its own error keeps the failure from the kernel's journal, so a server failure is filed here */
     if nethttp.StatusInternalServerError <= status {
         if loggerInstance := logging.LoggerFromRuntime(runtimeInstance); nil != loggerInstance {
             loggerInstance.Error(
@@ -141,6 +137,10 @@ func jsonHandlerError(
                 exception.LogContext(refusalErr, exception.LogContextOptions{}),
             )
         }
+    }
+
+    if nil != responderErr {
+        return nil, responderErr
     }
 
     return response, nil

@@ -1689,3 +1689,14 @@ func TestNewSmtpTransport_RefusesAllowPlaintextUnderImplicitTls(t *testing.T) {
 
     NewSmtpTransport("smtp.example.com:465", SmtpConfig{AllowPlaintext: true, ImplicitTls: true})
 }
+
+func TestSmtpTransport_RefusesEveryUndeliverableMessageBeforeTheDial(t *testing.T) {
+    transport := NewSmtpTransport("127.0.0.1:1", SmtpConfig{})
+
+    for name, message := range undeliverableMessages() {
+        _, sendErr := transport.Send(testRuntime(), message)
+        if nil == sendErr || true == strings.Contains(sendErr.Error(), "dial") {
+            t.Fatalf("%s: expected a refusal before the dial, got %v", name, sendErr)
+        }
+    }
+}

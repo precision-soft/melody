@@ -2,6 +2,7 @@ package exception
 
 import (
     "errors"
+    "fmt"
     "testing"
 )
 
@@ -115,7 +116,7 @@ func TestExitError_NilReceiverAccessorsAnswerInsteadOfDereferencing(t *testing.T
         t.Fatalf("expected a nil receiver to answer no error value")
     }
 
-    wrapped := NewError("command failed", nil, typedNil)
+    wrapped := fmt.Errorf("command failed: %w", typedNil)
 
     var found *ExitError
     if false == errors.As(wrapped, &found) {

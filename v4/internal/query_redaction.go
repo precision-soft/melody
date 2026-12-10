@@ -89,6 +89,16 @@ func urlUserInfoBounds(value string) (int, int) {
         if endIndex := strings.IndexAny(value[authorityStart:], "/?#"); 0 <= endIndex {
             authorityEnd = authorityStart + endIndex
         }
+
+        /* a password holding an "@" and then a "/" parses with a host cut out of the password: a later "@" before the query is read as the real end, over-redacting a path that carries one */
+        if authorityEnd < len(value) && '/' == value[authorityEnd] && 0 <= strings.IndexByte(value[authorityStart:authorityEnd], '@') {
+            pathEnd := len(value)
+            if queryIndex := strings.IndexAny(value[authorityEnd:], "?#"); 0 <= queryIndex {
+                pathEnd = authorityEnd + queryIndex
+            }
+
+            authorityEnd = pathEnd
+        }
     }
 
     atIndex := strings.LastIndex(value[authorityStart:authorityEnd], "@")
@@ -106,7 +116,60 @@ var urlInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`)
 /* sqlDriverDsnUserInfoInText matches the user:password of a go sql driver dsn ahead of its "@/", "@(" or "@protocol(", a password starting with "//" left to urlInText */
 var sqlDriverDsnUserInfoInText = regexp.MustCompile(`(^|[\s"'=(\[,])[^\s"'=(\[,:/@]+:(?:(?:[^\s/]|/[^\s/])[^\s]*?)?@((?:[A-Za-z0-9]*\(|/))`)
 
-/* passwordKeyValueInText matches every key naming a password anywhere in it (sslpassword, PGPASSWORD, DB_PASSWORD_FILE), a quoted value through its backslash escapes, an unclosed quote to the end of the text and an unquoted value through any quote it holds */
+var sqlDriverDsnAddressInText = regexp.MustCompile(`@(?:[A-Za-z0-9]*\(|/)`)
+
+var sqlDriverDsnUserStartInText = regexp.MustCompile(`(?:^|["'=(\[,])[^\s"'=(\[,:/@]+:[^\s]`)
+
+/* sqlDriverDsnUserInfoInText cannot span a password holding a space or a tab */
+func redactSpacedSqlDriverDsnUserInfo(text string) string {
+    var builder strings.Builder
+    consumed := 0
+    for _, addressBounds := range sqlDriverDsnAddressInText.FindAllStringIndex(text, -1) {
+        atIndex := addressBounds[0]
+        if atIndex < consumed {
+            continue
+        }
+
+        lineStart := strings.LastIndexAny(text[:atIndex], "\r\n") + 1
+        touchingStart := strings.LastIndexAny(text[lineStart:atIndex], " \t") + 1 + lineStart
+        touching := text[touchingStart:atIndex]
+        if "" == touching || true == strings.HasSuffix(touching, RedactedQueryValue) {
+            continue
+        }
+
+        userStart := -1
+        for wordEnd := touchingStart - 1; wordEnd > lineStart; {
+            wordStart := strings.LastIndexAny(text[lineStart:wordEnd], " \t") + 1 + lineStart
+            word := text[wordStart:wordEnd]
+            if 0 <= strings.Index(word, "://") {
+                break
+            }
+
+            if userBounds := sqlDriverDsnUserStartInText.FindStringIndex(word); nil != userBounds {
+                userStart = wordStart + userBounds[0]
+                if 0 < userBounds[1]-userBounds[0] && strings.ContainsRune("\"'=([,", rune(word[userBounds[0]])) {
+                    userStart = userStart + 1
+                }
+
+                break
+            }
+
+            wordEnd = wordStart - 1
+        }
+
+        if 0 > userStart || userStart < consumed {
+            continue
+        }
+
+        builder.WriteString(text[consumed:userStart])
+        builder.WriteString(RedactedQueryValue)
+        consumed = atIndex
+    }
+    builder.WriteString(text[consumed:])
+
+    return builder.String()
+}
+
 var passwordKeyValueInText = regexp.MustCompile(`(?i)([A-Za-z0-9_.\-]*password[A-Za-z0-9_.\-]*\s*=\s*)('(?:[^'\\]|\\(?:[\s\S]|$))*(?:'|$)|"(?:[^"\\]|\\(?:[\s\S]|$))*(?:"|$)|[^\s;&'"][^\s;&]*)`)
 
 /* RedactUrlUserInfoInText redacts the user information of every url and go sql dsn, and every password= value, in a free text such as a provider's error message. */
@@ -147,11 +210,12 @@ func RedactUrlUserInfoInText(text string) string {
     redacted := builder.String()
 
     redacted = sqlDriverDsnUserInfoInText.ReplaceAllString(redacted, "${1}"+RedactedQueryValue+"@${2}")
+    redacted = redactSpacedSqlDriverDsnUserInfo(redacted)
 
     return passwordKeyValueInText.ReplaceAllString(redacted, "${1}"+RedactedQueryValue)
 }
 
-/* urlTextUserInfoBounds reads the user information of an url found in a text as urlUserInfoBounds does, and also ends it at the last "@" of the path of a parsed url whose host carries a port, since "user:2024/x@host" parses with the host "user:2024" */
+/* "user:2024/x@host" parses with the host "user:2024" */
 func urlTextUserInfoBounds(urlText string) (int, int) {
     authorityStart, userInfoEnd := urlUserInfoBounds(urlText)
     if 0 <= userInfoEnd {
@@ -190,10 +254,18 @@ func urlTextUserInfoBounds(urlText string) (int, int) {
     return authorityStart, authorityStart + atIndex
 }
 
-/* answers -1 unless the authority holds a ":" and no "@", no path follows, and an "@" comes later on the same line */
+/* answers -1 unless the authority holds a ":" and no "@", and an "@" comes later on the same line; a "/" ending the authority is read as part of a password the cut split when what precedes it is no host and numeric port */
 func cutAuthorityUserInfoEnd(text string, authorityStart int, matchEnd int) int {
     authority := text[authorityStart:matchEnd]
-    if 0 > strings.IndexByte(authority, ':') || 0 <= strings.IndexAny(authority, "/?#@") {
+    if 0 <= strings.IndexAny(authority, "?#@") {
+        return -1
+    }
+
+    if slashIndex := strings.IndexByte(authority, '/'); 0 <= slashIndex {
+        if 0 > strings.IndexByte(authority[:slashIndex], ':') || true == isHostAndNumericPort(authority[:slashIndex]) {
+            return -1
+        }
+    } else if 0 > strings.IndexByte(authority, ':') {
         return -1
     }
 

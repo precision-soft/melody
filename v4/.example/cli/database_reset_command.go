@@ -29,7 +29,7 @@ const (
     DatabaseResetFlagConfirmEnvironment = "confirm-environment"
 )
 
-/* DatabaseResetCommand brings the example's databases back to a fresh volume's state: the owned tables dropped, the bun bookkeeping and the schema recreated, the audit trail and the outbox emptied, since the reseed hands the identifiers out again, and the nomenclature reseeded. */
+/* DatabaseResetCommand brings the example's databases back to a fresh volume's state. */
 type DatabaseResetCommand struct {
     environment string
 }
@@ -119,7 +119,11 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
     clearTheCache := func() error {
         cacheCleared = true
 
-        return clearResolvedCache(runtimeInstance, cacheInstance, writer, "database reset")
+        if clearErr := clearResolvedCache(runtimeInstance, cacheInstance, writer, "database reset"); nil != clearErr {
+            return clearErr
+        }
+
+        return clearStores(runtimeInstance, writer, "database reset")
     }
 
     defer func() {
@@ -188,8 +192,6 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
         /* cleared before the archive, so a refused archive leaves no removed account authenticating from the cache */
         if clearErr := clearTheCache(); nil != clearErr {
-            /* the exit names what the failed clear left undone: the archive after it was not touched, and the
-               catalogue before it was */
             if true == archiveStorage.IsPersistent() {
                 return exception.NewError("database reset: clearing the cache did not complete; the catalogue was reset and the archive was not touched", nil, clearErr)
             }
@@ -217,7 +219,7 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
     return nil
 }
 
-/* databaseResetStepFailure names the step that did not complete and the database it did not complete on, in the message, because the cli engine echoes the message alone and a bare "connection refused" says neither that the catalogue is already dropped nor which database refused. */
+/* the cli engine echoes the message alone, so it names the step and the database */
 func databaseResetStepFailure(step string, database string, location string, cause error) error {
     return exception.NewError(
         "database reset: "+step+" did not complete on the "+database+" database at "+location,
@@ -226,9 +228,7 @@ func databaseResetStepFailure(step string, database string, location string, cau
     )
 }
 
-/* databaseResetPlanLineList names what the reset reaches, and WHERE. It is a list rather than a series of prints so that what the command SAYS it will destroy is readable by a test without capturing a stream, and it is printed on both paths on purpose: the refusal has to say what the flag would have unleashed, and the run has to leave the same lines in the log of whoever ran it.
-
-   Each half names its database as the connection was declared — host, port and schema — because the tables alone do not: with MYSQL_DATABASE pointed at another major's schema the table list reads the same, the drops are no-ops there and the reseed creates this major's tables inside that database. The location is the one line that separates a reset of this example's volume from a reset of whatever the host happens to point at. */
+/* a list, so a test reads what the reset says it will destroy without capturing a stream */
 func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStorage *persistence.ArchiveStorage, tokenNamespace *examplesecurity.TokenNamespace) []string {
     lineList := []string{"example:db:reset would drop and recreate:"}
 
@@ -254,7 +254,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
             lineList = append(lineList, "  the device tokens live in the running server's own memory (no REDIS_ADDRESS): they stay valid there until it restarts")
         }
 
-        lineList = append(lineList, "  and then reseed the nomenclature and clear the cache")
+        lineList = append(lineList, "  and then reseed the nomenclature and clear the cache, the welcome email store and the product view store")
     }
 
     /* read from the archive set's own list so a new table cannot be left out, and named only when this environment wires an archive */
@@ -268,13 +268,12 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
 
     /* without a catalogue half the plan names the clear on its own line */
     if false == storage.IsPersistent() {
-        lineList = append(lineList, "and then clear the cache")
+        lineList = append(lineList, "and then clear the cache, the welcome email store and the product view store")
     }
 
     return lineList
 }
 
-/* databaseLocationLabel is what the plan prints for a handle nobody located: the composition root locates both handles, so the fallback is a test's, and it is spelled as an absence rather than left blank so a blank in a plan is never mistaken for a database with no name. */
 func databaseLocationLabel(location string) string {
     if "" == location {
         return "an unnamed location"
@@ -301,7 +300,7 @@ func printDatabaseResetPlan(writer io.Writer, storage *persistence.CatalogStorag
     }
 }
 
-/* clearAuditTrail empties the two tables the audit registry keeps for this application, deleting rows rather than dropping tables because the schema is the registry's. It asks the registry's door to open the schema first, under the command's run, so the delete does not depend on the boot of the process that runs it having created the tables. */
+/* clearAuditTrail deletes rows rather than dropping tables, since the schema is the registry's. */
 func clearAuditTrail(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) error {
     if schemaErr := storage.EnsureAuditSchema(runtimeInstance); nil != schemaErr {
         return schemaErr

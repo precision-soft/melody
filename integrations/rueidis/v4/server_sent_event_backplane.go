@@ -152,8 +152,12 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
     return nil
 }
 
-/* CloseWithContext clears this backplane from the hub, the broadcasts holding it waited for under the deadline, stops the listener and waits for it to leave under the same deadline; past it the listener is left to leave on its own and the deadline's error is answered. */
+/* CloseWithContext clears this backplane from the hub and stops the listener under the deadline. */
 func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     var closeErrs []error
 
     if clearErr := instance.hub.ClearBackplaneIfCurrent(closeContext, instance); nil != clearErr {

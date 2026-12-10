@@ -1322,3 +1322,105 @@ func TestFromResolver_RefusesATypedNilAForeignResolverAnswers(t *testing.T) {
         }
     }
 }
+
+type goroutineViewLeftRunningOuter string
+type goroutineViewLeftRunningStarter string
+type goroutineViewLeftRunningShared string
+
+func TestForGoroutine_AGoroutineLeftRunningByAReturnedProviderWaitsOnItsAncestorsCreation(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    sharedStarted := make(chan struct{})
+    goroutineAnswers := make(chan error, 1)
+
+    MustRegister[goroutineViewLeftRunningShared](serviceContainer, "app.goroutine.left.shared", func(resolver containercontract.Resolver) (goroutineViewLeftRunningShared, error) {
+        close(sharedStarted)
+        time.Sleep(100 * time.Millisecond)
+
+        return "shared", nil
+    }, RegisterOptions{})
+    MustRegister[goroutineViewLeftRunningStarter](serviceContainer, "app.goroutine.left.starter", func(resolver containercontract.Resolver) (goroutineViewLeftRunningStarter, error) {
+        goroutineResolver := ForGoroutine(resolver)
+
+        go func() {
+            <-sharedStarted
+            _, sharedErr := goroutineResolver.Get(context.Background(), "app.goroutine.left.shared")
+            goroutineAnswers <- sharedErr
+        }()
+
+        return "starter", nil
+    }, RegisterOptions{})
+    MustRegister[goroutineViewLeftRunningOuter](serviceContainer, "app.goroutine.left.outer", func(resolver containercontract.Resolver) (goroutineViewLeftRunningOuter, error) {
+        if _, starterErr := FromResolver[goroutineViewLeftRunningStarter](resolver.Runtime().Context(), resolver, "app.goroutine.left.starter"); nil != starterErr {
+            return "", starterErr
+        }
+
+        if _, sharedErr := FromResolver[goroutineViewLeftRunningShared](resolver.Runtime().Context(), resolver, "app.goroutine.left.shared"); nil != sharedErr {
+            return "", sharedErr
+        }
+
+        return "outer", nil
+    }, RegisterOptions{})
+
+    if _, outerErr := FromResolver[goroutineViewLeftRunningOuter](t.Context(), serviceContainer, "app.goroutine.left.outer"); nil != outerErr {
+        t.Fatalf("unexpected outer error: %v", outerErr)
+    }
+
+    select {
+    case sharedErr := <-goroutineAnswers:
+        if nil != sharedErr {
+            t.Fatalf("expected the goroutine to wait for the shared creation and read it, got %v", sharedErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the goroutine never answered")
+    }
+}
+
+type goroutineViewRetainedOuter string
+type goroutineViewRetainedInner string
+
+type goroutineViewRetainedHolder struct {
+    resolver containercontract.Resolver
+}
+
+func TestRetainedView_AResolutionOnTheGoroutineBuildingItsAncestorIsRefusedAsCircular(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    reachErrors := make(chan error, 1)
+    var retainedHolder *goroutineViewRetainedHolder
+
+    MustRegisterType(serviceContainer, func(resolver containercontract.Resolver) (*goroutineViewRetainedHolder, error) {
+        retainedHolder = &goroutineViewRetainedHolder{resolver: resolver}
+
+        return retainedHolder, nil
+    }, RegisterOptions{})
+    MustRegister[goroutineViewRetainedInner](serviceContainer, "app.retained.inner", func(resolver containercontract.Resolver) (goroutineViewRetainedInner, error) {
+        reachContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        defer cancel()
+
+        /* the holder's view, retained past its provider, reaches the creation this goroutine is running: no service ring, only the wait */
+        _, reachErr := retainedHolder.resolver.Get(reachContext, "app.retained.inner")
+        reachErrors <- reachErr
+
+        return "inner", nil
+    }, RegisterOptions{})
+    MustRegister[goroutineViewRetainedOuter](serviceContainer, "app.retained.outer", func(resolver containercontract.Resolver) (goroutineViewRetainedOuter, error) {
+        if _, holderErr := FromResolverByType[*goroutineViewRetainedHolder](resolver.Runtime().Context(), resolver); nil != holderErr {
+            return "", holderErr
+        }
+
+        if _, innerErr := FromResolver[goroutineViewRetainedInner](resolver.Runtime().Context(), resolver, "app.retained.inner"); nil != innerErr {
+            return "", innerErr
+        }
+
+        return "outer", nil
+    }, RegisterOptions{})
+
+    if _, outerErr := FromResolver[goroutineViewRetainedOuter](t.Context(), serviceContainer, "app.retained.outer"); nil != outerErr {
+        t.Fatalf("unexpected outer error: %v", outerErr)
+    }
+
+    if reachErr := <-reachErrors; false == errors.Is(reachErr, ErrCircularDependency) {
+        t.Fatalf("expected the wait on the building goroutine's own creation refused with ErrCircularDependency, got %v", reachErr)
+    }
+}

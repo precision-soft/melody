@@ -6096,3 +6096,185 @@ func TestSealBootDeclarations_RefusesALaterBootDeclarationAndAdmitsEveryOtherReg
         t.Fatalf("expected no built-at-boot registration recorded")
     }
 }
+
+type reentrantContainerCloser struct {
+    serviceContainer containercontract.Container
+    reentrantErr     chan error
+}
+
+func (instance *reentrantContainerCloser) CloseWithContext(closeContext context.Context) error {
+    instance.reentrantErr <- instance.serviceContainer.CloseWithContext(closeContext)
+
+    return nil
+}
+
+func TestContainer_CloseReachedFromAClosingServiceAnswersAtOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    reentrantErr := make(chan error, 1)
+    MustRegisterType(serviceContainer, func(resolver containercontract.Resolver) (*reentrantContainerCloser, error) {
+        return &reentrantContainerCloser{serviceContainer: serviceContainer, reentrantErr: reentrantErr}, nil
+    }, RegisterOptions{})
+
+    if _, getErr := FromResolverByType[*reentrantContainerCloser](t.Context(), serviceContainer); nil != getErr {
+        t.Fatalf("expected the service to resolve, got %v", getErr)
+    }
+
+    closeDone := make(chan error, 1)
+    go func() {
+        closeDone <- serviceContainer.CloseWithContext(context.Background())
+    }()
+
+    select {
+    case closeErr := <-closeDone:
+        if nil != closeErr {
+            t.Fatalf("expected the teardown to succeed, got %v", closeErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the teardown never returned: the close reached from a closing service waited on itself")
+    }
+
+    if reentrantCloseErr := <-reentrantErr; nil != reentrantCloseErr {
+        t.Fatalf("expected the re-entrant close to answer nil at once, got %v", reentrantCloseErr)
+    }
+}
+
+func TestContainer_ALaterCloseWaitsBoundedByItsOwnContext(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    releaseClose := make(chan struct{})
+    closeObserved := make(chan struct{}, 1)
+
+    MustRegisterType(serviceContainer, func(resolver containercontract.Resolver) (*blockingCloser, error) {
+        return &blockingCloser{release: releaseClose, observed: closeObserved}, nil
+    }, RegisterOptions{})
+
+    if _, getErr := FromResolverByType[*blockingCloser](t.Context(), serviceContainer); nil != getErr {
+        t.Fatalf("expected the service to resolve, got %v", getErr)
+    }
+
+    firstDone := make(chan error, 1)
+    go func() {
+        firstDone <- serviceContainer.CloseWithContext(context.Background())
+    }()
+
+    <-closeObserved
+
+    shortContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    secondDone := make(chan error, 1)
+    go func() {
+        secondDone <- serviceContainer.CloseWithContext(shortContext)
+    }()
+
+    select {
+    case secondErr := <-secondDone:
+        if false == errors.Is(secondErr, context.DeadlineExceeded) {
+            t.Fatalf("expected the later close to end with its own deadline, got %v", secondErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the later close ignored its own context")
+    }
+
+    close(releaseClose)
+
+    firstErr := <-firstDone
+    if nil == firstErr {
+        t.Fatalf("expected the first close to report the failure")
+    }
+
+    if thirdErr := serviceContainer.CloseWithContext(context.Background()); firstErr != thirdErr {
+        t.Fatalf("expected a close after the teardown to answer its result, got %v", thirdErr)
+    }
+}
+
+type goroutineReentrantContainerCloser struct {
+    serviceContainer containercontract.Container
+    reentrantErr     chan error
+}
+
+func (instance *goroutineReentrantContainerCloser) CloseWithContext(closeContext context.Context) error {
+    answered := make(chan error, 1)
+    go func() {
+        answered <- instance.serviceContainer.CloseWithContext(closeContext)
+    }()
+
+    instance.reentrantErr <- <-answered
+
+    return nil
+}
+
+func TestContainer_CloseReachedThroughTheTeardownContextFromAnotherGoroutineAnswersAtOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    reentrantErr := make(chan error, 1)
+    MustRegisterType(serviceContainer, func(resolver containercontract.Resolver) (*goroutineReentrantContainerCloser, error) {
+        return &goroutineReentrantContainerCloser{serviceContainer: serviceContainer, reentrantErr: reentrantErr}, nil
+    }, RegisterOptions{})
+
+    if _, getErr := FromResolverByType[*goroutineReentrantContainerCloser](t.Context(), serviceContainer); nil != getErr {
+        t.Fatalf("expected the service to resolve, got %v", getErr)
+    }
+
+    closeDone := make(chan error, 1)
+    go func() {
+        closeDone <- serviceContainer.CloseWithContext(context.Background())
+    }()
+
+    select {
+    case closeErr := <-closeDone:
+        if nil != closeErr {
+            t.Fatalf("expected the teardown to succeed, got %v", closeErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the teardown never returned: the close reached through its context waited on itself")
+    }
+
+    if reentrantCloseErr := <-reentrantErr; nil != reentrantCloseErr {
+        t.Fatalf("expected the re-entrant close to answer nil at once, got %v", reentrantCloseErr)
+    }
+}
+
+type goexitContainerCloser struct{}
+
+func (instance *goexitContainerCloser) CloseWithContext(closeContext context.Context) error {
+    runtime.Goexit()
+
+    return nil
+}
+
+func TestContainer_ACloseAfterATeardownThatNeverReturnedReportsIt(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{TeardownSequential: true})
+
+    MustRegisterType(serviceContainer, func(resolver containercontract.Resolver) (*goexitContainerCloser, error) {
+        return &goexitContainerCloser{}, nil
+    }, RegisterOptions{})
+
+    if _, getErr := FromResolverByType[*goexitContainerCloser](t.Context(), serviceContainer); nil != getErr {
+        t.Fatalf("expected the service to resolve, got %v", getErr)
+    }
+
+    firstReturned := make(chan bool, 1)
+    go func() {
+        returned := false
+        defer func() {
+            firstReturned <- returned
+        }()
+
+        _ = serviceContainer.CloseWithContext(context.Background())
+        returned = true
+    }()
+
+    if true == <-firstReturned {
+        t.Fatalf("expected the first close to end through runtime.Goexit")
+    }
+
+    laterContext, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+
+    laterErr := serviceContainer.CloseWithContext(laterContext)
+    if nil == laterErr || false == strings.Contains(laterErr.Error(), "ended without returning") {
+        t.Fatalf("expected a later close to report the teardown that never returned, got %v", laterErr)
+    }
+}

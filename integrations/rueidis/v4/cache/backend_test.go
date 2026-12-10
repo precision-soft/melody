@@ -26,6 +26,7 @@ import (
     "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
 )
 
 func TestBackend_EveryDoorIsRuntimeFirstWithAPlainName(t *testing.T) {
@@ -2016,11 +2017,11 @@ func TestBackend_ClearFailingOnALaterBatchWrapsThePartWayFailureOnce(t *testing.
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    /* the first round trip scans every key in one page, the second deletes the first batch, the third fails the second batch */
+    /* the first round trip reads the node's role, the second scans every key in one page, the third deletes the first batch, the fourth fails the second batch */
     calls := 0
     failingOnTheSecondBatch := func() (context.Context, context.CancelFunc, func(error) error) {
         calls++
-        if 3 > calls {
+        if 4 > calls {
             return backend.walkRoundTrip(context.Background(), "Clear")()
         }
 
@@ -2436,5 +2437,121 @@ func TestBackend_ADoorWithNoRoundTripOrARefusedKeyAsksTheLazyConnectionForNothin
     setErr := backend.SetMultiple(testRuntime(), map[string][]byte{"": []byte("x")}, bound.Of(time.Second), cachecontract.SetOptions{})
     if nil == setErr || true == strings.Contains(setErr.Error(), "redis client creation failed") {
         t.Fatalf("expected the key refused before any dial, got %v", setErr)
+    }
+}
+
+const standInReplicaAddress = "replica.invalid:6379"
+
+type replicaStandInClient struct {
+    rueidis.Client
+    replica *standInReplicaNode
+}
+
+func (instance *replicaStandInClient) Nodes() map[string]rueidis.Client {
+    nodes := instance.Client.Nodes()
+    nodes[standInReplicaAddress] = instance.replica
+
+    return nodes
+}
+
+type standInReplicaNode struct {
+    rueidis.Client
+    unreachable bool
+    commands    atomic.Int64
+}
+
+func (instance *standInReplicaNode) Do(ctx context.Context, command rueidis.Completed) rueidis.RedisResult {
+    instance.commands.Add(1)
+    if true == instance.unreachable {
+        cancelled, cancel := context.WithCancel(ctx)
+        cancel()
+
+        return instance.Client.Do(cancelled, command)
+    }
+
+    return instance.Client.Do(ctx, command)
+}
+
+func newReplicaStandInBackend(t *testing.T, unreachable bool) (*Backend, *standInReplicaNode, []string) {
+    t.Helper()
+
+    _, client := liveBackend(t)
+
+    prefix := "melody:test:replica:" + t.Name() + ":"
+    filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+    if nil != fillerErr {
+        t.Fatalf("NewBackend: %v", fillerErr)
+    }
+
+    keys := []string{"first", "second", "third"}
+    items := map[string][]byte{"first": []byte("1"), "second": []byte("2"), "third": []byte("3")}
+    if setErr := filler.SetMultiple(testRuntime(), items, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("SetMultiple: %v", setErr)
+    }
+    t.Cleanup(func() {
+        _ = filler.Clear(testRuntime())
+    })
+
+    var liveNode rueidis.Client
+    for _, node := range client.Nodes() {
+        liveNode = node
+    }
+
+    replica := &standInReplicaNode{Client: liveNode, unreachable: unreachable}
+    backend, backendErr := NewBackend(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), BackendConfig{Prefix: prefix})
+    if nil != backendErr {
+        t.Fatalf("NewBackend: %v", backendErr)
+    }
+
+    /* the live master names the stand-in as its replica, and an answering stand-in answers replica */
+    backend.readNodeRole = func(ctx context.Context, node rueidis.Client) (redisnode.Role, error) {
+        if standIn, isStandIn := node.(*standInReplicaNode); true == isStandIn {
+            if true == standIn.unreachable {
+                return redisnode.ReadRole(ctx, node)
+            }
+
+            return redisnode.Role{Kind: redisnode.KindReplica}, nil
+        }
+
+        role, roleErr := redisnode.ReadRole(ctx, node)
+        role.Replicas = append(role.Replicas, standInReplicaAddress)
+
+        return role, roleErr
+    }
+
+    return backend, replica, keys
+}
+
+func TestClear_AnUnreachableReplicaDoesNotFailTheWalk(t *testing.T) {
+    backend, _, keys := newReplicaStandInBackend(t, true)
+
+    if clearErr := backend.Clear(testRuntime()); nil != clearErr {
+        t.Fatalf("expected the masters walked and the replica that is down skipped, got %v", clearErr)
+    }
+
+    if clearErr := backend.ClearByPrefix(testRuntime(), "fir"); nil != clearErr {
+        t.Fatalf("ClearByPrefix: expected the replica that is down skipped, got %v", clearErr)
+    }
+
+    values, manyErr := backend.Many(testRuntime(), keys)
+    if nil != manyErr || 0 != len(values) {
+        t.Fatalf("expected the prefix emptied on its master, got %v and %v", values, manyErr)
+    }
+}
+
+func TestClear_AnAnsweringReplicaIsNotScanned(t *testing.T) {
+    backend, replica, keys := newReplicaStandInBackend(t, false)
+
+    if clearErr := backend.Clear(testRuntime()); nil != clearErr {
+        t.Fatalf("Clear: %v", clearErr)
+    }
+
+    if 0 != replica.commands.Load() {
+        t.Fatalf("expected no command sent to the replica, %d were", replica.commands.Load())
+    }
+
+    values, manyErr := backend.Many(testRuntime(), keys)
+    if nil != manyErr || 0 != len(values) {
+        t.Fatalf("expected the prefix emptied on its master, got %v and %v", values, manyErr)
     }
 }

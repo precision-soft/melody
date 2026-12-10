@@ -60,7 +60,13 @@ func resolvedBudgetKey(t *testing.T, trustedProxyList []string, peer string, for
 func moduleWithEnvironment(t *testing.T, values map[string]string) *Module {
     t.Helper()
 
-    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &stubEnvironmentSource{values: values})
+    /* a deployment outside development sets the framework secret, so the fixture does too unless the test names it */
+    withSecret := map[string]string{melodyconfig.SecretKey: "example-test-framework-secret-0123456789"}
+    for key, value := range values {
+        withSecret[key] = value
+    }
+
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &stubEnvironmentSource{values: withSecret})
     if nil != environmentErr {
         t.Fatalf("new environment: %v", environmentErr)
     }
@@ -181,7 +187,7 @@ func subscribeTestTopic(t *testing.T, hub *melodyhttp.ServerSentEventHub, topic 
     return subscriber
 }
 
-/* catalogueLiveTestLockName is taken, under the same name, by the repository package's live pins while this package's test empties the catalogue: go test runs the two packages as parallel processes on one database */
+/* go test runs this package and the repository package as parallel processes on one database */
 const catalogueLiveTestLockName = "melody_example_v4.catalogue_live_test"
 
 func holdCatalogueLiveTestLock(t *testing.T, database *bun.DB) {

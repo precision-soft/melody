@@ -120,8 +120,31 @@ get_module_directory_list() {
     } | sort -u
 }
 
+# the harness and tool modules sit outside go.work, so they are tidied with the workspace off, as all.sh vets and tests them
+get_standalone_module_directory_list() {
+    local STANDALONE_MODULE_STRING
+    for STANDALONE_MODULE_STRING in .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck; do
+        if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/${STANDALONE_MODULE_STRING}/go.mod" ]]; then
+            printf '%s\n' "${REPOSITORY_ROOT_DIRECTORY_STRING}/${STANDALONE_MODULE_STRING}"
+        fi
+    done
+}
+
+append_module_commands() {
+    local CONTAINER_DIRECTORY_STRING="${1:?}"
+    local ENVIRONMENT_PREFIX_STRING="${2-}"
+
+    if [[ "download" = "${MODE_STRING}" || "download-and-tidy" = "${MODE_STRING}" ]]; then
+        BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && ${ENVIRONMENT_PREFIX_STRING}go mod download")
+    fi
+
+    if [[ "tidy" = "${MODE_STRING}" || "download-and-tidy" = "${MODE_STRING}" ]]; then
+        BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && ${ENVIRONMENT_PREFIX_STRING}go mod tidy")
+    fi
+}
+
 main() {
-    local BATCH_COMMAND_LIST=()
+    BATCH_COMMAND_LIST=()
 
     local MODULE_DIRECTORY_STRING
     while IFS= read -r MODULE_DIRECTORY_STRING; do
@@ -129,17 +152,16 @@ main() {
             continue
         fi
 
-        local CONTAINER_DIRECTORY_STRING
-        CONTAINER_DIRECTORY_STRING="$(container_path_for "${MODULE_DIRECTORY_STRING}")"
-
-        if [[ "download" = "${MODE_STRING}" || "download-and-tidy" = "${MODE_STRING}" ]]; then
-            BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go mod download")
-        fi
-
-        if [[ "tidy" = "${MODE_STRING}" || "download-and-tidy" = "${MODE_STRING}" ]]; then
-            BATCH_COMMAND_LIST+=("cd ${CONTAINER_DIRECTORY_STRING} && go mod tidy")
-        fi
+        append_module_commands "$(container_path_for "${MODULE_DIRECTORY_STRING}")"
     done < <(get_module_directory_list)
+
+    while IFS= read -r MODULE_DIRECTORY_STRING; do
+        if [[ "" = "${MODULE_DIRECTORY_STRING}" ]]; then
+            continue
+        fi
+
+        append_module_commands "$(container_path_for "${MODULE_DIRECTORY_STRING}")" "GOWORK=off "
+    done < <(get_standalone_module_directory_list)
 
     run_section "go mod ${MODE_STRING}" "${TAG_VALIDATE}" "go" "mod" -- \
         run_batch_in_service_shell "${SERVICE_NAME_STRING}" "${BATCH_COMMAND_LIST[@]}"

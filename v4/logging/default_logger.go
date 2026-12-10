@@ -51,8 +51,8 @@ func (instance *defaultLogger) Log(level loggingcontract.Level, message string, 
     log.Printf(
         "[%s] %s %s",
         instance.levelLabels.LabelFor(level),
-        internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(message)),
-        internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(instance.formatContext(context))),
+        internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(message)),
+        internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(instance.formatContext(context))),
     )
 }
 

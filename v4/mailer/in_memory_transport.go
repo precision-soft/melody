@@ -18,10 +18,14 @@ type InMemoryTransport struct {
     sent  []mailercontract.Message
 }
 
-/* Send records a copy of the message and answers the zero receipt: it builds no wire message, so it gives the message no identifier. A nil runtime is refused, as by every other transport. */
+/* Send records a copy of the message and answers the zero receipt: it gives the message no identifier. A nil runtime and a message the smtp transport could not render are refused, as by that transport. */
 func (instance *InMemoryTransport) Send(runtimeInstance containercontract.Runtime, message mailercontract.Message) (mailercontract.Receipt, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "mailer.InMemoryTransport.Send"); nil != refuseErr {
         return mailercontract.Receipt{}, refuseErr
+    }
+
+    if judgeErr := judgeUndeliveredMessage(message); nil != judgeErr {
+        return mailercontract.Receipt{}, judgeErr
     }
 
     instance.mutex.Lock()

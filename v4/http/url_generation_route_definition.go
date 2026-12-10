@@ -11,6 +11,7 @@ func newUrlGenerationRouteDefinition(routeValue route) *UrlGenerationRouteDefini
         pattern:      routeValue.pattern,
         defaults:     routeValue.defaults,
         requirements: routeValue.requirements,
+        locales:      routeValue.locales,
     }
 }
 
@@ -18,6 +19,7 @@ type UrlGenerationRouteDefinition struct {
     pattern      string
     defaults     map[string]string
     requirements map[string]*regexp.Regexp
+    locales      []string
 }
 
 func (instance *UrlGenerationRouteDefinition) Pattern() string {
@@ -40,6 +42,10 @@ func (instance *UrlGenerationRouteDefinition) Requirements() map[string]*regexp.
     }
 
     return copied
+}
+
+func (instance *UrlGenerationRouteDefinition) Locales() []string {
+    return append([]string(nil), instance.locales...)
 }
 
 var _ httpcontract.UrlGenerationRouteDefinition = (*UrlGenerationRouteDefinition)(nil)

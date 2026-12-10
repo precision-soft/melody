@@ -735,3 +735,37 @@ func TestJsonHandler_HandsTheResponderTheStatusTheFrameworkWouldAnswerForAServer
         }
     }
 }
+
+func TestJsonHandler_FilesTheServerFailureAResponderErrorWouldHide(t *testing.T) {
+    for name, scenario := range map[string]struct {
+        refusal error
+        filed   bool
+    }{
+        "a validator failure": {exception.NewError("the request body could not be validated", nil, errors.New("no context")), true},
+        "a client refusal":    {exception.BadRequest("validation failed"), false},
+    } {
+        recordingLogger := &errorContextRecordingLogger{}
+        runtimeInstance := newJsonHandlerRuntimeWithLogger(recordingLogger)
+
+        responderFailure := errors.New("responder failed")
+        config := JsonHandlerConfig{ErrorResponder: func(
+            currentRuntime containercontract.Runtime,
+            request httpcontract.Request,
+            refusal JsonHandlerRefusal,
+        ) (httpcontract.Response, error) {
+            return nil, responderFailure
+        }}
+
+        request := NewRequest(newJsonPostRequest("/x", strings.NewReader(`{}`)), runtimeInstance, RequestConfig{})
+
+        _, handleErr := jsonHandlerError(config, runtimeInstance, request, scenario.refusal)
+        if false == errors.Is(handleErr, responderFailure) {
+            t.Fatalf("%s: expected the responder's error, got %v", name, handleErr)
+        }
+
+        _, filed := recordingLogger.errorContextFor("json handler error responder answered a server failure")
+        if scenario.filed != filed {
+            t.Fatalf("%s: expected the server failure filed %v, got %v", name, scenario.filed, filed)
+        }
+    }
+}

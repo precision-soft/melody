@@ -798,3 +798,31 @@ func TestBuilder_Add_RefusesAnEnvironmentNoConfigurationAdmits(t *testing.T) {
 
     NewBuilder([]HttpMiddlewareDefinition{{Name: "audit", EnabledEnvironments: []string{"dev", "prod"}}})
 }
+
+func TestBuild_ADefinitionAReplacementOrADuplicateDropsRefersNothing(t *testing.T) {
+    profiler := HttpMiddlewareDefinition{Name: "profiler", Groups: []string{"http"}, EnabledEnvironments: []string{"dev"}, Factory: passthroughFactory()}
+    replacedAudit := HttpMiddlewareDefinition{Name: "audit", Before: []string{"profiler"}, Groups: []string{"http"}, Factory: passthroughFactory()}
+    replacingAudit := HttpMiddlewareDefinition{Name: "audit", Groups: []string{"http"}, Factory: passthroughFactory(), ReplaceExisting: true}
+    skippedAudit := HttpMiddlewareDefinition{Name: "audit", Before: []string{"profiler"}, Groups: []string{"http"}, Factory: passthroughFactory()}
+    keptAudit := HttpMiddlewareDefinition{Name: "audit", Groups: []string{"http"}, Factory: passthroughFactory()}
+
+    for _, environment := range []string{"dev", "prod"} {
+        _, report, buildErr := buildIn(environment, replacedAudit, profiler, replacingAudit)
+        if nil != buildErr {
+            t.Fatalf("%s: expected the replaced definition's reference ignored, got %v", environment, buildErr)
+        }
+
+        if "http" != report.RequestedGroup() || environment != report.KernelEnvironment() {
+            t.Fatalf("%s: expected the report to name the group and the environment, got %q %q", environment, report.RequestedGroup(), report.KernelEnvironment())
+        }
+
+        if _, _, buildErr := buildIn(environment, keptAudit, profiler, skippedAudit); nil != buildErr {
+            t.Fatalf("%s: expected the skipped duplicate's reference ignored, got %v", environment, buildErr)
+        }
+    }
+
+    referringReplacement := HttpMiddlewareDefinition{Name: "audit", Before: []string{"profiler"}, Groups: []string{"http"}, Factory: passthroughFactory(), ReplaceExisting: true}
+    if _, _, buildErr := buildIn("dev", keptAudit, profiler, referringReplacement); nil == buildErr {
+        t.Fatalf("expected the selected definition's reference still judged in every environment")
+    }
+}

@@ -930,6 +930,12 @@ type testForeignContext map[string]any
 
 type testForeignList []any
 
+type testSelfTypedTree map[string]testSelfTypedTree
+
+type testSelfTypedList []testSelfTypedList
+
+type testDefinedContextKey string
+
 func TestJsonLogger_ACyclicContextRendersTheCycleMarkerInsteadOfTakingTheProcessDown(t *testing.T) {
     selfNamingMap := map[string]any{"name": "outer"}
     selfNamingMap["self"] = selfNamingMap
@@ -948,6 +954,15 @@ func TestJsonLogger_ACyclicContextRendersTheCycleMarkerInsteadOfTakingTheProcess
     selfNamingForeignSlice[0] = "first"
     selfNamingForeignSlice[1] = selfNamingForeignSlice
 
+    selfTypedTree := testSelfTypedTree{}
+    selfTypedTree["self"] = selfTypedTree
+
+    selfTypedList := make(testSelfTypedList, 1)
+    selfTypedList[0] = selfTypedList
+
+    selfNamingDefinedKeyMap := map[testDefinedContextKey]any{"name": "defined key"}
+    selfNamingDefinedKeyMap["self"] = selfNamingDefinedKeyMap
+
     testCases := []struct {
         name  string
         value any
@@ -957,6 +972,9 @@ func TestJsonLogger_ACyclicContextRendersTheCycleMarkerInsteadOfTakingTheProcess
         {name: "a slice holding itself", value: selfNamingSlice},
         {name: "a foreign defined map type holding itself", value: selfNamingForeignMap},
         {name: "a foreign defined slice type holding itself", value: selfNamingForeignSlice},
+        {name: "a map type of its own elements holding itself", value: selfTypedTree},
+        {name: "a slice type of its own elements holding itself", value: selfTypedList},
+        {name: "a map with a defined string key holding itself", value: selfNamingDefinedKeyMap},
     }
 
     for _, testCase := range testCases {

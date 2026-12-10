@@ -8,7 +8,7 @@ import (
     amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
-/* channelOpenGate runs one channel open at a time per connection and refuses every further one while an abandoned open is pending there, so a broker that stopped answering holds one goroutine and one channel number per connection, not one per caller. */
+/* channelOpenGate runs one channel open at a time per connection and refuses the rest while an abandoned open is pending. */
 type channelOpenGate struct {
     mutex       sync.Mutex
     connections map[*amqp091.Connection]*channelOpenSlot
@@ -133,26 +133,66 @@ func (instance *channelOpenGate) openWithin(
         return nil, channelOpenRefused, nil
     }
 
-    abandoned := false
-    channel, timedOut, openErr := callWithinContextSettling(ctx, budget, open, func() {
-        abandoned = true
-        instance.leave(connection, true)
-    }, func(late *amqp091.Channel, lateErr error) {
-        if nil == lateErr && nil != late {
-            _ = closeChannelsWithin(budget, late)
-        }
+    deadline := time.Now().Add(budget)
+    answered := make(chan channelOpenResult, 1)
+    go func() {
+        channel, openErr := open()
+        answered <- channelOpenResult{channel: channel, err: openErr}
+    }()
 
-        instance.settle(connection)
-    })
-    if false == abandoned {
+    timer := time.NewTimer(budget)
+    defer timer.Stop()
+
+    select {
+    case result := <-answered:
         instance.leave(connection, false)
-    }
 
-    if true == timedOut {
+        return result.channel, channelOpenAnswered, result.err
+    case <-timer.C:
+        instance.abandon(connection, budget, answered)
+
         return nil, channelOpenTimedOut, nil
-    }
+    case <-ctx.Done():
+        /* the caller left, the open did not: it keeps its turn until it answers or its budget ends, so a healthy open a cancelled caller left is not counted abandoned */
+        go instance.finishLeftOpen(connection, budget, deadline, answered)
 
-    return channel, channelOpenAnswered, openErr
+        return nil, channelOpenAnswered, context.Cause(ctx)
+    }
+}
+
+type channelOpenResult struct {
+    channel *amqp091.Channel
+    err     error
+}
+
+/* finishLeftOpen waits out an open whose caller left: answered within its budget, it ends its turn as any open and its channel is closed; past the budget it is abandoned */
+func (instance *channelOpenGate) finishLeftOpen(connection *amqp091.Connection, budget time.Duration, deadline time.Time, answered chan channelOpenResult) {
+    remaining := time.NewTimer(time.Until(deadline))
+    defer remaining.Stop()
+
+    select {
+    case result := <-answered:
+        instance.leave(connection, false)
+        closeLateChannel(budget, result)
+    case <-remaining.C:
+        instance.abandon(connection, budget, answered)
+    }
+}
+
+/* abandon ends the open's turn and keeps it pending until it returns, its late channel closed within budget */
+func (instance *channelOpenGate) abandon(connection *amqp091.Connection, budget time.Duration, answered chan channelOpenResult) {
+    instance.leave(connection, true)
+
+    go func() {
+        closeLateChannel(budget, <-answered)
+        instance.settle(connection)
+    }()
+}
+
+func closeLateChannel(budget time.Duration, result channelOpenResult) {
+    if nil == result.err && nil != result.channel {
+        _ = closeChannelsWithin(budget, result.channel)
+    }
 }
 
 type channelOpenVerdict int

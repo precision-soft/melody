@@ -38,7 +38,7 @@ func EnvironmentSourceMaxLineBytesRule() bound.Rule[int] {
     }
 }
 
-/* EnvironmentSourceConfig names where inside the file system the .env artifacts are read from, "" reading as its root. MaxLineBytes bounds one .env line, EnvironmentSourceMaxLineBytesRule; a longer line refuses the load naming the field and the limit. */
+/* EnvironmentSourceConfig names where inside the file system the .env artifacts are read from. */
 type EnvironmentSourceConfig struct {
     BaseDirectory string
     MaxLineBytes  bound.Count
@@ -263,7 +263,7 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
         )
     }
 
-    refuseRewrittenValueErr := refuseRewrittenDotEnvValue(data, parsed, pathValue)
+    refuseRewrittenValueErr := refuseRewrittenDotEnvValue(data, preprocessed, parsed, pathValue)
     if nil != refuseRewrittenValueErr {
         return refuseRewrittenValueErr
     }
@@ -281,14 +281,25 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
 }
 
 /* godotenv rewrites an invalid UTF-8 byte of an unquoted value to U+FFFD, so the parameter would hold another value than the file */
-func refuseRewrittenDotEnvValue(data []byte, parsed map[string]string, pathValue string) error {
+func refuseRewrittenDotEnvValue(data []byte, preprocessed string, parsed map[string]string, pathValue string) error {
     if true == utf8.Valid(data) {
         return nil
     }
 
+    markedParsed := parsedWithInvalidBytesMarked(preprocessed)
+
     rewrittenKeys := make([]string, 0)
     for key, value := range parsed {
-        if false == strings.ContainsRune(value, utf8.RuneError) || true == bytes.Contains(data, []byte(value)) {
+        if false == strings.ContainsRune(value, utf8.RuneError) {
+            continue
+        }
+
+        /* the parse of the marked content went through the same escapes and references, so a value godotenv kept byte for byte reads back equal once its marks are restored */
+        if nil != markedParsed {
+            if markedValue, isMarked := markedParsed[key]; true == isMarked && value == restoredInvalidBytes(markedValue) {
+                continue
+            }
+        } else if true == bytes.Contains(data, []byte(value)) {
             continue
         }
 
@@ -309,6 +320,55 @@ func refuseRewrittenDotEnvValue(data []byte, parsed map[string]string, pathValue
         },
         nil,
     )
+}
+
+/* an invalid byte b is parsed as the private-use rune dotEnvInvalidByteMark+b, which godotenv neither rewrites nor trims; nil when the content already holds such a rune or does not parse */
+const dotEnvInvalidByteMark = rune(0x10FE00)
+
+func parsedWithInvalidBytesMarked(preprocessed string) map[string]string {
+    var marked strings.Builder
+    marked.Grow(len(preprocessed) + 16)
+
+    for index := 0; index < len(preprocessed); {
+        character, size := utf8.DecodeRuneInString(preprocessed[index:])
+        if utf8.RuneError == character && 1 == size {
+            marked.WriteRune(dotEnvInvalidByteMark + rune(preprocessed[index]))
+            index++
+
+            continue
+        }
+
+        if dotEnvInvalidByteMark <= character && dotEnvInvalidByteMark+0xFF >= character {
+            return nil
+        }
+
+        marked.WriteString(preprocessed[index : index+size])
+        index += size
+    }
+
+    markedParsed, parseErr := godotenv.Parse(strings.NewReader(marked.String() + "\n"))
+    if nil != parseErr {
+        return nil
+    }
+
+    return markedParsed
+}
+
+func restoredInvalidBytes(markedValue string) string {
+    var restored strings.Builder
+    restored.Grow(len(markedValue))
+
+    for _, character := range markedValue {
+        if dotEnvInvalidByteMark <= character && dotEnvInvalidByteMark+0xFF >= character {
+            restored.WriteByte(byte(character - dotEnvInvalidByteMark))
+
+            continue
+        }
+
+        restored.WriteRune(character)
+    }
+
+    return restored.String()
 }
 
 /* godotenv appends the value's first line raw, so the failure is read by its prefix before " near " */
@@ -488,7 +548,7 @@ func expandDotEnvValue(
     return value, nil
 }
 
-/* parseDotEnvReference reads the key name a reference marker opens, braced or bare, and reports how much of the fragment it consumed. Zero means the dollar is data, except for a braced form closed over a name outside the key grammar, which raises the malformed flag and is refused as a misspelled %env(...)% is. An unclosed brace stays data. */
+/* parseDotEnvReference reads the key name a reference marker opens; zero consumed means the dollar is data. */
 func parseDotEnvReference(fragment string) (string, int, bool) {
     if 0 == len(fragment) {
         return "", 0, false

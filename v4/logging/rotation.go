@@ -150,6 +150,15 @@ func resolveRotationPolicy(config RotationConfig) (rotationPolicy, error) {
         policy.maxGenerations = maxGenerations.Value
     }
 
+    /* <path>.1 stays plain, so one kept generation leaves compression nothing to gzip: the pair is refused rather than accepted as a no-op */
+    if true == policy.compress && true == policy.enabled() && 1 == policy.maxGenerations {
+        return rotationPolicy{}, exception.NewError(
+            "the log rotation compresses from the second generation up, keep at least 2 generations or turn compression off",
+            exceptioncontract.Context{"field": "RotationConfig.Compress", "maxGenerationsField": "RotationConfig.MaxGenerations", "maxGenerations": 1},
+            nil,
+        )
+    }
+
     return policy, nil
 }
 
@@ -379,7 +388,7 @@ func (instance *ReopenableFileWriter) rotate(payloadLength int, now time.Time) (
     return true, nil
 }
 
-/* shiftGenerationsAndRenameJournal sets the generation past MaxGenerations aside, shifts the others up and renames the journal to <path>.1; a failed rename puts every generation back where it was, so a rotation retried on a journal that cannot be renamed never drops one */
+/* a failed rename puts every generation back, so a retried rotation never drops one */
 func (instance *ReopenableFileWriter) shiftGenerationsAndRenameJournal() error {
     highest := instance.policy.maxGenerations
     if 0 == highest {

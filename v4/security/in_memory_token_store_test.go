@@ -1008,3 +1008,114 @@ func TestInMemoryTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
         }
     })
 }
+
+func TestInMemoryTokenStore_AFoldOfAUserHoldingNoTokenFreesTheCeilingOfTheTokensItRefuses(t *testing.T) {
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxEntries: bound.Of(1), MaxRevokedUsers: bound.Of(1), SweepInterval: bound.UnlimitedDuration()})
+    runtimeInstance := newTestRuntime()
+
+    if putErr := store.Put(runtimeInstance, "holder-token", securitycontract.Claims{UserIdentifier: "holder"}, bound.UnlimitedDuration()); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    for _, userIdentifier := range []string{"ghost-a", "ghost-b"} {
+        if _, revokeErr := store.RevokeAll(runtimeInstance, userIdentifier, securitycontract.RevocationOptions{}); nil != revokeErr {
+            t.Fatalf("revoke %s: %v", userIdentifier, revokeErr)
+        }
+    }
+
+    if _, found, _ := store.Lookup(runtimeInstance, "holder-token"); true == found {
+        t.Fatal("expected the fold of the single bucket to refuse the never-revoked holder's token")
+    }
+
+    if putErr := store.Put(runtimeInstance, "next", securitycontract.Claims{UserIdentifier: "u-next"}, bound.UnlimitedDuration()); nil != putErr {
+        t.Fatalf("expected the refused token swept to make room, got %v", putErr)
+    }
+}
+
+func TestInMemoryTokenStore_PastMaxRevokedUsersTheOldestUserFoldsAndNoTokenOfItIsAnsweredAgain(t *testing.T) {
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxRevokedUsers: bound.Of(2)})
+    runtimeInstance := newTestRuntime()
+
+    beforeRevocation, _ := store.RevocationGeneration(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    store.Put(runtimeInstance, "a-before", securitycontract.Claims{UserIdentifier: "a"}, bound.Of(time.Hour))
+    store.RevokeAll(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    afterRevocation, _ := store.RevocationGeneration(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    store.Put(runtimeInstance, "a-after", securitycontract.Claims{UserIdentifier: "a"}, bound.Of(time.Hour))
+
+    store.RevokeAll(runtimeInstance, "b", securitycontract.RevocationOptions{})
+    store.Put(runtimeInstance, "b-after", securitycontract.Claims{UserIdentifier: "b"}, bound.Of(time.Hour))
+    store.RevokeAll(runtimeInstance, "c", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
+
+    if 2 != len(store.generationsByUser) || 2 != len(store.incarnationByUser) {
+        t.Fatalf("expected the counters of two users kept, got %v", store.generationsByUser)
+    }
+
+    if _, remembered := store.generationsByUser["a"]; true == remembered {
+        t.Fatal("expected the least recently revoked user folded")
+    }
+
+    for _, tokenString := range []string{"a-before", "a-after"} {
+        if _, found, _ := store.Lookup(runtimeInstance, tokenString); true == found {
+            t.Fatalf("expected %s refused after the fold", tokenString)
+        }
+    }
+
+    folded, _ := store.RevocationGeneration(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    if false == beforeRevocation.RevokedBy(folded) || false == afterRevocation.RevokedBy(folded) {
+        t.Fatalf("expected every generation the folded user carried refused, got %v then %v against %v", beforeRevocation, afterRevocation, folded)
+    }
+
+    if _, found, _ := store.Lookup(runtimeInstance, "b-after"); false == found {
+        t.Fatal("expected a remembered user's current token kept")
+    }
+
+    store.Put(runtimeInstance, "a-again", securitycontract.Claims{UserIdentifier: "a"}, bound.Of(time.Hour))
+    if _, found, _ := store.Lookup(runtimeInstance, "a-again"); false == found {
+        t.Fatal("expected a token stamped after the fold admitted")
+    }
+
+    store.RevokeAll(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    remembered, _ := store.RevocationGeneration(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    for _, carried := range []securitycontract.RevocationGeneration{beforeRevocation, afterRevocation, folded} {
+        if false == carried.RevokedBy(remembered) {
+            t.Fatalf("expected %v refused once the folded user is revoked again, current %v", carried, remembered)
+        }
+    }
+}
+
+func TestInMemoryTokenStore_MaxRevokedUsersDefaultsToAHundredThousandAndUnlimitedIsTheDoor(t *testing.T) {
+    if maxRevokedUsers := NewInMemoryTokenStore(InMemoryTokenStoreConfig{}).maxRevokedUsers; 100_000 != maxRevokedUsers {
+        t.Fatalf("expected 100,000 by default, got %d", maxRevokedUsers)
+    }
+
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxRevokedUsers: bound.UnlimitedCount()})
+    for index := 0; index < 10; index++ {
+        store.RevokeAll(newTestRuntime(), strconv.Itoa(index), securitycontract.RevocationOptions{})
+    }
+
+    if 10 != len(store.generationsByUser) {
+        t.Fatalf("expected an unlimited store to keep every user's counters, got %d", len(store.generationsByUser))
+    }
+
+    expectPanicNamingField(t, "InMemoryTokenStoreConfig.MaxRevokedUsers", func() {
+        NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxRevokedUsers: bound.Of(0)})
+    })
+}
+
+func TestInMemoryTokenStore_ARevocationMakesAUserTheMostRecentlyRevoked(t *testing.T) {
+    store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxRevokedUsers: bound.Of(2)})
+    runtimeInstance := newTestRuntime()
+
+    store.RevokeAll(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    store.RevokeAll(runtimeInstance, "b", securitycontract.RevocationOptions{})
+    store.RevokeAll(runtimeInstance, "a", securitycontract.RevocationOptions{})
+    store.RevokeAll(runtimeInstance, "c", securitycontract.RevocationOptions{})
+
+    if _, kept := store.generationsByUser["a"]; false == kept {
+        t.Fatal("expected the user revoked again kept")
+    }
+
+    if _, kept := store.generationsByUser["b"]; true == kept {
+        t.Fatal("expected the least recently revoked user folded")
+    }
+}

@@ -28,7 +28,6 @@ func TestOpenApiDocument_CarriesTheApplicationVersion(t *testing.T) {
     }
 }
 
-/* the way /openapi.json generates it, over every route the application registers */
 func openApiDocumentOverTheRegisteredRoutes(t *testing.T) (*melodyopenapi.Document, *melodyhttp.Router, *Module) {
     t.Helper()
 
@@ -186,6 +185,11 @@ func TestOpenApiDocument_DescribesTheSecuritySchemesAndTheCsrfTokenOnEveryWrite(
 
             if 1 != len(operation.Security) || nil == operation.Security[0][OpenApiSecurityCsrf] || nil == operation.Security[0][OpenApiSecuritySession] {
                 t.Errorf("expected the write %s %s to require the session and the csrf token, got %v", method, path, operation.Security)
+            }
+
+            /* the csrf check answers 403, so every write guarded by it names that refusal */
+            if _, held := operation.Responses["403"]; false == held {
+                t.Errorf("expected the write %s %s to describe the 403 its csrf check answers", method, path)
             }
         }
     }

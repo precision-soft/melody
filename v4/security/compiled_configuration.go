@@ -3,6 +3,7 @@ package security
 import (
     "errors"
     nethttp "net/http"
+    "strings"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -141,6 +142,11 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         )
     }
 
+    loginMethods := compiledDoorMethods(config.Name, "CompiledFirewallConfig.LoginMethods", config.LoginMethods)
+    logoutMethods := compiledDoorMethods(config.Name, "CompiledFirewallConfig.LogoutMethods", config.LogoutMethods)
+    verifyCompiledDoorTargetPath(config.Name, "CompiledFirewallConfig.LoginTargetPath", config.LoginTargetPath)
+    verifyCompiledDoorTargetPath(config.Name, "CompiledFirewallConfig.LogoutTargetPath", config.LogoutTargetPath)
+
     unavailableRetryAfter, retryAfterErr := melodyconfig.ResolveUnavailableRetryAfter(config.UnavailableRetryAfter, "CompiledFirewallConfig.UnavailableRetryAfter")
     if nil != retryAfterErr {
         refusal := exception.FromError(retryAfterErr)
@@ -222,14 +228,14 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         loginDoor: firewallDoorSettings{
             name:         config.LoginName,
             attributes:   internal.CopyAnyMap(config.LoginAttributes),
-            methods:      doorMethodsOrDefault(config.LoginMethods),
+            methods:      loginMethods,
             targetPath:   doorTargetPathOrDefault(config.LoginTargetPath),
             csrfDisabled: config.LoginCsrfDisabled,
         },
         logoutDoor: firewallDoorSettings{
             name:         config.LogoutName,
             attributes:   internal.CopyAnyMap(config.LogoutAttributes),
-            methods:      doorMethodsOrDefault(config.LogoutMethods),
+            methods:      logoutMethods,
             targetPath:   doorTargetPathOrDefault(config.LogoutTargetPath),
             csrfDisabled: config.LogoutCsrfDisabled,
         },
@@ -250,6 +256,53 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         unavailableRetryAfter:       unavailableRetryAfter,
         challenge:                   challenge,
     }
+}
+
+/* compiledDoorMethods upper-cases a door's methods as the router compares them and refuses a safe or empty one, since a state change on one is forgeable by a link */
+func compiledDoorMethods(firewallName string, field string, methods []string) []string {
+    if 0 == len(methods) {
+        return DefaultFirewallDoorMethods()
+    }
+
+    normalized := make([]string, 0, len(methods))
+    for _, method := range methods {
+        normalizedMethod := strings.ToUpper(strings.TrimSpace(method))
+        if "" == normalizedMethod || true == http.IsSafeMethod(normalizedMethod) {
+            exception.Panic(
+                exception.NewError(
+                    "a security firewall door may not serve a safe or empty method: a state change on one is forgeable by a link",
+                    exceptioncontract.Context{
+                        "firewallName": firewallName,
+                        "field":        field,
+                        "value":        method,
+                    },
+                    nil,
+                ),
+            )
+        }
+
+        normalized = append(normalized, normalizedMethod)
+    }
+
+    return normalized
+}
+
+func verifyCompiledDoorTargetPath(firewallName string, field string, targetPath string) {
+    if "" == targetPath || (true == strings.HasPrefix(targetPath, "/") && false == http.IsExternalRedirectLocation(targetPath)) {
+        return
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "a security firewall door target path must be a path within the application",
+            exceptioncontract.Context{
+                "firewallName": firewallName,
+                "field":        field,
+                "value":        targetPath,
+            },
+            nil,
+        ),
+    )
 }
 
 func sourceOrNone(source Source) Source {
@@ -470,7 +523,7 @@ func (instance *CompiledFirewall) runLoginHandler(
     return result, nil
 }
 
-/* Logout runs the firewall's logout handler. A result beside an error means the handler succeeded and security.logout.success could not be dispatched: the sign-out stands. The logout door runs the handler without this dispatch and raises the event once the session's delete landed. */
+/* Logout runs the firewall's logout handler; a result beside an error means the sign-out stands. */
 func (instance *CompiledFirewall) Logout(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,

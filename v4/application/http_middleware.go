@@ -22,7 +22,7 @@ const (
     MiddlewarePrioritySecurityHeaders = 2000
     MiddlewareNameSecurityHeaders     = "security_headers"
 
-    /* MiddlewarePriorityStatic puts the static file server outermost: a request for an existing file is answered before anything registered through Use; a middleware that must see static requests registers above this priority. */
+    /* MiddlewarePriorityStatic puts the static file server outside everything registered through Use, inside the security headers. */
     MiddlewarePriorityStatic = 1000
     MiddlewareNameStatic     = "static"
 

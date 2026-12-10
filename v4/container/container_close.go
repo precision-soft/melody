@@ -64,7 +64,6 @@ func (instance *container) recordDeclaredTeardownEdgeLocked(declaredEdge declare
     instance.declaredTeardownEdges = append(instance.declaredTeardownEdges, declaredEdge)
 }
 
-/* expandedDeclaredTypeEdgesLocked expands a declaration keyed by type onto the one service registered under that type, for one plan, in the container's own keys. A type nothing or several services are registered under expands to nothing; the waves refuse such a declaration first. */
 func (instance *container) expandedDeclaredTypeEdgesLocked() [][2]string {
     expanded := make([][2]string, 0)
 
@@ -135,7 +134,7 @@ func (instance *container) typeWasRegisteredLocked(registeredType reflect.Type) 
     return named
 }
 
-/* registeredTypeOfDeclaredEdgeLocked answers the type filed under a declared type edge's key, known only when it is the very type the edge declares: the key is built to be one per type, and this is the belt under it, so a declaration never binds to another type that shares its key. */
+/* the key is one per type; this is the belt under it */
 func (instance *container) registeredTypeOfDeclaredEdgeLocked(declaredEdge declaredTeardownEdge) (reflect.Type, bool) {
     registeredType, known := instance.typeIdentityKeyToType[strings.TrimPrefix(declaredEdge.dependencyNodeKey, containerTypeNodeKeyPrefix)]
     if false == known || registeredType != declaredEdge.dependencyType {
@@ -183,7 +182,7 @@ func (instance *container) teardownNodeIsScopedLocked(nodeKey string) bool {
     return 0 < len(instance.scopedTypeRegistrationNamesByType[registeredType])
 }
 
-/* refuseUnregisteredDeclaredTeardownEdgesLocked is the fail-closed half of the waves: a dropped edge would put two services in one wave. It refuses a service never registered, never one merely not built; an optional declaration naming nothing passes, one naming a scoped service or an ambiguous type does not. */
+/* a dropped edge would put two services in one wave */
 func (instance *container) refuseUnregisteredDeclaredTeardownEdgesLocked() error {
     for _, declaredEdge := range instance.declaredTeardownEdges {
         /* an optional edge may name nothing, and still never a scoped service nor a type several services stand for */
@@ -235,7 +234,7 @@ func (instance *container) refuseDeclaredTeardownEdgeLocked(declaredEdge declare
     )
 }
 
-/* refuseDeclaredTeardownEdgeAtDoorLocked is the part of the rule a registration or a declaration can already settle: a type several services are registered under, and a scoped service that no container registration answers. A name nothing registered yet may still be registered, so it waits for VerifyDeclaredTeardownDependencies; an optional edge is held to the same two refusals. */
+/* a name nothing registered yet may still be registered, so it waits for the teardown */
 func (instance *container) refuseDeclaredTeardownEdgeAtDoorLocked(declaredEdge declaredTeardownEdge) error {
     if ambiguityErr := instance.refuseAmbiguousDeclaredTypeEdgeLocked(declaredEdge); nil != ambiguityErr {
         return ambiguityErr
@@ -290,16 +289,71 @@ func (instance *container) resolutionsRefused() bool {
 
 /* CloseWithContext tears the container down exactly once, under the caller's deadline; see .documentation/package/CONTAINER.md. */
 func (instance *container) CloseWithContext(closeContext context.Context) error {
-    /* refused before the once, which a panic inside the teardown would consume, leaving a later Close answering nil with nothing closed */
+    /* refused before the close is claimed, so a nil context never consumes the teardown */
     if true == exception.IsNil(closeContext) {
         return exception.NewError("the close context is nil", exceptioncontract.Context{"door": "container.CloseWithContext"}, nil)
     }
 
-    instance.closeOnce.Do(func() {
-        instance.closeErr = instance.closeInternal(closeContext)
-    })
+    instance.closeStateMutex.Lock()
+
+    /* a later close waits for the first to finish, bounded by its own context, as the scope's does */
+    if nil != instance.closeFinishedChannel {
+        closeFinishedChannel := instance.closeFinishedChannel
+        closingGoroutine := instance.closingGoroutine
+        instance.closeStateMutex.Unlock()
+
+        /* a finished close answers its result before the context is read and before the re-entrance check, so a spent context or the goroutine that ran the first close reads that close's answer */
+        select {
+        case <-closeFinishedChannel:
+            return instance.closeErr
+
+        default:
+        }
+
+        /* a close reached from a service the teardown is closing, through its teardown context or on the teardown's goroutine, would wait on itself */
+        if true == isContainerTeardownContext(closeContext, instance) || (0 != closingGoroutine && closingGoroutine == currentGoroutineIdentifier()) {
+            return nil
+        }
+
+        select {
+        case <-closeFinishedChannel:
+            return instance.closeErr
+
+        case <-closeContext.Done():
+            return exception.NewError("the container's close ended while an earlier close was still running", exceptioncontract.Context{"door": "container.CloseWithContext"}, closeContext.Err())
+        }
+    }
+
+    closeFinishedChannel := make(chan struct{})
+    instance.closeFinishedChannel = closeFinishedChannel
+    instance.closingGoroutine = currentGoroutineIdentifier()
+    instance.closeStateMutex.Unlock()
+
+    /* a teardown that panicked or called runtime.Goexit still releases its waiters, and a later close reports it instead of answering nil */
+    teardownReturned := false
+    defer func() {
+        if false == teardownReturned {
+            instance.closeErr = exception.NewError("the container's teardown ended without returning, through a panic or runtime.Goexit", exceptioncontract.Context{"door": "container.CloseWithContext"}, nil)
+        }
+
+        close(closeFinishedChannel)
+    }()
+
+    instance.closeErr = instance.closeInternal(context.WithValue(closeContext, containerTeardownContextKey{container: instance}, true))
+    teardownReturned = true
 
     return instance.closeErr
+}
+
+/* containerTeardownContextKey marks the context the container's teardown hands its services, so a close of the container reached through it answers at once */
+type containerTeardownContextKey struct {
+    container *container
+}
+
+func isContainerTeardownContext(closeContext context.Context, instance *container) bool {
+    marked, _ := closeContext.Value(containerTeardownContextKey{container: instance}).(bool)
+
+    return true == marked
 }
 
 /* teardownPlan is what the teardown will do, computed without doing it: the order, the wave of each service, the rings, the value behind every node and the groups a wave closes one after the other. */
@@ -314,7 +368,7 @@ type teardownPlan struct {
     aliasesOf        map[string][]string
 }
 
-/* closerOfNodeGroupLocked answers the closer of a node collapsed from names holding one instance: the first, the representative's then the other names' in sorted order, that takes the value, so a declared closer does not hang on how the names sort */
+/* the first name that takes the value, so a declared closer does not hang on how the names sort */
 func (instance *container) closerOfNodeGroupLocked(nodeKey string, aliases []string, value any) *declaredCloser {
     if closer := instance.closerByNodeKey[nodeKey]; nil != closer && true == closer.takes(value) {
         return closer
@@ -1017,13 +1071,13 @@ func (instance *container) closeInternal(closeContext context.Context) error {
     instance.teardownFinished = true
     instance.heldIdentitiesByNodeKey = nil
     instance.heldIdentitiesByValue = nil
+    instance.filedIdentities = nil
     instance.teardownDeadline = cloneDeadlineRecord(deadlineRecord)
     instance.mutex.Unlock()
 
     return resultErr
 }
 
-/* withDeclarationRefusal carries the refusal of a declaration naming nothing on the teardown's answer: alone it is answered with the deadline record beside it, and beside a teardown failure it is joined to that failure's cause, so errors.Is reaches both. */
 func withDeclarationRefusal(resultErr error, declarationErr error, withDeadline func(exceptioncontract.Context) exceptioncontract.Context) error {
     if nil == declarationErr {
         return resultErr
@@ -1122,7 +1176,7 @@ func closeDoorOf(value any) (containercontract.ContextCloser, bool) {
     return contextCloseable, carriesTheDoor
 }
 
-/* closeDoorWithCloser is closeDoorOf for a value whose registration may have declared a closer: a value the closer takes has it as its only door, and a value it does not take, an override of another type installed under the name, closes through its own door. */
+/* an override of another type installed under the name closes through its own door */
 func closeDoorWithCloser(value any, closer *declaredCloser) (containercontract.ContextCloser, bool) {
     if nil != closer && true == closer.takes(value) {
         return registeredCloser{value: value, closer: closer.close}, true
@@ -1282,7 +1336,7 @@ func closeServiceValueWithin(closeContext context.Context, closeable containerco
     )
 }
 
-/* containedClose contains a panicking close as a recorded failure, so the teardown still closes the rest; it is the one containment for every close. An error-shaped panic value travels as the cause, and the stack is captured inside the recover, bounded at stackLimit; the teardown passes unlimited, since recordCloseFailureDetails bounds what it records. */
+/* containedClose is the one containment for every close: a panicking close is a recorded failure. */
 func containedClose(closeFunction func() error, stackLimit bound.Resolved[int]) (closeErr error) {
     defer func() {
         recoveredValue := recover()
@@ -1310,7 +1364,6 @@ func containedClose(closeFunction func() error, stackLimit bound.Resolved[int]) 
     return closeErr
 }
 
-/* boundedCloseFailureDetail cuts a text detail to the limit, ContainerConfig.CloseFailureStackBytes, naming the cut, and backs off to the start of the rune the limit lands in; the top frames name the close. A detail that is not text, or an unlimited limit, answers the detail unchanged. */
 func boundedCloseFailureDetail(value any, limit bound.Resolved[int]) any {
     text, isText := value.(string)
     if false == isText || true == limit.Unlimited || limit.Value >= len(text) {
@@ -1325,7 +1378,6 @@ func boundedCloseFailureDetail(value any, limit bound.Resolved[int]) any {
     return text[:kept] + fmt.Sprintf("\n\t… cut, %d of %d bytes kept", kept, len(text))
 }
 
-/* recordCloseFailureDetails keeps under the node's key what the close error carries beyond its failure line — for a contained panic the recovered value, its type and the frames. The one key LogContext seeds with the line verbatim is dropped; everything else is kept, the recovered value bounded like the frames. */
 func recordCloseFailureDetails(
     failureDetails map[string]exceptioncontract.Context,
     nodeKey string,
@@ -1518,7 +1570,7 @@ func dependencyReaches(edges map[string]map[string]struct{}, start string, targe
     return false
 }
 
-/* teardownCloseOrder orders a set of created services for closing, each dependent before its dependencies, ties broken by creation order latest first. An edge naming a node not created is dropped, a self-edge ignored. A ring the drain cannot open is closed as one unit in creation order and the drain continues past it; the rings are returned separately. It also answers each node's wave, one past the last of its dependents, without changing the serial order. The container and the request scope share this walk. */
+/* teardownCloseOrder orders each dependent before its dependencies, ties broken by creation order latest first. */
 func teardownCloseOrder(
     nodeKeys []string,
     edges map[string]map[string]struct{},

@@ -135,10 +135,24 @@ func (instance *releaseRecordingConnection) QueryContext(ctx context.Context, qu
         return &singleValueRows{value: "8.0.36"}, nil
     }
 
+    if true == strings.Contains(query, "RELEASE_LOCK") {
+        if releaseErr := instance.recordRelease(ctx); nil != releaseErr {
+            return nil, releaseErr
+        }
+    }
+
     return &singleValueRows{value: int64(1)}, nil
 }
 
 func (instance *releaseRecordingConnection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+    if releaseErr := instance.recordRelease(ctx); nil != releaseErr {
+        return nil, releaseErr
+    }
+
+    return driver.RowsAffected(0), nil
+}
+
+func (instance *releaseRecordingConnection) recordRelease(ctx context.Context) error {
     instance.connector.mutex.Lock()
     instance.connector.releases++
     instance.connector.releaseContextErr = ctx.Err()
@@ -146,16 +160,16 @@ func (instance *releaseRecordingConnection) ExecContext(ctx context.Context, que
     instance.connector.mutex.Unlock()
 
     if nil != ctx.Err() {
-        return nil, ctx.Err()
+        return ctx.Err()
     }
 
     if true == stall {
         <-ctx.Done()
 
-        return nil, ctx.Err()
+        return ctx.Err()
     }
 
-    return driver.RowsAffected(0), nil
+    return nil
 }
 
 type singleValueRows struct {

@@ -17,6 +17,7 @@ type Repository interface {
     /* RecordDeliveryAttempt answers the post-increment count; claimed is false when the row is not held under claimToken. */
     RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (deliveryAttempts int, claimed bool, err error)
 
+    /* MarkSent, Reschedule, RescheduleUncharged and MarkDead are fenced by claimToken and answer ErrClaimLost when the fence matched no row, which the relay reads as a row another instance holds. */
     MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error
 
     Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error

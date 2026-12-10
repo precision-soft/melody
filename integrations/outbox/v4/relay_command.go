@@ -4,6 +4,7 @@ import (
     "context"
     "os"
     "os/signal"
+    "strconv"
     "syscall"
     "time"
 
@@ -68,11 +69,15 @@ func (instance *RelayCommand) runErrorBackoff(interval time.Duration) bound.Reso
     return errorBackoff
 }
 
-/* resolveRelay resolves the run's relay; a failed resolution is reported so the run loop treats it like a failed batch, backs off and retries instead of exiting, and a nil yield is refused so the loop never dereferences it. */
+/* a failed resolution is a failed batch, so the loop backs off and retries instead of exiting */
 func (instance *RelayCommand) resolveRelay(runtimeInstance containercontract.Runtime) (*Relay, error) {
     relay, resolveErr := runtime.FromRuntime[*Relay](runtimeInstance, ServiceRelay)
     if nil != resolveErr {
         return nil, resolveErr
+    }
+
+    if nil == relay {
+        return nil, exception.NewError("outbox: the registered relay resolved to nil", exceptioncontract.Context{"service": ServiceRelay}, nil)
     }
 
     return relay, nil
@@ -105,8 +110,9 @@ func (instance *RelayCommand) Flags() []clicontract.Flag {
         },
         &clicontract.IntFlag{
             Name:   RelayLimitFlagName,
-            Usage:  "stop after draining this many batches; 0 means run until interrupted",
-            Config: output.DecimalIntegerConfig,
+            Usage:     "stop after draining this many batches; 0 means run until interrupted",
+            Config:    output.DecimalIntegerConfig,
+            Validator: nonNegativeCount(RelayLimitFlagName),
         },
     }
 }
@@ -217,6 +223,23 @@ func relayDurations(commandContext *clicontract.CommandContext) (time.Duration, 
     }
 
     return interval, idleBackoff
+}
+
+func nonNegativeCount(flagName string) func(int) error {
+    return func(value int) error {
+        if 0 > value {
+            return exception.NewError(
+                "count flag must not be negative",
+                exceptioncontract.Context{
+                    "flag":  flagName,
+                    "value": strconv.Itoa(value),
+                },
+                nil,
+            )
+        }
+
+        return nil
+    }
 }
 
 func positiveDuration(flagName string) func(time.Duration) error {

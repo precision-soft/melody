@@ -23,6 +23,7 @@ import (
     redisclient "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
 )
 
 func TestRedisTokenStore_PutThenLookupRoundTrips(t *testing.T) {
@@ -1921,7 +1922,6 @@ func TestRedisTokenStore_ATokenIsAHashCarryingItsGenerations(t *testing.T) {
     }
 }
 
-/* plants an entry in the shape Put writes, at the zero generations */
 func plantTokenHash(client redisclient.Client, key string, claims string, userIdentifier string) redisclient.Completed {
     return client.B().Hset().Key(key).FieldValue().
         FieldValue(tokenFieldClaims, claims).
@@ -1978,5 +1978,83 @@ func TestRedisTokenStore_ALostGenerationHashKeepsARevokedJwtRefused(t *testing.T
     pttl, pttlErr := client.Do(context.Background(), client.B().Pttl().Key(store.generationKey("alice")).Build()).AsInt64()
     if nil != pttlErr || -1 != pttl {
         t.Fatalf("expected the hash a generation read created persistent, got pttl %d (%v)", pttl, pttlErr)
+    }
+}
+
+type replicaStandInClient struct {
+    redisclient.Client
+    replica *unreachableReplicaNode
+}
+
+func (instance *replicaStandInClient) Nodes() map[string]redisclient.Client {
+    nodes := instance.Client.Nodes()
+    nodes["replica.invalid:6379"] = instance.replica
+
+    return nodes
+}
+
+type unreachableReplicaNode struct {
+    redisclient.Client
+    commands atomic.Int64
+}
+
+func (instance *unreachableReplicaNode) Do(ctx context.Context, command redisclient.Completed) redisclient.RedisResult {
+    instance.commands.Add(1)
+    cancelled, cancel := context.WithCancel(ctx)
+    cancel()
+
+    return instance.Client.Do(cancelled, command)
+}
+
+func TestRedisTokenStore_PurgeExpiredSkipsAReplicaThatIsDown(t *testing.T) {
+    client := newTokenStoreClient(t)
+
+    var liveNode redisclient.Client
+    for _, node := range client.Nodes() {
+        liveNode = node
+    }
+
+    replica := &unreachableReplicaNode{Client: liveNode}
+    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), TokenStoreConfig{Prefix: "melody:token:test:replicadown"})
+    store.readNodeRole = func(ctx context.Context, node redisclient.Client) (redisnode.Role, error) {
+        role, roleErr := redisnode.ReadRole(ctx, node)
+        if _, isStandIn := node.(*unreachableReplicaNode); false == isStandIn {
+            role.Replicas = append(role.Replicas, "replica.invalid:6379")
+        }
+
+        return role, roleErr
+    }
+
+    store.Put(newTokenStoreRuntime(), "token-stale-replica", securitycontract.Claims{UserIdentifier: "replica-grace"}, bound.Of(time.Second))
+
+    time.Sleep(1150 * time.Millisecond)
+
+    pruned, purgeErr := store.PurgeExpired(newTokenStoreRuntime())
+    if nil != purgeErr {
+        t.Fatalf("expected the replica that is down skipped, got %v", purgeErr)
+    }
+
+    if 1 > pruned {
+        t.Fatalf("expected the master walked and the stale member pruned, got %d", pruned)
+    }
+
+    if 1 != replica.commands.Load() {
+        t.Fatalf("expected only the role read sent to the replica, %d commands were", replica.commands.Load())
+    }
+}
+
+func TestRedisTokenStore_PurgeExpiredFailsOnANodeThatAnswersNoRoleAndNoMasterNames(t *testing.T) {
+    client := newTokenStoreClient(t)
+
+    var liveNode redisclient.Client
+    for _, node := range client.Nodes() {
+        liveNode = node
+    }
+
+    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: &unreachableReplicaNode{Client: liveNode}}), TokenStoreConfig{Prefix: "melody:token:test:nodedown"})
+
+    _, purgeErr := store.PurgeExpired(newTokenStoreRuntime())
+    if nil == purgeErr || false == strings.Contains(fmt.Sprint(exception.LogContext(purgeErr, exception.LogContextOptions{})), "no master names it a replica") {
+        t.Fatalf("expected the walk refused naming the node that may be a master, got %v", purgeErr)
     }
 }

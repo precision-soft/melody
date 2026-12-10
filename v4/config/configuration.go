@@ -33,7 +33,7 @@ type ConfigurationConfig struct {
     /* ParameterOverrides are the application's parameter overrides, by parameter name: a kernel.* one applied at construction, any other held for the module that declares the key feeding it. */
     ParameterOverrides map[string]string
 
-    /* HttpPublicUrl is the application's public base, ApplicationConfig.HttpPublicUrl: HttpConfiguration.PublicUrl answers it when MELODY_HTTP_PUBLIC_URL is unset; it is judged as the key is, whether the key is set or not, and refused naming the field. */
+    /* HttpPublicUrl is the application's public base, read when MELODY_HTTP_PUBLIC_URL is unset. */
     HttpPublicUrl string
 
     /* Namespace is the application's namespace, ApplicationConfig.Namespace: KernelConfiguration.Namespace answers it when MELODY_NAMESPACE is unset and DefaultNamespace when both are empty, judged by ValidateNamespace and refused naming the field. */
@@ -44,6 +44,9 @@ type ConfigurationConfig struct {
 
     /* SecretNamePatterns is ApplicationConfig.SecretNamePatterns: nil is DefaultSecretNamePatterns, an empty list marks nothing by name, and a malformed pattern is refused naming the field and its index. */
     SecretNamePatterns []string
+
+    /* WeakSecretAdmitted is ApplicationConfig.WeakSecretAdmitted: outside development a missing MELODY_SECRET, or one under SecretMinimumBytes, is admitted rather than refused. */
+    WeakSecretAdmitted bool
 }
 
 func NewConfiguration(
@@ -71,6 +74,7 @@ func NewConfiguration(
 
         supportedFormatVersions: configurationConfig.SupportedFormatVersions,
         secretNamePatterns:      secretNamePatterns,
+        weakSecretAdmitted:      configurationConfig.WeakSecretAdmitted,
     }
 
     applyDefaultsErr := configuration.applyDefaults(projectDirectory)
@@ -135,6 +139,7 @@ type Configuration struct {
     namespace string
 
     supportedFormatVersions []serializercontract.FormatVersion
+    weakSecretAdmitted      bool
 
     resolved bool
 
@@ -783,6 +788,14 @@ func (instance *Configuration) buildKernelConfiguration() error {
     }
 
     kernelConfigurationInstance.bootWarningsIgnored = bootWarningsIgnored
+
+    secret, secretGenerated, secretErr := resolveKernelSecret(instance.MustGet(KernelSecret).MustString(), kernelConfigurationInstance.environment, instance.weakSecretAdmitted)
+    if nil != secretErr {
+        return secretErr
+    }
+
+    kernelConfigurationInstance.secret = secret
+    kernelConfigurationInstance.secretGenerated = secretGenerated
 
     instance.kernel = kernelConfigurationInstance
 

@@ -4,6 +4,7 @@ import (
     "context"
     "database/sql"
     "database/sql/driver"
+    "errors"
     "hash/fnv"
     "sync"
     "time"
@@ -99,12 +100,10 @@ func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (b
     defer instance.mutex.Unlock()
 
     if nil != instance.connection {
-        /* an advisory lock lives as long as its session, so a live pinned connection still holds it; the probe runs on a fresh context so a cancelled request never reads as a lost lock */
-        if alive, _ := instance.pinnedConnectionAlive(); true == alive {
+        /* the cause is Refresh's to report; here a lock that is not held falls through to be taken afresh below */
+        if stillHeld, _ := instance.verifyPinnedLock(); true == stillHeld {
             return true, nil
         }
-
-        instance.discardPinnedConnection()
     }
 
     database, databaseErr := instance.source.resolve(runtimeInstance)
@@ -176,17 +175,50 @@ func (instance *pgsqlLock) Refresh(runtimeInstance containercontract.Runtime, op
         return exception.NewError("pgsql lock is no longer held", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, nil)
     }
 
-    /* a session lock has no ttl, so a failed probe reads it as lost and ends the pinned session */
-    if alive, lostCause := instance.pinnedConnectionAlive(); false == alive {
-        instance.discardPinnedConnection()
-
+    if stillHeld, lostCause := instance.verifyPinnedLock(); false == stillHeld {
         return exception.NewError("pgsql lock is no longer held", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, lostCause)
     }
 
     return nil
 }
 
-/* pinnedConnectionAlive reports whether the pinned connection's backend session is still up, and therefore still holds the advisory lock, with the probe's failure beside the verdict so a refusal built on it carries why the lock is read as lost. It pings on a fresh, bounded context so a canceled or expired request context cannot make a live lock look lost. */
+/* verifyPinnedLock runs on a fresh bounded context, so a cancelled request context is never read as a lost lock. */
+func (instance *pgsqlLock) verifyPinnedLock() (bool, error) {
+    probeCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
+    defer cancel()
+
+    var held sql.NullBool
+    probeErr := instance.connection.QueryRowContext(
+        probeCtx,
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2 AND granted)",
+        instance.keyHigh,
+        instance.keyLow,
+    ).Scan(&held)
+
+    if nil != probeErr {
+        alive, lostCause := instance.pinnedConnectionAlive()
+        if true == alive {
+            return true, nil
+        }
+
+        instance.discardPinnedConnection()
+
+        return false, lostCause
+    }
+
+    if true == held.Valid && true == held.Bool {
+        return true, nil
+    }
+
+    instance.discardPinnedConnection()
+
+    return false, errPgsqlLockNotHeldBySession
+}
+
+/* errPgsqlLockNotHeldBySession is the cause of a pinned session that answers but does not hold the advisory lock */
+var errPgsqlLockNotHeldBySession = errors.New("the pinned session does not hold the advisory lock")
+
+/* pinnedConnectionAlive pings on a fresh bounded context, so a cancelled request context cannot make a live lock look lost. */
 func (instance *pgsqlLock) pinnedConnectionAlive() (bool, error) {
     pingCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
     defer cancel()
@@ -209,7 +241,7 @@ func (instance *pgsqlLock) discardPinnedConnection() {
     instance.connection = nil
 }
 
-/* releaseContextFor answers the context a release runs on: the caller's values without its cancellation, so a cancelled request context still releases instead of stranding the advisory lock on a connection returned to the pool, and the earlier of the locker's budget and the caller's own deadline while that one is still ahead, so a caller's shorter release budget is honoured; a nil or typed-nil runtime releases on the locker's budget. A release cut by either deadline ends the session, which frees the lock server-side. */
+/* releaseContextFor drops the caller's cancellation, so a cancelled request still releases the advisory lock, and keeps its earlier deadline. */
 func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout time.Duration) (context.Context, context.CancelFunc) {
     base := context.Background()
     now := time.Now()
@@ -229,7 +261,7 @@ func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout
     return context.WithDeadline(base, deadline)
 }
 
-/* releaseLockedConnection releases the advisory lock on the release context and returns the connection to the pool; when pg_advisory_unlock cannot be issued the session is ended instead, which releases every advisory lock server-side, and so it is when the server answers that the session does not hold the lock. It returns the unlock error, that refusal, or else the pool-return error. */
+/* releaseLockedConnection ends the session when the unlock cannot be issued, which releases every advisory lock server-side. */
 func releaseLockedConnection(releaseCtx context.Context, connection *sql.Conn, keyHigh int32, keyLow int32) error {
     released := false
 
@@ -269,7 +301,7 @@ func releaseOrphanedConnection(releaseCtx context.Context, connection *sql.Conn,
     _ = connection.Close()
 }
 
-/* discardConnection marks the driver connection bad so database/sql closes it instead of returning it to the pool. Ending the PostgreSQL session releases any session advisory lock the connection still holds, which is what makes a still-locked connection safe to abandon rather than reuse. */
+/* ending the session releases its advisory locks, so a still-locked connection is safe to discard */
 func discardConnection(connection *sql.Conn) {
     _ = connection.Raw(func(_ any) error {
         return driver.ErrBadConn

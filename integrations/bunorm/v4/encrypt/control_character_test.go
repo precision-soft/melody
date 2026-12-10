@@ -1,6 +1,7 @@
 package encrypt
 
 import (
+    "fmt"
     "strings"
     "testing"
     "unicode/utf8"
@@ -246,5 +247,23 @@ func TestEscapeControlCharactersKeepsTheNewlineBesideARawByte(t *testing.T) {
 
     if `a\x9bb`+"\nc" != escaped {
         t.Fatalf("expected the raw byte spelled and the line break kept, got %q", escaped)
+    }
+}
+
+func TestEscapeControlCharacters_EscapesTheBidirectionalAndZeroWidthRunes(t *testing.T) {
+    for _, bounds := range [][2]rune{{0x200b, 0x200f}, {0x202a, 0x202e}, {0x2066, 0x2069}} {
+        for currentRune := bounds[0]; currentRune <= bounds[1]; currentRune++ {
+            expected := fmt.Sprintf(`a\u%04xb`, currentRune)
+            if escaped := escapeControlCharacters("a"+string(currentRune)+"b", true); expected != escaped {
+                t.Fatalf("U+%04X: expected %q, got %q", currentRune, expected, escaped)
+            }
+        }
+    }
+
+    for _, currentRune := range []rune{0x200a, 0x2010, 0x2027, 0x202f, 0x2065, 0x206a} {
+        value := "a" + string(currentRune) + "b"
+        if escaped := escapeControlCharacters(value, false); value != escaped {
+            t.Fatalf("U+%04X: expected it kept, got %q", currentRune, escaped)
+        }
     }
 }

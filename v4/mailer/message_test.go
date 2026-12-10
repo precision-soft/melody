@@ -1227,3 +1227,43 @@ func TestRenderMessage_AListOfOnlyEmptyAddressesWritesNoHeaderLine(t *testing.T)
         }
     }
 }
+
+func TestRenderMessage_AHeaderEndingInASpaceAtTheFoldColumnWritesNoWhiteSpaceOnlyLine(t *testing.T) {
+    /* "Subject: " is 9 columns, so a 69-byte value fills the line to 78 before its trailing space */
+    for _, subject := range []string{strings.Repeat("a", 69) + " ", strings.Repeat("a", 69) + "   ", strings.Repeat("a", 60) + " " + strings.Repeat("b", 8) + " "} {
+        message := deliverableMessage(subject)
+
+        payload, renderErr := RenderMessage(message)
+        if nil != renderErr {
+            t.Fatalf("render: %v", renderErr)
+        }
+
+        for _, line := range strings.Split(string(payload), "\r\n") {
+            if "" != line && "" == strings.TrimLeft(line, " \t") {
+                t.Fatalf("expected no line of white space only for subject %q, got %q", subject, payload)
+            }
+        }
+    }
+}
+
+func TestRenderMessage_RefusesAnAttachmentContentTypeOutsidePrintableAsciiOrTooLong(t *testing.T) {
+    for name, contentType := range map[string]string{
+        "non-ascii":    "text/plain; name=\"é\"",
+        "control":      "text/plain;\x01",
+        "line break":   "text/plain\r\nX-Injected: yes",
+        "overlong":     "application/x-" + strings.Repeat("a", 990),
+    } {
+        message := deliverableMessage("attachment")
+        message.Attachments = []mailercontract.Attachment{{Filename: "a.bin", ContentType: contentType, Content: []byte("x")}}
+
+        if _, renderErr := RenderMessage(message); nil == renderErr {
+            t.Fatalf("%s: expected the media type refused", name)
+        }
+    }
+
+    message := deliverableMessage("attachment")
+    message.Attachments = []mailercontract.Attachment{{Filename: "a.txt", ContentType: "text/plain; charset=\"utf-8\"", Content: []byte("x")}}
+    if _, renderErr := RenderMessage(message); nil != renderErr {
+        t.Fatalf("expected a printable media type kept, got %v", renderErr)
+    }
+}

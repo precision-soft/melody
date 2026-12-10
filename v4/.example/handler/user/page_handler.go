@@ -8,13 +8,6 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-type CreateUserRequest struct {
-    Username string   `json:"username"`
-    Email    string   `json:"email"`
-    Password string   `json:"password"`
-    Roles    []string `json:"roles"`
-}
-
 func ListPageHandler() melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
         return page.Html(runtimeInstance, request, nethttp.StatusOK, page.UsersHtml), nil

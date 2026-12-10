@@ -22,7 +22,11 @@ func (instance *Configuration) registerDefaultParameters(
 func (instance *Configuration) registerKeylessParameter(name string, template string) {
     instance.refuseDuplicateDefault(name, name)
 
-    instance.parameters[name] = newParameter(name, template, template, true)
+    /* no key feeds it, so the name identifies it as it does a runtime parameter */
+    parameter := newParameter("", template, template, true)
+    parameter.name = name
+
+    instance.parameters[name] = parameter
 }
 
 func (instance *Configuration) registerFrameworkEnvironmentKey(key configcontract.EnvironmentKey) {

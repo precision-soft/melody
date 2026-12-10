@@ -37,7 +37,7 @@ func (instance *CatalogReportRefreshCommand) Flags() []melodyclicontract.Flag {
     return nil
 }
 
-/* Run is what the schedule calls, so every request finds a warm reading rather than paying for it on a cold cache. The run is one unit under the archive's lock, taken first: a process that cannot take it skips the whole run and says so. The archive is written before the export, because it is the durable half and depends on nothing the sink does; the sink's refusal takes the exit code after the row is there, and an unreachable archive takes it after the reading and the export. */
+/* Run takes the archive's lock first and writes the archive before the export, the durable half. */
 func (instance *CatalogReportRefreshCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
     reportService, resolveErr := melodyruntime.FromRuntimeByType[*reporting.CatalogReportService](runtimeInstance)
     if nil != resolveErr {
@@ -75,9 +75,7 @@ func (instance *CatalogReportRefreshCommand) Run(runtimeInstance melodycontainer
     }
 
     if nil != exclusiveErr {
-        /* an ERROR taking the lock — the connection lost between the open and the advisory lock, a pool that
-           refused — is the archive being unreachable, the same case as a refusal of the open above: the
-           reading and the export go on without the archive, and the failure takes the exit code at the end */
+        /* a lock error is an unreachable archive: the reading and the export go on, the failure takes the exit code */
         return instance.refresh(runtimeInstance, reportService, exporter, writer, archiveOwnRefusalOrWrapped("catalog report refresh: the archive's lock could not be taken", exclusiveErr))
     }
 
@@ -123,10 +121,7 @@ func (instance *CatalogReportRefreshCommand) refresh(
         archived = recorded
     }
 
-    /* the export is the second half of a refresh rather than a command of its own: the reading this run took
-       is the one a sink wants, and a separate command would either retake it or push whatever the cache
-       happened to hold. With no endpoint configured it does nothing, and a sink that refuses takes the
-       command's exit code with it — an export nobody received is not a refresh that worked. */
+    /* the export ships this run's reading, and a refusing sink fails the run */
     exported, exportErr := exporter.Export(runtimeInstance, reading)
 
     headers := []string{
@@ -157,7 +152,7 @@ func (instance *CatalogReportRefreshCommand) refresh(
         }
     }()
 
-    /* ARCHIVED false with no failure is the archive already holding a reading taken at this instant, two runs inside one second, which exits zero; the console says so, since the table alone cannot tell it from an archive that did not record the reading */
+    /* ARCHIVED false with no failure: the archive already holds a reading taken in this second */
     if nil == archiveFailure && false == archived {
         fmt.Fprintln(writer, "the archive already holds a reading taken at this instant; nothing new was recorded")
     }
@@ -168,8 +163,7 @@ func (instance *CatalogReportRefreshCommand) refresh(
         }
 
         if nil != archiveFailure {
-            /* both halves failed: the console names the archive's refusal — the one that names the database —
-               beside the sink's, and the exit carries both, so neither failure hides the other */
+            /* both halves failed: the console and the exit carry both, so neither hides the other */
             fmt.Fprintln(writer, "the archive did not record this reading: "+archiveFailure.Error())
             fmt.Fprintln(writer, "the sink did not receive it either: "+exportErr.Error())
 
@@ -197,20 +191,19 @@ func (instance *CatalogReportRefreshCommand) refresh(
     return nil
 }
 
-/* archiveOwnRefusalOrWrapped wraps a refusal of the archive with what was being done and carries the refusal's own words in the message: the cli engine renders a failure from its message alone, so the operator reads the step and whatever the refusal named, the database, the migration step or the advisory lock. The refusal stays the cause, so errors.Is still reaches it. */
+/* the cli engine renders a failure from its message alone, so the refusal's words are carried in it */
 func archiveOwnRefusalOrWrapped(headline string, cause error) error {
     return exception.NewError(headline+": "+cause.Error(), nil, cause)
 }
 
 var _ melodyclicontract.Command = (*CatalogReportRefreshCommand)(nil)
 
-/* archiveLockName is the one name the archive's writers contend on. It is a constant rather than a literal because the lock is only exclusion if every writer spells it identically — a second writer with a different spelling takes a different lock and both proceed. */
 const archiveLockName = "example.catalog.reading.archive"
 
-/* archiveLockTtl is not honoured as an expiry by the postgres backend: a session advisory lock lives exactly as long as the backend session that took it, so a process that dies mid-refresh releases it when its connection drops. It is a real lease all the same, because without postgres the locker under this name is the in-process one, which holds the lock for it and refuses an unlimited ttl; and RunExclusive reads it as the cadence it renews at, half of it, and the clock it demotes the run on, on either backend. */
+/* a postgres advisory lock lives as long as its session; the ttl still drives the renewal cadence */
 const archiveLockTtl = 30 * time.Second
 
-/* archiveLockerOf hands back the locker the run is taken under, so processes that overlap on one schedule record one reading between them; runs that do not overlap are two readings, keyed on the second each took. It is taken by name rather than through the general locker, which is redis when configured, because a lock held in the database being written cannot disagree with the write it guards; without postgres the locker under this name is the in-process one. It is registered on every wiring, so resolving it opens the postgres handle when there is one, and a refusal of that resolution is the archive being unreachable and is handed back. */
+/* a lock held in the database being written cannot disagree with the write it guards */
 func archiveLockerOf(runtimeInstance melodycontainercontract.Runtime) (melodylockcontract.Locker, error) {
     locker, lockerErr := melodyruntime.FromRuntime[melodylockcontract.Locker](
         runtimeInstance,

@@ -2,6 +2,7 @@ package otlp
 
 import (
     "context"
+    "errors"
     "fmt"
     "net/url"
     "strings"
@@ -91,12 +92,18 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
     }
 
     if true == strings.Contains(endpoint, "://") {
-        return nil, exception.NewError("otlp tracer provider endpoint is host:port without a scheme, Config.Insecure choosing the transport", exceptioncontract.Context{"argument": "endpoint", "endpoint": endpoint}, nil)
+        return nil, exception.NewError("otlp tracer provider endpoint is host:port without a scheme, Config.Insecure choosing the transport", exceptioncontract.Context{"argument": "endpoint", "endpoint": diagnosticEndpoint(endpoint)}, nil)
     }
 
     /* an endpoint the exporter's url parse refuses leaves its configuration as the environment set it, so it is refused before any option is built */
     if _, parseErr := url.Parse("http://" + endpoint); nil != parseErr {
-        return nil, exception.NewError("otlp tracer provider endpoint does not parse as a url authority", exceptioncontract.Context{"argument": "endpoint", "endpoint": endpoint}, parseErr)
+        /* the *url.Error spells the whole url, its credentials included, so only its reason is handed on */
+        var urlErr *url.Error
+        if true == errors.As(parseErr, &urlErr) {
+            parseErr = urlErr.Err
+        }
+
+        return nil, exception.NewError("otlp tracer provider endpoint does not parse as a url authority", exceptioncontract.Context{"argument": "endpoint", "endpoint": diagnosticEndpoint(endpoint)}, parseErr)
     }
 
     sampler, samplerErr := resolveSampler(config.Sampling)

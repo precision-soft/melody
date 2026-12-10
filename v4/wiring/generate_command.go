@@ -224,7 +224,7 @@ func (instance *GenerateCommand) Run(
     return nil
 }
 
-/* journalLineWriter carries the report into the journal, one record per line, in stdout mode, where the stream is the generated source. The count of what was registered is information; every other line names coverage the wiring lost and is a warning, so a journal read at warning keeps it. */
+/* the count of what was registered is information; every other line is a warning */
 type journalLineWriter struct {
     logger  loggingcontract.Logger
     command string
@@ -281,7 +281,6 @@ func pluralBinds(count int) string {
 /* globalBindReportPrefix is the one line the journal aggregates rather than repeats; the text is the generator's */
 const globalBindReportPrefix = "global bind "
 
-/* informationReportPrefixes are the report lines that state a fact of a scan that worked: the two counts, and the vendor trees stepped over, which cannot hold a service. The reach of a global bind is not among them: it is the only place an operator learns that one word bound many constructors, so its lines are journaled as one warning whose message carries the count and whose context carries them all. */
 var informationReportPrefixes = []string{
     "registered ",
     "skipped vendor directory: ",
@@ -309,7 +308,7 @@ func (instance *journalLineWriter) journalLine(line string) {
     instance.logger.Warning(line, loggingcontract.Context{"command": instance.command})
 }
 
-/* journal answers the application's logger, resolved through the runtime so the scope's logger wins, and the emergency logger when the runtime carries none. The two doors below are copied from the openapi generate command, since sharing them would need an exported symbol. When kernel.log_path is empty the emergency journal, stderr, carries the report, as the command's console journal also writes to stderr; either way the report stays off stdout, where the source goes. */
+/* copied from the openapi generate command, since sharing it would need an exported door */
 func (instance *GenerateCommand) journal(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
     if true == journalSharesStdout(runtimeInstance) {
         return logging.EmergencyLogger()
@@ -323,7 +322,6 @@ func (instance *GenerateCommand) journal(runtimeInstance containercontract.Runti
     return logger
 }
 
-/* journalSharesStdout reads what the container reads when it builds the logger: an empty log path, which made the journal write to stdout before a command's console journal moved to stderr. The configuration is read tolerantly, answering false when it is absent or fails to resolve. A logger the application substituted is not readable here, so such an application gives the command --out. */
 func journalSharesStdout(runtimeInstance containercontract.Runtime) bool {
     configuration, resolveErr := runtime.FromRuntime[configcontract.Configuration](runtimeInstance, config.ServiceConfig)
     if nil != resolveErr || nil == configuration {
@@ -413,14 +411,14 @@ func pluralConstructors(count int) string {
     return "constructors"
 }
 
-/* refusedWithItsReason writes a refusal and the cause chain beneath it to the operator's terminal, since the process's exit line prints the refusal's message alone and the reason of a refused read or write — a permission, a missing directory — lives in its cause. The chain goes to the error stream, where the engine reports a failure, never to the command's writer, which a redirected run sends to a file and which carries the generated source, and it is escaped as the engine escapes its own banner, since a path is the operator's own text; the refusal is answered unchanged, so the journal records the refusal's own message */
+/* the exit line prints the refusal's message alone, so the cause chain is written here */
 func refusedWithItsReason(commandContext *clicontract.CommandContext, refusalErr error) error {
     errorWriter := io.Writer(os.Stderr)
     if false == exception.IsNil(commandContext.ErrWriter) {
         errorWriter = commandContext.ErrWriter
     }
 
-    _, _ = fmt.Fprintln(errorWriter, internal.EscapeControlCharacters(readableCauseChain(exception.BuildCauseChain(refusalErr, causeChainDepthOf(commandContext)))))
+    _, _ = fmt.Fprintln(errorWriter, internal.EscapeDiagnosticText(readableCauseChain(exception.BuildCauseChain(refusalErr, causeChainDepthOf(commandContext)))))
 
     return refusalErr
 }

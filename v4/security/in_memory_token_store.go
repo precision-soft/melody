@@ -1,8 +1,11 @@
 package security
 
 import (
+    "container/list"
     "crypto/rand"
     "errors"
+    "hash/maphash"
+    "strconv"
     "sync"
     "time"
     "unicode/utf8"
@@ -33,6 +36,9 @@ type InMemoryTokenStoreConfig struct {
 
     /* MaxDeviceGenerations bounds the device revocation counters one user keeps, 1,024 by default; see .documentation/package/SECURITY.md. */
     MaxDeviceGenerations bound.Count
+
+    /* MaxRevokedUsers bounds the users whose revocation counters the store keeps. */
+    MaxRevokedUsers bound.Count
 }
 
 /* ErrTokenStoreFull is in the chain of a Put the in-memory store refused at InMemoryTokenStoreConfig.MaxEntries. */
@@ -59,6 +65,13 @@ var inMemoryTokenStoreMaxDeviceGenerationsRule = bound.Rule[int]{
     UnlimitedAdmitted: true,
 }
 
+var inMemoryTokenStoreMaxRevokedUsersRule = bound.Rule[int]{
+    Name:              "InMemoryTokenStoreConfig.MaxRevokedUsers",
+    Default:           100_000,
+    Minimum:           1,
+    UnlimitedAdmitted: true,
+}
+
 var inMemoryTokenStoreSweepIntervalRule = bound.Rule[time.Duration]{
     Name:              "InMemoryTokenStoreConfig.SweepInterval",
     Default:           time.Minute,
@@ -66,7 +79,7 @@ var inMemoryTokenStoreSweepIntervalRule = bound.Rule[time.Duration]{
     UnlimitedAdmitted: true,
 }
 
-/* NewInMemoryTokenStore resolves the configuration, panicking on a field below its minimum by name, and builds the store under an incarnation of its own, drawn at random: a JWT stamped by another store, a previous process's included, is refused by a validator reading this one. */
+/* NewInMemoryTokenStore builds the store under a random incarnation of its own. */
 func NewInMemoryTokenStore(config InMemoryTokenStoreConfig) *InMemoryTokenStore {
     maxEntries, maxEntriesErr := bound.Resolve(config.MaxEntries, inMemoryTokenStoreMaxEntriesRule)
     if nil != maxEntriesErr {
@@ -88,6 +101,11 @@ func NewInMemoryTokenStore(config InMemoryTokenStoreConfig) *InMemoryTokenStore 
         exception.Panic(exception.FromError(maxDeviceGenerationsErr))
     }
 
+    maxRevokedUsers, maxRevokedUsersErr := bound.Resolve(config.MaxRevokedUsers, inMemoryTokenStoreMaxRevokedUsersRule)
+    if nil != maxRevokedUsersErr {
+        exception.Panic(exception.FromError(maxRevokedUsersErr))
+    }
+
     clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "in-memory token store", "InMemoryTokenStoreConfig.Clock")
     if nil != clockErr {
         exception.Panic(exception.FromError(clockErr))
@@ -106,6 +124,13 @@ func NewInMemoryTokenStore(config InMemoryTokenStoreConfig) *InMemoryTokenStore 
 
         maxDeviceGenerations:      maxDeviceGenerations.Value,
         deviceRaiseSequenceByUser: make(map[string]map[string]uint64),
+
+        maxRevokedUsers:        maxRevokedUsers.Value,
+        revokedUserOrder:       list.New(),
+        revokedUserElements:    make(map[string]*list.Element),
+        incarnationByUser:      make(map[string]string),
+        foldEpochByBucket:      make(map[uint64]uint64),
+        foldBucketSeed:         maphash.MakeSeed(),
 
         incarnation: rand.Text(),
     }
@@ -134,6 +159,14 @@ type InMemoryTokenStore struct {
 
     /* drawn once per store: the counters live in this process's memory, so a stateless token stamped by a previous process, or by another store, carries another incarnation and is revoked */
     incarnation string
+
+    /* 0 is unlimited; a remembered user keeps the incarnation of its first revocation, any other one the incarnation of its bucket's fold epoch, which a fold raises, so a folded user's tokens are never answered current again */
+    maxRevokedUsers     int
+    revokedUserOrder    *list.List
+    revokedUserElements map[string]*list.Element
+    incarnationByUser   map[string]string
+    foldEpochByBucket   map[uint64]uint64
+    foldBucketSeed      maphash.Seed
 }
 
 func refuseNonUtf8TokenStoreUser(userIdentifier string) error {
@@ -505,9 +538,12 @@ func (instance *InMemoryTokenStore) RevokeAll(
     if false == exists {
         generations = make(map[string]uint64)
         instance.generationsByUser[userIdentifier] = generations
+        instance.incarnationByUser[userIdentifier] = instance.incarnationLocked(userIdentifier)
     }
 
     generations[revocationField(options.DeviceIdentifier)] += 1
+
+    instance.recordUserRevocationLocked(userIdentifier)
 
     if "" != options.DeviceIdentifier {
         instance.recordDeviceRaiseLocked(userIdentifier, options.DeviceIdentifier, generations)
@@ -518,6 +554,54 @@ func (instance *InMemoryTokenStore) RevokeAll(
     }
 
     return instance.revocationGenerationLocked(userIdentifier, options.DeviceIdentifier), nil
+}
+
+/* a user past MaxRevokedUsers folds the least recently revoked user out: its counters are dropped and its bucket's fold epoch raised, so its tokens, and those of the users of its bucket the store remembers nothing of, carry a stale incarnation */
+func (instance *InMemoryTokenStore) recordUserRevocationLocked(userIdentifier string) {
+    if 0 == instance.maxRevokedUsers {
+        return
+    }
+
+    if element, remembered := instance.revokedUserElements[userIdentifier]; true == remembered {
+        instance.revokedUserOrder.MoveToBack(element)
+    } else {
+        instance.revokedUserElements[userIdentifier] = instance.revokedUserOrder.PushBack(userIdentifier)
+    }
+
+    for instance.revokedUserOrder.Len() > instance.maxRevokedUsers {
+        oldest := instance.revokedUserOrder.Front()
+        foldedUser := instance.revokedUserOrder.Remove(oldest).(string)
+
+        delete(instance.revokedUserElements, foldedUser)
+        delete(instance.generationsByUser, foldedUser)
+        delete(instance.deviceRaiseSequenceByUser, foldedUser)
+        delete(instance.incarnationByUser, foldedUser)
+        instance.foldEpochByBucket[instance.foldBucketLocked(foldedUser)] += 1
+
+        /* the raised epoch refuses the tokens of every user of the bucket the store remembers nothing of, not only the folded user's */
+        instance.revokedSinceSweep = true
+    }
+}
+
+func (instance *InMemoryTokenStore) foldBucketLocked(userIdentifier string) uint64 {
+    return maphash.String(instance.foldBucketSeed, userIdentifier) % uint64(instance.maxRevokedUsers)
+}
+
+func (instance *InMemoryTokenStore) incarnationLocked(userIdentifier string) string {
+    if recorded, remembered := instance.incarnationByUser[userIdentifier]; true == remembered {
+        return recorded
+    }
+
+    if 0 == instance.maxRevokedUsers {
+        return instance.incarnation
+    }
+
+    epoch := instance.foldEpochByBucket[instance.foldBucketLocked(userIdentifier)]
+    if 0 == epoch {
+        return instance.incarnation
+    }
+
+    return instance.incarnation + "." + strconv.FormatUint(epoch, 10)
 }
 
 /* a device past MaxDeviceGenerations folds the oldest device counter into the user's, raising it: a dropped counter would start again from zero, so the fold revokes every token of the user rather than hand one back */
@@ -571,10 +655,10 @@ func (instance *InMemoryTokenStore) RevocationGeneration(
 func (instance *InMemoryTokenStore) revocationGenerationLocked(userIdentifier string, deviceIdentifier string) securitycontract.RevocationGeneration {
     generations, exists := instance.generationsByUser[userIdentifier]
     if false == exists {
-        return securitycontract.RevocationGeneration{Incarnation: instance.incarnation}
+        return securitycontract.RevocationGeneration{Incarnation: instance.incarnationLocked(userIdentifier)}
     }
 
-    generation := securitycontract.RevocationGeneration{User: generations[revocationUserField], Incarnation: instance.incarnation}
+    generation := securitycontract.RevocationGeneration{User: generations[revocationUserField], Incarnation: instance.incarnationLocked(userIdentifier)}
     if "" != deviceIdentifier {
         generation.Device = generations[revocationDeviceFieldPrefix+deviceIdentifier]
     }

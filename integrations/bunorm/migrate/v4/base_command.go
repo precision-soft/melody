@@ -2,6 +2,7 @@ package migrate
 
 import (
     "context"
+    "fmt"
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
@@ -21,7 +22,7 @@ type migrationUnlocker interface {
     Unlock(ctx context.Context) error
 }
 
-/* unlockMigrations reports a failed release both printed and returned, since a surviving lock row refuses every later migration and a command exiting 0 over it misleads the deploy script. The wrap names that the lock row stays held, its table and the unlock command that clears it; the bun error stays the cause, so errors.Is still reaches it. */
+/* unlockMigrations reports a failed release both printed and returned, since a surviving lock row refuses every later migration. */
 func unlockMigrations(ctx context.Context, unlocker migrationUnlocker, outputInstance *commandOutput, locksTable string, unlockCommand string, unlockTimeout time.Duration) error {
     /* an interrupted migration cancels the command context, and an unlock on it would leave the lock row behind */
     unlockContext, cancelUnlock := context.WithTimeout(context.WithoutCancel(ctx), unlockTimeout)
@@ -51,7 +52,6 @@ type baseCommand struct {
     unlockTimeout time.Duration
 }
 
-/* newBaseCommand fills the config's left-out strings with their defaults and resolves UnlockTimeout once, so every command constructor takes CommandConfig{} as RegisterCommands does, and a value outside its rule panics where the command is built, naming the field; a nil migration set is refused at construction, as RegisterCommands does, rather than at the command's invocation. */
 func newBaseCommand(migrations *migrate.Migrations, config CommandConfig) baseCommand {
     if nil == migrations {
         exception.Panic(exception.NewError("bunorm migrate: migrations are nil at the command's construction", map[string]any{"argument": "migrations"}, nil))
@@ -78,7 +78,7 @@ type migrationRun func(
     outputInstance *commandOutput,
 ) error
 
-/* run is the one entry door of every command of this set: the parsed posture, the output, the timer and the recovery, so a panicking migration is the failure of its command, never the death of the process. */
+/* run is the one entry of every command of this set; a panic outside a migration is rendered and re-raised to the cli kernel. */
 func (instance *baseCommand) run(
     name string,
     runtimeInstance containercontract.Runtime,
@@ -104,7 +104,6 @@ func (instance *baseCommand) run(
     return body(runtimeInstance, commandContext, outputInstance)
 }
 
-/* resolveMigrator answers the database this command acts on, the manager it belongs to, the migrator over it, the two tables it reads, and the release the caller must defer; the tables are read before the database is opened, and a migrator that cannot be built still releases the database. */
 func (instance *baseCommand) resolveMigrator(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
@@ -175,7 +174,7 @@ func (instance *baseCommand) resolveRegistry(runtimeInstance containercontract.R
     return runtime.FromRuntime[*bunorm.ManagerRegistry](runtimeInstance, instance.config.ManagerRegistryServiceId)
 }
 
-/* resolveDatabase answers the connection this command runs on, the label the output names it by, and the release its caller must defer, which releases the run's hold on the dedicated migration connection: that connection lifts the driver deadlines and recycles nothing, so it must not outlive the run. The release reports a failed close through the command's output as a warning, not as the verdict, and it runs before the json document is rendered, since the command defers it after the frame defers finish. */
+/* the migration connection lifts the driver deadlines and recycles nothing, so its release must not outlive the run */
 func (instance *baseCommand) resolveDatabase(
     runtimeInstance containercontract.Runtime,
     commandContext *clicontract.CommandContext,
@@ -232,11 +231,58 @@ func (instance *baseCommand) newMigrator(database *bun.DB, tables migrationTable
 
     return migrate.NewMigrator(
         database,
-        instance.migrations,
+        recoveringMigrations(instance.migrations),
         migrate.WithMarkAppliedOnSuccess(true),
         migrate.WithTableName(tables.migrations),
         migrate.WithLocksTableName(tables.locks),
     ), nil
+}
+
+type migrationFunc = func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error
+
+/* recoveringMigrations turns a migration panic into its error, so bun hands back the group it walked. */
+func recoveringMigrations(source *migrate.Migrations) *migrate.Migrations {
+    recovering := migrate.NewMigrations()
+    for _, migration := range source.Sorted() {
+        migration.Up = recoveringMigrationFunc(migration.Up, "up")
+        migration.Down = recoveringMigrationFunc(migration.Down, "down")
+        recovering.Add(migration)
+    }
+
+    return recovering
+}
+
+/* bun skips a nil Up or Down, so a nil one stays nil */
+func recoveringMigrationFunc(function migrationFunc, direction string) migrationFunc {
+    if nil == function {
+        return nil
+    }
+
+    return func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) (runErr error) {
+        defer func() {
+            recoveredValue := recover()
+            if nil == recoveredValue {
+                return
+            }
+
+            if exitError, isExitError := recoveredValue.(*exception.ExitError); true == isExitError && nil != exitError {
+                panic(recoveredValue)
+            }
+
+            runErr = exception.NewError(
+                "migration panicked",
+                map[string]any{
+                    "migration":      migration.Name,
+                    "direction":      direction,
+                    "recoveredType":  fmt.Sprintf("%T", recoveredValue),
+                    "recoveredValue": fmt.Sprintf("%v", recoveredValue),
+                },
+                exception.PanicCause(recoveredValue),
+            )
+        }()
+
+        return function(ctx, migrator, migration)
+    }
 }
 
 /* defaultManagerLabel is what managerLabel answers when neither the flag nor the options name a manager: the registry's default, which is asked for by no name. */
@@ -256,7 +302,7 @@ func (instance *baseCommand) managerLabel(commandContext *clicontract.CommandCon
     return managerName
 }
 
-/* journal answers the application's logger, resolved through the runtime so the scope's logger wins over the root's, and the emergency logger when the runtime carries none — a process that runs migrations without wiring a logger still has a journal of last resort. It resolves for itself rather than through the framework's LoggerFromRuntime, which files an emergency record of its own and answers nil where this door wants a fallback. */
+/* journal falls back to the emergency logger without filing an emergency record of its own. */
 func (instance *baseCommand) journal(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
     logger, resolveErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
     if nil != resolveErr || true == exception.IsNil(logger) {

@@ -36,7 +36,7 @@ var lockerReleaseTimeoutRule = bound.Rule[time.Duration]{
 /* MySQL refuses a user-level lock name longer than 64 characters, so a longer name is folded by boundedLockName */
 const mysqlLockNameMaxLength = 64
 
-/* NewLocker returns a lockcontract.Locker backed by MySQL user-level locks, each asked for as <namespace>:<name>; a session lock is no lease, so it does not answer SharedLeaseLocker; a nil database and a ReleaseTimeout outside its rule panic, the latter naming the field. */
+/* NewLocker returns a lockcontract.Locker backed by MySQL user-level locks, each asked for as <namespace>:<name>. */
 func NewLocker(database *bun.DB, config LockerConfig) *Locker {
     return newLocker(database, mustResolveLockerReleaseTimeout(config), config.Namespace)
 }
@@ -175,7 +175,16 @@ func (instance *mysqlLock) Release(runtimeInstance containercontract.Runtime) er
     releaseCtx, cancel := releaseContextFor(runtimeInstance, instance.releaseTimeout)
     defer cancel()
 
-    _, execErr := instance.connection.ExecContext(releaseCtx, "DO RELEASE_LOCK(?)", instance.lockName)
+    /* 1 is released; 0 another session holds it and NULL nobody does, a proxy having moved the session: that session is ended rather than pooled, so whatever it holds is freed with it */
+    var released sql.NullInt64
+    execErr := instance.connection.QueryRowContext(releaseCtx, "SELECT RELEASE_LOCK(?)", instance.lockName).Scan(&released)
+    if nil == execErr && (false == released.Valid || 1 != released.Int64) {
+        discardConnection(instance.connection)
+        instance.connection = nil
+
+        return exception.NewError("mysql lock release answered that this session does not hold the lock; a proxy that moves sessions cannot carry a named lock", map[string]any{"name": instance.name, "lockName": instance.lockName}, nil)
+    }
+
     closeErr := discardOrCloseConnection(instance.connection, execErr)
     instance.connection = nil
 
@@ -196,7 +205,7 @@ func (instance *mysqlLock) Release(runtimeInstance containercontract.Runtime) er
     return nil
 }
 
-/* releaseContextFor answers the context a release runs on: the caller's values without its cancellation, so a cancelled request context still releases instead of leaving the GET_LOCK held on a connection returned to the pool, and the earlier of the locker's budget and the caller's own deadline while that one is still ahead, so a caller's shorter release budget is honoured; a nil or typed-nil runtime releases on the locker's budget. A release cut by either deadline ends the session, which frees the lock server-side. */
+/* releaseContextFor drops the caller's cancellation, so a cancelled request still releases the GET_LOCK, and keeps its earlier deadline. */
 func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout time.Duration) (context.Context, context.CancelFunc) {
     base := context.Background()
     now := time.Now()
@@ -216,7 +225,7 @@ func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout
     return context.WithDeadline(base, deadline)
 }
 
-/* releaseOrphanedLock releases on a fresh context on the acquire error path, since GET_LOCK may have taken the lock server-side before Scan failed; when RELEASE_LOCK cannot be issued the session is ended instead, so a held lock never returns to the pool. */
+/* releaseOrphanedLock releases after a failed Scan, since GET_LOCK may have taken the lock server-side. */
 func releaseOrphanedLock(connection *sql.Conn, name string, releaseTimeout time.Duration) {
     releaseCtx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
     defer cancel()
@@ -263,7 +272,7 @@ func (instance *mysqlLock) Refresh(runtimeInstance containercontract.Runtime, op
     return nil
 }
 
-/* verifyPinnedLock asks the pinned session whether it still holds the named lock and leaves the pin in the state the answer implies, on a fresh bounded context so a cancelled request context is never read as a lost lock. "Held" keeps the pin; no answer is decided by the session's liveness, since a GET_LOCK lives exactly as long as its session and releasing on a stall would put a second holder in the exclusive section; "not held" returns the healthy connection to the pool and drops the pin. The cause is answered beside the verdict for Refresh to name. */
+/* verifyPinnedLock runs on a fresh bounded context, so a cancelled request context is never read as a lost lock. */
 func (instance *mysqlLock) verifyPinnedLock() (bool, error) {
     probeCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
     defer cancel()
@@ -295,7 +304,7 @@ func (instance *mysqlLock) verifyPinnedLock() (bool, error) {
     return false, nil
 }
 
-/* pinnedConnectionAlive reports whether the pinned session is still up, and therefore whether it still holds the GET_LOCK: MySQL keeps a named lock for exactly as long as the session that took it. It pings on a fresh, bounded context so a canceled or expired request context cannot make a live lock look lost, and it is deliberately not the same query as the refresh probe — the probe asks what the lock's state is, this asks whether there is still a session to hold one. */
+/* pinnedConnectionAlive pings on a fresh bounded context: a GET_LOCK lives exactly as long as its session. */
 func (instance *mysqlLock) pinnedConnectionAlive() bool {
     pingCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
     defer cancel()
@@ -303,14 +312,14 @@ func (instance *mysqlLock) pinnedConnectionAlive() bool {
     return nil == instance.connection.PingContext(pingCtx)
 }
 
-/* discardPinnedConnection ends the pinned session without attempting an unlock and clears the pin. It is for the case where that session is already gone: its named locks were released server-side when it died, so there is nothing left to release, and issuing RELEASE_LOCK on the replacement connection database/sql would hand out would release a lock this process does not hold. Mirrors the pgsql advisory-lock locker. */
+/* discardPinnedConnection issues no RELEASE_LOCK, which on a replacement connection would release a lock this process does not hold. */
 func (instance *mysqlLock) discardPinnedConnection() {
     discardConnection(instance.connection)
 
     instance.connection = nil
 }
 
-/* boundedLockName folds a lock name into a form MySQL's GET_LOCK accepts. Names within mysqlLockNameMaxLength characters are passed through unchanged so existing short names keep their exact server-side identity; a longer name is reduced to a deterministic 64-character form — a rune-safe prefix of the original name for readability, joined to an fnv-64a hash of the full name for uniqueness — mirroring the way the pgsql advisory-lock locker hashes an arbitrary-length name onto its integer key. */
+/* boundedLockName keeps a short name as is and folds a longer one into a prefix and an fnv-64a hash of the whole. */
 func boundedLockName(name string) string {
     if mysqlLockNameMaxLength >= utf8.RuneCountInString(name) {
         return name

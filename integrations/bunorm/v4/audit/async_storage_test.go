@@ -1085,8 +1085,8 @@ func TestAsyncStorage_CloseWithContext_ASecondCloserLeavesTheFirstClosersDrainAl
     defer cancelSpent()
     <-spentContext.Done()
 
-    if secondErr := storage.CloseWithContext(spentContext); nil != secondErr {
-        t.Fatalf("expected the second closer to answer nil at once, got %v", secondErr)
+    if secondErr := storage.CloseWithContext(spentContext); false == errors.Is(secondErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the second closer told at once that its context ended before the first close answered, got %v", secondErr)
     }
 
     select {
@@ -1492,10 +1492,10 @@ func TestAsyncStorage_TheCloseReadsTheCountersInOneSnapshotWhileTheWorkerSettles
         }
     }
 
-    _ = closeWithin(t, storage, closeContext, 5*time.Second)
+    firstErr := closeWithin(t, storage, closeContext, 5*time.Second)
 
-    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
-        t.Fatalf("second close: %v", closeErr)
+    if closeErr := storage.CloseWithContext(t.Context()); firstErr != closeErr {
+        t.Fatalf("expected the second close to answer the first one's %v, got %v", firstErr, closeErr)
     }
 }
 
@@ -2089,4 +2089,90 @@ func TestNewAsyncStorage_RefusesABatchSizeOutsideItsRuleNamingTheField(t *testin
     }()
 
     NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BatchSize: bound.Of(0)})
+}
+
+func TestAsyncStorage_ANilCloseContextMeansNoDeadline(t *testing.T) {
+    delegate := newRecordingStorage()
+    close(delegate.release)
+
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    //nolint:staticcheck // the nil context is the case under test
+    if closeErr := storage.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil context to close without a deadline, got %v", closeErr)
+    }
+
+    if 1 != delegate.count() {
+        t.Fatalf("expected the entry drained, got %d", delegate.count())
+    }
+
+    owner := NewRecorder(NewAsyncStorage(newReleasedRecordingStorage(), AsyncStorageConfig{}), RecorderConfig{OwnsStorage: true})
+    //nolint:staticcheck // the nil context is the case under test
+    if closeErr := owner.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected the recorder to close its storage without a deadline, got %v", closeErr)
+    }
+}
+
+func TestAsyncStorage_ASecondCloseWaitsForTheFirstClosesAnswer(t *testing.T) {
+    delegate := newRecordingStorage()
+    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+
+    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+    <-delegate.entered
+
+    firstAnswer := make(chan error, 1)
+    go func() {
+        firstAnswer <- storage.CloseWithContext(context.Background())
+    }()
+
+    /* the second call's context ends while the first close still drains: it is told so, never answered nil */
+    shortContext, cancelShort := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancelShort()
+    for {
+        storage.mutex.RLock()
+        closed := storage.closed
+        storage.mutex.RUnlock()
+        if true == closed {
+            break
+        }
+        time.Sleep(time.Millisecond)
+    }
+    if secondErr := storage.CloseWithContext(shortContext); nil == secondErr {
+        t.Fatalf("expected a second close whose context ended during the drain to be told so, got nil")
+    }
+
+    secondAnswer := make(chan error, 1)
+    go func() {
+        secondAnswer <- storage.CloseWithContext(context.Background())
+    }()
+
+    select {
+    case secondErr := <-secondAnswer:
+        t.Fatalf("expected the second close to wait for the drain, got %v", secondErr)
+    case <-time.After(50 * time.Millisecond):
+    }
+
+    close(delegate.release)
+
+    if firstErr := <-firstAnswer; nil != firstErr {
+        t.Fatalf("first close: %v", firstErr)
+    }
+    if secondErr := <-secondAnswer; nil != secondErr {
+        t.Fatalf("expected the second close to answer the first one's nil, got %v", secondErr)
+    }
+    if 1 != delegate.count() {
+        t.Fatalf("expected the entry stored, got %d", delegate.count())
+    }
+}
+
+func newReleasedRecordingStorage() *recordingStorage {
+    storage := newRecordingStorage()
+    close(storage.release)
+
+    return storage
 }

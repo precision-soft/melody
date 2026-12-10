@@ -3363,8 +3363,8 @@ func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercon
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options contract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *deleteCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options contract.AdmitOptions) (contract.AdmitResult, error) {

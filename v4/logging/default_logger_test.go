@@ -45,6 +45,21 @@ func TestDefaultLogger_WritesTheLevelLabelAndTheMessage(t *testing.T) {
     }
 }
 
+func TestDefaultLogger_EscapesTheInvisibleRunesOfADiagnostic(t *testing.T) {
+    logger := NewDefaultLogger(DefaultLoggerConfig{})
+
+    written := captureStandardLog(func() {
+        logger.Log(loggingcontract.LevelWarning, "user \u202eresu", loggingcontract.Context{"key": "a\u200bb"})
+    })
+
+    if true == strings.ContainsAny(written, "\u202e\u200b") {
+        t.Fatalf("expected no raw invisible rune in the record, got %q", written)
+    }
+    if false == strings.Contains(written, `user \u202eresu`) || false == strings.Contains(written, `a\u200bb`) {
+        t.Fatalf("expected the escaped spellings, got %q", written)
+    }
+}
+
 func TestDefaultLogger_EachLevelMethodFilesUnderItsOwnLevel(t *testing.T) {
     logger := NewDefaultLogger(DefaultLoggerConfig{})
 

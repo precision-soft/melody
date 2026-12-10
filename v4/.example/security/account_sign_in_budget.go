@@ -42,7 +42,7 @@ type UsernameFold func(username string) string
 /* AccountSignInBudgetConfig declares the per-account budget; Disabled leaves the password unmetered per account, the per-address budget of the door still in front of it. */
 type AccountSignInBudgetConfig struct {
     Disabled bool
-    /* ClientAddress names the client in the spent budget's journal line, the resolver the door's per-address limiter charges, so the record never names an address only the kernel's wider proxy list believes; nil reads melodymiddleware.KernelAttestedClientIp */
+    /* ClientAddress names the client in the spent budget's journal line; nil reads melodymiddleware.KernelAttestedClientIp. */
     ClientAddress func(request melodyhttpcontract.Request) string
 }
 
@@ -80,12 +80,17 @@ func (instance *AccountSignInBudget) Supports(request melodyhttpcontract.Request
 }
 
 func (instance *AccountSignInBudget) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
+    username, _ := loginCredentials(request)
+    key := AccountSignInBudgetKey(instance.fold(username))
+
+    /* the login failure line names the account by this digest, never by the name the client typed */
+    if attributes := request.Attributes(); nil != attributes {
+        attributes.Set(RequestAttributeLoginAccountDigest, strings.TrimPrefix(key, "account:"))
+    }
+
     if true == instance.disabled {
         return instance.primary.Authenticate(runtimeInstance, request)
     }
-
-    username, _ := loginCredentials(request)
-    key := AccountSignInBudgetKey(instance.fold(username))
 
     decision, spendErr := instance.spend(runtimeInstance, key)
     if nil != spendErr {
@@ -160,6 +165,9 @@ func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Run
         loggingcontract.Context{"account": strings.TrimPrefix(key, "account:"), "clientAddress": clientAddress},
     )
 }
+
+/* RequestAttributeLoginAccountDigest carries the digest of the folded username the sign-in named, the one the budget is keyed on */
+const RequestAttributeLoginAccountDigest = "example.login.account_digest"
 
 /* AccountSignInBudgetSpentMessage is the journal line of a sign-in refused on its account's spent budget */
 const AccountSignInBudgetSpentMessage = "account sign-in budget spent"

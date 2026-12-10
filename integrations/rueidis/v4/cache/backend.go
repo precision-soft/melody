@@ -21,6 +21,7 @@ import (
     "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
 )
 
 const backendPrefixSuffix = "cache:"
@@ -169,6 +170,8 @@ type Backend struct {
     maxKeyLength int
     callTimeout  time.Duration
     closed       atomic.Bool
+    /* readNodeRole asks a node ROLE; nil is redisnode.ReadRole, a test replaces it to stand a replica in */
+    readNodeRole func(ctx context.Context, node rueidis.Client) (redisnode.Role, error)
 }
 
 type roundTripContext func() (context.Context, context.CancelFunc, func(error) error)
@@ -438,7 +441,12 @@ func (instance *Backend) Clear(runtimeInstance containercontract.Runtime) error 
 func (instance *Backend) deleteMatching(client rueidis.Client, roundTrip roundTripContext, pattern string) error {
     deleter := instance.newBatchDeleter(client, roundTrip)
 
-    for _, node := range client.Nodes() {
+    walkedNodes, walkedErr := instance.walkedNodes(client, roundTrip)
+    if nil != walkedErr {
+        return walkedErr
+    }
+
+    for _, node := range walkedNodes {
         if scanErr := scanNodeKeys(roundTrip, node, pattern, instance.scanCount, deleter.add); nil != scanErr {
             /* a failed batch reaches here already answered by its flush, so only the scan's own failure is wrapped */
             if true == deleter.failed {
@@ -450,6 +458,23 @@ func (instance *Backend) deleteMatching(client rueidis.Client, roundTrip roundTr
     }
 
     return deleter.flush()
+}
+
+/* walkedNodes asks every node rueidis knows its ROLE and answers the masters, plus a node whose role the server would not tell; a replica is skipped, and one that does not answer is skipped when a master names it */
+func (instance *Backend) walkedNodes(client rueidis.Client, roundTrip roundTripContext) ([]rueidis.Client, error) {
+    readNodeRole := instance.readNodeRole
+    if nil == readNodeRole {
+        readNodeRole = redisnode.ReadRole
+    }
+
+    return redisnode.Walked(client.Nodes(), func(address string, node rueidis.Client) (redisnode.Role, error) {
+        ctx, cancel, name := roundTrip()
+        defer cancel()
+
+        role, roleErr := readNodeRole(ctx, node)
+
+        return role, name(roleErr)
+    })
 }
 
 /* ClearByPrefix matches prefix literally, whatever glob characters it holds. */
@@ -865,7 +890,7 @@ func (instance *Backend) stripPrefix(fullKey string) string {
     return strings.TrimPrefix(fullKey, instance.prefix)
 }
 
-/* every node is scanned by the caller: on a cluster one node holds only its slice of the keyspace */
+/* the caller scans every master on its own cursor: on a cluster one master holds only its slice of the keyspace, and a replica holds a copy of its master's */
 func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern string, scanCount int, visit func(key string) error) error {
     cursor := uint64(0)
 

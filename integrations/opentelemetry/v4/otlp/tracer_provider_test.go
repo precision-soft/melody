@@ -205,6 +205,23 @@ func TestNewTracerProvider_RefusesAnEndpointTheUrlParseRefuses(t *testing.T) {
     }
 }
 
+func TestNewTracerProvider_ARefusedEndpointSpellsNoCredentialInItsCauses(t *testing.T) {
+    provider, providerErr := NewTracerProvider(tracerTestRuntime(), "user:s3cr3t-token@collector:43x18", Config{Protocol: ProtocolHttp, Insecure: true})
+    if nil != provider || nil == providerErr || false == strings.Contains(providerErr.Error(), "does not parse") {
+        t.Fatalf("expected the endpoint refused, got %v", providerErr)
+    }
+
+    for link := error(providerErr); nil != link; link = errors.Unwrap(link) {
+        if true == strings.Contains(link.Error(), "s3cr3t-token") {
+            t.Fatalf("expected no link of the chain to spell the credential, got %q", link.Error())
+        }
+    }
+
+    if true == strings.Contains(fmt.Sprint(exception.LogContext(providerErr, exception.LogContextOptions{CauseChainDepth: 8})), "s3cr3t-token") {
+        t.Fatalf("expected the log context to spell no credential")
+    }
+}
+
 func exportOneSpan(t *testing.T, endpoint string, config Config) {
     t.Helper()
 

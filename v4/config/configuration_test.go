@@ -60,6 +60,7 @@ func TestConfigurationEnvironmentOverridesDefaultsWhenNonEmpty(t *testing.T) {
         values: map[string]string{
             EnvironmentNameKey: EnvironmentProduction,
             HttpAddressKey:     ":9090",
+            SecretKey:          "0123456789abcdef0123456789abcdef",
         },
     }
 
@@ -1403,11 +1404,11 @@ func TestNewConfiguration_CleanStartWritesNothingToTheEmergencyLogger(t *testing
     }
 
     originalStderr := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writer
     defer func() {
         os.Stderr = originalStderr
-        logging.CloseEmergencyLogger()
+        logging.CloseEmergencyLogger(context.Background())
     }()
 
     captured := make(chan string, 1)
@@ -1424,7 +1425,7 @@ func TestNewConfiguration_CleanStartWritesNothingToTheEmergencyLogger(t *testing
 
     _, configurationErr := NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{})
 
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = originalStderr
     _ = writer.Close()
     output := <-captured

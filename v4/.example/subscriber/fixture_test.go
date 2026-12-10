@@ -290,6 +290,15 @@ func registerNamespacedCaches(containerInstance melodycontainercontract.Containe
         },
         melodycontainer.RegisterOptions{},
     )
+    /* the view counters share the catalogue's cache here, so a test reads them where it primed them */
+    melodycontainer.MustRegister(
+        containerInstance,
+        examplecache.ServiceProductViewCache,
+        func(resolver melodycontainercontract.Resolver) (examplecache.ProductViewCache, error) {
+            return catalogue, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
 }
 
 type namespacedFixture struct {

@@ -2,6 +2,7 @@ package http
 
 import (
     "net/url"
+    "slices"
     "strings"
 
     "github.com/precision-soft/melody/v4/config"
@@ -110,6 +111,9 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
     defaults := routeDefinition.Defaults()
     requirements := routeDefinition.Requirements()
 
+    /* the locale the router's gate will read: the emitted segment, else the route's default */
+    generatedLocale, localeGenerated := "", false
+
     for index, part := range patternParts {
         if 0 == index {
             continue
@@ -148,7 +152,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                     exceptioncontract.Context{
                         "routeName":           routeName,
                         "parameterName":       parameterName,
-                        "availableParameters": parameters,
+                        "availableParameters": diagnosticParameterNames(parameters),
                     },
                     nil,
                 )
@@ -177,7 +181,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                     exceptioncontract.Context{
                         "routeName":     routeName,
                         "parameterName": parameterName,
-                        "value":         value,
+                        "value":         internal.BoundDiagnosticText(value),
                     },
                     nil,
                 )
@@ -190,11 +194,15 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": parameterName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
                 }
+            }
+
+            if RouteAttributeLocale == parameterName {
+                generatedLocale, localeGenerated = value, true
             }
 
             resultParts = append(resultParts, url.PathEscape(value))
@@ -251,7 +259,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                         exceptioncontract.Context{
                             "routeName":           routeName,
                             "parameterName":       wildcardName,
-                            "availableParameters": parameters,
+                            "availableParameters": diagnosticParameterNames(parameters),
                         },
                         nil,
                     )
@@ -275,7 +283,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": wildcardName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
@@ -288,11 +296,15 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                             exceptioncontract.Context{
                                 "routeName":     routeName,
                                 "parameterName": wildcardName,
-                                "value":         value,
+                                "value":         internal.BoundDiagnosticText(value),
                             },
                             nil,
                         )
                     }
+                }
+
+                if RouteAttributeLocale == wildcardName {
+                    generatedLocale, localeGenerated = value, true
                 }
 
                 resultParts = append(resultParts, url.PathEscape(value))
@@ -326,11 +338,15 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": wildcardName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
                 }
+            }
+
+            if RouteAttributeLocale == wildcardName && 0 < len(catchAllSegments) {
+                generatedLocale, localeGenerated = strings.Join(catchAllSegments, "/"), true
             }
 
             for _, segment := range catchAllSegments {
@@ -341,7 +357,24 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
             break
         }
 
-        resultParts = append(resultParts, part)
+        /* a static is matched against the decoded segment and carries no %XX escape, so each percent sign is a literal one */
+        resultParts = append(resultParts, strings.ReplaceAll(part, "%", "%25"))
+    }
+
+    if false == localeGenerated {
+        generatedLocale = defaults[RouteAttributeLocale]
+    }
+
+    if locales := routeDefinition.Locales(); false == matchesLocale(locales, map[string]string{RouteAttributeLocale: generatedLocale}) {
+        return "", exception.NewError(
+            "route locale is not one the route serves",
+            exceptioncontract.Context{
+                "routeName": routeName,
+                "locale":    internal.BoundDiagnosticText(generatedLocale),
+                "locales":   locales,
+            },
+            nil,
+        )
     }
 
     if 0 == len(resultParts) {
@@ -366,6 +399,18 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
 }
 
 var _ httpcontract.UrlGenerator = (*UrlGenerator)(nil)
+
+/* diagnosticParameterNames names the supplied parameters without their values, which may carry a secret such as a reset token */
+func diagnosticParameterNames(parameters map[string]string) []string {
+    names := make([]string, 0, len(parameters))
+    for name := range parameters {
+        names = append(names, internal.BoundDiagnosticText(name))
+    }
+
+    slices.Sort(names)
+
+    return names
+}
 
 /* escapeCatchAllSegment reads back the %2F and %25 the matcher writes for a slash and a percent sign decoded inside one segment, any other percent sign kept as written, so a bound catch-all generates the path it was bound from */
 func escapeCatchAllSegment(segment string) string {

@@ -6,6 +6,7 @@ import (
     "encoding/hex"
     "errors"
     "io"
+    "io/fs"
     "math"
     "os"
     "path/filepath"
@@ -32,13 +33,13 @@ import (
 
 /* LocalStorageConfig configures the sweep of the temporary objects a crash mid-write leaves; the zero value is the framework's. */
 type LocalStorageConfig struct {
-    /* TemporaryStaleAge is the age past which a later Put in the same directory sweeps a leftover temporary object, and how often a directory is swept at most; an in-flight Put refreshes its temporary's mtime with every write. 1h when left out, at least 1s, unlimited never sweeps. */
+    /* TemporaryStaleAge is the age past which a later Put in the same directory sweeps a leftover temporary object. */
     TemporaryStaleAge bound.Duration
 
     /* SweepBatchSize is how many names of a key's directory the sweep reads at a time; 256 when left out, at least 1, unlimited refused since a batch is held in memory. */
     SweepBatchSize bound.Count
 
-    /* MaxSweptDirectories is how many directories' last sweep time the storage remembers, so each is swept once per TemporaryStaleAge; past it the times are forgotten and the next Put of each directory sweeps again. 4096 when left out, at least 1, unlimited refused since each is held in memory. */
+    /* MaxSweptDirectories is how many directories' last sweep time the storage remembers. */
     MaxSweptDirectories bound.Count
 
     /* FileMode is the creation mode of every object and its metadata object, which the process umask narrows: DefaultLocalStorageFileMode when left out; permission bits only, the owner's read and write required. */
@@ -47,7 +48,7 @@ type LocalStorageConfig struct {
     /* DirectoryMode is the creation mode of the base directory and every missing directory of a key, which the process umask narrows: DefaultLocalStorageDirectoryMode when left out; permission bits only, the owner's read, write and search required. */
     DirectoryMode os.FileMode
 
-    /* LockWaitTimeout is how long a Put or a Delete waits for the lock file of its key another process holds, retrying every 10ms doubling to 250ms, before refusing with ErrLocalStorageKeyLocked; 5s when left out, 0 refuses at once, unlimited refused. */
+    /* LockWaitTimeout is how long a Put or a Delete waits for the lock file of its key another process holds. */
     LockWaitTimeout bound.Duration
 }
 
@@ -83,7 +84,7 @@ var localStorageSweepBatchSizeRule = bound.Rule[int]{
     Minimum: 1,
 }
 
-/* NewLocalStorage stores the objects under baseDirectory, which is required, refusing a config field outside its rule by name; the directory is created and opened once here, so a path that cannot hold the objects is refused at construction, and every operation then reopens it. */
+/* NewLocalStorage stores the objects under baseDirectory, refusing at construction a path that cannot hold them. */
 func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStorage {
     if "" == baseDirectory {
         exception.Panic(exception.NewError("local storage base directory is empty", nil, nil))
@@ -157,7 +158,7 @@ func NewLocalStorage(baseDirectory string, config LocalStorageConfig) *LocalStor
     }
 }
 
-/* LocalStorage stores each object as a file under its base directory, its content type in a metadata object beside it; a directory flush failing after the renames is journaled and the Put answers nil. The writes of one key are serialized within the process and, on unix, across processes through a lock file of the key. */
+/* LocalStorage stores each object as a file under its base directory, its content type in a metadata object beside it. */
 type LocalStorage struct {
     baseDirectory       string
     temporaryStaleAge   bound.Resolved[time.Duration]
@@ -210,16 +211,27 @@ const (
     storageKeyLockFirstRetry = 10 * time.Millisecond
 
     storageKeyLockMaxRetry = 250 * time.Millisecond
+
+    storageKeyLockMaxReleasedRetries = 16
 )
 
-/* a refused open of the lock file is answered as it is, so a caller reads an absent directory */
-func (instance *LocalStorage) withKeyLock(root *os.Root, relativeKey string, key string, critical func()) error {
+/* storageSpaceExhausted reports a write refused for want of space or of quota */
+func storageSpaceExhausted(err error) bool {
+    return true == errors.Is(err, syscall.ENOSPC) || true == errors.Is(err, syscall.EDQUOT)
+}
+
+/* a refused open of the lock file is answered as it is, so a caller reads an absent directory; a removal whose lock file cannot be created for want of space or quota runs under the process's own lock, since it is what frees the space */
+func (instance *LocalStorage) withKeyLock(root *os.Root, relativeKey string, key string, removal bool, critical func()) error {
     unlockKey := instance.lockKey(relativeKey)
     defer unlockKey()
 
     lockFile, lockErr := instance.lockKeyFile(root, relativeKey, key)
     if nil != lockErr {
-        return lockErr
+        if false == removal || false == storageSpaceExhausted(lockErr) {
+            return lockErr
+        }
+
+        lockFile = nil
     }
     defer releaseStorageKeyLockFile(root, relativeKey, lockFile)
 
@@ -237,9 +249,10 @@ func (instance *LocalStorage) lockKeyFile(root *os.Root, relativeKey string, key
     lockKey := storageLockKey(relativeKey)
     deadline := time.Now().Add(instance.lockWaitTimeout)
     retry := storageKeyLockFirstRetry
+    releasedRetries := 0
 
     for {
-        lockFile, openErr := root.OpenFile(lockKey, os.O_CREATE|os.O_RDWR, instance.fileMode)
+        lockFile, openErr := openStorageKeyLockFile(root, lockKey, instance.fileMode)
         if nil != openErr {
             return nil, openErr
         }
@@ -254,9 +267,21 @@ func (instance *LocalStorage) lockKeyFile(root *os.Root, relativeKey string, key
             continue
         }
 
+        busy := errors.Is(lockErr, internal.ErrExclusiveFileLockBusy)
+        if true == busy {
+            storageKeyLockBusyObserved()
+        }
+
+        /* a holder releasing it and a sweep probing it both remove the file before they let it go, so a busy lock on a file its name does not reach is no holder to wait for */
+        if true == busy && storageKeyLockMaxReleasedRetries > releasedRetries && false == storageLockFileStillNamed(root, lockKey, lockFile) {
+            _ = lockFile.Close()
+            releasedRetries++
+            continue
+        }
+
         _ = lockFile.Close()
 
-        if false == errors.Is(lockErr, internal.ErrExclusiveFileLockBusy) {
+        if false == busy {
             return nil, lockErr
         }
 
@@ -273,6 +298,19 @@ func (instance *LocalStorage) lockKeyFile(root *os.Root, relativeKey string, key
         retry = min(2*retry, storageKeyLockMaxRetry)
     }
 }
+
+/* openStorageKeyLockFile opens the lock file for writing, as an exclusive flock emulated over NFS needs, and read-only only when the file refuses a write, another account sharing the base directory having created it; a test replaces it to fail */
+var openStorageKeyLockFile = func(root *os.Root, lockKey string, fileMode os.FileMode) (*os.File, error) {
+    lockFile, openErr := root.OpenFile(lockKey, os.O_CREATE|os.O_RDWR, fileMode)
+    if nil == openErr || false == errors.Is(openErr, fs.ErrPermission) {
+        return lockFile, openErr
+    }
+
+    return root.OpenFile(lockKey, os.O_CREATE|os.O_RDONLY, fileMode)
+}
+
+/* storageKeyLockBusyObserved runs when a lock file answered busy; a test replaces it to release the lock between the two */
+var storageKeyLockBusyObserved = func() {}
 
 func storageLockFileStillNamed(root *os.Root, lockKey string, lockFile *os.File) bool {
     heldInfo, heldErr := lockFile.Stat()
@@ -406,7 +444,7 @@ func (instance *LocalStorage) Put(
 
     var renameErr error
     var metadataErr error
-    lockErr := instance.withKeyLock(root, relativeKey, key, func() {
+    lockErr := instance.withKeyLock(root, relativeKey, key, false, func() {
         if renameErr = root.Rename(temporaryKey, relativeKey); nil != renameErr {
             return
         }
@@ -502,11 +540,17 @@ func removeStorageTemporaryObject(root *os.Root, temporaryKey string) {
     removeEmptiedStorageDirectories(root, filepath.Dir(temporaryKey))
 }
 
-/* removeEmptiedStorageDirectories removes directory and each parent up to the base while they are empty; a directory a concurrent Put filled refuses its removal, which ends the walk */
+/* a directory holding only lock files nobody holds counts as empty */
 func removeEmptiedStorageDirectories(root *os.Root, directory string) {
     for "." != directory && "/" != directory && "" != directory {
         if removeErr := root.Remove(directory); nil != removeErr {
-            return
+            if false == removeFreeLockFilesOfLockOnlyDirectory(root, directory) {
+                return
+            }
+
+            if retryErr := root.Remove(directory); nil != retryErr {
+                return
+            }
         }
 
         directory = filepath.Dir(directory)
@@ -545,7 +589,7 @@ const storageTemporaryStaleAge = 1 * time.Hour
 /* storageTemporaryObjectSuffix closes the name of every temporary object; the random part sits between the reserved prefix and it. */
 const storageTemporaryObjectSuffix = ".tmp"
 
-/* storageTemporaryPrefix names the reserved namespace of a key's temporary objects: a hidden name carrying the digest of the key's leaf, so no ordinary key shares it by accident, and a leaf of any length leaves room for the random part within one path component. */
+/* a hidden name carrying the digest of the key's leaf, so no ordinary key shares it */
 func storageTemporaryPrefix(relativeKey string) string {
     digest := sha256.Sum256([]byte(filepath.Base(relativeKey)))
 
@@ -594,13 +638,52 @@ func sweepStaleTemporaryObjects(root *os.Root, directory string, staleAge time.D
     }
 }
 
+/* removeFreeLockFilesOfLockOnlyDirectory removes the free lock files of a directory whose first names read are all lock files, a crashed holder's file otherwise keeping an emptied directory forever, and answers whether it read only lock files */
+func removeFreeLockFilesOfLockOnlyDirectory(root *os.Root, directory string) bool {
+    directoryFile, openErr := root.Open(directory)
+    if nil != openErr {
+        return false
+    }
+    defer directoryFile.Close()
+
+    names, _ := directoryFile.Readdirnames(storageLockOnlyDirectoryNames)
+    if 0 == len(names) || storageLockOnlyDirectoryNames <= len(names) {
+        return false
+    }
+
+    for _, name := range names {
+        if false == isStorageLockObjectName(name) {
+            return false
+        }
+    }
+
+    for _, name := range names {
+        removeFreeStorageLockFile(root, filepath.Join(directory, name))
+    }
+
+    return true
+}
+
+/* the names a directory that refused its removal is read for; one holding more is not emptied by a single removal */
+const storageLockOnlyDirectoryNames = 64
+
+/* openExistingStorageLockFile opens a lock file found on disk as openStorageKeyLockFile does, for writing first, without blocking on a file that is no regular one */
+func openExistingStorageLockFile(root *os.Root, lockKey string) (*os.File, error) {
+    lockFile, openErr := root.OpenFile(lockKey, os.O_RDWR|syscall.O_NONBLOCK, 0)
+    if nil == openErr || false == errors.Is(openErr, fs.ErrPermission) {
+        return lockFile, openErr
+    }
+
+    return root.OpenFile(lockKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
+
 /* only while holding its lock, so a live holder's file is never removed under it */
 func removeFreeStorageLockFile(root *os.Root, lockKey string) {
     if false == internal.ExclusiveFileLockSupported {
         return
     }
 
-    lockFile, openErr := root.OpenFile(lockKey, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+    lockFile, openErr := openExistingStorageLockFile(root, lockKey)
     if nil != openErr {
         return
     }
@@ -927,12 +1010,20 @@ func (instance *LocalStorage) Delete(
     defer root.Close()
 
     /* a directory is a prefix, not an object, and the leaf is read without following a symlink */
-    if info, lstatErr := root.Lstat(relativeKey); nil == lstatErr && true == info.IsDir() {
+    info, lstatErr := root.Lstat(relativeKey)
+    if nil == lstatErr && true == info.IsDir() {
         return exception.NewError("could not delete the storage object", map[string]any{"key": diagnosticStorageKey(key)}, storagecontract.ErrKeyIsDirectory)
     }
 
+    /* a key that names neither an object nor a metadata object has nothing to remove, so no lock file is created for it */
+    if true == storageObjectAbsent(lstatErr) {
+        if _, metadataErr := root.Lstat(storageMetadataKey(relativeKey)); true == storageObjectAbsent(metadataErr) {
+            return nil
+        }
+    }
+
     var removeErr error
-    lockErr := instance.withKeyLock(root, relativeKey, key, func() {
+    lockErr := instance.withKeyLock(root, relativeKey, key, true, func() {
         removeErr = root.Remove(relativeKey)
         if nil != removeErr && false == storageObjectAbsent(removeErr) {
             return

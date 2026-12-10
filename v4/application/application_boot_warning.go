@@ -199,15 +199,7 @@ func (instance *Application) refuseUnknownBootWarningCodes() {
 var _ applicationcontract.BootWarningRegistrar = (*moduleBootWarningRegistrar)(nil)
 var _ applicationcontract.HttpRouteBootWarningRegistrar = (*httpRouteBootWarningRegistrar)(nil)
 
-/* the log transport writes every message, a reset link or a one-time code included, to the journal in clear: a staging deployment may mean it, so it is a warning, not a refusal. Read where the warnings are written, after the services built at boot. */
-func (instance *Application) collectLogTransportOutsideDevelopment() {
-    if 0 == internal.LogTransportsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
-        return
-    }
-
-    instance.bootWarnings = append(instance.bootWarnings, instance.logTransportOutsideDevelopmentWarning())
-}
-
+/* a staging deployment may mean the log transport, so it is a warning, not a refusal */
 func (instance *Application) logTransportOutsideDevelopmentWarning() internal.BootWarning {
     return internal.BootWarning{
         Name:    internal.BootWarningNameMailerLogTransportOutsideDevelopment,
@@ -216,43 +208,80 @@ func (instance *Application) logTransportOutsideDevelopmentWarning() internal.Bo
     }
 }
 
-/* armLogTransportWarningAfterBoot writes the warning once for the first log transport a provider builds after the warnings were written, when the boot built none */
-func (instance *Application) armLogTransportWarningAfterBoot(logger loggingcontract.Logger, ignored []string) {
-    if 0 < internal.LogTransportsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() || true == slices.Contains(ignored, internal.BootWarningNameMailerLogTransportOutsideDevelopment) {
-        return
+/* builtValueWarning is a boot warning about a kind of value a provider may build at boot or after it: the boot writes it when one was built, and the first one built after the warnings were written writes it then */
+type builtValueWarning struct {
+    name    string
+    built   func() int64
+    arm     func(hook func()) func()
+    warning func() internal.BootWarning
+    /* httpOnly marks a value that serves http alone, a firewall's, so a console run does not warn of it */
+    httpOnly bool
+}
+
+func (instance *Application) builtValueWarnings() []builtValueWarning {
+    return []builtValueWarning{
+        {name: internal.BootWarningNameMailerLogTransportOutsideDevelopment, built: internal.LogTransportsBuilt, arm: internal.ArmLogTransportBuiltAfterBoot, warning: instance.logTransportOutsideDevelopmentWarning},
+        {name: internal.BootWarningNameTotpInMemoryReplayGuard, built: internal.InMemoryTotpReplayGuardsBuilt, arm: internal.ArmInMemoryTotpReplayGuardBuiltAfterBoot, warning: instance.totpInMemoryReplayGuardWarning, httpOnly: true},
+        {name: internal.BootWarningNameHmacInMemoryNonceGuard, built: internal.InMemoryHmacNonceGuardsBuilt, arm: internal.ArmInMemoryHmacNonceGuardBuiltAfterBoot, warning: instance.hmacInMemoryNonceGuardWarning, httpOnly: true},
+    }
+}
+
+/* the http process alone serves a firewall; a run without runtime flags is judged as one, the default mode */
+func (instance *Application) builtValueWarningApplies(warning builtValueWarning) bool {
+    if config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
+        return false
     }
 
-    var writeOnce sync.Once
+    if false == warning.httpOnly || nil == instance.runtimeFlags {
+        return true
+    }
 
-    instance.disarmLogTransportWarning = internal.ArmLogTransportBuiltAfterBoot(func() {
-        writeOnce.Do(func() {
-            internal.WriteBootWarning(logger, instance.logTransportOutsideDevelopmentWarning())
-        })
-    })
+    return config.ModeCli != instance.runtimeFlags.Mode()
+}
+
+/* collectBuiltValueWarnings files the warning of every kind of value the boot built */
+func (instance *Application) collectBuiltValueWarnings() {
+    for _, warning := range instance.builtValueWarnings() {
+        if 0 == warning.built() || false == instance.builtValueWarningApplies(warning) {
+            continue
+        }
+
+        instance.bootWarnings = append(instance.bootWarnings, warning.warning())
+    }
+}
+
+/* armBuiltValueWarningsAfterBoot writes each warning once for the first value of its kind a provider builds after the warnings were written, when the boot built none */
+func (instance *Application) armBuiltValueWarningsAfterBoot(logger loggingcontract.Logger, ignored []string) {
+    for _, warning := range instance.builtValueWarnings() {
+        if 0 < warning.built() || false == instance.builtValueWarningApplies(warning) || true == slices.Contains(ignored, warning.name) {
+            continue
+        }
+
+        var writeOnce sync.Once
+        warningOf := warning.warning
+
+        instance.disarmBuiltValueWarnings = append(instance.disarmBuiltValueWarnings, warning.arm(func() {
+            writeOnce.Do(func() {
+                internal.WriteBootWarning(logger, warningOf())
+            })
+        }))
+    }
 }
 
 /* a single replica may mean the in-process guard, so it is a warning, not a refusal */
-func (instance *Application) collectTotpInMemoryReplayGuardOutsideDevelopment() {
-    if 0 == internal.InMemoryTotpReplayGuardsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
-        return
-    }
-
-    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+func (instance *Application) totpInMemoryReplayGuardWarning() internal.BootWarning {
+    return internal.BootWarning{
         Name:    internal.BootWarningNameTotpInMemoryReplayGuard,
         Message: "a totp second factor authenticator was built on its default in-process replay guard: a code accepted by one replica can be replayed on another within its validity window; set TotpSecondFactorAuthenticatorConfig.ReplayGuard to a shared guard, or silence the code where one replica serves",
         Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "authenticators": internal.InMemoryTotpReplayGuardsBuilt()},
-    })
+    }
 }
 
 /* a single replica may mean the in-process guard, so it is a warning, not a refusal */
-func (instance *Application) collectHmacInMemoryNonceGuardOutsideDevelopment() {
-    if 0 == internal.InMemoryHmacNonceGuardsBuilt() || config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() {
-        return
-    }
-
-    instance.bootWarnings = append(instance.bootWarnings, internal.BootWarning{
+func (instance *Application) hmacInMemoryNonceGuardWarning() internal.BootWarning {
+    return internal.BootWarning{
         Name:    internal.BootWarningNameHmacInMemoryNonceGuard,
         Message: "an hmac token source was built on its default in-process nonce guard: an envelope accepted by one replica can be replayed once on every other within its validity window; set HmacTokenSourceConfig.NonceGuard to a shared guard, or silence the code where one replica serves",
         Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "sources": internal.InMemoryHmacNonceGuardsBuilt()},
-    })
+    }
 }

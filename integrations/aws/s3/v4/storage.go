@@ -286,7 +286,7 @@ func (instance *Storage) putMultipart(ctx context.Context, key string, normalize
     }
 
     /* a part is read whole before it is sent, so the body itself stops at the context's end, whatever path reached here */
-    body := &sourceFailureReader{source: &contextBoundReader{ctx: ctx, source: source}}
+    body := &sourceFailureReader{source: &contextBoundReader{key: key, ctx: ctx, source: source}}
     partSize := multipartPartSize(size, instance.config.unknownSizePartSize)
     buffer := make([]byte, partSize)
 
@@ -416,7 +416,7 @@ func validatedPutBody(ctx context.Context, key string, reader io.Reader, size in
     return bytes.NewReader(spooled.Bytes()), nil, nil
 }
 
-/* sizeCheckLookahead is the smallest buffer bufio accepts and all the lookahead a size check needs: one byte past the declared size. A read larger than that buffer goes straight into the caller's buffer, so a streaming body is never copied through it. */
+/* sizeCheckLookahead is the smallest buffer bufio accepts: a size check needs one byte past the declared size. */
 const sizeCheckLookahead = 16
 
 /* a reader returning (0, nil) forever would otherwise spin a core with no bound and no deadline */
@@ -426,7 +426,7 @@ func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, siz
     return &sizeCheckedReader{
         key:       key,
         size:      size,
-        source:    bufio.NewReaderSize(&contextBoundReader{ctx: ctx, source: source}, sizeCheckLookahead),
+        source:    bufio.NewReaderSize(&contextBoundReader{key: key, ctx: ctx, source: source}, sizeCheckLookahead),
         remaining: size,
     }
 }
@@ -437,7 +437,6 @@ type sizeCheckedReader struct {
     size        int64
     source      *bufio.Reader
     remaining   int64
-    emptyReads  int
     rejected    atomic.Bool
     lastByteErr error
 }
@@ -473,18 +472,7 @@ func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
         return read, instance.reject()
     }
 
-    if 0 < read || nil != readErr {
-        instance.emptyReads = 0
-
-        return read, readErr
-    }
-
-    instance.emptyReads++
-    if maximumEmptyBodyRead <= instance.emptyReads {
-        return 0, exception.NewError("object storage body stalled", map[string]any{"key": instance.key}, nil)
-    }
-
-    return 0, nil
+    return read, readErr
 }
 
 /* withholding the last declared byte is the atomicity mechanism, not an off-by-one: an over-read leaves the upload short and nothing lands at the key */
@@ -534,10 +522,12 @@ func (instance *sizeCheckedReader) reject() error {
     return declaredSizeMismatchError(instance.key, instance.size)
 }
 
-/* contextBoundReader stops feeding a body once the runtime context is done, so a client that stalls mid-upload cannot pin the spool or the upload past the request it belongs to. */
+/* contextBoundReader stops feeding a body once the runtime context is done, so a stalled client cannot pin the upload. */
 type contextBoundReader struct {
-    ctx    context.Context
-    source io.Reader
+    key        string
+    ctx        context.Context
+    source     io.Reader
+    emptyReads int
 }
 
 func (instance *contextBoundReader) Read(buffer []byte) (int, error) {
@@ -545,7 +535,19 @@ func (instance *contextBoundReader) Read(buffer []byte) (int, error) {
         return 0, ctxErr
     }
 
-    return instance.source.Read(buffer)
+    read, readErr := instance.source.Read(buffer)
+    if 0 < read || nil != readErr || 0 == len(buffer) {
+        instance.emptyReads = 0
+
+        return read, readErr
+    }
+
+    instance.emptyReads++
+    if maximumEmptyBodyRead <= instance.emptyReads {
+        return 0, exception.NewError("object storage body stalled", map[string]any{"key": instance.key}, nil)
+    }
+
+    return 0, nil
 }
 
 /* a failed seek reports no length; a failed restore is fatal, since the body would upload from the wrong offset */

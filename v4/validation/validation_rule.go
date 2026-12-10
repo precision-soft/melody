@@ -305,7 +305,7 @@ type parsedValidationTag struct {
     err   error
 }
 
-/* parsedValidationTagCache memoizes the parse of a validate tag, which applyFieldRules reaches once per element of an array. Tags are compile-time constants, so a request cannot grow the key space; the rules are shared, so every consumer copies a parameter map before handing it out. */
+/* tags are compile-time constants, so a request cannot grow the key space */
 var parsedValidationTagCache sync.Map
 
 func parseValidationTag(tag string) ([]validationRule, error) {
@@ -426,6 +426,20 @@ func parseValidationTagUncached(tag string) ([]validationRule, error) {
                                 "tag":    tag,
                                 "part":   part,
                                 "reason": "empty parameter name",
+                            },
+                            nil,
+                        )
+                    }
+
+                    /* a repeated parameter is refused like every other malformed shape, rather than the last one winning silently */
+                    if _, repeated := rule.parameters[key]; true == repeated {
+                        return nil, exception.NewError(
+                            "invalid validation tag syntax",
+                            exceptioncontract.Context{
+                                "tag":       tag,
+                                "part":      part,
+                                "reason":    "repeated parameter",
+                                "parameter": key,
                             },
                             nil,
                         )

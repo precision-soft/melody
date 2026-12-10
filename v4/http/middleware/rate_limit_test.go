@@ -1902,7 +1902,6 @@ func TestRateLimiter_TheInProcessLimitersAnswerTheDecision(t *testing.T) {
                 {Allowed: true, Remaining: 0, Limit: 3},
             } {
                 decision, allowErr := limiter.Allow(runtimeInstance, "client", httpcontract.AllowOptions{})
-                /* the window is the limiter's own name, only its presence is pinned */
                 window := decision.Window
                 decision.Window = ""
                 if nil != allowErr || "" == window || expected != decision {
@@ -2365,6 +2364,30 @@ func TestLimiters_AResetFreesAFullTableItHadFoundSpent(t *testing.T) {
 
         if false == subject.held("a") || true == subject.held("c") {
             t.Fatalf("%s: expected the spent key kept and the unspent one given up, got a=%t c=%t", subject.name, subject.held("a"), subject.held("c"))
+        }
+    }
+}
+
+func TestLimiters_ARefundNamingACallBeforeAResetLeavesTheLaterCallSpent(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(1, time.Hour, LimiterConfig{Clock: frozenClock}) {
+        refund := windowOf(subject.limiter, "key")
+        if resetErr := subject.limiter.Reset(rateLimitTestRuntime(), "key"); nil != resetErr {
+            t.Fatalf("%s: expected the reset answered, got %v", subject.name, resetErr)
+        }
+
+        frozenClock.Advance(time.Second)
+        if false == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected the call after the reset admitted", subject.name)
+        }
+
+        if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1, refund); nil != refundErr {
+            t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+        }
+
+        if true == allowedBy(subject.limiter, "key") {
+            t.Fatalf("%s: expected the refund of the reset call to leave the later call's unit spent", subject.name)
         }
     }
 }

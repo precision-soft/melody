@@ -641,7 +641,6 @@ func TestCompressedCache_ASweepBetweenTheTemporarysCreationAndItsLockLeavesNoEmp
     server.compressedCache.createTemporary = func(directory string, pattern string) (*os.File, error) {
         temporary, createErr := os.CreateTemp(directory, pattern)
         if nil == createErr {
-            /* another process's boot sweep */
             removeAbandonedCompressedCacheTemporary(temporary.Name())
         }
 
@@ -807,7 +806,6 @@ func TestCompressedCache_AProbeAnotherSweepRemovedStillFindsTheDirectoryWritable
     probeErr := probeCompressedCacheDirectoryCreating(t.TempDir(), func(directory string, pattern string) (*os.File, error) {
         probe, createErr := os.CreateTemp(directory, pattern)
         if nil == createErr {
-            /* another process's boot sweep */
             _ = os.Remove(probe.Name())
         }
 
@@ -866,5 +864,83 @@ func TestCompressedCache_SimultaneousColdRequestsDigestTheSourceOnce(t *testing.
         if "" == name || names[0] != name {
             t.Fatalf("expected every request named the one entry, got %v", names)
         }
+    }
+}
+
+func TestCompressedCache_AnEntryLargerThanTheCacheIsNotCompressedAgainBeforeTheBackoff(t *testing.T) {
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+    writes := countCompressedCacheWrites(cache)
+
+    clock := time.Unix(1_800_000_000, 0)
+    cache.now = func() time.Time {
+        return clock
+    }
+
+    cache.maxTotalBytes = 1
+    for range 3 {
+        if _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip"); "" != headers.Get("Content-Encoding") {
+            t.Fatalf("expected identity for an entry larger than the cache, got %v", headers)
+        }
+    }
+
+    if 1 != writes.Load() {
+        t.Fatalf("expected one compression within the backoff, got %d", writes.Load())
+    }
+
+    clock = clock.Add(time.Minute)
+    cache.maxTotalBytes = -1
+    if _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip"); "gzip" != headers.Get("Content-Encoding") || 2 != writes.Load() {
+        t.Fatalf("expected the entry written again once the backoff ran, got %v after %d writes", headers, writes.Load())
+    }
+}
+
+func closedCompressedCacheTemporary(directory string, pattern string) (*os.File, error) {
+    temporary, createErr := os.CreateTemp(directory, pattern)
+    if nil == createErr {
+        _ = temporary.Close()
+    }
+
+    return temporary, createErr
+}
+
+func TestCompressedCache_ALockTheFileSystemRefusesArmsTheDirectoryBackoff(t *testing.T) {
+    if false == internal.ExclusiveFileLockSupported {
+        t.Skip("no advisory lock on this platform")
+    }
+
+    server, _, _ := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent, "other.js": compressedCacheTestContent}, nil)
+    cache := server.compressedCache
+
+    attempts := 0
+    cache.createTemporary = func(directory string, pattern string) (*os.File, error) {
+        attempts = attempts + 1
+
+        return closedCompressedCacheTemporary(directory, pattern)
+    }
+
+    for _, target := range []string{"/app.js", "/other.js"} {
+        if _, headers, _ := serveReaderTest(t, server, http.MethodGet, target, "Accept-Encoding", "gzip"); "" != headers.Get("Content-Encoding") {
+            t.Fatalf("expected identity while the lock is refused, got %v", headers)
+        }
+    }
+
+    if 1 != attempts {
+        t.Fatalf("expected the directory backoff armed after one refused lock, got %d attempts", attempts)
+    }
+}
+
+func TestProbeCompressedCacheDirectory_RefusesADirectoryWhoseFileSystemRefusesTheLock(t *testing.T) {
+    if false == internal.ExclusiveFileLockSupported {
+        t.Skip("no advisory lock on this platform")
+    }
+
+    directory := t.TempDir()
+    if probeErr := probeCompressedCacheDirectoryCreating(directory, closedCompressedCacheTemporary); nil == probeErr {
+        t.Fatalf("expected the refused lock to refuse the directory")
+    }
+
+    if 0 != len(compressedCacheEntries(t, directory)) {
+        t.Fatalf("expected the probe removed, got %v", compressedCacheEntries(t, directory))
     }
 }

@@ -806,7 +806,12 @@ func (instance *FileServer) answer(
         headers.Set("Content-Length", formatContentLength(size))
     }
 
-    return nethttp.StatusOK, headers, file, true
+    /* an *os.File keeps its sendfile path and never answers (0, nil) */
+    if _, isOsFile := file.(*os.File); true == isOsFile {
+        return nethttp.StatusOK, headers, file, true
+    }
+
+    return nethttp.StatusOK, headers, newProgressBoundedFile(file), true
 }
 
 /* unsatisfiableHeaders keep what a 416 states, so no cache stores it as the representation: no type, coding, validator or Cache-Control */

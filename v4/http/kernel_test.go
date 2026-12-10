@@ -6709,7 +6709,7 @@ func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.R
     return false, nil
 }
 
-func (instance *failingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *failingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -6721,7 +6721,7 @@ func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract
     return false, nil
 }
 
-func (instance *panicOnceSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *panicOnceSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -6733,7 +6733,7 @@ func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontra
     return false, nil
 }
 
-func (instance *loadFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *loadFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -6745,7 +6745,7 @@ func (instance *operationCountingSessionStorage) Touch(runtimeInstance container
     return false, nil
 }
 
-func (instance *operationCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *operationCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -6757,7 +6757,7 @@ func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercon
     return false, nil
 }
 
-func (instance *outageCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *outageCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -6863,7 +6863,7 @@ func (instance *writeFailingSessionStorage) Save(runtimeInstance containercontra
     return exception.MarkInfrastructureFailure(errors.New("READONLY You can't write against a read only replica."))
 }
 
-func (instance *writeFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *writeFailingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     atomic.AddInt64(&instance.shortens, 1)
 
     return false, exception.MarkInfrastructureFailure(errors.New("READONLY You can't write against a read only replica."))
@@ -7459,8 +7459,9 @@ func TestKernel_ATouchOfAClampedEntryWithoutItsWriteInstantRenewsTheCookieToTheC
     frozenClock.Advance(2 * time.Hour)
     later := serve()
     cookies := later.Result().Cookies()
-    if nethttp.StatusOK != later.Code || 1 != len(cookies) || sessionId != cookies[0].Value || int((47*time.Hour+59*time.Minute)/time.Second) != cookies[0].MaxAge {
-        t.Fatalf("expected the cookie renewed to the clamped end of the later read, got %d %+v", later.Code, cookies)
+    /* the first read stored the maximum as the entry's ttl, so the later read slides by the maximum */
+    if nethttp.StatusOK != later.Code || 1 != len(cookies) || sessionId != cookies[0].Value || int((48*time.Hour)/time.Second) != cookies[0].MaxAge {
+        t.Fatalf("expected the cookie renewed to the maximum, got %d %+v", later.Code, cookies)
     }
 }
 

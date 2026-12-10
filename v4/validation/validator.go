@@ -19,22 +19,21 @@ import (
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
-/* maxNestedValidationDepth is the default of ValidatorConfig.MaxNestingDepth, which bounds the recursive descent so a deeply nested payload cannot overflow the stack; reaching it is a validation error, never a pass, since the tags below were not enforced. */
+/* reaching it is a validation error, never a pass, since the tags below were not enforced */
 const maxNestedValidationDepth = 64
 
 /* the nesting encoding/json itself decodes, so the stack stays bounded */
 const maxNestingDepthCeiling = 10000
 
-/* maxRenderedMapKeyLength is the default of ValidatorConfig.MaxRenderedMapKeyLength, which bounds the bytes of a map key an error path spells. A key is chosen by the client and sits in the path of every element beneath it, so an unbounded key puts a full copy of itself into every rule's field name and every recorded error. 128 bytes keeps whole every key an application ordinarily indexes by (a UUID, a 64-byte hex digest, a slug, a header or locale name), and bounds n errors under a longer key at n times the bound. */
+/* a key is chosen by the client and sits in the path of every element beneath it */
 const maxRenderedMapKeyLength = 128
 
-/* maxValidationErrors is the default of ValidatorConfig.MaxErrors, which bounds the errors one Validate call collects. A client chooses how many elements a body holds, so the walk stops at the first error past the bound and the answer closes with one entry of the code ErrorLimitExceededCode instead. */
+/* a client chooses how many elements a body holds */
 const maxValidationErrors = 1000
 
-/* maxRenderedPathLength is the default of ValidatorConfig.MaxRenderedPathLength, which bounds the bytes of the path one entry spells. A client chooses how deep a body nests and how long its keys are, so a longer path is cut at its head and closed there by truncatedPathMarker: the tail keeps the member nearest the error, the useful end. 256 bytes keeps whole every path an application ordinarily validates, two keys of maxRenderedMapKeyLength included. */
+/* a client chooses how deep a body nests and how long its keys are */
 const maxRenderedPathLength = 256
 
-/* maxValidationAnswerBytes is the default of ValidatorConfig.MaxAnswerBytes, which bounds the bytes one answer spells in its paths and messages, so an answer and its log record keep a fixed ceiling whatever the document and whatever a constraint of the application answers; an ordinary answer, even one cut at maxValidationErrors, stays under it. */
 const maxValidationAnswerBytes = 512 << 10
 
 /* ErrorLimitExceededCode is the code of the entry that closes an answer cut at maxValidationErrors or at maxValidationAnswerBytes. */
@@ -132,7 +131,7 @@ func boundedPath(path string, limit int) string {
     return truncatedPathMarker + path[cut:]
 }
 
-/* cyclicReference identifies a pointer on the current descent path, so a reference cycle is validated once and then short-circuited. The set is path-scoped, since only an ancestor on the path closes a cycle; a shared non-cyclic pointer is validated under every path, which the memo of validationWalk keeps affordable. */
+/* path-scoped, since only an ancestor on the path closes a cycle */
 type cyclicReference struct {
     pointer   uintptr
     valueType reflect.Type
@@ -145,7 +144,7 @@ type validationMemoKey struct {
     depth     int
 }
 
-/* memoizedValidationError is one error of a memoized walk. An error under the walked path is kept relative to it and re-prefixed under any later path; an error a constraint answered under a field of its own is kept verbatim. An error of a constraint's own type is not memoized (see remember). */
+/* an error of a constraint's own type is kept verbatim, since re-spelling would change its type */
 type memoizedValidationError struct {
     verbatim      validationcontract.ValidationError
     relativeField string
@@ -173,7 +172,6 @@ func defaultValidationLimits() validationLimits {
     }
 }
 
-/* validationWalk is the state of one Validate call: the path-scoped set that closes reference cycles, the whole-call memo that answers a pointer already walked at the same depth with its first walk's errors, re-spelled under the new path, and the count of the errors and of the bytes the answer holds, which stops the walk at the first error past either bound. A walk cut short by an ancestor memoizes only what it saw; the ancestor's errors are reported under its own path. The paths stay whole during the walk, which the memo re-spells; they are cut once the answer is complete. */
 type validationWalk struct {
     runtime       containercontract.Runtime
     limits        validationLimits
@@ -229,7 +227,7 @@ func (instance *validationWalk) entryBytes(validationError validationcontract.Va
     return fieldBytes + len(validationError.Message())
 }
 
-/* remember files the errors of a finished walk under the key, each relative to the walked path. A walk that produced an error of a constraint's own type is not filed, since re-spelling would change that type, so such a node is walked again per path. */
+/* an error of a constraint's own type is not filed, since re-spelling would change that type */
 func (instance *validationWalk) remember(key validationMemoKey, walkedPath *validationPath, errors ValidationErrors) {
     memoized := make([]memoizedValidationError, 0, len(errors))
 
@@ -543,7 +541,6 @@ func (instance *Validator) validateInternal(runtimeInstance containercontract.Ru
     return errors
 }
 
-/* validateReflected drives the recursive cascade: it unwraps pointers and interfaces, skips nil and on-path references, answers a pointer already walked at this depth from the memo, and dispatches structs, slices, arrays and maps to their walkers. A scalar leaf falls through, its tag belonging to the owning struct. */
 func (instance *Validator) validateReflected(value reflect.Value, path *validationPath, depth int, walk *validationWalk) ValidationErrors {
     var errors ValidationErrors
 
@@ -680,7 +677,7 @@ func holdsNoValidationMember(value reflect.Value) bool {
 /* nestedTagBearingTypeCache memoizes typeCanCarryValidationTag: the answer is a property of the type alone, and the set of types a program validates is fixed when it is compiled. */
 var nestedTagBearingTypeCache sync.Map
 
-/* typeCanCarryValidationTag reports whether a validate tag is declared at or below targetType, so the depth cut tells a truncated subtree with unenforced constraints from one with none. An interface member counts as tag-bearing, since the walk enforces whatever it holds and its depth is client-controlled; the cut fails closed. */
+/* an interface member counts as tag-bearing, since the walk enforces whatever it holds */
 func typeCanCarryValidationTag(targetType reflect.Type) bool {
     if cached, exists := nestedTagBearingTypeCache.Load(targetType); true == exists {
         return cached.(bool)
@@ -730,7 +727,6 @@ type visibleFieldCandidate struct {
     route []int
 }
 
-/* structFieldStep is one step of a struct's validation plan: an exported embed whose own tag runs against the embed value, or a visible field under its json name; route is the field indexes from the walked struct, an embed between them dereferenced. */
 type structFieldStep struct {
     field    reflect.StructField
     route    []int
@@ -752,7 +748,7 @@ func structValidationPlan(structType reflect.Type) []structFieldStep {
     return stored.([]structFieldStep)
 }
 
-/* buildStructValidationPlan selects the fields of one json object, its own and those its embeds promote, resolved by encoding/json's dominance rules. Only the winners are validated, since only they are populated from a payload; the openapi mirror (collectStructFields) is kept in lockstep with this selection. */
+/* only the encoding/json dominance winners are validated, since only they are populated from a payload */
 func buildStructValidationPlan(structType reflect.Type) []structFieldStep {
     var plan []structFieldStep
 
@@ -1138,7 +1134,7 @@ func embeddedFieldPath(field reflect.StructField, path *validationPath) *validat
     return path.member(field.Name)
 }
 
-/* dominantVisibleField mirrors encoding/json's dominance pick and the openapi mirror's dominantEmbeddedField: a single candidate wins, exactly one json-named candidate beats the untagged ones, and anything else is an ambiguity nothing populates, so nothing is validated. */
+/* mirrors encoding/json's dominance pick and the openapi mirror's dominantEmbeddedField */
 func dominantVisibleField(group []visibleFieldCandidate) (visibleFieldCandidate, bool) {
     if 1 == len(group) {
         return group[0], true
@@ -1190,7 +1186,7 @@ func hasExplicitValidationJsonName(field reflect.StructField) bool {
     return "" != parts[0] && "-" != parts[0]
 }
 
-/* isPromotedValidationEmbed matches encoding/json's flattening and the openapi mirror's isPromotedEmbed: an anonymous struct, or pointer to one, without a json name flattens onto its parent, and a json-named embed is an ordinary field. An embedded time.Time flattens and contributes no name; promotesValidationTimeCodec settles the shape where it owns the whole body. */
+/* mirrors encoding/json's flattening and the openapi mirror's isPromotedEmbed */
 func isPromotedValidationEmbed(field reflect.StructField) bool {
     if false == field.Anonymous {
         return false
@@ -1219,7 +1215,7 @@ var validationJsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)
 /* validationTimeCodecCache memoizes promotesValidationTimeCodec: the answer is a property of the type alone, and the decode probe below is then offered to a type once instead of once per value validated. */
 var validationTimeCodecCache sync.Map
 
-/* promotesValidationTimeCodec reports a struct a payload can only spell as an RFC 3339 string, which populates nothing else in it, so its constraints are not enforced. It asks both the encoding half, which promotesValidationTimeEncoding keeps identical to the openapi mirror, and the decode half. */
+/* a struct spelled only as an RFC 3339 string populates nothing else, so its constraints are not enforced */
 func promotesValidationTimeCodec(structType reflect.Type) bool {
     if cached, exists := validationTimeCodecCache.Load(structType); true == exists {
         return cached.(bool)
@@ -1247,7 +1243,7 @@ func promotesValidationTimeEncoding(structType reflect.Type) bool {
     return 0 < depth && validationTimeType == origin
 }
 
-/* refusesValidationObjectBody asks encoding/json whether a throwaway value of the type decodes an empty object, since reflect cannot tell a promoted UnmarshalJSON from a declared one. A refusal means no body populates a sibling; an acceptance or a panic keeps the constraints enforced. */
+/* reflect cannot tell a promoted UnmarshalJSON from a declared one, so encoding/json is asked */
 func refusesValidationObjectBody(structType reflect.Type) (refuses bool) {
     defer func() {
         if recovered := recover(); nil != recovered {
@@ -1258,7 +1254,7 @@ func refusesValidationObjectBody(structType reflect.Type) (refuses bool) {
     return nil != json.Unmarshal([]byte("{}"), reflect.New(structType).Interface())
 }
 
-/* promotedValidationMarshalerOrigin must stay identical to the openapi mirror's promotedMarshalerOrigin: it reports which type declares the MarshalJSON in the value method set and at what depth, the shallowest winning and a tie promoting nothing. Unresolved (false) keeps the struct walked, the direction that keeps constraints enforced. */
+/* must stay identical to the openapi mirror's promotedMarshalerOrigin */
 func promotedValidationMarshalerOrigin(targetType reflect.Type, path map[reflect.Type]bool) (reflect.Type, int, bool) {
     if validationTimeType == targetType {
         return validationTimeType, 0, true
@@ -1400,6 +1396,11 @@ func (instance *Validator) validateMap(value reflect.Value, path *validationPath
         return errors
     }
 
+    /* a scalar value kind carries no rule, as for a sequence, so a large map[string]string is not reflected, sorted and walked entry by entry */
+    if false == sequenceElementCanCarryValidation(value.Type().Elem()) {
+        return errors
+    }
+
     truncated := false
     /* the entries are walked in key order, so the MaxErrors cut keeps the same entries for the same body */
     keys := value.MapKeys()
@@ -1537,7 +1538,7 @@ func (instance *Validator) validateRule(validationContext validationcontract.Val
     )
 }
 
-/* constraintCacheKey encodes a rule name and its parameters into one lookup key. Every component is length-prefixed and the parameter keys are sorted, so the encoding is injective: no two distinct (name, parameters) pairs can produce the same key whatever characters the tag spells them with. */
+/* every component is length-prefixed and the parameter keys sorted, so the key is injective */
 func constraintCacheKey(name string, parameters map[string]string) string {
     keys := make([]string, 0, len(parameters))
     for key := range parameters {

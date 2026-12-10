@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `lock.go`: `Acquire` on a held lock and `Refresh` ask the pinned session whether it still holds the advisory lock in `pg_locks`, so a session alive but no longer holding it, after `pg_advisory_unlock_all` or behind a transaction-pooling proxy, is ended and the lock taken afresh, or the refresh fails with `lock is no longer held`, where a ping answered it held; the README's Reentrant and Refresh lines follow.
 - `lock.go`: the release after a failed `pg_try_advisory_lock` unlocks only when the session holds the lock and returns a session that answers to the pool, where a healthy session that never took the lock was discarded after a server warning; the check parenthesises the key halves before their casts, since the driver writes a negative half inline and `-1::oid` reads as a minus applied to an oid, which refused the statement and discarded the session for every name with a negative half.
 - `OpenForMigration` refuses a typed-nil logger naming `pgsql.Provider.OpenForMigration.logger`, where the refusal named the `Open` it delegates to.
 - `ProviderConfig.TlsConfig` reaches the connector as a copy per open, the host filled in as its `ServerName` when it verifies and names none, where a configuration carrying only roots or a client certificate failed every open (`either ServerName or InsecureSkipVerify must be specified`) and a post-build hook changing the session changed the caller's shared configuration under every pool.

@@ -2,9 +2,12 @@ package websocket
 
 import (
     "context"
+    "encoding/base64"
     "errors"
     "fmt"
     nethttp "net/http"
+    "net/url"
+    "path/filepath"
     "runtime/debug"
     "strings"
     "sync/atomic"
@@ -36,7 +39,7 @@ type StreamHandlerConfig struct {
     /* WriteTimeout bounds one write: 10s by default, at least 1ms, unlimited refused. It is the default of every connection, which StreamConnectionOptions.WriteTimeout overrides. */
     WriteTimeout bound.Duration
 
-    /* ConnectionOptions declares what one connection overrides of the handler's configuration, called once per connection before the upgrade; nil overrides nothing. A value outside its rule refuses the connection before the upgrade, naming its StreamConnectionOptions field. */
+    /* ConnectionOptions declares what one connection overrides of the handler's configuration; nil overrides nothing. */
     ConnectionOptions func(runtimeInstance containercontract.Runtime, request httpcontract.Request) StreamConnectionOptions
 
     /* OriginPatterns are the origins Accept admits, the library's same-origin check when empty. */
@@ -51,7 +54,7 @@ type StreamHandlerConfig struct {
     /* IdleTimeout is the keepalive ping interval and the pong window, 30s by default, at least 1s. */
     IdleTimeout bound.Duration
 
-    /* CloseHandshakeGrace bounds the closing handshake on the teardown path: 1s by default, at least 1ms, unlimited refused. The handler returns within it even when the peer never echoes a 1011 close; the library then closes the transport itself within its own five seconds. */
+    /* CloseHandshakeGrace bounds the closing handshake on the teardown path. */
     CloseHandshakeGrace bound.Duration
 }
 
@@ -194,12 +197,17 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
     config := resolved.config
 
     return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        /* a request asking no upgrade is answered 426 before the hub is read or a slot taken, and unrecorded, so a scanner's plain GETs cost no slot and no journal line */
+        /* a request asking no upgrade is answered 426 before the hub is read or a slot taken, and unrecorded */
         if false == asksWebsocketUpgrade(request.HttpRequest()) {
             writer.Header().Set("Connection", "Upgrade")
             writer.Header().Set("Upgrade", "websocket")
             writer.WriteHeader(nethttp.StatusUpgradeRequired)
 
+            return nil, nil
+        }
+
+        /* a handshake the library would refuse is answered as it would, before the hub is read, so a client repeating a foreign Origin or a bad key holds no slot and writes no journal line */
+        if true == refuseHandshakeBeforeTheHub(writer, request.HttpRequest(), config.OriginPatterns) {
             return nil, nil
         }
 
@@ -365,13 +373,13 @@ func readLoop(
     }
 }
 
-/* maximumCallbackGraceFactor bounds, in ping intervals, how long a running OnMessage callback may excuse a timed-out ping. A pong is processed only inside connection.Read, which the reader leaves while the callback runs, but a callback that never returns would otherwise excuse every ping forever and leak the hijacked connection's descriptor, hub subscription and three goroutines; past the grace the connection is closed and the callback is left to finish on its own. */
+/* maximumCallbackGraceFactor bounds, in ping intervals, how long a running OnMessage callback may excuse a timed-out ping. */
 const maximumCallbackGraceFactor = 10
 
 /* StreamOverflowCloseReason is the close reason, beside 1008 policy violation, of a stream the hub disconnected because its client fell behind. */
 const StreamOverflowCloseReason = "the stream overflowed: events were missed"
 
-/* connectionLiveness lets the ping loop tell a peer that is gone from a connection that cannot carry a ping or a pong right now: a pong is processed only inside connection.Read, which the read loop leaves while it runs a synchronous OnMessage callback, and a ping is written only once the data frame being flushed has left the socket. The activity, callback-start and write marks are nanoseconds since base, a monotonic reading taken at accept, so a wall-clock step can neither let a wedged callback excuse pings past the grace nor reap a healthy connection. */
+/* a pong is processed only inside connection.Read, which the read loop leaves while a callback runs */
 type connectionLiveness struct {
     base                  time.Time
     lastActivityOffset    atomic.Int64
@@ -398,7 +406,7 @@ func (instance *connectionLiveness) enterCallback() {
     instance.callbacksRunning.Add(1)
 }
 
-/* leaveCallback refreshes the activity mark before it decrements the running count, never the reverse: a ping loop that observes callbacksRunning drop to zero must already see a fresh activity mark, or it would read the pre-callback timestamp as staleness and reap a healthy connection at the very moment the callback returns. */
+/* the activity mark is refreshed before the decrement, or the ping loop reads a stale mark and reaps a healthy connection */
 func (instance *connectionLiveness) leaveCallback() {
     instance.recordActivity()
     instance.callbacksRunning.Add(-1)
@@ -419,7 +427,7 @@ func (instance *connectionLiveness) writeInFlight() bool {
     return 0 < instance.writesRunning.Load()
 }
 
-/* cannotAnswer reports whether a pong could not have been processed even by a healthy peer. Either the ping was issued while a data frame was being flushed, and coder/websocket serialises control frames behind it, which excuses that one ping and a frame started after it only until writeGrace; a completed write is no evidence, since a write into a half-open connection succeeds while the send buffer has room. Or the reader is inside a callback still within its grace, or left one within the window; a callback past the grace excuses nothing, since holding the connection on its strength is what leaks it. */
+/* cannotAnswer reports whether a pong could not have been processed even by a healthy peer. */
 func (instance *connectionLiveness) cannotAnswer(
     writeInFlightAtPing bool,
     window time.Duration,
@@ -443,7 +451,7 @@ func (instance *connectionLiveness) cannotAnswer(
     return now-time.Duration(instance.lastActivityOffset.Load()) < window
 }
 
-/* pingLoop is the keepalive that detects a half-open or stalled client, which reads alone cannot on a broadcast stream that expects no client frames. Each tick sends a ping bounded by the interval; the read loop delivers the pong, and an unresponsive peer trips the timeout and cancels the connection context, unwinding the handler and the read loop. A ping issued during a synchronous OnMessage callback, or behind a data frame being flushed, times out however healthy the peer is, so a timed-out ping is death only when nothing excuses it and the peer was silent for two intervals; a write failure needs no grace. A successful ping records activity, the only liveness signal a receive-only client produces. */
+/* pingLoop detects a half-open client, which reads alone cannot on a stream that expects no client frames. */
 func pingLoop(
     ctx context.Context,
     cancel context.CancelFunc,
@@ -519,7 +527,7 @@ func dispatchOnMessage(
     return false
 }
 
-/* closeConnection marks the stream closed for Send, tears the socket down with the stream's close status and holds, bounded by StreamHandlerConfig.CloseHandshakeGrace, until the read loop has exited before the handler returns to the kernel, which keeps the request scope alive for a synchronous OnMessage callback resolving services against it. The bound is deliberately much shorter than the reaper's callback grace, because this wait is on the teardown path, where a long wait per wedged callback would stall hub shutdown and process exit; a callback that outruns it is abandoned, its next scope resolution panics, dispatchOnMessage recovers and logs it, and the message is lost by design. With a callback in flight the read loop is outside connection.Read, so a graceful Close cannot complete and would hold the transport for the library's five seconds while the deferred CloseNow loses the close CAS; CloseNow taken here wins it and frees the transport at once. With none in flight a graceful Close exchanges a close frame and the read loop's cancel frees the transport promptly. The grace is needed because connection.Close writes the close frame and waits for the peer's, which only the read loop reads; when that loop is wedged in a callback the handshake cannot complete, and coder/websocket would hold the handler goroutine and the hub subscription for five seconds. It reports whether a failure close handshake is still waiting for the peer's echo when the grace runs out, the handshake then owning the transport. */
+/* closeConnection waits for the read loop, since a running OnMessage callback still resolves services against the request scope. */
 func closeConnection(stream *streamConnection, liveness *connectionLiveness, readLoopDone <-chan struct{}, closeHandshakeGrace time.Duration, closeReason string) (handshakePending bool) {
     stream.closed.Store(true)
 
@@ -566,7 +574,7 @@ func writeMessageType(binary bool) coderwebsocket.MessageType {
     return coderwebsocket.MessageText
 }
 
-/* streamConnection is the StreamConnection of one accepted connection. writeLock serialises every data frame, the broadcast ones and those of Send, so at most one write runs and the liveness write mark always belongs to it; it is a channel so a writer waiting behind a slow frame stays bounded by its own write context. */
+/* writeLock is a channel so a writer waiting behind a slow frame stays bounded by its own write context */
 type streamConnection struct {
     connection        *coderwebsocket.Conn
     connectionContext context.Context
@@ -647,7 +655,7 @@ func (instance *streamConnection) pingWriteGrace(idleTimeout time.Duration) time
     return instance.writeTimeout + idleTimeout
 }
 
-/* connectionLogger is the logger of one connection, resolved while the request scope is alive. An error record whose logger is gone — none registered, or the scope closed before it was resolved — goes to the emergency logger rather than vanishing; a debug record is dropped. */
+/* connectionLogger sends an error record to the emergency logger when the scope's logger is gone. */
 type connectionLogger struct {
     logger loggingcontract.Logger
 }
@@ -663,6 +671,68 @@ func (instance connectionLogger) error(message string, err error, context except
     }
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{Extra: context}))
+}
+
+/* refuseHandshakeBeforeTheHub mirrors the checks of coder/websocket's Accept, which stays the judge. */
+func refuseHandshakeBeforeTheHub(writer nethttp.ResponseWriter, request *nethttp.Request, originPatterns []string) bool {
+    if false == request.ProtoAtLeast(1, 1) {
+        nethttp.Error(writer, fmt.Sprintf("WebSocket protocol violation: handshake request must be at least HTTP/1.1: %q", request.Proto), nethttp.StatusUpgradeRequired)
+
+        return true
+    }
+
+    if "13" != request.Header.Get("Sec-WebSocket-Version") {
+        writer.Header().Set("Sec-WebSocket-Version", "13")
+        nethttp.Error(writer, "unsupported WebSocket protocol version (only 13 is supported)", nethttp.StatusBadRequest)
+
+        return true
+    }
+
+    keys := request.Header.Values("Sec-WebSocket-Key")
+    if 1 != len(keys) {
+        nethttp.Error(writer, "WebSocket protocol violation: one Sec-WebSocket-Key is required", nethttp.StatusBadRequest)
+
+        return true
+    }
+
+    if decoded, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(keys[0])); nil != decodeErr || 16 != len(decoded) {
+        nethttp.Error(writer, "WebSocket protocol violation: invalid Sec-WebSocket-Key, must be a 16 byte base64 encoded string", nethttp.StatusBadRequest)
+
+        return true
+    }
+
+    if false == originRefused(request, originPatterns) {
+        return false
+    }
+
+    nethttp.Error(writer, "request Origin is not authorized", nethttp.StatusForbidden)
+
+    return true
+}
+
+func originRefused(request *nethttp.Request, originPatterns []string) bool {
+    origin := request.Header.Get("Origin")
+    if "" == origin {
+        return false
+    }
+
+    parsed, parseErr := url.Parse(origin)
+    if nil != parseErr {
+        return true
+    }
+
+    if true == strings.EqualFold(request.Host, parsed.Host) {
+        return false
+    }
+
+    for _, pattern := range originPatterns {
+        matched, matchErr := filepath.Match(strings.ToLower(pattern), strings.ToLower(parsed.Host))
+        if nil != matchErr || true == matched {
+            return false
+        }
+    }
+
+    return true
 }
 
 func asksWebsocketUpgrade(request *nethttp.Request) bool {

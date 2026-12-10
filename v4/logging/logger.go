@@ -50,9 +50,9 @@ func LogError(logger loggingcontract.Logger, err error) {
         if true == exception.IsNil(logger) {
             /* this fallback writes through the raw standard logger, so keeping one record on one line is its own duty */
             if 0 < len(enrichedContext) {
-                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(exceptionValue.Message())), internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
+                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(exceptionValue.Message())), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
             } else {
-                log.Printf("[%s] %s", levelUpper, internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(exceptionValue.Message())))
+                log.Printf("[%s] %s", levelUpper, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(exceptionValue.Message())))
             }
 
             return
@@ -79,9 +79,9 @@ func LogError(logger loggingcontract.Logger, err error) {
 
     if true == exception.IsNil(logger) {
         if 0 < len(enrichedContext) {
-            log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderedMessage)), internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
+            log.Printf("[ERROR] %s context=%v", internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderedMessage)), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
         } else {
-            log.Printf("[ERROR] %s", internal.EscapeControlCharacters(internal.RedactUrlUserInfoInText(renderedMessage)))
+            log.Printf("[ERROR] %s", internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderedMessage)))
         }
 
         return

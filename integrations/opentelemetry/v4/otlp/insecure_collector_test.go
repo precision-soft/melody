@@ -3,6 +3,7 @@ package otlp
 import (
     "bytes"
     "context"
+    "fmt"
     "strings"
     "testing"
 
@@ -11,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -133,5 +135,27 @@ func TestNewTracerProvider_JournalsAnInsecureExportOffThisMachine(t *testing.T) 
         if 0 < testCase.expected && false == strings.Contains(journal.String(), "collector.internal:4317") {
             t.Fatalf("%s: expected the warning to name the endpoint, got %q", name, journal.String())
         }
+    }
+}
+
+func TestDiagnosticEndpoint_WritesTheUserInformationAsXxxxx(t *testing.T) {
+    for endpoint, expected := range map[string]string{
+        "user:token@collector:4318":                 "xxxxx@collector:4318",
+        "https://user:p@ss@collector:4318/v1/traces": "https://xxxxx@collector:4318/v1/traces",
+        "collector:4318":                            "collector:4318",
+        "collector:4318/path@x":                     "collector:4318/path@x",
+    } {
+        if diagnostic := diagnosticEndpoint(endpoint); expected != diagnostic {
+            t.Fatalf("%s: expected %q, got %q", endpoint, expected, diagnostic)
+        }
+    }
+
+    if warning, warned := insecureCollectorWarningOf("user:token@collector.example.com:4318", Config{Insecure: true}); false == warned || "xxxxx@collector.example.com:4318" != warning.Context["endpoint"] {
+        t.Fatalf("expected the warning to name the endpoint without its token, got %v", warning.Context)
+    }
+
+    _, refusal := NewTracerProvider(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), "https://user:token@collector:4318", Config{})
+    if nil == refusal || true == strings.Contains(fmt.Sprint(exception.LogContext(refusal, exception.LogContextOptions{})), "token") {
+        t.Fatalf("expected the refusal to name the endpoint without its token, got %v", refusal)
     }
 }

@@ -33,7 +33,7 @@ func editorRuntime(t *testing.T) melodycontainercontract.Runtime {
     t.Helper()
 
     environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &stubEnvironmentSource{
-        values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction},
+        values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction, melodyconfig.SecretKey: "example-test-framework-secret-0123456789"},
     })
     if nil != environmentErr {
         t.Fatalf("new environment: %v", environmentErr)

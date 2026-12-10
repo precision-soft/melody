@@ -3,13 +3,16 @@ package security
 import (
     "html"
 
+    examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* NewDefaultAccessDeniedHandler answers a refusal of the session firewall. A browser is answered with a page that says what happened and offers the way out — home, back, and the logout door, since a signed-in account that lands on a page its role cannot open would otherwise be left on a dead end with no way to sign in as another — and an api client with the json refusal. */
+/* NewDefaultAccessDeniedHandler answers a refusal of the session firewall. */
 func NewDefaultAccessDeniedHandler(homePath string, logoutPath string) melodysecuritycontract.AccessDeniedHandler {
     return &defaultAccessDeniedHandler{
         homePath:   homePath,
@@ -24,9 +27,19 @@ type defaultAccessDeniedHandler struct {
 
 func (instance *defaultAccessDeniedHandler) Handle(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, decisionErr error) (melodyhttpcontract.Response, error) {
     if true == melodyhttp.PrefersHtml(request) {
+        /* the logout door checks the csrf token like any other form, so a client sending no Origin still signs out from here */
+        csrfToken, csrfTokenErr := melodyhttp.CsrfToken(request)
+        if nil != csrfTokenErr {
+            csrfToken = ""
+            examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning(
+                "access denied page rendered without its csrf token",
+                melodyexception.LogContext(csrfTokenErr, melodyexception.LogContextOptions{}),
+            )
+        }
+
         return melodyhttp.HtmlResponse(
             403,
-            accessDeniedPage(instance.homePath, instance.logoutPath),
+            accessDeniedPage(instance.homePath, instance.logoutPath, csrfToken),
         ), nil
     }
 
@@ -36,7 +49,7 @@ func (instance *defaultAccessDeniedHandler) Handle(runtimeInstance melodycontain
     ), nil
 }
 
-func accessDeniedPage(homePath string, logoutPath string) string {
+func accessDeniedPage(homePath string, logoutPath string, csrfToken string) string {
     return `<!doctype html>
 <html lang="en">
 <head>
@@ -56,7 +69,7 @@ func accessDeniedPage(homePath string, logoutPath string) string {
                     <div class="d-flex flex-wrap gap-2">
                         <a class="btn btn-outline-secondary" href="javascript:history.back()">Back</a>
                         <a class="btn btn-outline-secondary" href="` + html.EscapeString(homePath) + `">Home</a>
-                        <form method="post" action="` + html.EscapeString(logoutPath) + `" class="d-inline"><button class="btn btn-primary" type="submit">Log out</button></form>
+                        <form method="post" action="` + html.EscapeString(logoutPath) + `" class="d-inline"><input name="` + melodyhttp.DefaultCsrfFieldName + `" type="hidden" value="` + html.EscapeString(csrfToken) + `"/><button class="btn btn-primary" type="submit">Log out</button></form>
                     </div>
                 </div>
             </div>

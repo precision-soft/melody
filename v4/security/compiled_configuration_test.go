@@ -504,11 +504,107 @@ func TestNewCompiledFirewall_RefusesADoorPathWithoutAHandler(t *testing.T) {
     }
 }
 
+func TestNewCompiledFirewall_RefusesADoorServingASafeOrEmptyMethod(t *testing.T) {
+    for _, methods := range [][]string{{"GET"}, {"post", "head"}, {" "}, {"Options"}} {
+        for field, config := range map[string]CompiledFirewallConfig{
+            "CompiledFirewallConfig.LoginMethods":  {Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginPath: "/login", LoginHandler: &doorLoginHandler{}, LoginMethods: methods},
+            "CompiledFirewallConfig.LogoutMethods": {Name: "main", Matcher: NewPathPrefixMatcher("/"), LogoutPath: "/logout", LogoutHandler: &doorLogoutHandler{}, LogoutMethods: methods},
+        } {
+            expectPanicNamingField(t, field, func() {
+                _ = NewCompiledFirewall(config)
+            })
+        }
+    }
+}
+
+func TestNewCompiledFirewall_UpperCasesTheDoorMethods(t *testing.T) {
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        Name:          "main",
+        Matcher:       NewPathPrefixMatcher("/"),
+        LoginPath:     "/login",
+        LoginHandler:  &doorLoginHandler{},
+        LoginMethods:  []string{" post", "put"},
+        LogoutPath:    "/logout",
+        LogoutHandler: &doorLogoutHandler{},
+        LogoutMethods: []string{"delete"},
+    })
+
+    doors := firewall.Doors()
+    if 2 != len(doors) || "POST,PUT" != strings.Join(doors[0].Methods, ",") || "DELETE" != strings.Join(doors[1].Methods, ",") {
+        t.Fatalf("expected the door methods upper-cased, got %#v", doors)
+    }
+
+    if false == firewall.loginDoor.serves("POST") || false == firewall.logoutDoor.serves("DELETE") {
+        t.Fatal("expected the upper-cased methods served")
+    }
+}
+
+func TestNewCompiledFirewall_RefusesADoorTargetPathOutsideTheApplication(t *testing.T) {
+    for _, targetPath := range []string{"https://evil.example/", "//evil.example", "account"} {
+        for field, config := range map[string]CompiledFirewallConfig{
+            "CompiledFirewallConfig.LoginTargetPath":  {Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginPath: "/login", LoginHandler: &doorLoginHandler{}, LoginTargetPath: targetPath},
+            "CompiledFirewallConfig.LogoutTargetPath": {Name: "main", Matcher: NewPathPrefixMatcher("/"), LogoutPath: "/logout", LogoutHandler: &doorLogoutHandler{}, LogoutTargetPath: targetPath},
+        } {
+            expectPanicNamingField(t, field, func() {
+                _ = NewCompiledFirewall(config)
+            })
+        }
+    }
+}
+
 func TestNewCompiledFirewall_RefusesAChallengeHoldingALineBreak(t *testing.T) {
     for _, challenge := range []string{"Bearer\r\nSet-Cookie: forged=1", "Bearer\x00", "Bearer "} {
         expectPanicNamingField(t, "CompiledFirewallConfig.Challenge", func() {
             _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/"), Challenge: challenge})
         })
+    }
+}
+
+func challengeRefused(callback func()) (refused bool) {
+    defer func() {
+        if nil != recover() {
+            refused = true
+        }
+    }()
+
+    callback()
+
+    return false
+}
+
+func TestChallengeValidators_TheFirewallTheJsonEntryPointAndTheHttpErrorShareOneRule(t *testing.T) {
+    cases := []struct {
+        name    string
+        refused bool
+        value   string
+    }{
+        {name: "plain", refused: false, value: `Bearer realm="api"`},
+        {name: "zero width joiner", refused: false, value: "Bearer realm=\"a\u200db\""},
+        {name: "right-to-left override", refused: false, value: "Bearer realm=\"a\u202eb\""},
+        {name: "isolate", refused: false, value: "Bearer realm=\"a\u2066b\""},
+        {name: "tab", refused: true, value: "Bearer\trealm"},
+        {name: "carriage return", refused: true, value: "Bearer\rrealm"},
+        {name: "delete", refused: true, value: "Bearer\x7f"},
+        {name: "c1 next line", refused: true, value: "Bearer\u0085"},
+        {name: "line separator", refused: true, value: "Bearer\u2028"},
+        {name: "paragraph separator", refused: true, value: "Bearer\u2029"},
+        {name: "invalid utf-8", refused: true, value: "Bearer\xff"},
+    }
+
+    for _, currentCase := range cases {
+        firewallRefused := challengeRefused(func() {
+            _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "api", Matcher: NewPathPrefixMatcher("/"), Challenge: currentCase.value})
+        })
+        entryPointRefused := challengeRefused(func() {
+            _ = NewJsonEntryPoint(JsonEntryPointConfig{Challenge: currentCase.value})
+        })
+        httpErrorRefused := challengeRefused(func() {
+            _ = exception.NewHttpError(401, exception.HttpErrorConfig{Challenge: currentCase.value})
+        })
+
+        if currentCase.refused != firewallRefused || currentCase.refused != entryPointRefused || currentCase.refused != httpErrorRefused {
+            t.Fatalf("%s: expected refused %t from all three, got firewall %t, json entry point %t, http error %t", currentCase.name, currentCase.refused, firewallRefused, entryPointRefused, httpErrorRefused)
+        }
     }
 }
 

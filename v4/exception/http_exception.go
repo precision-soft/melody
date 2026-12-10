@@ -46,7 +46,7 @@ func (instance *HttpException) Unwrap() error {
     return instance.causeErr
 }
 
-/* the accessors answer a nil receiver: Message the empty string, StatusCode zero */
+/* the accessors answer a nil receiver: Message the empty string, StatusCode zero; a zero-value HttpException, built without NewHttpError, answers StatusCode 500 */
 func (instance *HttpException) Message() string {
     if nil == instance {
         return ""
@@ -104,6 +104,11 @@ func (instance *HttpException) CauseErr() error {
 func (instance *HttpException) StatusCode() int {
     if nil == instance {
         return 0
+    }
+
+    /* a status outside the error range only reaches here through the zero value, which would otherwise be served as a 200 carrying the error body */
+    if minimumHttpExceptionStatusCode > instance.statusCode || maximumHttpExceptionStatusCode < instance.statusCode {
+        return nethttp.StatusInternalServerError
     }
 
     return instance.statusCode

@@ -788,3 +788,14 @@ func TestBuildServicesBuiltAtBoot_TheWarningsCauseNumbersEveryLinkAfterTheFirst(
         t.Fatalf("expected the first link unnumbered and the next ones numbered from 1, got %q", cause)
     }
 }
+
+func TestBuiltAtBootCauseOf_RedactsACredentialTheFirstLinkCutWouldSplit(t *testing.T) {
+    password := "s3cr3tpassw0rd"
+    prefix := strings.Repeat("a", 512-len("postgres://app:")-6)
+    buildErr := errors.New(prefix + "postgres://app:" + password + "@db/app")
+
+    cause := builtAtBootCauseOf(buildErr)
+    if true == strings.Contains(cause, password[:6]) {
+        t.Fatalf("expected no part of the password written, got %q", cause)
+    }
+}

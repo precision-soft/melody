@@ -155,12 +155,17 @@ func (instance *ProductEventSubscriber) onProductDeleted() melodyeventcontract.E
             return productListCacheDeleteErr
         }
 
-        productViewsCacheDeleteErr := detachedCache.Delete(service.CacheKeyProductViews(payloadInstance.ProductId()))
+        detachedViewCache, viewBindErr := examplecache.ProductViewFromRuntime(melodyruntime.WithContext(runtimeInstance, context.WithoutCancel(runtimeInstance.Context())))
+        if nil != viewBindErr {
+            return viewBindErr
+        }
+
+        productViewsCacheDeleteErr := detachedViewCache.Delete(service.CacheKeyProductViews(payloadInstance.ProductId()))
         if nil != productViewsCacheDeleteErr {
             return productViewsCacheDeleteErr
         }
 
-        productDailyViewsCacheDeleteErr := detachedCache.Delete(service.CacheKeyProductDailyViews(payloadInstance.ProductId()))
+        productDailyViewsCacheDeleteErr := detachedViewCache.Delete(service.CacheKeyProductDailyViews(payloadInstance.ProductId()))
         if nil != productDailyViewsCacheDeleteErr {
             return productDailyViewsCacheDeleteErr
         }

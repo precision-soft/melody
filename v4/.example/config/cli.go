@@ -33,7 +33,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.
             kernelInstance.Clock(),
             welcomeAccountLookup(melodycontainer.Lazy[*service.UserService](kernelInstance.ServiceContainer(), service.ServiceUserService)),
         ),
-        cli.NewAuthenticationTokenCommand(instance.jwtKeys, instance.jwtCurrentKeyId),
+        cli.NewAuthenticationTokenCommand(instance.jwtKeys, instance.jwtCurrentKeyId, instance.deviceIdentifierMaximumBytes()),
         cli.NewInternalSignCommand(
             melodycontainer.Lazy[*melodysecurity.HmacEnvelopeSigner](kernelInstance.ServiceContainer(), ServiceInternalAuthSigner),
             instance.internalAuthSigner,

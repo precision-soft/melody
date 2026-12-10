@@ -35,6 +35,8 @@ func ruleCases() []ruleCase {
         {"excluded type without case", Candidate{StatusCode: 200, Headers: headers("Content-Type", "IMAGE/PNG"), AcceptEncoding: "gzip"}, defaultRules, RefusalExcludedContentType},
         {"not accepted", Candidate{StatusCode: 200, Headers: headers("Content-Type", "text/css"), AcceptEncoding: "gzip;q=0, br"}, defaultRules, RefusalNotAccepted},
         {"below the minimum", Candidate{StatusCode: 200, Headers: headers("Content-Type", "text/css", "Content-Length", "1023"), AcceptEncoding: "gzip"}, defaultRules, RefusalBelowMinimumSize},
+        {"no content", Candidate{StatusCode: 204, Headers: headers("Content-Type", "text/css"), AcceptEncoding: "gzip"}, defaultRules, RefusalBodilessStatus},
+        {"not modified", Candidate{StatusCode: 304, Headers: headers("Content-Type", "text/css"), AcceptEncoding: "gzip"}, defaultRules, RefusalBodilessStatus},
         {"at the minimum", Candidate{StatusCode: 200, Headers: headers("Content-Type", "text/css", "Content-Length", "1024"), AcceptEncoding: "gzip"}, defaultRules, RefusalNone},
     }
 }

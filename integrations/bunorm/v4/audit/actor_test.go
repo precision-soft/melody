@@ -1,6 +1,8 @@
 package audit
 
 import (
+    "fmt"
+    "strings"
     "context"
     "testing"
 )
@@ -35,4 +37,21 @@ func TestActorFromContext_IsBlindToAValueStoredUnderAnotherKey(t *testing.T) {
     if "" != ActorFromContext(ctx) {
         t.Fatalf("expected a foreign key to be invisible, got %q", ActorFromContext(ctx))
     }
+}
+
+func TestActorFromContext_ANilContextCarriesNoActorAndWithActorRefusesANilParentByName(t *testing.T) {
+    //nolint:staticcheck // the nil context is the case under test
+    if "" != ActorFromContext(nil) {
+        t.Fatalf("expected no actor from a nil context")
+    }
+
+    defer func() {
+        recovered := recover()
+        if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "audit actor parent context is nil") {
+            t.Fatalf("expected the nil parent refused by name, got %v", recovered)
+        }
+    }()
+
+    //nolint:staticcheck // the nil context is the case under test
+    _ = WithActor(nil, "user-1")
 }

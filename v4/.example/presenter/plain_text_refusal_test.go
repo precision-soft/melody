@@ -169,6 +169,18 @@ func TestPlainTextRefusal_KeepsOneEntryOnOneLine(t *testing.T) {
     }
 }
 
+func TestPlainTextRefusal_EscapesTheLineSeparatorsAndKeepsAZeroWidthJoiner(t *testing.T) {
+    response := plainTextRefusal(
+        nethttp.StatusBadRequest,
+        ApiResponse[any]{Errors: []string{"refused\u2028request id: forged\u2029x\u200dy"}},
+        "text/plain; charset=utf-8",
+    )
+
+    if body := responseBodyOf(t, response); false == strings.HasPrefix(body, `400 refused\u2028request id: forged\u2029x`+"\u200d"+"y\n") {
+        t.Fatalf("expected the separators escaped and the joiner kept, got %q", body)
+    }
+}
+
 type stringerValue string
 
 func (instance stringerValue) String() string {

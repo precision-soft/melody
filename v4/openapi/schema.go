@@ -15,7 +15,7 @@ var timeType = reflect.TypeOf(time.Time{})
 var jsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 var textMarshalerInterfaceType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 
-/* maximumSchemaDepth bounds the descent into a type. Generate runs inside the spec handler and a stack overflow is fatal and cannot be recovered, so reaching the bound degrades to an undescribed position instead; a stack backstop, not a figure a deployment tunes: a type nested sixty-four levels deep is not one a client reads from a document. */
+/* a stack overflow is fatal, so reaching the bound degrades to an undescribed position */
 const maximumSchemaDepth = 64
 
 /* schemaDepthLimitDescription marks a position where the bound stopped the generator; the schema there accepts any value, so the document stays well-formed and permissive. */
@@ -286,7 +286,7 @@ func buildStructSchema(
     return schema
 }
 
-/* embedTagRejectsAll reports whether a promoted embed's validate tag, which the validator runs against the embed value, rejects every payload, so the enclosing object is advertised unsatisfiable. A pointer embed under a nil-skipping constraint is over-approximated on purpose, fail-closed: the spec refuses more than the server, never less. */
+/* embedTagRejectsAll reports whether a promoted embed's validate tag rejects every payload. */
 func embedTagRejectsAll(field reflect.StructField) bool {
     validateTag := field.Tag.Get("validate")
 
@@ -557,7 +557,7 @@ func jsonStringOptionKind(field reflect.StructField) (reflect.Kind, bool) {
     return 0, false
 }
 
-/* quotedScalarSchema advertises the textual form the ",string" decoder accepts: base-10 digits for an integer, the two literals for a boolean, and no pattern for a float, whose grammar is wider than JSON's. The quoted "null" is advertised only where the validator accepts its decoded outcome, and an unsatisfiable scalar stays unsatisfiable. */
+/* ParseFloat accepts more than JSON's number grammar, so a quoted float takes no pattern */
 func quotedScalarSchema(original *Schema, valueKind reflect.Kind, isPointer bool) *Schema {
     quoted := &Schema{Type: "string", Nullable: original.Nullable}
 
@@ -651,7 +651,6 @@ func quotedNullAccepted(original *Schema, isPointer bool) bool {
     return true
 }
 
-/* recognizes the shapes applyEmptyValueSpace stamps on a scalar (the empty exclusive number window, the contradictory boolean enums) plus a genuinely empty greaterThan/lessThan window — for an integer including the adjacent-bounds window no whole number fits, such as the open interval (5, 6). */
 func scalarSchemaRejectsAll(schema *Schema) bool {
     if "integer" == schema.Type || "number" == schema.Type {
         if nil == schema.Minimum || nil == schema.Maximum ||
@@ -813,7 +812,7 @@ func isPromotedEmbed(field reflect.StructField) bool {
     return reflect.Struct == embedded.Kind()
 }
 
-/* promotesEmbeddedTimeCodec reports whether time.Time is the type an embedded MarshalJSON is promoted from, so the value is written as an RFC 3339 string. The validator's promotesValidationTimeCodec also asks the decode side, so the two differ on purpose and share promotedMarshalerOrigin. */
+/* differs from promotesValidationTimeCodec on purpose: the validator also asks the decode side */
 func promotesEmbeddedTimeCodec(structType reflect.Type) bool {
     if false == structType.Implements(jsonMarshalerInterfaceType) {
         return false
@@ -842,7 +841,7 @@ func declaresOwnCodec(targetType reflect.Type, codecInterfaceType reflect.Type) 
     return true == resolved && 0 == depth && targetType == origin
 }
 
-/* promotedMarshalerOrigin reports which type declares the MarshalJSON in the value method set and at what depth: the shallowest wins and a tie promotes nothing. It answers false where reflection cannot settle the question, and the caller keeps the object schema. */
+/* the shallowest wins and a tie promotes nothing */
 func promotedMarshalerOrigin(targetType reflect.Type, path map[reflect.Type]bool) (reflect.Type, int, bool) {
     return promotedCodecOrigin(targetType, jsonMarshalerInterfaceType, path)
 }
@@ -949,7 +948,7 @@ func jsonFieldName(field reflect.StructField) (string, bool) {
     return parts[0], false
 }
 
-/* isRequired lists a field required only when the validator turns its absence into a 400: notEmpty on every kind, notBlank on a pointer or a genuine string. On the other kinds notBlank makes the field unsatisfiable, which applyValidation lists required. */
+/* required only when the validator turns its absence into a 400 */
 func isRequired(field reflect.StructField, schema *Schema) bool {
     /* an omitted pointer or interface field dereferences to nothing, which notBlank rejects as "this field is required" */
     absenceIsNil := reflect.Ptr == field.Type.Kind() || reflect.Interface == field.Type.Kind()
@@ -1082,6 +1081,15 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
             applyReferencedCollectionFloor(schema, referencedKind)
         }
 
+        unmodeledRules := []string{}
+        for _, rule := range parsedTagRules(validateTag) {
+            if "" != rule.name && false == mirrorModelsRule(rule.name) {
+                unmodeledRules = append(unmodeledRules, rule.name)
+            }
+        }
+
+        noteUnmodeledRules(schema, unmodeledRules)
+
         return false
     }
 
@@ -1167,6 +1175,9 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
                     if nil == schema.MaxLength || 0 < *schema.MaxLength {
                         schema.MaxLength = &zeroLength
                     }
+                } else if false == patternReadsAlikeInEcmaScript(pattern) {
+                    /* OpenAPI patterns are ECMA-262, so a construct only RE2 reads is left out and named, under-constraining rather than contradicting */
+                    unmodeledRules = append(unmodeledRules, name)
                 } else {
                     patterns = append(patterns, pattern)
                 }
@@ -1318,14 +1329,7 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
         }
     }
 
-    if 0 < len(unmodeledRules) {
-        note := "the validator also applies `" + strings.Join(unmodeledRules, "`, `") + "`, which this document does not model; the server may refuse values the schema admits"
-        if "" != schema.Description {
-            note = schema.Description + "; " + note
-        }
-
-        schema.Description = note
-    }
+    noteUnmodeledRules(schema, unmodeledRules)
 
     if 1 == len(patterns) {
         schema.Pattern = patterns[0]
@@ -1350,7 +1354,6 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
     return false
 }
 
-/* referencedCollectionKind reports "array" for a named slice or array component, "object" for a named map, and "" otherwise, the stricter struct reading. The resolution is bounded three ways (reference-only chains, keys already followed, the generator's nesting bound), so it terminates on any components map. */
 func referencedCollectionKind(schema *Schema, components map[string]*Schema) string {
     reference := schema.Reference
     if "" == reference {
@@ -1474,13 +1477,78 @@ func liftValidationFacetsOntoReference(schema *Schema) {
     schema.AllOf = append(schema.AllOf, facets)
 }
 
+/* patternReadsAlikeInEcmaScript admits a pattern only of constructs RE2 and ECMA-262 both read the same way: flag and named groups, \A \z \Q \E, \p classes, \x{...}, POSIX classes and any other letter escape are refused */
+func patternReadsAlikeInEcmaScript(pattern string) bool {
+    if true == strings.Contains(pattern, "[[:") || true == strings.Contains(pattern, "[^[:") {
+        return false
+    }
+
+    for index := 0; index < len(pattern); index++ {
+        switch pattern[index] {
+        case '\\':
+            if index+1 >= len(pattern) {
+                return false
+            }
+
+            escaped := pattern[index+1]
+            index++
+
+            if ('a' <= escaped && 'z' >= escaped) || ('A' <= escaped && 'Z' >= escaped) {
+                switch escaped {
+                case 'd', 'D', 'w', 'W', 's', 'S', 'b', 'B', 'n', 'r', 't', 'f', 'v':
+                case 'x':
+                    if index+1 < len(pattern) && '{' == pattern[index+1] {
+                        return false
+                    }
+                default:
+                    return false
+                }
+            }
+        case '(':
+            if index+1 < len(pattern) && '?' == pattern[index+1] && (index+2 >= len(pattern) || ':' != pattern[index+2]) {
+                return false
+            }
+        }
+    }
+
+    return true
+}
+
+/* mirrorModelsRule names the rules applyValidation models, the ones its rule switch carries */
+func mirrorModelsRule(name string) bool {
+    switch name {
+    case "email", "min", "max", "regex", "alpha", "numeric", "alphanumeric", "notBlank", "notEmpty", "greaterThan", "lessThan":
+        return true
+    }
+
+    return false
+}
+
+/* noteUnmodeledRules names in the description the rules the document does not model; a $ref is wrapped in allOf first, since OpenAPI 3.0 ignores a sibling of $ref */
+func noteUnmodeledRules(schema *Schema, unmodeledRules []string) {
+    if 0 == len(unmodeledRules) {
+        return
+    }
+
+    note := "the validator also applies `" + strings.Join(unmodeledRules, "`, `") + "`, which this document does not model; the server may refuse values the schema admits"
+    if "" != schema.Description {
+        note = schema.Description + "; " + note
+    }
+
+    if "" != schema.Reference {
+        schema.AllOf = []*Schema{{Reference: schema.Reference}}
+        schema.Reference = ""
+    }
+
+    schema.Description = note
+}
+
 /* markFieldUnsatisfiable advertises a schema no value, null included, satisfies, for a validator that rejects the field outright: it clears Nullable and contradicts the value space. */
 func markFieldUnsatisfiable(schema *Schema) {
     schema.Nullable = false
     applyEmptyValueSpace(schema)
 }
 
-/* applyEmptyValueSpace contradicts the non-null value space without touching Nullable, for a validator that still accepts null: an impossible length, range, item count or property count per shape, and the object contradiction under allOf for a $ref. */
 func applyEmptyValueSpace(schema *Schema) {
     switch schema.Type {
     case "string":
@@ -1670,7 +1738,6 @@ func tagHasEmptyRegexPattern(validateTag string) bool {
     return false
 }
 
-/* tagRejectsReferencedValue reports whether a constraint rejects both the value a $ref stands for and its null: greaterThan, lessThan and notBlank always, notEmpty only for a struct component. The nil-skipping refusals belong to tagRefusesNonStringValue. */
 func tagRejectsReferencedValue(validateTag string, referencedKind string) bool {
     for _, rule := range parsedTagRules(validateTag) {
         name := rule.name
@@ -1700,7 +1767,6 @@ func tagRefusesNonStringValue(validateTag string) bool {
     return false
 }
 
-/* reports whether a validate tag carries a bare notEmpty, the constraint that floors the length of the collection a $ref stands for. A notEmpty carrying parameters never reaches this question: the validator fails such a rule closed and tagHasParametersOnNonParameterizable has already answered for it. */
 func tagRequiresNonEmptyValue(validateTag string) bool {
     for _, rule := range parsedTagRules(validateTag) {
         name := rule.name
@@ -1712,7 +1778,7 @@ func tagRequiresNonEmptyValue(validateTag string) bool {
     return false
 }
 
-/* tagRejectsAllViaNumericBound reports whether a min, max, greaterThan or lessThan bound is refused at construction, being no integer or a negative min/max, which rejects every value, nil included. A negative greaterThan/lessThan bound is legitimate. */
+/* a negative greaterThan/lessThan bound is legitimate */
 func tagRejectsAllViaNumericBound(validateTag string) bool {
     for _, rule := range parsedTagRules(validateTag) {
         name, parameters := rule.name, rule.parameters
@@ -1752,7 +1818,7 @@ type parsedTagRule struct {
     parameters map[string]string
 }
 
-/* parsedTagRulesCache memoizes the parse of a validate tag, which nine predicates read per field on every spec request. Nothing evicts, so a program that builds types with reflect.StructOf per request must not build their validate tags per request. */
+/* nothing evicts: a type built with reflect.StructOf per request must not build its tags per request */
 var parsedTagRulesCache sync.Map
 
 func parsedTagRules(validateTag string) []parsedTagRule {

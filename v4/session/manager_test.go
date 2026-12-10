@@ -849,7 +849,7 @@ func (instance *closeCountingStorage) Touch(containercontract.Runtime, string, b
     return false, nil
 }
 
-func (instance *closeCountingStorage) Shorten(containercontract.Runtime, string, bound.Duration) (bool, error) {
+func (instance *closeCountingStorage) Shorten(containercontract.Runtime, string, bound.Duration, sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2736,7 +2736,7 @@ func (instance *nilMapStorage) Touch(runtimeInstance containercontract.Runtime, 
     return false, nil
 }
 
-func (instance *nilMapStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *nilMapStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2748,7 +2748,7 @@ func (instance *ttlRecordingStorage) Touch(runtimeInstance containercontract.Run
     return false, nil
 }
 
-func (instance *ttlRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *ttlRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2760,7 +2760,7 @@ func (instance *probeFailingStorage) Touch(runtimeInstance containercontract.Run
     return false, nil
 }
 
-func (instance *probeFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *probeFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2772,7 +2772,7 @@ func (instance *writeFailingStorage) Touch(runtimeInstance containercontract.Run
     return false, nil
 }
 
-func (instance *writeFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *writeFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2784,7 +2784,7 @@ func (instance *deleteFailingStorage) Touch(runtimeInstance containercontract.Ru
     return false, nil
 }
 
-func (instance *deleteFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *deleteFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2796,8 +2796,8 @@ func (instance *blockingSaveStorage) Touch(runtimeInstance containercontract.Run
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *blockingSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *blockingSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *blockingSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2808,8 +2808,8 @@ func (instance *heldSaveStorage) Touch(runtimeInstance containercontract.Runtime
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *heldSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *heldSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *heldSaveStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2820,8 +2820,8 @@ func (instance *removingFailingStorage) Touch(runtimeInstance containercontract.
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *removingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *removingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *removingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2832,8 +2832,8 @@ func (instance *keepingFailingStorage) Touch(runtimeInstance containercontract.R
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *keepingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *keepingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *keepingFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2844,8 +2844,8 @@ func (instance *readCountingStorage) Touch(runtimeInstance containercontract.Run
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *readCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *readCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *readCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2856,8 +2856,8 @@ func (instance *deleteCountingStorage) Touch(runtimeInstance containercontract.R
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *deleteCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *deleteCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *deleteCountingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2868,7 +2868,7 @@ func (instance *storageCallCountingStorage) Touch(runtimeInstance containercontr
     return false, nil
 }
 
-func (instance *storageCallCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *storageCallCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     return false, nil
 }
 
@@ -2880,8 +2880,8 @@ func (instance *burialProbeStorage) Touch(runtimeInstance containercontract.Runt
     return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *burialProbeStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
-    return instance.inner.Shorten(runtimeInstance, sessionId, ttl)
+func (instance *burialProbeStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
+    return instance.inner.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *burialProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -3245,6 +3245,7 @@ func TestManager_RegenerateSession_CarriesTheAccountToTheNewIdAndCountsItOnce(t 
 
 type admitHookStorage struct {
     *InMemoryStorage
+    beforeAdmit  func()
     afterAdmit   func(evictedIds []string)
     failAdmits   int
     admitOptions []sessioncontract.AdmitOptions
@@ -3257,6 +3258,10 @@ func (instance *admitHookStorage) Admit(runtimeInstance containercontract.Runtim
         instance.failAdmits = instance.failAdmits - 1
 
         return sessioncontract.AdmitResult{}, errors.New("admit failed")
+    }
+
+    if nil != instance.beforeAdmit {
+        instance.beforeAdmit()
     }
 
     admission, admitErr := instance.InMemoryStorage.Admit(runtimeInstance, sessionId, account, options)
@@ -3435,22 +3440,29 @@ func TestManager_AdmitSession_MarksTheSaveBeforeTheAdmissionAndTheLoadTakesTheMa
     manager := NewManager(storage, ManagerConfig{})
 
     pendingAtAdmission := any(nil)
+    pendingAfterAdmission := any(nil)
 
     signedIn := mustSession(manager.NewSession(sessionRuntime()))
     signedIn.Set("userId", "u-1")
 
+    storage.beforeAdmit = func() {
+        storage.beforeAdmit = nil
+        stored, _, _ := storage.InMemoryStorage.Load(sessionRuntime(), signedIn.Id())
+        pendingAtAdmission = stored[SessionKeyAdmissionPending]
+    }
+
     storage.afterAdmit = func(evictedIds []string) {
         storage.afterAdmit = nil
         stored, _, _ := storage.InMemoryStorage.Load(sessionRuntime(), signedIn.Id())
-        pendingAtAdmission = stored[SessionKeyAdmissionPending]
+        pendingAfterAdmission = stored[SessionKeyAdmissionPending]
     }
 
     if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, "u-1"); nil != admitErr {
         t.Fatalf("unexpected admit error: %v", admitErr)
     }
 
-    if true != pendingAtAdmission {
-        t.Fatalf("expected the save before the admission marked pending, got %v", pendingAtAdmission)
+    if true != pendingAtAdmission || nil != pendingAfterAdmission {
+        t.Fatalf("expected the save before the admission marked pending and the admission to take the mark out, got %v then %v", pendingAtAdmission, pendingAfterAdmission)
     }
 
     loaded := mustSession(manager.Session(sessionRuntime(), signedIn.Id()))
@@ -3873,13 +3885,16 @@ func TestManager_Session_AStoredTtlAboveALoweredMaximumIsShortenedAtLoadWithoutM
                 t.Fatalf("expected the clamped ttl reported, got %s", ttl)
             }
 
+            /* the shorten stores the maximum as the entry's ttl, so the next read shortens nothing */
             data, _, _ := storage.Load(sessionRuntime(), sessionId)
-            if storedTtl.String() != data[SessionKeyTtl] || "u-1" != data["userId"] {
-                t.Fatalf("expected the values left as stored, got %v", data)
+            if "48h0m0s" != data[SessionKeyTtl] || "u-1" != data["userId"] {
+                t.Fatalf("expected the maximum stored as the ttl beside the values, got %v", data)
             }
 
             frozenClock.Advance(47 * time.Hour)
-            mustSession(manager.Session(sessionRuntime(), sessionId))
+            if laterRead := mustSession(manager.Session(sessionRuntime(), sessionId)); false == laterRead.(*Session).clampedUntil.IsZero() {
+                t.Fatalf("expected the %s entry's later read not clamped", storedTtl)
+            }
 
             frozenClock.Advance(time.Hour + time.Second)
 
@@ -4085,12 +4100,12 @@ func (instance *doorFailingStorage) Touch(runtimeInstance containercontract.Runt
     return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
 }
 
-func (instance *doorFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) (bool, error) {
+func (instance *doorFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
     if failErr := instance.fail("Shorten"); nil != failErr {
         return false, failErr
     }
 
-    return instance.Storage.Shorten(runtimeInstance, sessionId, ttl)
+    return instance.Storage.Shorten(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *doorFailingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -4929,8 +4944,18 @@ func assertPendingEntryAdmittedByTheTouch(t *testing.T, manager *Manager, storag
 
     requireNotStored(t, storage, older.Id())
 
-    if true != storedEntryValues(t, storage, pendingId)[SessionKeyAdmissionPending] {
-        t.Fatalf("expected the stored mark left for the next save, got %v", storedEntryValues(t, storage, pendingId))
+    if _, marked := storedEntryValues(t, storage, pendingId)[SessionKeyAdmissionPending]; true == marked {
+        t.Fatalf("expected the admission to take the stored mark out, got %v", storedEntryValues(t, storage, pendingId))
+    }
+
+    /* the next read-only request owes nothing, so it runs no admission */
+    reloaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    if true == AdmissionOwed(reloaded) {
+        t.Fatal("expected a later read to owe no admission")
+    }
+
+    if _, touchErr := manager.TouchSession(sessionRuntime(), reloaded); nil != touchErr || 1 != storage.admissions {
+        t.Fatalf("expected no second admission, got %d admissions and %v", storage.admissions, touchErr)
     }
 
     signedInSession(t, manager, sessionRuntime(), "account-1")
@@ -5310,19 +5335,22 @@ func TestManager_TouchSession_NeverMovesAClampedEntryPastItsClampedEnd(t *testin
             }
 
             if false == hasWrittenAt {
-                /* without the key every read re-bases the clamped end, so the touch of a later read writes up to it */
+                /* the shorten stored the maximum as the entry's ttl, so a later read is not clamped and its touch slides by the maximum */
                 frozenClock.Advance(time.Hour)
                 laterRead := mustSession(manager.Session(sessionRuntime(), sessionId))
-                clampEnd = frozenClock.Now().Add(48 * time.Hour)
+                if _, clamped := laterRead.(*Session).clampEnd(); true == clamped {
+                    t.Fatal("expected a later read of the shortened entry not clamped")
+                }
 
                 frozenClock.Advance(time.Minute)
+                clampEnd = frozenClock.Now().Add(48 * time.Hour)
                 wrote, touchErr = manager.TouchSession(sessionRuntime(), laterRead)
                 if nil != touchErr || false == wrote {
                     t.Fatalf("expected the touch of a later read to write, got %t %v", wrote, touchErr)
                 }
 
-                if storedTtl, isBounded := laterRead.(*Session).StoredTtl().Value(); false == isBounded || clampEnd.Sub(frozenClock.Now()) != storedTtl {
-                    t.Fatalf("expected the touch cut to the clamped end, %s, got %v", clampEnd.Sub(frozenClock.Now()), laterRead.(*Session).StoredTtl())
+                if storedTtl, isBounded := laterRead.(*Session).StoredTtl().Value(); false == isBounded || 48*time.Hour != storedTtl {
+                    t.Fatalf("expected the touch to slide by the maximum, got %v", laterRead.(*Session).StoredTtl())
                 }
             }
 

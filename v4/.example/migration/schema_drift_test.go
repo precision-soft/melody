@@ -10,8 +10,8 @@ import (
 
 func TestExpectedSchemaOf_ReadsTheColumnsTheSetCreates(t *testing.T) {
     catalogue := expectedSchemaOf(schemaUpStatementList)
-    if 9 != len(catalogue) {
-        t.Fatalf("expected the eight tables of the catalogue and its fingerprint table, got %d: %v", len(catalogue), catalogue)
+    if 10 != len(catalogue) {
+        t.Fatalf("expected the nine tables of the catalogue and its fingerprint table, got %d: %v", len(catalogue), catalogue)
     }
 
     columnListByTable := map[string][]string{}

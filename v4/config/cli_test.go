@@ -2,6 +2,8 @@ package config
 
 import (
     "testing"
+
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestNewCliConfiguration_TrimsBeforeItValidates(t *testing.T) {
@@ -28,6 +30,10 @@ func TestNewCliConfiguration_RefusesANameThatTrimsAway(t *testing.T) {
 
         if "cli name may not be empty" != newErr.Error() {
             t.Fatalf("unexpected refusal message: %q", newErr.Error())
+        }
+
+        if refusalContext := exception.FromError(newErr).Context(); CliNameKey != refusalContext["environmentKey"] || KernelCliName != refusalContext["parameterName"] {
+            t.Fatalf("expected the refusal to name its key and parameter, got %v", refusalContext)
         }
     }
 }

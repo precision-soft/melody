@@ -14,10 +14,13 @@ import (
 
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/integrations/outbox/v4"
+    examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/migration"
     "github.com/precision-soft/melody/v4/.example/persistence"
     examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     "github.com/precision-soft/melody/v4/.example/service"
+    "github.com/precision-soft/melody/v4/bound"
+    melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -433,6 +436,33 @@ func TestDatabaseResetCommandClearsTheCacheOnceAfterTheReseed(t *testing.T) {
 
     if false == strings.Contains(buffer.String(), "cache cleared: this process's own entries") {
         t.Fatalf("expected the command to say whose cache it cleared, got %q", buffer.String())
+    }
+}
+
+func TestDatabaseResetCommandEmptiesTheWelcomeEmailAndProductViewStores(t *testing.T) {
+    storage, _ := newRecordingResetStorage("mysql:3306/melody_example_v4")
+    runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
+
+    viewCache, bindErr := examplecache.ProductViewFromRuntime(runtimeInstance)
+    if nil != bindErr {
+        t.Fatalf("bind the product view store: %v", bindErr)
+    }
+    if _, incrementErr := viewCache.Increment(service.CacheKeyProductViews("prod-1"), 4, melodycachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()}); nil != incrementErr {
+        t.Fatalf("prime the counter: %v", incrementErr)
+    }
+
+    buffer := &bytes.Buffer{}
+    if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, buffer)); nil != runErr {
+        t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
+    }
+
+    /* the reseeded prod-1 starts from no views, not from the count of the product the reset removed */
+    if _, exists, readErr := viewCache.GetCounter(service.CacheKeyProductViews("prod-1")); nil != readErr || true == exists {
+        t.Fatalf("expected the product view store emptied, got exists=%t (%v)", exists, readErr)
+    }
+
+    if false == strings.Contains(buffer.String(), "store cleared: welcome_email") || false == strings.Contains(buffer.String(), "store cleared: product_view") {
+        t.Fatalf("expected the command to name both stores it emptied, got %q", buffer.String())
     }
 }
 

@@ -1074,7 +1074,6 @@ func TestConsumeRecovered_ATypedNilPanicOutsideTheHandlerIsLoggedWithoutACause(t
     }
 }
 
-/* stampsPanickingOnceEnvelope panics on its first Stamps read, the one the message scope's setup makes, and answers its stamps after */
 type stampsPanickingOnceEnvelope struct {
     messagebuscontract.Envelope
     reads int
@@ -1657,6 +1656,42 @@ func TestConsumeCommand_RefusesANegativeLimitOrConcurrencyNamingTheFlag(t *testi
 
         if nil == runErr || flag != exception.LogContext(runErr, exception.LogContextOptions{})["flag"] {
             t.Fatalf("%s: expected the negative value refused naming the flag, got %v", flag, runErr)
+        }
+    }
+}
+
+func TestConsumeCommand_ANilOrTypedNilTransportUnderTheConsumedNameIsRefusedAsUnknown(t *testing.T) {
+    var typedNil *InMemoryTransport
+
+    for name, transport := range map[string]messagebuscontract.Transport{"nil": nil, "typed nil": typedNil} {
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        serviceContainer.MustRegister(ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+            return NewManager("default", nil), nil
+        }, container.RegisterOptions{})
+        serviceContainer.MustRegister(ServiceTransports, func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
+            return map[string]messagebuscontract.Transport{"async": transport}, nil
+        }, container.RegisterOptions{})
+
+        runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+        command := NewConsumeCommand(ConsumeCommandConfig{})
+
+        var runErr error
+        engineCommand := &clicontract.CommandContext{
+            Name:           command.Name(),
+            Flags:          command.Flags(),
+            Writer:         io.Discard,
+            ErrWriter:      io.Discard,
+            ExitErrHandler: func(context.Context, *clicontract.CommandContext, error) {},
+            Action: func(_ context.Context, actionCommand *clicontract.CommandContext) error {
+                runErr = command.Run(runtimeInstance, actionCommand)
+
+                return runErr
+            },
+        }
+        _ = engineCommand.Run(context.Background(), []string{command.Name(), "--transport=async", "--limit=1"})
+
+        if nil == runErr || false == strings.Contains(runErr.Error(), "unknown transport") {
+            t.Fatalf("%s: expected the transport refused as unknown, got %v", name, runErr)
         }
     }
 }

@@ -124,7 +124,7 @@ type MiddlewareDescription struct {
     FunctionName string
 }
 
-/* Describe answers what Build would run without running it: the same selection, gating, ordering and refusals, with no factory invoked; a definition whose factory answers a nil middleware, which Build skips, is listed here, since only the call reveals it. */
+/* Describe answers what Build would run without running it, no factory invoked. */
 func (instance *Builder) Describe(
     environment string,
     group string,
@@ -168,19 +168,14 @@ func (instance *Builder) selectAndOrder(
     environment string,
     group string,
 ) ([]*HttpMiddlewareDefinition, *MiddlewareBuildReport, error) {
-    report := &MiddlewareBuildReport{
-        requestedGroup:    group,
-        kernelEnvironment: environment,
-        selectedNames:     make([]string, 0),
-        inactive:          make([]*InactiveMiddleware, 0),
-    }
+    report := newMiddlewareBuildReport(group, environment, make([]string, 0), make([]*InactiveMiddleware, 0), nil, false)
 
     selected, selectionErr := instance.selectDefinitions(environment, group, report)
     if nil != selectionErr {
         return nil, report, selectionErr
     }
 
-    gatingErr := validateReferenceGating(instance.definitions, group)
+    gatingErr := instance.validateReferenceGating(group)
     if nil != gatingErr {
         return nil, report, gatingErr
     }
@@ -383,14 +378,10 @@ func isEnabledForGroup(definition *HttpMiddlewareDefinition, group string) bool 
     return false
 }
 
-/* validateReferenceGating refuses a before or after reference whose target is not active everywhere the referring definition is, so a pipeline that boots in dev cannot refuse to boot in prod. The declared environment sets are compared, never the booted environment; an empty set is universal. A name no definition carries is left to the ordering pass, which reports every missing reference together. */
-func validateReferenceGating(definitions []*HttpMiddlewareDefinition, group string) error {
-    if 0 == len(definitions) {
-        return nil
-    }
-
+/* every environment's selection is weighed, so a pipeline that boots in dev cannot refuse to boot in prod */
+func (instance *Builder) validateReferenceGating(group string) error {
     /* only the definitions this build carries are weighed; another group's declarations cannot refuse this one */
-    definitions = definitionsEnabledForGroup(definitions, group)
+    definitions := definitionsEnabledForGroup(instance.definitions, group)
     if 0 == len(definitions) {
         return nil
     }
@@ -400,29 +391,46 @@ func validateReferenceGating(definitions []*HttpMiddlewareDefinition, group stri
         byName[definition.Name] = append(byName[definition.Name], definition)
     }
 
-    for _, definition := range definitions {
-        for _, referencedName := range referencedNames(definition) {
-            targets, exists := byName[referencedName]
-            if false == exists {
-                continue
-            }
+    for _, environment := range internal.SupportedEnvironments() {
+        /* a selection refused in another environment is refused when that environment boots */
+        selected, selectionErr := instance.selectDefinitions(environment, group, newMiddlewareBuildReport(group, environment, make([]string, 0), make([]*InactiveMiddleware, 0), nil, false))
+        if nil != selectionErr {
+            continue
+        }
 
-            reason := gatingReason(definition, targets)
-            if "" == reason {
-                continue
-            }
+        selectedNames := make(map[string]bool, len(selected))
+        for _, definition := range selected {
+            selectedNames[definition.Name] = true
+        }
 
-            /* the reason is in the message, since an application boots on this error */
-            return exception.NewError(
-                fmt.Sprintf("middleware pipeline has an unsatisfiable reference: %s", reason),
-                exceptioncontract.Context{
-                    "group":      group,
-                    "middleware": definition.Name,
-                    "references": referencedName,
-                    "reason":     reason,
-                },
-                nil,
-            )
+        for _, definition := range selected {
+            for _, referencedName := range referencedNames(definition) {
+                targets, exists := byName[referencedName]
+                if false == exists || true == selectedNames[referencedName] {
+                    continue
+                }
+
+                reason := describeReference(
+                    definition.Name,
+                    referencedName,
+                    "environment",
+                    definition.EnabledEnvironments,
+                    unionOfDeclaredSets(targets),
+                )
+
+                /* the reason is in the message, since an application boots on this error */
+                return exception.NewError(
+                    fmt.Sprintf("middleware pipeline has an unsatisfiable reference: %s", reason),
+                    exceptioncontract.Context{
+                        "group":       group,
+                        "middleware":  definition.Name,
+                        "references":  referencedName,
+                        "reason":      reason,
+                        "environment": environment,
+                    },
+                    nil,
+                )
+            }
         }
     }
 
@@ -467,30 +475,6 @@ func referencedNames(definition *HttpMiddlewareDefinition) []string {
     return names
 }
 
-/* gatingReason explains why no registration under the referenced name is active everywhere the referrer is, and answers "" when one is or when their union covers it. Only the environment gating is weighed; a group is a property of the build, whose selection already dropped what it does not carry. */
-func gatingReason(referrer *HttpMiddlewareDefinition, targets []*HttpMiddlewareDefinition) string {
-    for _, target := range targets {
-        if true == coversDeclaredSet(target.EnabledEnvironments, referrer.EnabledEnvironments) {
-            return ""
-        }
-    }
-
-    /* the edge orders against the name, so the union of its registrations may cover the referrer, as an `auth` for dev beside an `auth` for prod does */
-    if true == coversDeclaredSet(unionOfDeclaredSets(targets), referrer.EnabledEnvironments) {
-        return ""
-    }
-
-    target := targets[0]
-
-    return describeReference(
-        referrer.Name,
-        target.Name,
-        "environment",
-        referrer.EnabledEnvironments,
-        target.EnabledEnvironments,
-    )
-}
-
 /* unionOfDeclaredSets merges the environment sets registered under one name and answers the universal empty slice when the merge names every environment config.validateEnvironment admits. */
 func unionOfDeclaredSets(definitions []*HttpMiddlewareDefinition) []string {
     merged := make([]string, 0, len(definitions))
@@ -518,34 +502,6 @@ func unionOfDeclaredSets(definitions []*HttpMiddlewareDefinition) []string {
     }
 
     return nil
-}
-
-/* coversDeclaredSet reports whether the declared set admits everything the other admits; an empty slice is universal. */
-func coversDeclaredSet(superset []string, subset []string) bool {
-    if 0 == len(superset) {
-        return true
-    }
-
-    if 0 == len(subset) {
-        return false
-    }
-
-    for _, value := range subset {
-        found := false
-
-        for _, allowed := range superset {
-            if allowed == value {
-                found = true
-                break
-            }
-        }
-
-        if false == found {
-            return false
-        }
-    }
-
-    return true
 }
 
 func describeReference(

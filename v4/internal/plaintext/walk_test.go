@@ -97,6 +97,13 @@ func TestRender_ANilPointerAndANilInterfaceAreWrittenAsNothing(t *testing.T) {
     }
 }
 
+func TestRender_KeepsAZeroWidthJoinerAndEscapesALineSeparator(t *testing.T) {
+    body := Render(map[string]any{"name": "family \U0001F468\u200d\U0001F469\u2028forged"}, DefaultOptions())
+    if "name: family \U0001F468\u200d\U0001F469\\u2028forged\n" != body {
+        t.Fatalf("expected the joiner kept and the line separator escaped, got %q", body)
+    }
+}
+
 func TestRender_APointerIsWrittenAsTheValueItHolds(t *testing.T) {
     count := 7
 

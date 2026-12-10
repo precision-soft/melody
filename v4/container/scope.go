@@ -68,6 +68,8 @@ type scope struct {
     closeFinishedChannel chan struct{}
     /* the goroutine running the first close's teardown, so a close reached from a closing service answers at once instead of waiting on itself */
     closingGoroutine uint64
+    /* the first close's answer, written before closeFinishedChannel closes */
+    closeErr error
     /* the names whose overrides filed an unclaimed canonical type; two make a by-type resolution of it ambiguous, as two registrations do */
     overrideNamesByCanonicalType map[reflect.Type][]string
     /* the services built through this scope, apart from the overrides installed into it, which outlive the scope */
@@ -617,22 +619,22 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
         closingGoroutine := instance.closingGoroutine
         instance.mutex.Unlock()
 
+        /* a finished close answers its result before the context is read and before the re-entrance check, so a spent context or the goroutine that ran the first close reads that close's answer */
+        select {
+        case <-closeFinishedChannel:
+            return instance.closeErr
+
+        default:
+        }
+
         /* a close reached from a service this scope's teardown is closing, through its teardown context or on the teardown's goroutine, would wait on itself */
         if true == isScopeTeardownContext(closeContext, instance) || (0 != closingGoroutine && closingGoroutine == currentGoroutineIdentifier()) {
             return nil
         }
 
-        /* a finished close answers before the context is read, so a spent context never reports a close that already ended */
         select {
         case <-closeFinishedChannel:
-            return nil
-
-        default:
-        }
-
-        select {
-        case <-closeFinishedChannel:
-            return nil
+            return instance.closeErr
 
         case <-closeContext.Done():
             return exception.NewError("the scope's close ended while an earlier close was still running", exceptioncontract.Context{"door": "Scope.CloseWithContext"}, closeContext.Err())
@@ -642,7 +644,16 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     closeFinishedChannel := make(chan struct{})
     instance.closeFinishedChannel = closeFinishedChannel
     instance.closingGoroutine = currentGoroutineIdentifier()
-    defer close(closeFinishedChannel)
+
+    /* a teardown that panicked or called runtime.Goexit still releases its waiters, and a later close reports it instead of answering nil */
+    teardownReturned := false
+    defer func() {
+        if false == teardownReturned {
+            instance.closeErr = exception.NewError("the scope's teardown ended without returning, through a panic or runtime.Goexit", exceptioncontract.Context{"door": "Scope.CloseWithContext"}, nil)
+        }
+
+        close(closeFinishedChannel)
+    }()
 
     createdInstances := instance.createdInstances
     createdTypeInstances := instance.createdTypeInstances
@@ -670,7 +681,11 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     /* the lock is released before anything is closed, with the scope already marked closed, so a Close reaching back reads a closed scope */
     instance.mutex.Unlock()
 
-    return closeCreatedScopeInstances(context.WithValue(closeContext, scopeTeardownContextKey{scope: instance}, true), createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, creationOrderByNodeKey, closeFailureStackBytes)
+    /* written before the deferred close of closeFinishedChannel, so a later close reads the first one's answer */
+    instance.closeErr = closeCreatedScopeInstances(context.WithValue(closeContext, scopeTeardownContextKey{scope: instance}, true), createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, creationOrderByNodeKey, closeFailureStackBytes)
+    teardownReturned = true
+
+    return instance.closeErr
 }
 
 /* scopeTeardownContextKey marks the context a scope's teardown hands its services, so a close of that scope reached through it answers at once */
@@ -914,7 +929,7 @@ func (instance *scope) TypesImplementing(interfaceType reflect.Type) []reflect.T
     return matches
 }
 
-/* ReferencesImplementing lists every registration a collection on this scope may reach, sorted as every collection is, by priority, then type, then name, so a higher-priority container registration precedes a scoped one; a name the scope registers hides the container's registration of it. */
+/* ReferencesImplementing lists every registration a collection on this scope may reach, sorted as every collection is. */
 func (instance *scope) ReferencesImplementing(interfaceType reflect.Type) []containercontract.ServiceReference {
     containerInstance := instance.container.Load()
     if nil == containerInstance {

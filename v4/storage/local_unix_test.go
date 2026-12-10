@@ -324,7 +324,7 @@ func TestLocalStorage_APanicWhileTheKeyIsLockedReleasesIt(t *testing.T) {
             _ = recover()
         }()
 
-        _ = local.withKeyLock(root, "a.txt", "a.txt", func() {
+        _ = local.withKeyLock(root, "a.txt", "a.txt", false, func() {
             panic("inside the critical section")
         })
     }()
@@ -341,5 +341,248 @@ func TestLocalStorage_APanicWhileTheKeyIsLockedReleasesIt(t *testing.T) {
         }
     case <-time.After(5 * time.Second):
         t.Fatalf("the key stayed locked after the panic")
+    }
+}
+
+func TestLocalStorage_ADeleteEmptyingADirectoryRemovesACrashedHoldersLockFileWithTheDirectory(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{TemporaryStaleAge: bound.UnlimitedDuration()})
+    runtimeInstance := testRuntime()
+
+    if putErr := local.Put(runtimeInstance, "d/x", strings.NewReader("x"), 1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    crashedPath := filepath.Join(base, storageLockKey("d/y"))
+    if writeErr := os.WriteFile(crashedPath, nil, 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    if deleteErr := local.Delete(runtimeInstance, "d/x", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if remaining, _ := os.ReadDir(base); 0 != len(remaining) {
+        t.Fatalf("expected the emptied directory removed with the free lock file, got %v", remaining)
+    }
+}
+
+func TestLocalStorage_ADeleteEmptyingADirectoryKeepsAHeldLockFileAndTheDirectory(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{})
+    runtimeInstance := testRuntime()
+
+    if putErr := local.Put(runtimeInstance, "d/x", strings.NewReader("x"), 1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    heldPath := filepath.Join(base, storageLockKey("d/y"))
+    held, holdErr := internal.TryExclusiveFileLock(heldPath, 0o600)
+    if nil != holdErr {
+        t.Fatalf("hold: %v", holdErr)
+    }
+    defer held.Close()
+
+    if deleteErr := local.Delete(runtimeInstance, "d/x", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if _, statErr := os.Stat(heldPath); nil != statErr {
+        t.Fatalf("expected the held lock file and its directory kept, got %v", statErr)
+    }
+}
+
+func TestLocalStorage_AZeroLockWaitTimeoutTakesALockFileItsHolderRemovedBeforeReleasingIt(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))})
+    runtimeInstance := testRuntime()
+
+    if mkdirErr := os.Mkdir(filepath.Join(base, "d"), 0o750); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    lockPath := filepath.Join(base, storageLockKey("d/a.txt"))
+    held, holdErr := internal.TryExclusiveFileLock(lockPath, 0o600)
+    if nil != holdErr {
+        t.Fatalf("hold: %v", holdErr)
+    }
+    defer held.Close()
+
+    /* the holder, or a sweep probing the file, removes it after the put opened it and before it lets it go */
+    previous := storageKeyLockBusyObserved
+    storageKeyLockBusyObserved = func() {
+        _ = os.Remove(lockPath)
+    }
+    defer func() {
+        storageKeyLockBusyObserved = previous
+    }()
+
+    if putErr := local.Put(runtimeInstance, "d/a.txt", strings.NewReader("a"), 1, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("expected the put to take the fresh lock file, got %v", putErr)
+    }
+}
+
+func TestLocalStorage_ADeleteWhoseLockFileCannotBeCreatedForWantOfSpaceStillRemovesTheObject(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{})
+    runtimeInstance := testRuntime()
+
+    if putErr := local.Put(runtimeInstance, "d/a.txt", strings.NewReader("a"), 1, storagecontract.PutOptions{ContentType: "text/plain"}); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    previous := openStorageKeyLockFile
+    openStorageKeyLockFile = func(*os.Root, string, os.FileMode) (*os.File, error) {
+        return nil, &os.PathError{Op: "open", Path: "lock", Err: syscall.ENOSPC}
+    }
+    defer func() {
+        openStorageKeyLockFile = previous
+    }()
+
+    if putErr := local.Put(runtimeInstance, "d/b.txt", strings.NewReader("b"), 1, storagecontract.PutOptions{}); nil == putErr {
+        t.Fatalf("expected a put without its lock file refused")
+    }
+
+    if deleteErr := local.Delete(runtimeInstance, "d/a.txt", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("expected the delete to free the space, got %v", deleteErr)
+    }
+
+    if remaining, _ := os.ReadDir(base); 0 != len(remaining) {
+        t.Fatalf("expected the object, its metadata and the emptied directory removed, got %v", remaining)
+    }
+}
+
+func TestLocalStorage_ADeleteOfAKeyNamingNothingCreatesNoLockFile(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{})
+
+    if mkdirErr := os.Mkdir(filepath.Join(base, "d"), 0o750); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    previous := openStorageKeyLockFile
+    opened := 0
+    openStorageKeyLockFile = func(root *os.Root, lockKey string, fileMode os.FileMode) (*os.File, error) {
+        opened++
+
+        return previous(root, lockKey, fileMode)
+    }
+    defer func() {
+        openStorageKeyLockFile = previous
+    }()
+
+    if deleteErr := local.Delete(testRuntime(), "d/missing.txt", storagecontract.DeleteOptions{}); nil != deleteErr {
+        t.Fatalf("delete: %v", deleteErr)
+    }
+
+    if 0 != opened {
+        t.Fatalf("expected no lock file opened for a key naming nothing, got %d", opened)
+    }
+}
+
+func TestLocalStorage_TheKeyLockFileIsOpenedForWriting(t *testing.T) {
+    root, rootErr := os.OpenRoot(t.TempDir())
+    if nil != rootErr {
+        t.Fatalf("open root: %v", rootErr)
+    }
+    defer root.Close()
+
+    lockFile, openErr := openStorageKeyLockFile(root, storageLockKey("a.txt"), 0o640)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer lockFile.Close()
+
+    if _, writeErr := lockFile.Write([]byte("x")); nil != writeErr {
+        t.Fatalf("expected a write descriptor, as an exclusive flock over NFS needs, got %v", writeErr)
+    }
+}
+
+func TestLocalStorage_AnExistingLockFileIsProbedForWriting(t *testing.T) {
+    base := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(base, storageLockKey("a.txt")), nil, 0o640); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    root, rootErr := os.OpenRoot(base)
+    if nil != rootErr {
+        t.Fatalf("open root: %v", rootErr)
+    }
+    defer root.Close()
+
+    lockFile, openErr := openExistingStorageLockFile(root, storageLockKey("a.txt"))
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer lockFile.Close()
+
+    if _, writeErr := lockFile.Write([]byte("x")); nil != writeErr {
+        t.Fatalf("expected a write descriptor, as an exclusive flock over NFS needs, got %v", writeErr)
+    }
+}
+
+const localStorageOtherAccountEnvironmentKey = "MELODY_STORAGE_TEST_OTHER_ACCOUNT_BASE"
+
+func TestLocalStorage_OtherAccountProcess(t *testing.T) {
+    base := os.Getenv(localStorageOtherAccountEnvironmentKey)
+    if "" == base {
+        t.Skip("the other account of TestLocalStorage_AnotherAccountTakesALockFileItCanOnlyRead")
+    }
+
+    putErr := NewLocalStorage(base, LocalStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))}).Put(testRuntime(), "d/a.txt", strings.NewReader("a"), 1, storagecontract.PutOptions{})
+    if nil != putErr {
+        _, _ = os.Stdout.WriteString("refused: " + putErr.Error() + "\n")
+
+        return
+    }
+
+    _, _ = os.Stdout.WriteString("stored\n")
+}
+
+func TestLocalStorage_AnotherAccountTakesALockFileItCanOnlyRead(t *testing.T) {
+    if 0 != os.Geteuid() {
+        t.Skip("needs root to run the other account")
+    }
+
+    parent, mkdirErr := os.MkdirTemp("", "melody-storage-account-")
+    if nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+    defer os.RemoveAll(parent)
+
+    base := filepath.Join(parent, "base")
+    for _, directory := range []string{base, filepath.Join(base, "d")} {
+        if directoryErr := os.Mkdir(directory, 0o777); nil != directoryErr {
+            t.Fatalf("mkdir: %v", directoryErr)
+        }
+        _ = os.Chmod(directory, 0o777)
+    }
+    _ = os.Chmod(parent, 0o755)
+
+    /* the first account's lock file, left as a crashed holder leaves it: readable by the other account, never writable */
+    if writeErr := os.WriteFile(filepath.Join(base, storageLockKey("d/a.txt")), nil, 0o644); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    /* the test binary sits in a directory only this account enters, so the other account runs a copy */
+    binary, readErr := os.ReadFile(os.Args[0])
+    if nil != readErr {
+        t.Fatalf("read the test binary: %v", readErr)
+    }
+    binaryPath := filepath.Join(parent, "storage.test")
+    if writeErr := os.WriteFile(binaryPath, binary, 0o755); nil != writeErr {
+        t.Fatalf("copy the test binary: %v", writeErr)
+    }
+
+    command := exec.Command(binaryPath, "-test.run=^TestLocalStorage_OtherAccountProcess$")
+    command.Env = append(os.Environ(), localStorageOtherAccountEnvironmentKey+"="+base, "GOCACHE=/nonexistent", "HOME=/nonexistent")
+    command.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+    output, runErr := command.Output()
+    if nil != runErr {
+        t.Fatalf("the other account's process: %v (%s)", runErr, output)
+    }
+
+    if false == strings.Contains(string(output), "stored\n") {
+        t.Fatalf("expected the other account to take the lock file it can only read, got %s", output)
     }
 }

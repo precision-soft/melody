@@ -8,6 +8,7 @@ import (
     "testing"
     "time"
 
+    examplesecurity "github.com/precision-soft/melody/v4/.example/security"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -113,5 +114,37 @@ func TestSecurityAuthenticationEventSubscriber_AFailureNamesTheAddressTheLoginDo
 
     if 1 != len(logger.contexts) || "203.0.113.7" != logger.contexts[0]["clientAddress"] {
         t.Fatalf("expected the charged address named, got %v", logger.contexts)
+    }
+}
+
+func TestSecurityAuthenticationEventSubscriber_AFailureNamesTheAccountDigestAndASuccessItsClient(t *testing.T) {
+    logger := &levelRecordingLogger{Logger: melodylogging.NewNopLogger()}
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodylogging.ServiceLogger,
+        func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+            return logger, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodPost, "/login/check/", nil), runtimeInstance, melodyhttp.RequestConfig{})
+    request.Attributes().Set(examplesecurity.RequestAttributeLoginAccountDigest, "a1b2")
+
+    subscriberInstance := NewSecurityAuthenticationEventSubscriber(func(melodyhttpcontract.Request) string { return "203.0.113.7" })
+    if listenErr := subscriberInstance.onLoginFailure()(runtimeInstance, melodyevent.NewEvent(melodysecuritycontract.EventSecurityLoginFailure, melodysecurity.NewLoginFailureEvent(request, errors.New("invalid credentials")), time.Now())); nil != listenErr {
+        t.Fatalf("failure listener: %v", listenErr)
+    }
+
+    successEvent := melodysecurity.NewLoginSuccessEvent(request, melodysecurity.NewAuthenticatedToken("user-2", []string{"ROLE_EDITOR"}, nil))
+    if listenErr := subscriberInstance.onLoginSuccess()(runtimeInstance, melodyevent.NewEvent(melodysecuritycontract.EventSecurityLoginSuccess, successEvent, time.Now())); nil != listenErr {
+        t.Fatalf("success listener: %v", listenErr)
+    }
+
+    if 2 != len(logger.contexts) || "a1b2" != logger.contexts[0]["account"] || "203.0.113.7" != logger.contexts[1]["clientAddress"] {
+        t.Fatalf("expected the failure to name the account digest and the success its client, got %v", logger.contexts)
     }
 }

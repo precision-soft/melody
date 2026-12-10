@@ -243,6 +243,11 @@ func (instance *Configuration) secretRefusal(refusal error, parameterNames ...st
 
 const secretCutMinimumBytes = 6
 
+/* the context keys whose text is a part cut from the refused value: inside a secret they are redacted at any length, a short port being as much the secret as a long one */
+var secretCutContextKeys = map[string]struct{}{
+    "port": {},
+}
+
 func redactedSecretValues(refusal error, secretValues []string) error {
     if nil == refusal {
         return nil
@@ -267,13 +272,17 @@ func redactedSecretValues(refusal error, secretValues []string) error {
         return refusal
     }
 
-    /* a value cut out of a secret, the port of an address, is as much the secret as the whole; a cut under secretCutMinimumBytes, a scheme or a level, names too little of a secret to leak it */
-    redactsText := func(text string) bool {
+    /* a value cut out of a secret, the port of an address, is as much the secret as the whole, at any length; any other text under secretCutMinimumBytes, a scheme or a level, names too little of a secret to leak it */
+    redactsText := func(key string, text string) bool {
         if true == quotesSecret(text) {
             return true
         }
 
-        if secretCutMinimumBytes > len(text) {
+        if "" == text {
+            return false
+        }
+
+        if _, isCut := secretCutContextKeys[key]; false == isCut && secretCutMinimumBytes > len(text) {
             return false
         }
 
@@ -290,14 +299,14 @@ func redactedSecretValues(refusal error, secretValues []string) error {
     for key, value := range context {
         switch typedValue := value.(type) {
         case string:
-            if true == redactsText(typedValue) {
+            if true == redactsText(key, typedValue) {
                 context[key] = internal.RedactedQueryValue
             }
         case []string:
             redactedList := make([]string, len(typedValue))
             for index, text := range typedValue {
                 redactedList[index] = text
-                if true == redactsText(text) {
+                if true == redactsText(key, text) {
                     redactedList[index] = internal.RedactedQueryValue
                 }
             }

@@ -269,7 +269,7 @@ func TestSecretNamePattern_AdmitsTheLettersOfAnyScriptAsANameDoes(t *testing.T) 
 }
 
 func TestDefaultSecretNamePatterns_OverTheFrameworksOwnKeysMarkExactlyTheListedOnes(t *testing.T) {
-    expected := []string{}
+    expected := []string{SecretKey, KernelSecret}
 
     compiled, compileErr := compileSecretNamePatterns(nil, "field")
     if nil != compileErr {
@@ -299,8 +299,8 @@ func TestDefaultSecretNamePatterns_OverTheFrameworksOwnKeysMarkExactlyTheListedO
     configuration := newSecretNameConfiguration(t, map[string]string{}, nil, nil)
     mustResolve(t, configuration)
     for _, name := range configuration.Names() {
-        if true == configuration.MustGet(name).IsSecret() {
-            t.Fatalf("expected no framework parameter marked by the defaults, %s is", name)
+        if (KernelSecret == name) != configuration.MustGet(name).IsSecret() {
+            t.Fatalf("expected the framework secret alone marked, %s is %t", name, configuration.MustGet(name).IsSecret())
         }
     }
 }
@@ -309,8 +309,8 @@ func TestDefaultSecretNamePatterns_AnswersACopyOfTheCallersOwn(t *testing.T) {
     patterns := DefaultSecretNamePatterns()
     patterns[0] = "changed"
 
-    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 19 != len(DefaultSecretNamePatterns()) {
-        t.Fatalf("expected the nineteen defaults untouched, got %v", DefaultSecretNamePatterns())
+    if "*SECRET*" != DefaultSecretNamePatterns()[0] || 23 != len(DefaultSecretNamePatterns()) {
+        t.Fatalf("expected the twenty-three defaults untouched, got %v", DefaultSecretNamePatterns())
     }
 }
 
@@ -330,13 +330,13 @@ func TestDefaultSecretNamePatterns_CoverPluralsJoinedAndShortFormsAndSuffixedKey
         return false
     }
 
-    for _, name := range []string{"APP_SECRETS", "AWS_CREDENTIALS", "TOKENS", "APP_PASSWORDS", "APP_PASSWD", "APIKEY", "APP_PRIVATE_KEY_PEM", "DATABASE_URL", "API_KEY_1", "apiKey", "dbPassword", "app.api-key", "MYSQL_DSN", "myAPIToken", "JWTSecret", "HTTPToken", "clientIDSecret", "stripeAPISecret", "dbURLPassword", "API_KEY_V2", "STRIPE_API_KEY_LIVE", "APP_KEY_ID", "app.signing_key.current"} {
+    for _, name := range []string{"APP_SECRETS", "AWS_CREDENTIALS", "TOKENS", "APP_PASSWORDS", "APP_PASSWD", "APIKEY", "APP_PRIVATE_KEY_PEM", "DATABASE_URL", "API_KEY_1", "apiKey", "dbPassword", "app.api-key", "MYSQL_DSN", "myAPIToken", "JWTSecret", "HTTPToken", "clientIDSecret", "stripeAPISecret", "dbURLPassword", "API_KEY_V2", "STRIPE_API_KEY_LIVE", "APP_KEY_ID", "app.signing_key.current", "APP_ENCRYPT_KEYS", "JWT_KEYS", "PGPASSWORD"} {
         if false == matchesAny(name) {
             t.Errorf("expected the defaults to match %s", name)
         }
     }
 
-    for _, name := range []string{"CLIENTSECRET", "APP_SECRETARY_NAME", "APP_ENCRYPT_KEYS", "APP_KEYBOARD_LAYOUT", "MONKEY_PATCH", "REDIS_URL", "DSNX"} {
+    for _, name := range []string{"CLIENTSECRET", "APP_SECRETARY_NAME", "APP_KEYBOARD_LAYOUT", "APP_KEYSTROKE_DELAY", "MONKEY_PATCH", "REDIS_URL", "DSNX"} {
         if true == matchesAny(name) {
             t.Errorf("expected the defaults to leave %s alone", name)
         }
@@ -582,7 +582,7 @@ func TestDefaultSecretNamePatterns_MarkTheShortPasswordAndPrivateKeySpellings(t 
         return false
     }
 
-    for _, name := range []string{"DB_PASS", "SMTP_PWD", "MYSQL_PASSWD", "APP_PRIVATEKEY", "app.mail.pass"} {
+    for _, name := range []string{"DB_PASS", "SMTP_PWD", "MYSQL_PASSWD", "APP_PRIVATEKEY", "app.mail.pass", "JWT_KEYS", "API_KEYS", "ENCRYPTION_KEYS", "ENCRYPTION_KEYS_OLD", "APIKEYS", "PGPASSWORD"} {
         if false == patterns(name) {
             t.Fatalf("expected %s marked secret by the default patterns", name)
         }

@@ -77,7 +77,7 @@ func TestContainer_Close_SequentialAHeldCollaboratorIsClosedBeforeTheServiceHold
     closeSequence := make([]string, 0, 2)
     recorder := &closeOrderRecorder{mutex: &mutex, closeSequence: &closeSequence}
 
-    registerCapturingPair(t, serviceContainer, recorder)
+    registerCapturingPairInOrder(t, serviceContainer, recorder, true)
 
     if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
         t.Fatalf("unexpected close error: %v", closeErr)
@@ -111,9 +111,9 @@ func TestHeldPointerIdentities_DoesNotEnterAMap(t *testing.T) {
     }
 }
 
-func holdsIdentity(identities []heldPointer, wanted pointerIdentity) bool {
+func holdsIdentity(identities []pointerIdentity, wanted pointerIdentity) bool {
     for _, held := range identities {
-        if held.identity == wanted {
+        if held == wanted {
             return true
         }
     }
@@ -319,9 +319,9 @@ func TestHeldPointerIdentities_AnAtomicPointerInAValueNotAddressableIsNotEntered
 
     collaboratorIdentity := pointerIdentity{pointer: reflect.ValueOf(collaborator).Pointer(), valueType: reflect.TypeOf(collaborator)}
 
-    holdsCollaborator := func(found []heldPointer) bool {
+    holdsCollaborator := func(found []pointerIdentity) bool {
         for _, held := range found {
-            if collaboratorIdentity == held.identity {
+            if collaboratorIdentity == held {
                 return true
             }
         }
@@ -379,8 +379,8 @@ func TestHeldPointerIdentities_TheTypeShieldHoldsThroughAnAtomicPointer(t *testi
         dependenciesOf[entry.NodeKey] = entry.Dependencies
     }
 
-    if "[service:app.shielded]" != fmt.Sprint(dependenciesOf["service:app.atomic.holder"]) {
-        t.Fatalf("expected the holder to depend on the shielded collaborator alone, got %v", dependenciesOf["service:app.atomic.holder"])
+    if 0 != len(dependenciesOf["service:app.atomic.holder"]) {
+        t.Fatalf("expected the holder to reach nothing filed before it through the shielded collaborator, got %v", dependenciesOf["service:app.atomic.holder"])
     }
 }
 
@@ -450,7 +450,7 @@ func TestHeldPointerIdentities_DoesNotReadAnInterfaceFieldOfForeignMemory(t *tes
         }
 
         for _, held := range identities {
-            if reflect.TypeOf((*foreignBackplane)(nil)) == held.identity.valueType {
+            if reflect.TypeOf((*foreignBackplane)(nil)) == held.valueType {
                 t.Fatalf("expected the backplane behind the hub's interface field to stay unread")
             }
         }
@@ -478,13 +478,13 @@ func TestHeldPointerIdentities_DoesNotReadInsideAContextItHolds(t *testing.T) {
         firstUse.Wait()
         cancel()
 
-        if 1 != len(identities) || reflect.TypeOf((*hubHolder)(nil)) != identities[0].identity.valueType {
+        if 1 != len(identities) || reflect.TypeOf((*hubHolder)(nil)) != identities[0].valueType {
             t.Fatalf("expected the holder alone, with nothing of the context it holds through an interface, got %d identities", len(identities))
         }
 
         for _, held := range identities {
-            if true == strings.HasPrefix(held.identity.valueType.String(), "*context.") {
-                t.Fatalf("expected nothing of the context to be read, got %s", held.identity.valueType)
+            if true == strings.HasPrefix(held.valueType.String(), "*context.") {
+                t.Fatalf("expected nothing of the context to be read, got %s", held.valueType)
             }
         }
     }
@@ -676,44 +676,39 @@ func TestContainer_Waves_WalksAValueFiledUnderNameAndTypeOnce(t *testing.T) {
     }
 }
 
-func TestHeldPointerIdentities_KeepsAHeldCollaboratorAlive(t *testing.T) {
-    finalized := make(chan struct{}, 1)
+func TestHeldPointerIdentities_DoesNotKeepAHeldCollaboratorAlive(t *testing.T) {
+    collected := make(chan struct{}, 1)
 
     holder := &capturingHolder{held: &closeOrderServiceB{}}
-    runtime.SetFinalizer(holder.held, func(*closeOrderServiceB) { finalized <- struct{}{} })
+    runtime.AddCleanup(holder.held, func(done chan struct{}) { done <- struct{}{} }, collected)
 
     identities := walkHeldPointers(holder, nil, nil)
+    if 0 == len(identities) {
+        t.Fatalf("expected the walk to reach the collaborator")
+    }
+
     holder.held = nil
 
-    for cycle := 0; cycle < 3; cycle = cycle + 1 {
-        runtime.GC()
-    }
-
-    select {
-    case <-finalized:
-        t.Fatalf("expected the record to keep the dropped collaborator alive")
-    case <-time.After(50 * time.Millisecond):
-    }
-
-    if 0 == len(identities) {
-        t.Fatalf("expected the record to hold the collaborator")
+    if false == collectedWithin(collected) {
+        t.Fatalf("expected the walk's identities not to keep the dropped collaborator alive")
     }
 
     runtime.KeepAlive(identities)
+}
 
-    identities = nil
-
-    for cycle := 0; cycle < 5; cycle = cycle + 1 {
+/* collectedWithin runs the collector until the cleanup signals, a few cycles at most */
+func collectedWithin(collected chan struct{}) bool {
+    for cycle := 0; cycle < 10; cycle = cycle + 1 {
         runtime.GC()
 
         select {
-        case <-finalized:
-            return
+        case <-collected:
+            return true
         case <-time.After(20 * time.Millisecond):
         }
     }
 
-    t.Fatalf("expected the collaborator to be collectable once the record was dropped")
+    return false
 }
 
 type ringNode struct {
@@ -969,7 +964,7 @@ func (instance *pairMemberHolder) CloseWithContext(closeContext context.Context)
     return nil
 }
 
-func TestContainer_Close_WavesAHeldEdgeBesideAMutualPairIsStillWritten(t *testing.T) {
+func TestContainer_Close_WavesAHeldEdgeBesideAPairOnARingIsStillWritten(t *testing.T) {
     var mutex sync.Mutex
     closeSequence := make([]string, 0, 3)
     recorder := &closeOrderRecorder{mutex: &mutex, closeSequence: &closeSequence}
@@ -983,20 +978,11 @@ func TestContainer_Close_WavesAHeldEdgeBesideAMutualPairIsStillWritten(t *testin
 
     serviceContainer.MustRegister("pair.a", func(_ containercontract.Resolver) (*mutualPairA, error) { return a, nil }, RegisterOptions{})
     serviceContainer.MustRegister("pair.holder", func(_ containercontract.Resolver) (*pairMemberHolder, error) { return c, nil }, RegisterOptions{})
-    serviceContainer.MustRegister(
-        "pair.b",
-        func(resolver containercontract.Resolver) (*mutualPairB, error) {
-            if _, resolveErr := resolver.Get(resolver.Runtime().Context(), "pair.holder"); nil != resolveErr {
-                return nil, resolveErr
-            }
-
-            return b, nil
-        },
-        RegisterOptions{},
-    )
+    serviceContainer.MustRegister("pair.b", func(_ containercontract.Resolver) (*mutualPairB, error) { return b, nil }, RegisterOptions{TeardownDependencyNames: []string{"pair.a"}})
 
     MustFromResolver[*mutualPairB](t.Context(), serviceContainer, "pair.b")
     MustFromResolver[*mutualPairA](t.Context(), serviceContainer, "pair.a")
+    MustFromResolver[*pairMemberHolder](t.Context(), serviceContainer, "pair.holder")
 
     waveOf := make(map[string]int, 3)
     for _, entry := range serviceContainer.(interface {
@@ -1070,7 +1056,7 @@ func TestContainer_Waves_WalksAPublishedServiceAsForeignMemory(t *testing.T) {
     writes.Wait()
 
     for _, held := range serviceContainer.(*container).heldIdentitiesByNodeKey[containerNameNodeKey("app.hub")] {
-        if reflect.TypeOf((*foreignBackplane)(nil)) == held.identity.valueType {
+        if reflect.TypeOf((*foreignBackplane)(nil)) == held.valueType {
             t.Fatalf("expected the backplane behind a built service's interface field to stay unread")
         }
     }
@@ -1147,22 +1133,112 @@ func TestContainer_Close_WavesAHeldEdgeAgainstAResolvedEdgeThroughATypeAliasIsNo
     }
 }
 
-func TestContainer_Close_ReleasesTheHeldIdentityRecords(t *testing.T) {
-    finalized := make(chan struct{}, 1)
+type swappedTable struct {
+    rows [1 << 20]byte
+}
+
+type swappingSingleton struct {
+    mutex sync.Mutex
+    table *swappedTable
+}
+
+func (instance *swappingSingleton) swap() {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.table = &swappedTable{}
+}
+
+func (instance *swappingSingleton) CloseWithContext(closeContext context.Context) error { return nil }
+
+func TestContainer_Waves_DoesNotKeepAStructureASingletonSwappedOut(t *testing.T) {
+    collected := make(chan struct{}, 1)
 
     serviceContainer := NewContainer(ContainerConfig{})
 
     defer runtime.KeepAlive(serviceContainer)
 
+    first := &swappedTable{}
+    runtime.AddCleanup(first, func(done chan struct{}) { done <- struct{}{} }, collected)
+
+    singleton := &swappingSingleton{table: first}
+    first = nil
+
+    if registerErr := serviceContainer.Register(
+        "app.singleton",
+        func(_ containercontract.Resolver) (*swappingSingleton, error) { return singleton, nil },
+        RegisterOptions{},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if _, getErr := serviceContainer.Get(t.Context(), "app.singleton"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    singleton.swap()
+
+    if false == collectedWithin(collected) {
+        t.Fatalf("expected the structure the singleton swapped out to be collected while the container lives")
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+}
+
+func TestContainer_Close_ReleasesTheHeldIdentityRecords(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
     verifyDeclaredTeardownDependencies(t, serviceContainer)
 
-    holder := &capturingHolder{recorder: &closeOrderRecorder{mutex: &sync.Mutex{}, closeSequence: &[]string{}}, held: &closeOrderServiceB{}}
-    runtime.SetFinalizer(holder.held, func(*closeOrderServiceB) { finalized <- struct{}{} })
+    var mutex sync.Mutex
+    closeSequence := make([]string, 0, 2)
+    registerCapturingPair(t, serviceContainer, &closeOrderRecorder{mutex: &mutex, closeSequence: &closeSequence})
+
+    if _, getErr := serviceContainer.Get(t.Context(), "app.holder"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    concrete := serviceContainer.(*container)
+
+    concrete.mutex.RLock()
+    defer concrete.mutex.RUnlock()
+
+    if nil != concrete.heldIdentitiesByNodeKey || nil != concrete.heldIdentitiesByValue || nil != concrete.filedIdentities {
+        t.Fatalf("expected the records of what each service held released once the container had closed")
+    }
+}
+
+func TestContainer_Waves_KeepsOnlyTheHeldIdentitiesThatNameAFiledValue(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    collaborator := &closeOrderServiceB{}
+    stranger := &closeOrderServiceC{}
+
+    if registerErr := serviceContainer.Register(
+        "app.collaborator",
+        func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return collaborator, nil },
+        RegisterOptions{},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
 
     if registerErr := serviceContainer.Register(
         "app.holder",
-        func(_ containercontract.Resolver) (*capturingHolder, error) { return holder, nil },
-        RegisterOptions{TypeRegistrationDisabled: true},
+        func(resolver containercontract.Resolver) (*strangerHolder, error) {
+            resolved, getErr := resolver.Get(context.Background(), "app.collaborator")
+            if nil != getErr {
+                return nil, getErr
+            }
+
+            return &strangerHolder{collaborator: resolved.(*closeOrderServiceB), stranger: stranger}, nil
+        },
+        RegisterOptions{},
     ); nil != registerErr {
         t.Fatalf("unexpected register error: %v", registerErr)
     }
@@ -1171,33 +1247,130 @@ func TestContainer_Close_ReleasesTheHeldIdentityRecords(t *testing.T) {
         t.Fatalf("unexpected get error: %v", getErr)
     }
 
-    holder.held = nil
+    concrete := serviceContainer.(*container)
 
-    for cycle := 0; cycle < 3; cycle = cycle + 1 {
-        runtime.GC()
+    concrete.mutex.RLock()
+    held := concrete.heldIdentitiesByNodeKey[containerNameNodeKey("app.holder")]
+    concrete.mutex.RUnlock()
+
+    collaboratorIdentity, _ := pointerKeyOf(collaborator)
+    strangerIdentity, _ := pointerKeyOf(stranger)
+
+    if false == holdsIdentity(held, collaboratorIdentity) {
+        t.Fatalf("expected the record to keep the filed collaborator, got %+v", held)
     }
 
-    select {
-    case <-finalized:
-        t.Fatalf("expected the record to keep the dropped collaborator alive until the teardown")
-    case <-time.After(50 * time.Millisecond):
+    if true == holdsIdentity(held, strangerIdentity) {
+        t.Fatalf("expected the record to drop a pointer naming no filed value, got %+v", held)
+    }
+}
+
+type strangerHolder struct {
+    collaborator *closeOrderServiceB
+    stranger     *closeOrderServiceC
+}
+
+func (instance *strangerHolder) CloseWithContext(closeContext context.Context) error { return nil }
+
+func TestContainer_OverrideProtectedInstance_WavesForgetsTheIdentityOfAnEvictedOverride(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    registerHolderOfCollaborator(t, serviceContainer)
+
+    evicted := &closeOrderServiceB{}
+
+    if overrideErr := serviceContainer.OverrideProtectedInstance("app.collaborator", evicted, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
     }
 
-    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
-        t.Fatalf("unexpected close error: %v", closeErr)
+    if _, getErr := serviceContainer.Get(t.Context(), "app.holder"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
     }
 
-    for cycle := 0; cycle < 5; cycle = cycle + 1 {
-        runtime.GC()
+    evictedIdentity, _ := pointerKeyOf(evicted)
+    concrete := serviceContainer.(*container)
 
-        select {
-        case <-finalized:
-            return
-        case <-time.After(20 * time.Millisecond):
+    concrete.mutex.RLock()
+    heldBefore := concrete.heldIdentitiesByNodeKey[containerNameNodeKey("app.holder")]
+    concrete.mutex.RUnlock()
+
+    if false == holdsIdentity(heldBefore, evictedIdentity) {
+        t.Fatalf("expected the holder's record to keep the installed override, got %+v", heldBefore)
+    }
+
+    if overrideErr := serviceContainer.OverrideProtectedInstance("app.collaborator", &closeOrderServiceB{}, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    concrete.mutex.RLock()
+    defer concrete.mutex.RUnlock()
+
+    holderKey, _ := pointerKeyOf(concrete.instances["app.holder"])
+
+    /* the holder's walk reached itself and the evicted override, so itself alone is left, in the record and in the memo */
+    for _, held := range [][]pointerIdentity{concrete.heldIdentitiesByNodeKey[containerNameNodeKey("app.holder")], concrete.heldIdentitiesByValue[holderKey]} {
+        if 1 != len(held) || holderKey != held[0] {
+            t.Fatalf("expected the evicted override's identity dropped from the holder's record and memo, its address being free for reuse, got %+v", held)
         }
     }
 
-    t.Fatalf("expected the collaborator to be collectable once the container had closed")
+    if _, stillFiled := concrete.filedIdentities[evictedIdentity]; true == stillFiled {
+        t.Fatalf("expected the evicted override's identity out of the filed set")
+    }
+}
+
+func TestContainer_OverrideProtectedInstance_WavesKeepsTheIdentityOfAnEvictedBuiltInstance(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    registerHolderOfCollaborator(t, serviceContainer)
+
+    holderValue, getErr := serviceContainer.Get(t.Context(), "app.holder")
+    if nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    builtIdentity, _ := pointerKeyOf(holderValue.(*capturingHolder).held)
+
+    if overrideErr := serviceContainer.OverrideProtectedInstance("app.collaborator", &closeOrderServiceB{}, OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    concrete := serviceContainer.(*container)
+
+    concrete.mutex.RLock()
+    defer concrete.mutex.RUnlock()
+
+    if false == holdsIdentity(concrete.heldIdentitiesByNodeKey[containerNameNodeKey("app.holder")], builtIdentity) {
+        t.Fatalf("expected the identity of a built instance the teardown still keeps to stay in the holder's record")
+    }
+}
+
+/* registerHolderOfCollaborator registers app.collaborator and app.holder, whose provider resolves it and holds it */
+func registerHolderOfCollaborator(t *testing.T, serviceContainer containercontract.Container) {
+    t.Helper()
+
+    if registerErr := serviceContainer.Register(
+        "app.collaborator",
+        func(_ containercontract.Resolver) (*closeOrderServiceB, error) { return &closeOrderServiceB{}, nil },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if registerErr := serviceContainer.Register(
+        "app.holder",
+        func(resolver containercontract.Resolver) (*capturingHolder, error) {
+            resolved, getErr := resolver.Get(context.Background(), "app.collaborator")
+            if nil != getErr {
+                return nil, getErr
+            }
+
+            return &capturingHolder{held: resolved.(*closeOrderServiceB)}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
 }
 
 func TestContainer_TeardownPlan_DoesNotWriteAnInferredEdgeIntoTheGraph(t *testing.T) {
@@ -1730,8 +1903,8 @@ func TestContainer_Close_WavesTwoListenersHoldingTheirBusBackStillCloseTogether(
 
     listenerRecord, recorded := heldRecordOf(serviceContainer, containerNameNodeKey("app.p"))
     busIdentity, _ := pointerKeyOf(bus)
-    if false == recorded || false == holdsIdentity(listenerRecord, busIdentity) {
-        t.Fatalf("expected the listener's walk to record the bus it holds, got %v", listenerRecord)
+    if false == recorded || true == holdsIdentity(listenerRecord, busIdentity) {
+        t.Fatalf("expected the listener's record to drop the bus, filed after it, got %v", listenerRecord)
     }
 
     if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
@@ -1798,8 +1971,11 @@ func TestContainer_TeardownPlan_NamesTheSerialGroupOfAMutuallyHeldPair(t *testin
     serviceContainer.MustRegister("pair.b", func(_ containercontract.Resolver) (*mutualPairB, error) { return b, nil }, RegisterOptions{})
     serviceContainer.MustRegister("pair.alone", func(_ containercontract.Resolver) (*closeOrderServiceC, error) { return &closeOrderServiceC{recorder: recorder}, nil }, RegisterOptions{})
 
-    MustFromResolver[*mutualPairA](t.Context(), serviceContainer, "pair.a")
-    MustFromResolver[*mutualPairB](t.Context(), serviceContainer, "pair.b")
+    /* a walk keeps only what was filed before it, so each member is walked once the other is filed: the first installed again */
+    serviceContainer.MustOverrideProtectedInstance("pair.a", a, OverrideOptions{})
+    serviceContainer.MustOverrideProtectedInstance("pair.b", b, OverrideOptions{})
+    serviceContainer.MustOverrideProtectedInstance("pair.a", a, OverrideOptions{})
+
     MustFromResolver[*closeOrderServiceC](t.Context(), serviceContainer, "pair.alone")
 
     groupOf := make(map[string]int, 3)
@@ -1995,7 +2171,7 @@ func registerStorageFiledBeforeItsCapturingHolder(t *testing.T, serviceContainer
     return captured
 }
 
-func heldRecordOf(serviceContainer containercontract.Container, nodeKey string) ([]heldPointer, bool) {
+func heldRecordOf(serviceContainer containercontract.Container, nodeKey string) ([]pointerIdentity, bool) {
     concrete := serviceContainer.(*container)
 
     concrete.mutex.RLock()
@@ -2021,8 +2197,8 @@ func TestContainer_Waves_AServiceRegisteredWithTeardownReflectionDisabledIsHeldB
             t.Fatalf("skip=%v: expected the holder's walk to record the storage it holds, got %v", skipReflection, holderRecord)
         }
 
-        if skipReflection == holdsIdentity(holderRecord, innerIdentity) {
-            t.Fatalf("skip=%v: expected the holder's walk to enter the storage only when it was registered with reflection, got %v", skipReflection, holderRecord)
+        if reached := walkAsTheContainer(serviceContainer, "app.holder"); skipReflection == holdsIdentity(reached, innerIdentity) {
+            t.Fatalf("skip=%v: expected the holder's walk to enter the storage only when it was registered with reflection, got %v", skipReflection, reached)
         }
 
         if _, storageRecorded := heldRecordOf(serviceContainer, containerNameNodeKey("app.storage")); skipReflection == storageRecorded {
@@ -2168,10 +2344,26 @@ func TestContainer_Waves_AHolderResolvedFirstNeverEntersAServiceRegisteredWithTe
     storageIdentity, _ := pointerKeyOf(captured)
     innerIdentity, _ := pointerKeyOf(captured.inner)
 
-    holderRecord, _ := heldRecordOf(serviceContainer, containerNameNodeKey("app.holder"))
-    if false == holdsIdentity(holderRecord, storageIdentity) || true == holdsIdentity(holderRecord, innerIdentity) {
-        t.Fatalf("expected the holder to hold the storage without the walk entering it, got %v", holderRecord)
+    reached := walkAsTheContainer(serviceContainer, "app.holder")
+    if false == holdsIdentity(reached, storageIdentity) || true == holdsIdentity(reached, innerIdentity) {
+        t.Fatalf("expected the holder's walk to reach the storage without entering it, got %v", reached)
     }
+
+    if holderRecord, _ := heldRecordOf(serviceContainer, containerNameNodeKey("app.holder")); true == holdsIdentity(holderRecord, storageIdentity) {
+        t.Fatalf("expected the holder's record to drop the storage, filed after it, got %v", holderRecord)
+    }
+}
+
+/* walkAsTheContainer walks a filed service as its filing did, under the container's shields, before the record keeps only filed values */
+func walkAsTheContainer(serviceContainer containercontract.Container, serviceName string) []pointerIdentity {
+    concrete := serviceContainer.(*container)
+
+    concrete.mutex.RLock()
+    defer concrete.mutex.RUnlock()
+
+    reached, _ := heldPointerIdentities(concrete.instances[serviceName], concrete.opaqueIdentities, concrete.opaqueTypes, concrete.teardownWalk)
+
+    return reached
 }
 
 func TestHeldPointerIdentities_ARaisedDepthReachesPastTheDefault(t *testing.T) {

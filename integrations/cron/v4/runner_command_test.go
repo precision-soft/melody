@@ -20,6 +20,7 @@ import (
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
+    "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -2798,7 +2799,7 @@ func TestRunnerCommand_DeclaresWhatItDrives(t *testing.T) {
 
     runtimeInstance, captured := newCapturingRunnerRuntime(context.Background())
 
-    runner.declareSchedule(runtimeInstance)
+    runner.declareSchedule(runtimeInstance, runner.resolveTickDedupRun(runtimeInstance))
 
     record, found := captured.recordByMessageProbe("cron runner drives the scheduled entries")
     if false == found {
@@ -2823,12 +2824,45 @@ func TestRunnerCommand_DeclaresWhatItDrives(t *testing.T) {
     }
 }
 
+func TestRunnerCommand_DeclaresTickDedupOffWithoutAResolvedLocker(t *testing.T) {
+    job := newRecordingCommand("job:top")
+    configuration := NewConfiguration().
+        Schedule("job:top", EntryConfig{Schedule: &Schedule{Minute: "0"}})
+
+    for _, withLocker := range []bool{false, true} {
+        runnerConfig := RunnerConfig{Commands: []clicontract.Command{job}}
+        if true == withLocker {
+            runnerConfig.TickDedup = TickDedupConfig{Locker: newSharedInMemoryLocker(clock.NewFrozenClock(tickDedupMinute))}
+        }
+
+        runner := NewRunnerCommand(configuration, runnerConfig)
+        runtimeInstance, captured := newCapturingRunnerRuntime(context.Background())
+
+        runner.declareSchedule(runtimeInstance, runner.resolveTickDedupRun(runtimeInstance))
+
+        record, _ := captured.recordByMessageProbe("cron runner drives the scheduled entries")
+        scheduled, _ := record.context["scheduled"].([]map[string]any)
+        if 1 != len(scheduled) {
+            t.Fatalf("expected one scheduled entry, got %v", record.context)
+        }
+
+        _, hasHold := scheduled[0]["tickDedupHold"]
+        if true == withLocker && ("on" != scheduled[0]["tickDedup"] || false == hasHold) {
+            t.Fatalf("expected tickDedup on with its hold under a locker, got %v", scheduled[0])
+        }
+
+        if false == withLocker && ("off" != scheduled[0]["tickDedup"] || true == hasHold) {
+            t.Fatalf("expected tickDedup off and no hold without a locker, got %v", scheduled[0])
+        }
+    }
+}
+
 func TestRunnerCommand_DeclaresAnEmptyScheduleAsAWarning(t *testing.T) {
     runner := NewRunnerCommand(NewConfiguration(), RunnerConfig{})
 
     runtimeInstance, captured := newCapturingRunnerRuntime(context.Background())
 
-    runner.declareSchedule(runtimeInstance)
+    runner.declareSchedule(runtimeInstance, runner.resolveTickDedupRun(runtimeInstance))
 
     record, found := captured.recordByMessageProbe("cron runner drives no scheduled entries: nothing will ever be dispatched")
     if false == found {

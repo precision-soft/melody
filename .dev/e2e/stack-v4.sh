@@ -13,7 +13,7 @@
 #                        of its .env reaches the dump, and an ordinary parameter still prints in clear
 #   - V4 ROLE GRANT      example:grant:role widens the row through the atomic door, audited under the run's process
 #                        id; a session opened before carries the role, and a password changed behind it closes it
-#   - V4 DATABASE RESET  example:db:reset refuses without --force, and with it restores the eight tables, the trail
+#   - V4 DATABASE RESET  example:db:reset refuses without --force, and with it restores the nine tables, the trail
 #                        as one transaction of the run, the four nomenclatures and the role the grant widened, and
 #                        a bearer jwt minted before it is refused after it
 #   - V4 TWO-FACTOR      the active and the pending enrollment each cascade with their account, read out of
@@ -55,7 +55,7 @@ e2e_require_dev_service
 
 # the number of checks a complete run executes, asserted by finish_checks at the end: deleting a check block
 # otherwise still ends green, with the run doing less
-EXPECTED_CHECK_COUNT_INTEGER=210
+EXPECTED_CHECK_COUNT_INTEGER=211
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
 V4_EXAMPLE_DIRECTORY_STRING="$(e2e_example_directory 4)"
@@ -296,7 +296,7 @@ check_section_start "V4 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
 
 # THIS SECTION DESTROYS LIVE DATA, which is the command's purpose: it gives back what the grant above widened and
 # leaves the database as a fresh volume holds it. What the checks read is the database itself
-V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
+V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending', 'melody_example_v4_welcome_email_delivery')"
 
 # a bearer jwt minted before the reset carries the incarnation of the generation hash the reset clears: the hash
 # a later read creates comes back under another one, so the token is refused though its counters match again
@@ -311,8 +311,8 @@ V4_RESET_REFUSAL_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_TABLE_COUNT_AFTER_REFUSAL_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
 if grep -q 'nothing was touched' <<<"${V4_RESET_REFUSAL_STRING}" \
     && grep -q 'melody_example_v4_two_factor' <<<"${V4_RESET_REFUSAL_STRING}" \
-    && [[ "8" = "${V4_TABLE_COUNT_AFTER_REFUSAL_STRING}" ]]; then
-    check_pass "v4 example:db:reset without --force names what it would drop and drops nothing (8 tables still standing)"
+    && [[ "9" = "${V4_TABLE_COUNT_AFTER_REFUSAL_STRING}" ]]; then
+    check_pass "v4 example:db:reset without --force names what it would drop and drops nothing (9 tables still standing)"
 else
     check_fail "the v4 reset refusal did not hold (${V4_RESET_REFUSAL_STRING:-<empty>}, tables ${V4_TABLE_COUNT_AFTER_REFUSAL_STRING:-<no answer>})"
 fi
@@ -328,8 +328,8 @@ fi
 
 V4_BOOKKEEPING_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v4" "SELECT COUNT(*) FROM bun_migrations")"
 V4_TABLE_COUNT_AFTER_RESET_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
-if [[ "1" = "${V4_BOOKKEEPING_COUNT_STRING}" ]] && [[ "8" = "${V4_TABLE_COUNT_AFTER_RESET_STRING}" ]]; then
-    check_pass "the v4 reset left one bookkeeping row and all eight tables (read out of band)"
+if [[ "1" = "${V4_BOOKKEEPING_COUNT_STRING}" ]] && [[ "9" = "${V4_TABLE_COUNT_AFTER_RESET_STRING}" ]]; then
+    check_pass "the v4 reset left one bookkeeping row and all nine tables (read out of band)"
 else
     check_fail "the v4 reset left ${V4_BOOKKEEPING_COUNT_STRING:-<no answer>} bookkeeping row(s) and ${V4_TABLE_COUNT_AFTER_RESET_STRING:-<no answer>} table(s)"
 fi
@@ -883,15 +883,19 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     if grep -q 'process environment variable is ignored.*\"environmentVariable\":\"MYSQL_HOST\"' var/log/dev.log 2>/dev/null; then echo process_env_warned=1; else echo process_env_warned=0; fi
     printf 'MELODY_ENV=prod\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
+    echo \"prod_missing_secret_exit=\$?\"
+    if grep -q 'framework secret is required outside development' /tmp/example-v4-boot.log && grep -q 'MELODY_SECRET' /tmp/example-v4-boot.log; then echo prod_missing_secret_named=1; else echo prod_missing_secret_named=0; fi
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\n' > .env.local
+    ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_encrypt_exit=\$?\"
     if grep -q 'APP_ENCRYPT_KEYS holds the development value' /tmp/example-v4-boot.log; then echo prod_committed_encrypt_named=1; else echo prod_committed_encrypt_named=0; fi
     if grep -q 'melody-example-cipher-key' /tmp/example-v4-boot.log; then echo prod_committed_encrypt_leaked=1; else echo prod_committed_encrypt_leaked=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_jwt_exit=\$?\"
     if grep -q 'APP_JWT_SECRET holds the development value' /tmp/example-v4-boot.log; then echo prod_committed_jwt_named=1; else echo prod_committed_jwt_named=0; fi
     if grep -q 'melody-example-signing-secret' /tmp/example-v4-boot.log; then echo prod_committed_jwt_leaked=1; else echo prod_committed_jwt_leaked=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=stack-chosen-metrics-scrape-token-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=stack-chosen-metrics-scrape-token-of-its-own\n' > .env.local
     ./example-boot debug:container >/tmp/example-v4-boot.log 2>&1
     echo \"prod_debug_container_exit=\$?\"
     if grep -q 'cli command not found' /tmp/example-v4-boot.log; then echo prod_debug_container_named=1; else echo prod_debug_container_named=0; fi
@@ -901,20 +905,20 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     ./example-boot app:info >/tmp/example-v4-boot.log 2>&1
     echo \"melody_http_address_exit=\$?\"
     if grep -q 'MELODY_HTTP_ADDRESS is set and reads nothing' /tmp/example-v4-boot.log; then echo melody_http_address_named=1; else echo melody_http_address_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_internal_exit=\$?\"
     if grep -q 'APP_INTERNAL_AUTH_SECRET holds the development value' /tmp/example-v4-boot.log && ! grep -q 'melody-example-internal-shared-secret' /tmp/example-v4-boot.log; then echo prod_committed_internal_named=1; else echo prod_committed_internal_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_metrics_exit=\$?\"
     if grep -q 'APP_METRICS_TOKEN holds the development value' /tmp/example-v4-boot.log && ! grep -q 'melody-example-metrics-scrape-token' /tmp/example-v4-boot.log; then echo prod_committed_metrics_named=1; else echo prod_committed_metrics_named=0; fi
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=\n' > .env.local
     rm -f var/log/prod.log
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_empty_metrics_exit=\$?\"
     echo \"prod_empty_metrics_warned=\$(grep -c 'example.metrics.public' var/log/prod.log 2>/dev/null)\"
-    printf 'MELODY_ENV=prod\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=short\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_ENCRYPT_KEYS=stack-1:stack-chosen-production-key-32by\nAPP_ENCRYPT_CURRENT_KEY=stack-1\nAPP_JWT_SECRET=short\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"short_jwt_exit=\$?\"
     if grep -q 'jwt secret is shorter than its minimum' /tmp/example-v4-boot.log; then echo short_jwt_named=1; else echo short_jwt_named=0; fi
@@ -1125,6 +1129,14 @@ else
         check_pass "MYSQL_HOST keeps the .env value (mysql) while the process environment says nope"
     else
         check_fail "MYSQL_HOST did not keep the .env value ($(v4_boot_output_value process_env_parameter))"
+    fi
+
+    # outside development the framework secret has no default, so a production boot without MELODY_SECRET refuses
+    # naming the key before the example's own credentials are read
+    if v4_boot_output_has 'prod_missing_secret_exit=1' && v4_boot_output_has 'prod_missing_secret_named=1'; then
+        check_pass "under MELODY_ENV=prod a missing MELODY_SECRET refuses the boot (exit 1), naming the key"
+    else
+        check_fail "a production boot without MELODY_SECRET was not refused ($(v4_boot_output_value prod_missing_secret_exit) $(v4_boot_output_value prod_missing_secret_named))"
     fi
 
     # outside development the credentials .env commits are public, so a production boot holding one refuses by the
@@ -2397,14 +2409,14 @@ check_section_end "V4 OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
 
 # ---------------------------------------------------------------------------------------------------
-# V4 DATABASE MIGRATIONS — the db:* family and the composition root run one migration over eight tables
+# V4 DATABASE MIGRATIONS — the db:* family and the composition root run one migration over nine tables
 # ---------------------------------------------------------------------------------------------------
 
 check_section_start "V4 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 
-# THIS SECTION EMPTIES LIVE TABLES MID-FLIGHT: the rollback drops all eight tables of the v4 example's own
-# melody_example_v4 database — the four catalogue ones, the identifier sequence, the journal, and the two-factor enrollment table
-# neither frozen major carries. Every later step exists to put the state back — the next boot restores the
+# THIS SECTION EMPTIES LIVE TABLES MID-FLIGHT: the rollback drops all nine tables of the v4 example's own
+# melody_example_v4 database — the four catalogue ones, the identifier sequence, the journal, the two two-factor tables
+# (enrollment and pending) and the welcome email delivery table. Every later step exists to put the state back — the next boot restores the
 # schema, and the two resolutions after it reseed the catalogue and the user directory — so the section must
 # run to its end whatever the intermediate verdicts, which check_fail already guarantees. The journal is
 # append-only with no seeds and nobody is enrolled by default, so an empty journal and an empty enrollment
@@ -2417,11 +2429,11 @@ check_section_start "V4 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 # up-to-date schema, and what the checks below read is the database itself rather than a command's word for
 # it: the count of the example's own tables before and after each step.
 #
-# The eight are named one by one rather than matched on a prefix: the audit registry's own table is called
-# melody_example_v4_audit and would be counted by any LIKE that catches the eight, while it belongs to the
+# The nine are named one by one rather than matched on a prefix: the audit registry's own table is called
+# melody_example_v4_audit and would be counted by any LIKE that catches the nine, while it belongs to the
 # framework module that opens it and correctly survives a rollback of this set. Its survival is the check's
 # quiet half — a set that had claimed it would take it down with the rest.
-V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending')"
+V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v4' AND table_name IN ('melody_example_v4_category', 'melody_example_v4_currency', 'melody_example_v4_product', 'melody_example_v4_user', 'melody_example_v4_identifier_sequence', 'melody_example_v4_catalog_journal', 'melody_example_v4_two_factor', 'melody_example_v4_two_factor_pending', 'melody_example_v4_welcome_email_delivery')"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . db:init >/dev/null 2>&1; echo status=\$?"
 if grep -q 'status=0' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
@@ -2510,10 +2522,10 @@ else
 fi
 
 V4_TABLE_COUNT_AFTER_RESTORE_STRING="$(e2e_mysql_scalar "melody_example_v4" "${V4_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
-if [[ "8" = "${V4_TABLE_COUNT_AFTER_RESTORE_STRING}" ]]; then
-    check_pass "the operator's set and the application's are one: all eight tables are back (read out of band)"
+if [[ "9" = "${V4_TABLE_COUNT_AFTER_RESTORE_STRING}" ]]; then
+    check_pass "the operator's set and the application's are one: all nine tables are back (read out of band)"
 else
-    check_fail "the restored schema holds ${V4_TABLE_COUNT_AFTER_RESTORE_STRING:-<no answer>} of the eight v4 example tables"
+    check_fail "the restored schema holds ${V4_TABLE_COUNT_AFTER_RESTORE_STRING:-<no answer>} of the nine v4 example tables"
 fi
 
 # the user table has no command of its own; resolving the user repository by name through debug:container
@@ -2787,19 +2799,19 @@ else
     check_fail "the corrupt payload did not heal (${V4_CACHE_HEAL_OUTPUT_STRING:-<empty>})"
 fi
 
-# a product read counts itself on the cache backend's own increment: three reads of one product answer counts two
-# apart between the first and the third, the counter is read out of redis as the decimal text of the last answer, and
-# a read of an absent product leaves no counter behind
+# a product read counts itself on the product view store's own increment, under melody-example-v4:product_view: with no
+# layout token: three reads of one product answer counts two apart between the first and the third, the counter is read
+# out of redis as the decimal text of the last answer, and a read of an absent product leaves no counter behind
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     for READ in 1 2 3; do
         wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/products/api/read/prod-1/\" 2>/dev/null | grep -o '\"views\":[0-9]*' | head -1 | sed \"s/^\\\"views\\\":/views_\${READ}=/\"
     done
     wget -q -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/products/api/read/zz-e2e-absent-product/\" 2>/dev/null
 ${EXAMPLE_SIGN_OUT_SNIPPET}
-    P='melody-example-v4:cache:*:catalogue:product-views-prod-1'
+    P='melody-example-v4:product_view:product-views-prod-1'
     K=\$(printf \"*2\r\n\\\$4\r\nKEYS\r\n\\\$\${#P}\r\n\${P}\r\n\" | nc -w 2 redis 6379 | tr -d '\r' | grep -v '^[*\$]' | head -1)
     printf \"*2\r\n\\\$3\r\nGET\r\n\\\$\${#K}\r\n\${K}\r\n\" | nc -w 2 redis 6379 | tr -d '\r' | grep -v '^\\\$' | head -1 | sed 's/^/stored=/'
-    A='melody-example-v4:cache:*:catalogue:product-views-zz-e2e-absent-product'
+    A='melody-example-v4:product_view:product-views-zz-e2e-absent-product'
     printf \"*2\r\n\\\$4\r\nKEYS\r\n\\\$\${#A}\r\n\${A}\r\n\" | nc -w 2 redis 6379 | head -1 | tr -d '\r*' | sed 's/^/absent_keys=/'"
 V4_PRODUCT_VIEWS_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 v4_product_views_value() {

@@ -2,8 +2,10 @@ package config
 
 import (
     "context"
+    "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    melodyrueidiscache "github.com/precision-soft/melody/integrations/rueidis/v4/cache"
     "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/generated"
     "github.com/precision-soft/melody/v4/.example/persistence"
@@ -12,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/subscriber"
     examplevalidation "github.com/precision-soft/melody/v4/.example/validation"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -85,6 +88,7 @@ func (instance *Module) RegisterServices(registrar melodyapplicationcontract.Ser
     )
 
     registerNamespacedCaches(registrar)
+    instance.registerStoreCaches(registrar)
 
     instance.registerMessageBusServices(registrar)
 
@@ -346,6 +350,64 @@ func registerNamespacedCaches(registrar melodyapplicationcontract.ServiceRegistr
         cache.ServiceCurrencyCache,
         func(resolver melodycontainercontract.Resolver) (cache.CurrencyCache, error) {
             cacheInstance, cacheErr := namespacedCacheFromResolver(resolver, cache.NamespaceCurrency)
+            if nil != cacheErr {
+                return nil, cacheErr
+            }
+
+            return cacheInstance, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+}
+
+/* registerStoreCaches registers the two layout-free stores: on redis each is a backend of its own over the shared connection, under its own prefix, and without redis a namespace of the in-process backend, which no deploy outlives */
+func (instance *Module) registerStoreCaches(registrar melodyapplicationcontract.ServiceRegistrar) {
+    redisConfigured := instance.redisConfigured()
+    namespace := instance.namespace()
+
+    storeCache := func(resolver melodycontainercontract.Resolver, store string) (*melodycache.Manager, error) {
+        if false == redisConfigured {
+            return namespacedCacheFromResolver(resolver, store)
+        }
+
+        connection, connectionErr := redisConnectionFromResolver(resolver)
+        if nil != connectionErr {
+            return nil, connectionErr
+        }
+
+        serializer, serializerErr := melodycontainer.FromResolver[melodycachecontract.Serializer](resolver.Runtime().Context(), resolver, melodycache.ServiceCacheSerializer)
+        if nil != serializerErr {
+            return nil, serializerErr
+        }
+
+        backend, backendErr := melodyrueidiscache.NewBackend(connection, melodyrueidiscache.BackendConfig{
+            Prefix:      cache.StoreKeyPrefix(namespace, store),
+            CallTimeout: bound.Of(time.Second),
+        })
+        if nil != backendErr {
+            return nil, backendErr
+        }
+
+        return melodycache.NewManager(backend, serializer, melodycache.ManagerConfig{OwnsBackend: true}), nil
+    }
+
+    registrar.RegisterService(
+        cache.ServiceWelcomeEmailCache,
+        func(resolver melodycontainercontract.Resolver) (cache.WelcomeEmailCache, error) {
+            cacheInstance, cacheErr := storeCache(resolver, cache.StoreWelcomeEmail)
+            if nil != cacheErr {
+                return nil, cacheErr
+            }
+
+            return cacheInstance, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+
+    registrar.RegisterService(
+        cache.ServiceProductViewCache,
+        func(resolver melodycontainercontract.Resolver) (cache.ProductViewCache, error) {
+            cacheInstance, cacheErr := storeCache(resolver, cache.StoreProductView)
             if nil != cacheErr {
                 return nil, cacheErr
             }

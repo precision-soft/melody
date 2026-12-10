@@ -16,6 +16,8 @@ import (
 
     exampleroute "github.com/precision-soft/melody/v4/.example/route"
     melodybound "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -71,7 +73,37 @@ func runtimeServingRoute(t *testing.T, name string, pattern string) melodycontai
         t.Fatalf("register the route registry: %v", registerErr)
     }
 
+    /* the csrf secret of a session is derived from the framework secret the configuration holds */
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &pageEnvironmentSource{values: map[string]string{melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentDevelopment, melodyconfig.SecretKey: "example-test-framework-secret-0123456789"}})
+    if nil != environmentErr {
+        t.Fatalf("new environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, "/tmp/melody", melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("new configuration: %v", configurationErr)
+    }
+
+    if configErr := melodycontainer.Register[melodyconfigcontract.Configuration](
+        serviceContainer,
+        melodyconfig.ServiceConfig,
+        func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
+            return configuration, nil
+        },
+        melodycontainer.RegisterOptions{},
+    ); nil != configErr {
+        t.Fatalf("register the configuration: %v", configErr)
+    }
+
     return melodyruntime.NewRun(context.Background(), serviceContainer.NewScope())
+}
+
+type pageEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *pageEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return instance.values, nil
 }
 
 func bodyOf(t *testing.T, response melodyhttpcontract.Response) string {

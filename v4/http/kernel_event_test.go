@@ -2,6 +2,7 @@ package http
 
 import (
     "errors"
+    "fmt"
     "io"
     nethttp "net/http"
     "net/http/httptest"
@@ -915,5 +916,55 @@ func TestKernelResponseEvent_AnAdmittedNilResponseIsWarnedAs204(t *testing.T) {
     messages, contexts := recordingLogger.warnings()
     if 1 != len(messages) || nethttp.StatusNoContent != contexts[0]["servedResponseStatus"] || nethttp.StatusOK != contexts[0]["replacedResponseStatus"] {
         t.Fatalf("expected the nil response read as the 204 the kernel writes, got %v %v", messages, contexts)
+    }
+}
+
+type valueHeaderResponse struct {
+    headers nethttp.Header
+}
+
+func (instance valueHeaderResponse) StatusCode() int                  { return 200 }
+func (instance valueHeaderResponse) SetStatusCode(statusCode int)     {}
+func (instance valueHeaderResponse) Headers() nethttp.Header          { return instance.headers }
+func (instance valueHeaderResponse) SetHeaders(headers nethttp.Header) {}
+func (instance valueHeaderResponse) BodyReader() io.Reader            { return nil }
+func (instance valueHeaderResponse) SetBodyReader(reader io.Reader)   {}
+
+func TestKernelEvent_ANonComparableResponseIsRefusedNamingItsType(t *testing.T) {
+    response := valueHeaderResponse{headers: nethttp.Header{}}
+
+    for name, setResponse := range map[string]func(){
+        "request":    func() { (&KernelRequestEvent{}).SetResponse(response) },
+        "controller": func() { (&KernelControllerEvent{}).SetResponse(response) },
+        "response":   func() { (&KernelResponseEvent{}).SetResponse(response) },
+        "exception":  func() { (&KernelExceptionEvent{}).SetResponse(response) },
+    } {
+        func() {
+            defer func() {
+                recovered := recover()
+                if nil == recovered || false == strings.Contains(fmt.Sprint(recovered), "comparable type") {
+                    t.Fatalf("%s: expected the refusal naming the cause, got %v", name, recovered)
+                }
+            }()
+
+            setResponse()
+        }()
+    }
+}
+
+func TestKernel_AHandlerAnsweringANonComparableResponseIsAnswered500(t *testing.T) {
+    router := NewRouter()
+    router.Handle(
+        "/value",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return valueHeaderResponse{headers: nethttp.Header{}}, nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    recorder := httptest.NewRecorder()
+    NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/value", nil))
+    if nethttp.StatusInternalServerError != recorder.Code {
+        t.Fatalf("expected 500, got %d", recorder.Code)
     }
 }

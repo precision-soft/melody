@@ -41,6 +41,9 @@ var errServerSentEventBackplaneConnectionGone = errors.New("amqp sse backplane c
 /* never retried: a retry after a timed-out write would first close the channel that write still holds */
 var errServerSentEventBackplanePublishTimedOut = errors.New("amqp sse backplane publish did not return within the call timeout")
 
+/* errServerSentEventBackplaneDialFailed marks a publish refused by a failed dial: a retry would only dial again */
+var errServerSentEventBackplaneDialFailed = errors.New("amqp sse backplane dial failed")
+
 /* the caller's context ended before the socket was touched: the channel is kept, nothing retried */
 var errServerSentEventBackplanePublishCallerDone = errors.New("amqp sse backplane publish was abandoned by the caller's context")
 
@@ -63,8 +66,7 @@ type ServerSentEventBackplane struct {
     publishConnection *amqp091.Connection
     consumeChannel    *amqp091.Channel
     closing           bool
-    reconnecting      bool
-    dialDone          chan struct{}
+    pendingDial       *serverSentEventBackplaneDial
     ownsConnection    bool
     /* wedged is guarded by mutex, beside closing and connection */
     publishHalf
@@ -214,11 +216,15 @@ func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr erro
         return true
     }
 
-    return exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut) || exception.ChainIs(publishErr, errServerSentEventBackplanePublishCallerDone) || exception.ChainIs(publishErr, errChannelOpenTimedOut) || exception.ChainIs(publishErr, ErrChannelOpenPending)
+    return exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut) || exception.ChainIs(publishErr, errServerSentEventBackplanePublishCallerDone) || exception.ChainIs(publishErr, errChannelOpenTimedOut) || exception.ChainIs(publishErr, ErrChannelOpenPending) || exception.ChainIs(publishErr, errServerSentEventBackplaneDialFailed)
 }
 
 /* CloseWithContext bounds every stretch, since no amqp client call observes a context: the publish join by the call timeout, the owned connection's and the channels' closes by the close timeout, each within the caller's deadline. */
 func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     var closeErrs []error
 
     /* under the same deadline, so a broadcast the hub cannot end does not hold the close */
@@ -672,52 +678,82 @@ func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Con
         )
     }
 
-    /* the dial is bounded by its own timeout, the wait by waitContext */
-    if true == instance.reconnecting {
-        dialDone := instance.dialDone
-        instance.mutex.Unlock()
+    /* the dial runs on its own goroutine, bounded by its own timeout, and every caller, the one that started it included, waits for it only as long as its waitContext, so a publish is never held by a dial */
+    dial := instance.pendingDial
+    if nil == dial {
+        dial = &serverSentEventBackplaneDial{done: make(chan struct{})}
+        instance.pendingDial = dial
 
-        select {
-        case <-dialDone:
-            return instance.liveConnection(waitContext)
-        case <-instance.ctx.Done():
-            return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
-        case <-waitContext.Done():
-            cause := context.Cause(waitContext)
-            if false == errors.Is(cause, errServerSentEventBackplanePublishTimedOut) {
-                cause = errors.Join(errServerSentEventBackplanePublishCallerDone, cause)
-            }
-
-            return nil, exception.NewError("amqp sse backplane dial in progress left before its outcome", map[string]any{"exchange": instance.exchange}, cause)
-        }
+        go instance.runDial(dial)
     }
-
-    instance.reconnecting = true
-    instance.dialDone = make(chan struct{})
     instance.mutex.Unlock()
 
+    select {
+    case <-dial.done:
+        if nil != dial.err {
+            return nil, dial.err
+        }
+
+        return instance.liveConnection(waitContext)
+    case <-instance.ctx.Done():
+        return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
+    case <-waitContext.Done():
+        cause := context.Cause(waitContext)
+        if false == errors.Is(cause, errServerSentEventBackplanePublishTimedOut) {
+            cause = errors.Join(errServerSentEventBackplanePublishCallerDone, cause)
+        }
+
+        return nil, exception.NewError("amqp sse backplane dial in progress left before its outcome", map[string]any{"exchange": instance.exchange}, cause)
+    }
+}
+
+/* serverSentEventBackplaneDial is one dial in flight: done closes once err holds its outcome and a won connection is installed */
+type serverSentEventBackplaneDial struct {
+    done chan struct{}
+    err  error
+}
+
+/* serverSentEventBackplaneDialFailure carries a dial's own failure as it is, and is errServerSentEventBackplaneDialFailed for the retry judgement */
+type serverSentEventBackplaneDialFailure struct {
+    cause error
+}
+
+func (instance serverSentEventBackplaneDialFailure) Error() string {
+    return instance.cause.Error()
+}
+
+func (instance serverSentEventBackplaneDialFailure) Unwrap() error {
+    return instance.cause
+}
+
+func (instance serverSentEventBackplaneDialFailure) Is(target error) bool {
+    return errServerSentEventBackplaneDialFailed == target
+}
+
+func (instance *ServerSentEventBackplane) runDial(dial *serverSentEventBackplaneDial) {
     connection, dialErr := instance.dialWithContext()
 
     instance.mutex.Lock()
-
-    instance.reconnecting = false
-    close(instance.dialDone)
-    instance.dialDone = nil
+    defer func() {
+        instance.pendingDial = nil
+        close(dial.done)
+        instance.mutex.Unlock()
+    }()
 
     if nil != dialErr {
         attempt := instance.dialAttempt()
-        instance.mutex.Unlock()
+        dial.err = exception.NewError("amqp sse backplane "+attempt+" dial failed", map[string]any{"attempt": attempt}, serverSentEventBackplaneDialFailure{cause: dialErr})
 
-        return nil, exception.NewError("amqp sse backplane "+attempt+" dial failed", map[string]any{"attempt": attempt}, dialErr)
+        return
     }
 
     if true == instance.closing {
-        instance.mutex.Unlock()
-
         /* a dial landing after CloseWithContext began belongs to nobody */
         closeAbandonedConnection(connection, time.Now().Add(instance.joinBound))
 
-        return nil, exception.NewError("amqp sse backplane is closing", nil, nil)
+        dial.err = exception.NewError("amqp sse backplane is closing", nil, nil)
+
+        return
     }
 
     previousPublishChannel := instance.publishChannel
@@ -729,7 +765,6 @@ func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Con
     instance.publishChannel = nil
     instance.publishConnection = nil
     instance.consumeChannel = nil
-    instance.mutex.Unlock()
 
     /* a wedged write holds the publish channel's mutex */
     if nil != previousPublishChannel || nil != previousConsumeChannel {
@@ -739,8 +774,6 @@ func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Con
             _ = closeChannelsWithin(joinBound, previousPublishChannel, previousConsumeChannel)
         }()
     }
-
-    return connection, nil
 }
 
 /* only the channel the caller failed on is closed, so a healthy channel a concurrent publisher reopened is kept */

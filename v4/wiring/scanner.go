@@ -37,7 +37,7 @@ type Constructor struct {
     File        string
     Line        int
     ReturnType  *TypeReference
-    /* ServiceNameIdentifier is the exported constant a //melody:service directive names. The generated file references the constant rather than copying its value, so the service name keeps a single definition. Empty registers the service by type alone. */
+    /* ServiceNameIdentifier is the exported constant a //melody:service directive names; empty registers by type alone. */
     ServiceNameIdentifier string
     /* IsScoped marks a constructor a //melody:scoped directive declares as request-lifetime. It is emitted into the scoped registration function instead of the container one, so the service is built once per scope and closed with it. */
     IsScoped bool
@@ -46,7 +46,7 @@ type Constructor struct {
     ReturnsError   bool
     Arguments      []*Argument
     DirectiveBinds map[string]string
-    /* ReturnFields are the fields of the returned struct when the scanned packages declare it, one level, embedded ones under their type's name; nil for an interface or a struct of another package. */
+    /* ReturnFields are the fields of the returned struct, one level; nil for an interface or a struct of another package. */
     ReturnFields []*FieldReference
 }
 
@@ -56,7 +56,7 @@ type FieldReference struct {
     Type *TypeReference
 }
 
-/* Argument is one constructor parameter. A scalar is filled from a configuration parameter through a bind, a context is the context of the resolution that builds the service, a runtime is that resolution's runtime, and anything else is resolved from the container by type. */
+/* Argument is one constructor parameter: a bound scalar, the resolution's context or runtime, or a container service by type. */
 type Argument struct {
     Name      string
     Type      *TypeReference
@@ -98,7 +98,7 @@ type ScanResult struct {
     Skipped      []*SkippedConstructor
     /* SkippedVendorDirectories names the vendor trees the walk stepped over; they cannot contribute services, so they are reported separately from the skipped constructors strict fails on. */
     SkippedVendorDirectories []string
-    /* ExcludedFiles names the source files a build constraint kept out of the scan although they hold constructor candidates. They are reported on request rather than failing strict, which cannot know which tags the binary was built with; GenerateConfig.BuildTags brings a file back in. */
+    /* ExcludedFiles names the files a build constraint kept out of the scan although they hold constructor candidates. */
     ExcludedFiles []string
 
     structFields map[string][]*FieldReference

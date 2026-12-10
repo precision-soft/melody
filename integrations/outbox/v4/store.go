@@ -185,6 +185,23 @@ func (instance *Store) ensureMysqlClaimIndex(ctx context.Context, indexName stri
     return exception.NewError("could not create the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, createErr)
 }
 
+/* ErrClaimLost is answered by a resolution write whose claim fence matched no row: the claim lapsed and the row is another instance's, or already resolved. */
+var ErrClaimLost = errors.New("the outbox claim was lost: the row is no longer in flight under this claim token")
+
+/* a fenced write that matched no row changed nothing, so it is not answered as done */
+func fencedWriteOutcome(result sql.Result, id int64) error {
+    affected, affectedErr := result.RowsAffected()
+    if nil != affectedErr {
+        return exception.NewError("could not read the rows an outbox resolution write changed", map[string]any{"id": id}, affectedErr)
+    }
+
+    if 0 == affected {
+        return exception.NewError(ErrClaimLost.Error(), map[string]any{"id": id}, ErrClaimLost)
+    }
+
+    return nil
+}
+
 /* ErrClaimIndexStale heads the refusal of an index under the claim index's name on other columns, the (transport, status, available_at) an earlier build of this major created */
 var ErrClaimIndexStale = errors.New("the outbox claim index is on other columns")
 
@@ -493,7 +510,7 @@ func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id in
 
     ctx := runtimeInstance.Context()
 
-    _, updateErr := instance.database.NewUpdate().
+    result, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusSent).
@@ -506,7 +523,7 @@ func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id in
         return exception.NewError("could not mark outbox message sent", map[string]any{"id": id}, updateErr)
     }
 
-    return nil
+    return fencedWriteOutcome(result, id)
 }
 
 func (instance *Store) Reschedule(
@@ -524,7 +541,7 @@ func (instance *Store) Reschedule(
     ctx := runtimeInstance.Context()
 
     /* guarded on in-flight and the claim token, so a stale run cannot revive a row another instance re-claimed, sent or killed */
-    _, updateErr := instance.database.NewUpdate().
+    result, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
@@ -539,7 +556,7 @@ func (instance *Store) Reschedule(
         return exception.NewError("could not reschedule outbox message", map[string]any{"id": id}, updateErr)
     }
 
-    return nil
+    return fencedWriteOutcome(result, id)
 }
 
 func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Runtime, id int64, availableAt time.Time, lastError string, claimToken string) error {
@@ -549,7 +566,7 @@ func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Run
 
     ctx := runtimeInstance.Context()
 
-    _, updateErr := instance.database.NewUpdate().
+    result, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
@@ -564,7 +581,7 @@ func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Run
         return exception.NewError("could not hand back outbox message uncharged", map[string]any{"id": id}, updateErr)
     }
 
-    return nil
+    return fencedWriteOutcome(result, id)
 }
 
 func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id int64, attempts int, lastError string, claimToken string) error {
@@ -574,7 +591,7 @@ func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id in
 
     ctx := runtimeInstance.Context()
 
-    _, updateErr := instance.database.NewUpdate().
+    result, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusDead).
@@ -588,7 +605,7 @@ func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id in
         return exception.NewError("could not mark outbox message dead", map[string]any{"id": id}, updateErr)
     }
 
-    return nil
+    return fencedWriteOutcome(result, id)
 }
 
 func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
@@ -735,7 +752,7 @@ func (instance *Store) pruneSentIds(ctx context.Context, ids []int64) (int, erro
     return affectedRows(result)
 }
 
-/* one pass in id order up to the start's highest id, each batch read past the previous one's last id; a batch once begun runs under the context's values without its cancellation, bounded by MaintenanceBatchTimeout, the cancellation ending the pass before the next batch, and a short batch or one reaching the ceiling ends it complete */
+/* a begun batch runs without the context's cancellation, bounded by MaintenanceBatchTimeout */
 func (instance *Store) maintenancePass(
     ctx context.Context,
     batchSize int,

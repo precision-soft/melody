@@ -53,6 +53,9 @@ type ApplicationConfig struct {
     /* Namespace is the application namespace, the default of MELODY_NAMESPACE, melody when left out. */
     Namespace string
 
+    /* WeakSecretAdmitted boots outside development with MELODY_SECRET unset, a random value per process then, or under 32 bytes, which the boot refuses otherwise; see .documentation/package/CONFIG.md. */
+    WeakSecretAdmitted bool
+
     /* SupportedFormatVersions is the format versions of the framework's payloads it reads back; see .documentation/package/APPLICATION.md. */
     SupportedFormatVersions []serializercontract.FormatVersion
 
@@ -60,7 +63,7 @@ type ApplicationConfig struct {
     ContainerCreationWaiters bound.Count
     /* ContainerTeardownSequential closes the container's services one after the other instead of in waves. */
     ContainerTeardownSequential bool
-    /* ContainerTeardownWalk bounds the walk that infers the container's teardown edges, handed to ContainerConfig.TeardownWalk: 12 deep, 256 fields or elements, 65,536 items when left out, unlimited refused, refused naming the ContainerConfig field; only an ended item budget is written at close. */
+    /* ContainerTeardownWalk bounds the walk that infers the container's teardown edges. */
     ContainerTeardownWalk container.TeardownWalkConfig
     /* ContainerCloseFailureStackBytes bounds what one failed close contributes to the teardown error, handed to ContainerConfig.CloseFailureStackBytes: 2,048 when left out, at least 4, unlimited admitted. */
     ContainerCloseFailureStackBytes bound.Count
@@ -77,7 +80,7 @@ type ApplicationConfig struct {
     /* Events is what the application declares on the framework's own events, by event name. */
     Events map[string]eventcontract.EventConfig
 
-    /* DebugCommandsEnabled registers the debug:* commands beyond debug:router, which dump the container, the parameters, the listeners and the middlewares, in every environment; false registers them under MELODY_ENV=dev only. debug:parameters --reveal stays refused outside dev. */
+    /* DebugCommandsEnabled registers the debug:* commands beyond debug:router in every environment. */
     DebugCommandsEnabled bool
 
     /* AccessLog is the request completed record the kernel.terminate listener writes for every request; the zero value writes it with every request-supplied field cut at 512 bytes, Disabled registers no listener. */
@@ -172,7 +175,7 @@ func NewApplication(
         )
     }
 
-    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace, SupportedFormatVersions: applicationConfig.SupportedFormatVersions, SecretNamePatterns: applicationConfig.SecretNamePatterns})
+    configuration, newConfigurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationConfig.EnvironmentKeys, ParameterOverrides: applicationConfig.ParameterOverrides, HttpPublicUrl: applicationConfig.HttpPublicUrl, Namespace: applicationConfig.Namespace, SupportedFormatVersions: applicationConfig.SupportedFormatVersions, SecretNamePatterns: applicationConfig.SecretNamePatterns, WeakSecretAdmitted: applicationConfig.WeakSecretAdmitted})
     if nil != newConfigurationErr {
         /* the wrap names construction, not resolution: NewConfiguration also fails on validation and on building its views, and a resolve failure already carries its own message */
         exception.Panic(
@@ -389,7 +392,7 @@ func computeProjectDirectory() (string, error) {
     return absoluteExecutableDirectory, nil
 }
 
-/* isGoRunExecutableDirectory recognizes the directories the go tool runs a build from: a path segment named go-build followed by digits only, so /opt/go-builder/bin is not one. The digits may be absent: go run caches its executable under the build cache, whose directory is named go-build alone. */
+/* digits only, so /opt/go-builder/bin is not a go-build directory */
 func isGoRunExecutableDirectory(executableDirectory string) bool {
     for _, segment := range strings.Split(executableDirectory, string(filepath.Separator)) {
         if false == strings.HasPrefix(segment, "go-build") {
@@ -414,7 +417,6 @@ func isGoRunExecutableDirectory(executableDirectory string) bool {
     return false
 }
 
-/* workingDirectoryHasEnvironmentFile reports whether the directory holds any environment file the source would load: .env, .env.local, or the development pair that applies when no .env names another environment. A directory named like one is not one, and a stat error other than not-exist counts as present, since both callers act on absence. */
 func workingDirectoryHasEnvironmentFile(directoryPath string) bool {
     candidates := []string{
         ".env",

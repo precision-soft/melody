@@ -332,7 +332,7 @@ func captureEmergencyJournal(t *testing.T) *emergencyJournalCapture {
     capture := &emergencyJournalCapture{finished: make(chan struct{})}
 
     savedStandardError := os.Stderr
-    logging.CloseEmergencyLogger()
+    logging.CloseEmergencyLogger(context.Background())
     os.Stderr = writeEnd
     _ = logging.EmergencyLogger()
     os.Stderr = savedStandardError
@@ -354,7 +354,7 @@ func captureEmergencyJournal(t *testing.T) *emergencyJournalCapture {
     }()
 
     capture.restore = func() {
-        logging.CloseEmergencyLogger()
+        logging.CloseEmergencyLogger(context.Background())
         _ = writeEnd.Close()
         <-capture.finished
         _ = readEnd.Close()

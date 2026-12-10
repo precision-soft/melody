@@ -119,6 +119,17 @@ var errPublishTimedOut = errors.New("amqp publish did not return within the call
 
 var errChannelOpenTimedOut = errors.New("amqp channel open was not answered within the call timeout")
 
+var errConsumerCallTimedOut = errors.New("amqp consumer call was not answered within the call timeout")
+
+/* the consumer calls, held in variables so a test can stand in for a broker that stops answering them */
+var startConsumer = func(channel *amqp091.Channel, queue string, consumerTag string) (<-chan amqp091.Delivery, error) {
+    return channel.Consume(queue, consumerTag, false, false, false, false, nil)
+}
+
+var cancelConsumer = func(channel *amqp091.Channel, consumerTag string) error {
+    return channel.Cancel(consumerTag, false)
+}
+
 /* ErrChannelOpenPending is in the chain of a channel open refused while an earlier open on the same connection is still unanswered; the README states its classification. */
 var ErrChannelOpenPending = errors.New("amqp channel open refused: an earlier open on this connection is still unanswered")
 
@@ -443,7 +454,7 @@ func (instance *Transport) Send(
     return instance.publish(runtimeInstance.Context(), exchange, routingKey, publishing)
 }
 
-/* Receive answers a subscription whose Err, once its envelopes are closed, names why the consume loop ended for good: the connection gone with no dialer, or a channel that could not be reopened; an end through the runtime's context or the transport's close answers nil. */
+/* Receive answers a subscription whose Err names why the consume loop ended for good, nil for a context end or a close. */
 func (instance *Transport) Receive(
     runtimeInstance containercontract.Runtime,
 ) (messagebuscontract.Subscription, error) {
@@ -461,7 +472,8 @@ func (instance *Transport) Receive(
     subscriptionInstance := &subscription{envelopes: make(chan messagebuscontract.Envelope)}
 
     if false == instance.startConsumeLoop(runtimeInstance, channel, generation, consumerTag, deliveries, subscriptionInstance) {
-        channel.Close()
+        /* bounded like every other channel close: a broker that stopped answering must not hold the caller; the close in progress reports the connection */
+        _ = closeChannelsWithin(instance.joinBound, channel)
 
         return nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
@@ -566,6 +578,10 @@ const closeJoinTimeout = 30 * time.Second
 
 /* CloseWithContext bounds the consume join, the channel closes and an owned connection's close by CloseTimeout, the publish join by CallTimeout, all within the caller's deadline. */
 func (instance *Transport) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.mutex.Lock()
     instance.closing = true
     instance.closeOnce.Do(func() {
@@ -823,11 +839,8 @@ func (instance *Transport) dialInterruptibly(ctx context.Context) (*amqp091.Conn
     }
 
     detachedContext := instance.plaintextDial.dialContext(context.WithoutCancel(ctx))
-    dialContext, cancelDial := context.WithCancel(detachedContext)
-    if 0 < instance.dialTimeout {
-        cancelDial()
-        dialContext, cancelDial = context.WithTimeout(detachedContext, instance.dialTimeout)
-    }
+    /* the dial timeout is at least 1ms and never unlimited, so every dial is bounded */
+    dialContext, cancelDial := context.WithTimeout(detachedContext, instance.dialTimeout)
     outcome := make(chan dialOutcome, 1)
     go func() {
         defer cancelDial()
@@ -1368,7 +1381,21 @@ func (instance *Transport) subscribe(ctx context.Context) (*amqp091.Channel, uin
 
     consumerTag := ConsumerTagPrefix + strconv.FormatUint(instance.consumerSequence.Add(1), 10)
 
-    deliveries, consumeErr := channel.Consume(instance.queue, consumerTag, false, false, false, false, nil)
+    /* basic.consume waits on the broker's answer, so it is bounded as the open is; an unanswered one leaves the channel in an unknown state, so it is reset */
+    start := startConsumer
+    deliveries, timedOut, consumeErr := callWithinContext(ctx, instance.callTimeout, func() (<-chan amqp091.Delivery, error) {
+        return start(channel, instance.queue, consumerTag)
+    }, nil)
+    if true == timedOut || (nil != consumeErr && nil != ctx.Err() && consumeErr == context.Cause(ctx)) {
+        instance.resetConsumeChannel(channel)
+
+        if true == timedOut {
+            consumeErr = errConsumerCallTimedOut
+        }
+
+        return channel, generation, "", nil, exception.NewError("amqp consume was not answered", map[string]any{"queue": instance.queue, "callTimeout": instance.callTimeout.String()}, consumeErr)
+    }
+
     if nil != consumeErr {
         return channel, generation, "", nil, exception.NewError("amqp consume failed", map[string]any{"queue": instance.queue}, consumeErr)
     }
@@ -1387,7 +1414,15 @@ func (instance *Transport) releaseConsumer(
         return
     }
 
-    if cancelErr := channel.Cancel(consumerTag, false); nil != cancelErr {
+    cancel := cancelConsumer
+    _, timedOut, cancelErr := callWithin(instance.callTimeout, func() (struct{}, error) {
+        return struct{}{}, cancel(channel, consumerTag)
+    }, nil)
+    if true == timedOut {
+        cancelErr = errConsumerCallTimedOut
+    }
+
+    if nil != cancelErr {
         instance.logError(runtimeInstance, "amqp consumer cancel failed, closing its channel so the broker requeues its deliveries", exception.NewError("amqp consumer cancel failed", map[string]any{"queue": instance.queue, "consumerTag": consumerTag}, cancelErr))
 
         instance.resetConsumeChannel(channel)

@@ -64,6 +64,10 @@ func (instance *PrometheusMetrics) Handler() nethttp.Handler {
 
 /* CloseWithContext shuts the meter provider down under the close context; see the README. */
 func (instance *PrometheusMetrics) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

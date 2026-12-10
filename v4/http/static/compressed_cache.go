@@ -30,7 +30,7 @@ type CompressedCacheConfig struct {
     /* Enabled keeps the cache; off by default. */
     Enabled bool
 
-    /* Directory holds the entries, relative to Root in either mode; "" is refused while the cache is enabled, as one inside the public directory. A directory missing or unwritable at construction serves identity and writes the boot warning http.static.compressedCacheUnavailable. */
+    /* Directory holds the entries, relative to Root in either mode. */
     Directory string
 
     /* MaxFileBytes is the size above which a file is served identity rather than compressed: 16 MiB by default, at least 1, unlimited refused. */
@@ -141,7 +141,12 @@ type compressedCache struct {
     /* no write is tried before it, after a write failed */
     writeRetryAt time.Time
     writeFailed  bool
+    /* no write of an entry is tried before its time, after a refusal of that entry alone */
+    entryRetryAt map[string]time.Time
 }
+
+/* compressedCacheEntryRefusalMemoLimit bounds the refused entries remembered; past it the expired ones are dropped, then all */
+const compressedCacheEntryRefusalMemoLimit = 4096
 
 type compressedCacheSourceDigest struct {
     size     int64
@@ -246,6 +251,7 @@ func newCompressedCache(config Config, publicDirectory string) *compressedCache 
         slots:           make(chan struct{}, resolved[2].Value),
         entries:         map[string]*compressedCacheEntry{},
         inFlight:        map[string]*compressedCacheCall{},
+        entryRetryAt:    map[string]time.Time{},
         digestsInFlight: map[string]*compressedCacheDigestCall{},
         sourceDigests:   map[string]compressedCacheSourceDigest{},
 
@@ -272,7 +278,7 @@ func openCompressedCache(config Config, publicDirectory string) *compressedCache
     return cache
 }
 
-/* CompressedCacheUnavailable answers why the configured compressed cache serves identity, its directory missing or unwritable, or nil when the cache is off or usable; the application writes it as the boot warning http.static.compressedCacheUnavailable. */
+/* CompressedCacheUnavailable answers why the configured compressed cache serves identity, or nil when it is off or usable. */
 func CompressedCacheUnavailable(config Config) error {
     if false == config.CompressedCache.Enabled || "" == strings.TrimSpace(config.CompressedCache.Directory) {
         return nil
@@ -300,7 +306,14 @@ func probeCompressedCacheDirectoryCreating(directory string, createTemporary fun
         return createErr
     }
 
+    /* every write locks its temporary, so a file system refusing the lock refuses the directory; a holder (a sweep) does not */
+    lockErr := internal.TryExclusiveLockOfOpenFile(probe)
     _ = probe.Close()
+    if nil != lockErr && false == errors.Is(lockErr, internal.ErrExclusiveFileLockBusy) {
+        _ = os.Remove(probe.Name())
+
+        return lockErr
+    }
 
     /* another process's boot sweep may remove the probe first: the directory was writable all the same */
     if removeErr := os.Remove(probe.Name()); nil != removeErr && false == errors.Is(removeErr, fs.ErrNotExist) {
@@ -447,7 +460,7 @@ func (instance *compressedCache) evictLocked(keptName string) {
     }
 }
 
-/* entryName keys an entry on the path and level, then the source's size and the digest of its bytes, streamed through openSource once per path, size, modification time and inode change time, the requests arriving meanwhile waiting on that one read */
+/* the digest is read once per path, size, modification time and inode change time */
 func (instance *compressedCache) entryName(requestContext context.Context, relativePath string, fileInfo fs.FileInfo, openSource func() (io.ReadCloser, error)) (string, bool) {
     changed, _ := sourceChangeTime(fileInfo)
     source := compressedCacheSourceDigest{size: fileInfo.Size(), modified: fileInfo.ModTime().UnixNano(), changed: changed}
@@ -571,6 +584,16 @@ func (instance *compressedCache) open(
         return nil, nil, "", false
     }
 
+    if retryAt, refused := instance.entryRetryAt[name]; true == refused {
+        if true == instance.writeFailureBackoff.Unlimited || instance.now().Before(retryAt) {
+            instance.mutex.Unlock()
+
+            return nil, nil, "", false
+        }
+
+        delete(instance.entryRetryAt, name)
+    }
+
     select {
     case instance.slots <- struct{}{}:
     default:
@@ -588,12 +611,15 @@ func (instance *compressedCache) open(
     if nil != writeErr {
         /* a refusal of one file says nothing of the directory, so it does not stop the other files' writes */
         var entryRefusal *compressedCacheEntryRefusal
+        instance.mutex.Lock()
         if false == errors.As(writeErr, &entryRefusal) {
-            instance.mutex.Lock()
             instance.writeFailed = true
             instance.writeRetryAt = instance.now().Add(instance.writeFailureBackoff.Value)
-            instance.mutex.Unlock()
+        } else {
+            /* a refusal that stays true, an entry larger than the cache or an unreadable source, would otherwise compress the file on every request */
+            instance.rememberEntryRefusalLocked(name)
         }
+        instance.mutex.Unlock()
 
         logger.Warning(
             "static compressed cache write failed",
@@ -618,6 +644,24 @@ func (instance *compressedCache) open(
     file, fileInfo, entityTag, found := instance.openExisting(name)
 
     return file, fileInfo, entityTag, found
+}
+
+func (instance *compressedCache) rememberEntryRefusalLocked(name string) {
+    now := instance.now()
+
+    if compressedCacheEntryRefusalMemoLimit <= len(instance.entryRetryAt) {
+        for refusedName, retryAt := range instance.entryRetryAt {
+            if false == instance.writeFailureBackoff.Unlimited && false == now.Before(retryAt) {
+                delete(instance.entryRetryAt, refusedName)
+            }
+        }
+
+        if compressedCacheEntryRefusalMemoLimit <= len(instance.entryRetryAt) {
+            clear(instance.entryRetryAt)
+        }
+    }
+
+    instance.entryRetryAt[name] = now.Add(instance.writeFailureBackoff.Value)
 }
 
 func (instance *compressedCache) openExisting(name string) (*os.File, fs.FileInfo, string, bool) {
@@ -748,7 +792,12 @@ func (instance *compressedCache) write(name string, openSource func() (io.ReadCl
 
     /* the lock on the created descriptor tells a sweep of another process sharing the directory that this temporary is live; a sweep that took the path first leaves this write nothing to rename */
     if lockErr := internal.TryExclusiveLockOfOpenFile(temporary); nil != lockErr {
-        return &compressedCacheEntryRefusal{cause: lockErr}
+        /* only a holder means a sweep took it; any other failure is the directory's file system refusing the lock */
+        if true == errors.Is(lockErr, internal.ErrExclusiveFileLockBusy) {
+            return &compressedCacheEntryRefusal{cause: lockErr}
+        }
+
+        return lockErr
     }
 
     if sweptErr := temporaryStillNamed(temporary, temporaryPath); nil != sweptErr {
@@ -825,7 +874,7 @@ func compressedCacheSourceDigestOf(openSource func() (io.ReadCloser, error)) (st
     }()
 
     digest := sha256.New()
-    if _, copyErr := io.Copy(digest, source); nil != copyErr {
+    if _, copyErr := io.Copy(digest, &progressBoundedReader{reader: source}); nil != copyErr {
         return "", copyErr
     }
 
@@ -840,7 +889,7 @@ func (instance *compressedCache) encode(destination io.Writer, source io.Reader)
         return 0, acquireErr
     }
 
-    _, copyErr := io.Copy(gzipWriter, source)
+    _, copyErr := io.Copy(gzipWriter, &progressBoundedReader{reader: source})
     closeErr := gzipWriter.Close()
     compression.ReleaseGzipWriter(gzipWriter, instance.level)
 

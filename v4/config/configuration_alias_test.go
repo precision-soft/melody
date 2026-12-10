@@ -7,13 +7,13 @@ import (
 
 func TestFrameworkEnvironmentKeys_EachKeyFeedsOneKernelParameter(t *testing.T) {
     keys := frameworkEnvironmentKeys()
-    if 47 != len(keys) || len(keys) != len(frameworkEnvironmentKeyIndex) {
-        t.Fatalf("expected 47 distinct framework keys, got %d listed and %d indexed", len(keys), len(frameworkEnvironmentKeyIndex))
+    if 48 != len(keys) || len(keys) != len(frameworkEnvironmentKeyIndex) {
+        t.Fatalf("expected 48 distinct framework keys, got %d listed and %d indexed", len(keys), len(frameworkEnvironmentKeyIndex))
     }
 
     parameters := make(map[string]bool, len(keys))
     for _, key := range keys {
-        if false == strings.HasPrefix(key.Key, environmentKeyNamespace) || false == strings.HasPrefix(key.Parameter, "kernel.") || key.Key != key.Field || nil != key.Rule {
+        if false == strings.HasPrefix(key.Key, environmentKeyNamespace) || false == strings.HasPrefix(key.Parameter, "kernel.") || key.Key != key.Field || nil != key.Rule || (SecretKey == key.Key) != key.Secret {
             t.Fatalf("unexpected framework declaration %+v", key)
         }
 
@@ -33,7 +33,7 @@ func frameworkParameter(key string) string {
 }
 
 func TestFrameworkEnvironmentKeys_AKeyFeedsItsKernelParameter_AnUndeclaredLineIsNoParameter(t *testing.T) {
-    configuration := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentProduction, "APP_UNKNOWN_KEY": "x"})
+    configuration := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentProduction, SecretKey: "0123456789abcdef0123456789abcdef", "APP_UNKNOWN_KEY": "x"})
 
     if nil != configuration.Get(EnvironmentNameKey) || EnvironmentProduction != configuration.Get(KernelEnvironment).MustString() {
         t.Fatalf("expected the key read through its kernel parameter only")

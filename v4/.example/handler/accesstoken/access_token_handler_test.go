@@ -45,6 +45,7 @@ type accessTokenDoorCall struct {
     tokenStore     melodysecuritycontract.GenerationRevocableTokenStore
     handlerErr     *error
     userRepository repository.UserRepository
+    logger         melodyloggingcontract.Logger
 }
 
 func callAccessTokenDoor(t *testing.T, call accessTokenDoorCall) int {
@@ -68,8 +69,12 @@ func callAccessTokenDoor(t *testing.T, call accessTokenDoorCall) int {
     melodycontainer.MustRegister(containerInstance, melodyrueidis.ServiceTokenStore, func(resolver melodycontainercontract.Resolver) (melodysecuritycontract.GenerationRevocableTokenStore, error) {
         return call.tokenStore, nil
     }, melodycontainer.RegisterOptions{})
+    logger := call.logger
+    if nil == logger {
+        logger = melodylogging.NewNopLogger()
+    }
     melodycontainer.MustRegister(containerInstance, melodylogging.ServiceLogger, func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
-        return melodylogging.NewNopLogger(), nil
+        return logger, nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, melodyclock.ServiceClock, func(resolver melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
         return melodyclock.NewSystemClock(), nil
@@ -547,5 +552,51 @@ func TestRevokeUserHandler_RevokesTheTokensOfADeletedAccount(t *testing.T) {
     generation, generationErr := tokenStore.RevocationGeneration(accessTokenTestRuntime(), "user-2", melodysecuritycontract.RevocationOptions{})
     if nil != generationErr || 0 == generation.User {
         t.Fatalf("expected the deleted account's counter raised, got %+v %v", generation, generationErr)
+    }
+}
+
+type journalRecordingLogger struct {
+    melodyloggingcontract.Logger
+    messages []string
+    contexts []melodyloggingcontract.Context
+}
+
+func (instance *journalRecordingLogger) Info(message string, context melodyloggingcontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func (instance *journalRecordingLogger) Warning(message string, context melodyloggingcontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func TestTheDeviceDoorsJournalTheMintAndTheRevocation(t *testing.T) {
+    tokenStore := melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
+    for _, door := range []struct {
+        handler melodyhttpcontract.Handler
+        path    string
+        status  int
+        message string
+    }{
+        {handler: melodyhttp.JsonHandler(Issue(defaultTestDeviceIdentifierMaximumBytes), melodyhttp.JsonHandlerConfig{}), path: "/access-token/issue/", status: nethttp.StatusCreated, message: "an access token was issued to a device"},
+        {handler: melodyhttp.JsonHandler(RevokeDevice, melodyhttp.JsonHandlerConfig{}), path: "/access-token/revoke-device/", status: nethttp.StatusOK, message: "the access tokens of a device were revoked"},
+    } {
+        logger := &journalRecordingLogger{Logger: melodylogging.NewNopLogger()}
+        status := callAccessTokenDoor(t, accessTokenDoorCall{
+            handler:        door.handler,
+            path:           door.path,
+            body:           `{"deviceIdentifier":"kitchen-tablet"}`,
+            userIdentifier: "user-2",
+            tokenStore:     tokenStore,
+            logger:         logger,
+        })
+        if door.status != status {
+            t.Fatalf("%s: expected %d, got %d", door.path, door.status, status)
+        }
+
+        if 1 != len(logger.messages) || door.message != logger.messages[0] || "user-2" != logger.contexts[0]["userIdentifier"] || "kitchen-tablet" != logger.contexts[0]["deviceIdentifier"] {
+            t.Fatalf("%s: expected one %q line naming the account and the device, got %v %v", door.path, door.message, logger.messages, logger.contexts)
+        }
     }
 }

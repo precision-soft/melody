@@ -90,14 +90,6 @@ type firewallDoorSettings struct {
     csrfDisabled bool
 }
 
-func doorMethodsOrDefault(methods []string) []string {
-    if 0 == len(methods) {
-        return DefaultFirewallDoorMethods()
-    }
-
-    return append([]string{}, methods...)
-}
-
 func doorTargetPathOrDefault(targetPath string) string {
     if "" == targetPath {
         return DefaultFirewallDoorTargetPath

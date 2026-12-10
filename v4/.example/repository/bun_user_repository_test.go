@@ -185,7 +185,7 @@ func lockedUserRows(id string, username string, password string, roles string) f
         }
 
         if true == strings.Contains(query, "FOR UPDATE") {
-            return []string{"id", "username", "email", "password", "roles"}, [][]driver.Value{{id, username, username + "@example.test", password, roles}}, nil
+            return []string{"id", "username", "username_normalized", "email", "password", "roles"}, [][]driver.Value{{id, username, strings.ToLower(username), username + "@example.test", password, roles}}, nil
         }
 
         return []string{}, nil, nil
@@ -587,4 +587,41 @@ func TestBunUserRepository_FindsAndRecordsADeletedAccountOnlyUnderItsExactSpelli
     if deleted, deletedErr := repositoryInstance.DeletedAccountRecorded(runtimeInstance, user.Id); nil != deletedErr || false == deleted {
         t.Fatalf("expected the exact spelling recorded as deleted, got %v err=%v", deleted, deletedErr)
     }
+}
+
+func TestBunUserRepositoryUpdate_ASaveOfTheSameValuesLeavesNoAuditEntry(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = lockedUserRows("user-7", "alice", "H2", "ROLE_USER")
+
+    same := "alice"
+    if before, _, updateErr := newBunUserRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), "user-7", UserChange{Username: &same}, nil); nil != updateErr || nil == before {
+        t.Fatalf("expected the unchanged save answered, got before=%v err=%v", before, updateErr)
+    }
+
+    if audits := countAuditInserts(recorder); 0 != audits {
+        t.Fatalf("expected the unchanged save to file no audit entry, got %d", audits)
+    }
+
+    database, recorder = newFakeBunDatabase()
+    recorder.queryHook = lockedUserRows("user-7", "alice", "H2", "ROLE_USER")
+
+    renamed := "alice-renamed"
+    if _, _, updateErr := newBunUserRepository(persistence.NewCatalogStorage(database)).Update(exampleTestRuntime(), "user-7", UserChange{Username: &renamed}, nil); nil != updateErr {
+        t.Fatalf("the rename failed: %v", updateErr)
+    }
+
+    if audits := countAuditInserts(recorder); 1 != audits {
+        t.Fatalf("expected the rename to file one audit entry, got %d", audits)
+    }
+}
+
+func countAuditInserts(recorder *queryRecorder) int {
+    count := 0
+    for _, query := range recorder.recordedQueries() {
+        if true == isAuditInsert(query) {
+            count++
+        }
+    }
+
+    return count
 }

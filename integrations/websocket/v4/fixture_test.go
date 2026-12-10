@@ -40,6 +40,8 @@ func newUpgradeRequest(target string) *nethttp.Request {
     request := httptest.NewRequest(nethttp.MethodGet, target, nil)
     request.Header.Set("Connection", "Upgrade")
     request.Header.Set("Upgrade", "websocket")
+    request.Header.Set("Sec-WebSocket-Version", "13")
+    request.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
 
     return request
 }

@@ -64,7 +64,6 @@ func TestPrometheusMetrics_ADoneCloseContextIsAnsweredItsErrorAndLeavesTheProvid
         t.Fatalf("expected the done context's refusal, got %v", closeErr)
     }
 
-    /* an open provider still records and exports what an instrument counts */
     counter, counterErr := prometheusMetrics.Meter().Int64Counter("left_open_probe")
     if nil != counterErr {
         t.Fatalf("counter: %v", counterErr)
@@ -110,5 +109,16 @@ func TestPrometheusMetrics_ACloseAfterAFailedShutdownAnswersNil(t *testing.T) {
 
     if secondErr := prometheusMetrics.CloseWithContext(context.Background()); nil != secondErr {
         t.Fatalf("expected a close after a failed shutdown to answer nil, got %v", secondErr)
+    }
+}
+
+func TestPrometheusMetrics_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    prometheusMetrics, metricsErr := NewPrometheusMetrics(PrometheusConfig{})
+    if nil != metricsErr {
+        t.Fatalf("unexpected error: %v", metricsErr)
+    }
+
+    if closeErr := prometheusMetrics.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
 }

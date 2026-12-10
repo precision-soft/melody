@@ -322,6 +322,14 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
             return ErrProductVersionConflict
         }
 
+        /* the picture is ReplacePicture's to write; the row's key, read under the lock, is answered with the update, as the in-memory repository answers it */
+        picture := &productRow{Id: id}
+        if pictureErr := tx.NewSelect().Model(picture).Column("picture_key").WherePK().Scan(ctx); nil != pictureErr {
+            return pictureErr
+        }
+
+        product.PictureKey = picture.PictureKey
+
         if true == product.CreatedAt.IsZero() {
             product.CreatedAt = before.CreatedAt
         }
@@ -487,7 +495,7 @@ func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodyconta
     return replacement, found, nil
 }
 
-/* pictureRecordPrecededTheCommit answers whether a failed unit is known not to have committed: it never began, its work failed and was rolled back, or its commit is refused on an ended context; any other commit error may have reached the server after it committed */
+/* any other commit error may have reached the server after it committed */
 func pictureRecordPrecededTheCommit(unitEntered bool, unitFailed bool, txErr error) bool {
     if false == unitEntered || true == unitFailed {
         return true

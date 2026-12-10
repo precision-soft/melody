@@ -195,8 +195,16 @@ func TestStore_StaleResolveDoesNotClobberResolvedRow(t *testing.T) {
         t.Fatalf("mark sent: %v", sentErr)
     }
 
-    if rescheduleErr := store.Reschedule(outboxTestRuntime(ctx), id, 1, time.Now(), "stale", "stale-claim-token"); nil != rescheduleErr {
-        t.Fatalf("stale reschedule: %v", rescheduleErr)
+    staleWrites := map[string]error{
+        "MarkSent":            store.MarkSent(outboxTestRuntime(ctx), id, "stale-claim-token"),
+        "Reschedule":          store.Reschedule(outboxTestRuntime(ctx), id, 1, time.Now(), "stale", "stale-claim-token"),
+        "RescheduleUncharged": store.RescheduleUncharged(outboxTestRuntime(ctx), id, time.Now(), "stale", "stale-claim-token"),
+        "MarkDead":            store.MarkDead(outboxTestRuntime(ctx), id, 1, "stale", "stale-claim-token"),
+    }
+    for name, staleErr := range staleWrites {
+        if false == errors.Is(staleErr, ErrClaimLost) {
+            t.Fatalf("expected the stale %s to answer ErrClaimLost, got %v", name, staleErr)
+        }
     }
 
     var row Message
@@ -297,8 +305,8 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
         t.Fatal("expected the stale claim's RecordDeliveryAttempt to report claimed=false after re-claim")
     }
 
-    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken); nil != sentErr {
-        t.Fatalf("stale mark sent: %v", sentErr)
+    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken); false == errors.Is(sentErr, ErrClaimLost) {
+        t.Fatalf("expected the stale mark sent to answer ErrClaimLost, got %v", sentErr)
     }
 
     _, freshClaimed, freshRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, secondClaim[0].ClaimToken)
@@ -443,8 +451,8 @@ func TestStore_RescheduleUnchargedHandsTheRowBackAsNeverTried(t *testing.T) {
         t.Fatalf("record the re-claim's delivery attempt: %v", recordErr)
     }
 
-    if staleErr := store.RescheduleUncharged(outboxTestRuntime(ctx), reclaimed[0].Id, time.Now(), "stale", claimed[0].ClaimToken); nil != staleErr {
-        t.Fatalf("a stale hand back answers no error: %v", staleErr)
+    if staleErr := store.RescheduleUncharged(outboxTestRuntime(ctx), reclaimed[0].Id, time.Now(), "stale", claimed[0].ClaimToken); false == errors.Is(staleErr, ErrClaimLost) {
+        t.Fatalf("expected a stale hand back to answer ErrClaimLost, got %v", staleErr)
     }
 
     again, _ := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})

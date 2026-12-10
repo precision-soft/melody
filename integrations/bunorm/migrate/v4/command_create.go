@@ -167,9 +167,8 @@ func (instance *CreateCommand) runCreate(
         if finishErr := writeMigrationFile(files.Path, []byte(files.Content)); nil != finishErr {
             /* the file is in place, so a failed directory fsync warns: a failure would invite a re-run creating a second migration */
             if false == errors.Is(finishErr, atomicfile.ErrDirectorySync) {
-                if nil != parsedTemplate {
-                    _ = os.Remove(files.Path)
-                }
+                /* any other failure answered before the rename, so bun's file is removed with or without a template: a failed command leaves no migration a re-run would double */
+                _ = os.Remove(files.Path)
 
                 return finishErr
             }

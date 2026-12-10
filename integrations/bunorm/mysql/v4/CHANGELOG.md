@@ -44,6 +44,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `lock.go`: `Release` reads `SELECT RELEASE_LOCK(?)`, and a session that does not hold the lock, `0` or `NULL`, a proxy having moved it, is ended rather than pooled and the release answers an error, as the PostgreSQL locker does, where `DO RELEASE_LOCK(?)` discarded the answer and returned `nil`.
 - `OpenForMigration` refuses a typed-nil logger naming `mysql.Provider.OpenForMigration.logger`, where the refusal named the `Open` it delegates to.
 - `ProviderConfig.TlsConfig` reaches the driver as a copy per open, where a post-build hook changing the session, or the driver filling its server name, changed the caller's shared configuration under every pool.
 - `database_source.go`: the acquires waiting on a lock database factory that panicked receive the panic value in their refusal's context and, an error value, as its cause, where they received `mysql lock database factory panicked` alone; a factory that leaves its goroutine through Go's Goexit refuses them with `mysql lock database factory left its goroutine without returning` and lets the goroutine leave, where it told them it panicked with `<nil>` and raised a nil-panic error.

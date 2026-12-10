@@ -115,7 +115,6 @@ func (instance *Application) bootCli() {
     instance.registerCoreCliCommands()
 }
 
-/* registerCoreCliCommands contributes the framework-owned core commands: the route manifest always, the openapi and messagebus consume commands only when the backing service is registered, the latter only with a resolvable bus. A command the application already registered under the same name is skipped. */
 func (instance *Application) registerCoreCliCommands() {
     serviceContainer := instance.kernel.ServiceContainer()
 
@@ -510,7 +509,7 @@ func printCliCommandNotFoundHeader(writer io.Writer, commandName string, started
         writer,
         "%s [command not found] [%s] [%s] %s\n",
         logFiller,
-        internal.EscapeControlCharacters(commandName),
+        internal.EscapeDiagnosticText(commandName),
         startedAt.Format(time.DateTime),
         logFiller,
     )

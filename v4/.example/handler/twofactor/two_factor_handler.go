@@ -73,7 +73,7 @@ type EnrollRequest struct {
 /* PasswordCheck answers whether password is the current one of the account userIdentifier names */
 type PasswordCheck func(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, password string) (bool, error)
 
-/* EnrollHandler answers a PENDING enrollment's secret, otpauth URI and recovery codes once; it asks the account's password in its json body, and replacing an active factor asks a factor of it, so a session alone cannot bind a thief's authenticator. */
+/* EnrollHandler asks the account's password, and a factor to replace an active one, so a session alone cannot bind a thief's authenticator. */
 func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
@@ -218,10 +218,6 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
             return unavailableStore(runtimeInstance, request, storeErr), nil
         }
 
-        if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
-            return refusal, nil
-        }
-
         secret, pending, findErr := store.FindPendingSecret(runtimeInstance.Context(), user)
         if nil != findErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the pending enrollment", findErr), nil
@@ -235,22 +231,32 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "the set-up was replaced by a later one"), nil
         }
 
-        if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
+        /* spent only once a pending set-up stands, so a door that judges no code costs the account nothing */
+        decision, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
+        if nil != refusal {
+            return refusal, nil
+        }
+
+        if refusal, judged := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
+            if false == judged {
+                refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after an unjudged code failed")
+            }
+
             return refusal, nil
         }
 
         outcome, confirmErr := store.ConfirmEnrollment(runtimeInstance, user, secret)
         if nil != confirmErr {
+            refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after a failed confirmation failed")
+
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not confirm the enrollment", confirmErr), nil
         }
 
-        switch outcome {
-        case store2fa.ConfirmNothingPending:
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "no enrollment is pending"), nil
-        case store2fa.ConfirmReplaced:
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "the set-up was replaced by a later one"), nil
-        case store2fa.ConfirmFactorBecameActive:
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "a factor became active since the set-up started; replacing it asks for it"), nil
+        if conflict := confirmConflict(runtimeInstance, request, outcome); nil != conflict {
+            /* the code was right; only the set-up moved, which is no guess */
+            refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after a moved set-up failed")
+
+            return conflict, nil
         }
 
         if nil != budget {
@@ -259,6 +265,19 @@ func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecurity
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, ConfirmPayload{UserIdentifier: user, Enrolled: true}), nil
     }
+}
+
+func confirmConflict(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, outcome store2fa.ConfirmOutcome) melodyhttpcontract.Response {
+    switch outcome {
+    case store2fa.ConfirmNothingPending:
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "no enrollment is pending")
+    case store2fa.ConfirmReplaced:
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "the set-up was replaced by a later one")
+    case store2fa.ConfirmFactorBecameActive:
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusConflict, "a factor became active since the set-up started; replacing it asks for it")
+    }
+
+    return nil
 }
 
 type ConfirmPayload struct {
@@ -390,13 +409,7 @@ func refundFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget 
     }
 }
 
-/* refuseOverBudget counts the presented factor and answers the refusal of an account past its allowance, 429 with the budget's Retry-After, of a budget whose store could not answer, 503, or of any other failure, 500. */
-func refuseOverBudget(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget) melodyhttpcontract.Response {
-    _, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
-
-    return refusal
-}
-
+/* spendFactorBudget counts the presented factor and answers the refusal of an account past its allowance, 429 with the budget's Retry-After, of a budget whose store could not answer, 503, or of any other failure, 500. */
 func spendFactorBudget(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, user string, budget FactorBudget) (melodyhttpcontract.RateLimitDecision, melodyhttpcontract.Response) {
     if nil == budget {
         return melodyhttpcontract.RateLimitDecision{}, nil
@@ -441,10 +454,6 @@ func presentedCode(
         return absent()
     }
 
-    if refusal := refuseOverBudget(runtimeInstance, request, user, budget); nil != refusal {
-        return refusal
-    }
-
     secret, enrolled, findErr := store.FindTotpSecret(runtimeInstance, user)
     if nil != findErr {
         return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not look up the enrollment", findErr)
@@ -454,14 +463,23 @@ func presentedCode(
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "user is not enrolled")
     }
 
-    if refusal := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
+    decision, refusal := spendFactorBudget(runtimeInstance, request, user, budget)
+    if nil != refusal {
+        return refusal
+    }
+
+    if refusal, judged := acceptTotpCode(runtimeInstance, request, user, secret, code, store.Clock(), replayGuard); nil != refusal {
+        if false == judged {
+            refundFactorBudget(runtimeInstance, budget, user, decision, "second factor budget refund after an unjudged code failed")
+        }
+
         return refusal
     }
 
     return nil
 }
 
-/* acceptTotpCode verifies a code against a secret on the store's clock, the one the sign-in verifies on, and burns it in the replay guard under the nonce the sign-in writes, answering the refusal of a wrong or spent code */
+/* acceptTotpCode verifies on the store's clock, the one the sign-in verifies on, and burns the code in the replay guard. */
 func acceptTotpCode(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -470,31 +488,31 @@ func acceptTotpCode(
     code string,
     clockInstance melodyclockcontract.Clock,
     replayGuard melodysecuritycontract.NonceGuard,
-) melodyhttpcontract.Response {
+) (melodyhttpcontract.Response, bool) {
     verified, verifyErr := totp.Verify(secret, code, totp.Options{Clock: clockInstance})
     if nil != verifyErr {
-        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", verifyErr)
+        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", verifyErr), false
     }
 
     if false == verified {
-        return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "invalid code")
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "invalid code"), true
     }
 
     window, windowErr := totpCodeValidityWindow()
     if nil != windowErr {
-        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", windowErr)
+        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", windowErr), false
     }
 
     seen, rememberErr := replayGuard.Remember(runtimeInstance, "2fa:"+user+":"+totp.NormalizeCode(code), bound.Of(window))
     if nil != rememberErr {
-        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", rememberErr)
+        return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not verify the code", rememberErr), false
     }
 
     if true == seen {
-        return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "code already used")
+        return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "code already used"), true
     }
 
-    return nil
+    return nil, true
 }
 
 /* unavailableStore answers a door whose store could not be resolved with 503 and the cause journaled; the next request resolves the store again. */

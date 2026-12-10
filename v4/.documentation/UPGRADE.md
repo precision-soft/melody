@@ -34,6 +34,54 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Logging: `CloseEmergencyLogger` takes a context
+
+**What changed.** [`CloseEmergencyLogger`](../logging/emergency_logger.go) is `CloseEmergencyLogger(closeContext context.Context) error`: it waits for a write still in flight at most as long as the context and answers `ErrJsonLoggerCloseWaitExpired` when it ends first.
+
+**Symptom.** A call `logging.CloseEmergencyLogger()` no longer compiles.
+
+**Remedy.** Pass the context the close runs under, `logging.CloseEmergencyLogger(closeContext)`, or `context.Background()` to keep waiting unbounded.
+
+### Mailer: the in-memory and log transports refuse what SMTP refuses
+
+**What changed.** [`InMemoryTransport.Send`](../mailer/in_memory_transport.go) and [`LogTransport.Send`](../mailer/log_transport.go) render the message as the SMTP transport does and refuse, with its error, a message it would refuse before its dial: no sender, no recipient, a reserved header, a header under two spellings, an invalid header name, a malformed structured identifier, a bad inline `Content-ID`, or an attachment `ContentType` holding a control character, a byte outside printable ascii or too long for one header line.
+
+**Symptom.** A test sending such a message through `InMemoryTransport` fails at the send, and `Sent()` does not list it.
+
+**Remedy.** Give the message a sender and a recipient and fix the header or attachment the error names; the same message would have failed its first SMTP send.
+
+### Logging: compression beside one kept generation is refused
+
+**What changed.** `RotationConfig.Compress` beside `MaxGenerations` 1 is refused while the rotation is on, naming `RotationConfig.Compress`.
+
+**Symptom.** A boot with `MELODY_LOG_ROTATE_COMPRESS=true` and `MELODY_LOG_ROTATE_MAX_GENERATIONS=1` fails, where it ran and compressed nothing.
+
+**Remedy.** Keep at least 2 generations, or turn compression off.
+
+### Validation, translation and config: refusals of what was silently taken
+
+**What changed.** A rule parameter named twice, `min(value=3,value=8)`, is refused with the reason `repeated parameter`. A translation file holding anything but one object, or a message id twice, fails the load. `MELODY_HTTP_ADDRESS` is completed to `:<port>` only when it is a bare port.
+
+**Symptom.** A tag that relied on the last parameter winning, a catalog file holding `null` or a repeated id, or `MELODY_HTTP_ADDRESS=localhost` now fail at boot or at the first validation of the type.
+
+**Remedy.** Write each parameter once; keep one object per catalog file with each id once; write the address as `host:port` or a bare port.
+
+### Http: url generation reads the route's locales, and a percent-escaped static segment is refused
+
+**What changed.** [`UrlGenerationRouteDefinition`](../http/contract/url_generation_route_definition.go) gains `Locales() []string`, and [`UrlGenerator`](../http/url_generator.go) refuses a route whose emitted or default `_locale` is outside its `Locales` with `route locale is not one the route serves`. [`Router.Handle`](../http/router.go) refuses a static segment carrying a `%XX` escape with `route static segment must be written decoded, not percent-escaped`, naming the pattern and the segment; the generator writes a literal `%` of a static as `%25`.
+
+**Symptom.** An implementation of `UrlGenerationRouteDefinition` of the application's own no longer compiles; `GeneratePath("about", {"_locale": "de"})` on a route serving `en` and `ro` answers an error where it answered `/de/about`, which the router answered 404; a route `/a%20b` panics at registration where it was served only as `/a%2520b`.
+
+**Remedy.** Add `Locales()` to the implementation; generate only a served locale; write the static decoded, `/a b`, whose request spelling is `/a%20b`.
+
+### Openapi: a regex only RE2 reads is not published as `pattern`
+
+**What changed.** A `validate:"regex(...)"` pattern carrying a flag or named group, a POSIX class, `\A`, `\z`, `\p`, `\x{...}` or another letter escape is no longer written to the schema's `pattern`; the field's description names `regex` among the rules the document does not model. A rule the document does not model on a `$ref` field is named the same way, the reference wrapped in `allOf`.
+
+**Symptom.** A client generated from the document no longer checks that field's pattern; the server still refuses a value that does not match.
+
+**Remedy.** Keep to the subset RE2 and ECMA-262 read alike, `(?:...)`, classes, `\d \w \s \b`, anchors `^` and `$`, to have the pattern published.
+
 ### Mailer: a smtp password without a username is refused
 
 **What changed.** [`NewSmtpTransport`](../mailer/smtp_transport.go) refuses a `SmtpConfig.Password` set without a `Username`, naming `SmtpConfig.Password` and `SmtpConfig.Username`.
@@ -273,6 +321,30 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** A registration that compiled now panics at boot, where an interface type was registered and every message of that name failed to decode later.
 
 **Remedy.** Register the concrete type, a pointer to it admitted, under a non-empty name.
+
+### Outbox: a resolution write whose claim was lost answers `ErrClaimLost`, and `--limit` refuses a negative value
+
+**What changed.** [`Store`](../../integrations/outbox/v4/store.go)'s `MarkSent`, `Reschedule`, `RescheduleUncharged` and `MarkDead` answer `outbox.ErrClaimLost` when their claim fence matched no row, where they answered nil; the relay leaves such a row to the instance holding it and writes no `dead-lettered` or `send failed` record for it. `melody:outbox:relay --limit` refuses a negative value.
+
+**Symptom.** Code calling the store directly sees an error from a stale resolution write; a script passing `--limit=-1` fails at the flag parse.
+
+**Remedy.** Treat `errors.Is(err, outbox.ErrClaimLost)` as "another instance holds the row"; a custom `Repository` may answer it too. Pass `--limit 0` to run until interrupted.
+
+### Bunorm migrate: a panicking migration fails its command, and a context name has a grammar
+
+**What changed.** A migration whose `Up` or `Down` panics fails [`db:migrate`](../../integrations/bunorm/migrate/v4/base_command.go) or `db:rollback` with `migration panicked`, the migrations applied before it reported, where the panic ended the process with exit code 1. `ContextConfig.Name` must be a lower-case ascii letter followed by lower-case ascii letters, digits, `_` or `-`.
+
+**Symptom.** A deploy script sees the command's failure and its report instead of the panic's stack; a context named with upper case, a space or a colon panics at registration.
+
+**Remedy.** Nothing for the first. Rename such a context; its command family follows the name.
+
+### Cron: the schedule record says `tickDedup: off` without a locker
+
+**What changed.** The `cron runner drives the scheduled entries` record of [`Run`](../../integrations/cron/v4/runner_command.go) lists an entry `"tickDedup": "on"` with its `tickDedupHold` only when a locker deduplicates it; without one it is `"off"` with no hold.
+
+**Symptom.** A log query that read `"on"` for every entry sees `"off"` on a runner with no locker.
+
+**Remedy.** Register `service.lock.locker` or name `RunnerConfig.TickDedup.Locker` where the ticks must be deduplicated.
 
 ### Outbox: a prune command configuration without a store is refused
 
@@ -604,7 +676,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Config: a name that looks like a credential marks a secret
 
-**What changed.** [`ApplicationConfig.SecretNamePatterns`](../application/application_new.go), nil being [`config.DefaultSecretNamePatterns()`](../config/secret_name.go) (`*SECRET*`, `*SECRETS*`, `*PASSWORD*`, `*PASSWORDS*`, `*PASSWD*`, `*PASS*`, `*PWD*`, `*PASSPHRASE*`, `*TOKEN*`, `*TOKENS*`, `*CREDENTIAL*`, `*CREDENTIALS*`, `*_KEY`, `*_KEY_*`, `*APIKEY*`, `*PRIVATE_KEY*`, `*PRIVATEKEY*`, `*_DSN`, `*DATABASE_URL*`), marks every environment key and parameter whose name one of them matches secret when it is registered, the mark reaching every parameter that reads it as an explicit mark does. A pattern is matched case-insensitively against the words of a name, its runs of letters of any script split at `_`, `.`, `-`, a digit and a camelCase boundary, read a second time with an acronym split before its last capital (`myAPIToken` as `MY API TOKEN`) and a lone letter glued to a digit dropped (`API_KEY_V2` as `API KEY`), a `*` standing for any number of whole words.
+**What changed.** [`ApplicationConfig.SecretNamePatterns`](../application/application_new.go), nil being [`config.DefaultSecretNamePatterns()`](../config/secret_name.go) (`*SECRET*`, `*SECRETS*`, `*PASSWORD*`, `*PASSWORDS*`, `*PGPASSWORD*`, `*PASSWD*`, `*PASS*`, `*PWD*`, `*PASSPHRASE*`, `*TOKEN*`, `*TOKENS*`, `*CREDENTIAL*`, `*CREDENTIALS*`, `*_KEY`, `*_KEY_*`, `*_KEYS`, `*_KEYS_*`, `*APIKEY*`, `*APIKEYS*`, `*PRIVATE_KEY*`, `*PRIVATEKEY*`, `*_DSN`, `*DATABASE_URL*`), marks every environment key and parameter whose name one of them matches secret when it is registered, the mark reaching every parameter that reads it as an explicit mark does. A pattern is matched case-insensitively against the words of a name, its runs of letters of any script split at `_`, `.`, `-`, a digit and a camelCase boundary, read a second time with an acronym split before its last capital (`myAPIToken` as `MY API TOKEN`) and a lone letter glued to a digit dropped (`API_KEY_V2` as `API KEY`), a `*` standing for any number of whole words.
 [`Application.MarkParameterPublic`](../application/application.go)
 exempts a parameter and the declared key feeding it, whenever either is registered or declared, and refuses the boot when the name names no parameter and no key, [`Application.MarkParameterPublicOptional`](../application/application.go) dropping such a name without a word; an explicit mark stands. `configcontract.Configuration` gains `MarkPublic(name) bool`.
 
@@ -666,7 +738,31 @@ default of both shipped backends' limit. The rueidis backend's `Clear` and `Clea
 
 **Symptom.** A manager, a storage or a configuration of your own no longer compiles until it declares the new method; a save whose session values carry `_ttl` is refused; a websocket client that read 1011 as a server failure now reads a 429 on a full hub and 1008 after an overflow.
 
-**Remedy.** Implement `SetSessionTtl` (the framework's manager is the reference), `Shorten` (the in-memory and file storages are the reference, and the shorten row of [`storagetest.Run`](../session/storagetest/storagetest.go) the behaviour: the expiry becomes the earlier of the stored one and now plus the ttl, an entry with no expiry included, the values untouched, a missing or lapsed entry never created), answer the storage's "wrote" from `TouchSession`, and `SessionMaxTtl` (absent when nothing is configured), rename an application value stored under `_ttl`, treat the 429 as a retry after a back-off and 1008 with `StreamOverflowCloseReason` as a reconnect. Nothing changes for a session until the application calls `SetSessionTtl` or `http.SetRequestSessionTtl` and configures a maximum.
+**Remedy.** Implement `SetSessionTtl` (the framework's manager is the reference), `Shorten` (the in-memory and file storages are the reference, and the shorten row of [`storagetest.Run`](../session/storagetest/storagetest.go) the behaviour: the expiry becomes the earlier of the stored one and now plus the ttl, an entry with no expiry included, a missing or lapsed entry never created, and `ShortenOptions.RecordedTtl` stored at `_ttl` in the same write, see the next section), answer the storage's "wrote" from `TouchSession`, and `SessionMaxTtl` (absent when nothing is configured), rename an application value stored under `_ttl`, treat the 429 as a retry after a back-off and 1008 with `StreamOverflowCloseReason` as a reconnect. Nothing changes for a session until the application calls `SetSessionTtl` or `http.SetRequestSessionTtl` and configures a maximum.
+
+### Session: `Shorten` stores the recorded ttl and `Admit` settles the admission mark, on every storage
+
+**What changed.** [`sessioncontract.Storage.Shorten`](../session/contract/storage.go) takes a fourth argument, `ShortenOptions{RecordedTtl bound.Duration}`, and stores `RecordedTtl` at `session.SessionKeyTtl` (`_ttl`) in the same write as the moved expiry, an absent one leaving `_ttl` as it is; it answers whether it wrote either. `Admit` takes `session.SessionKeyAdmissionPending` (`_admissionPending`) out of the stored values in the same critical section that records the account. [`session.ShortenedValues`](../session/manager.go) and [`session.AdmittedValues`](../session/manager.go) answer the values each door stores. The in-memory and file storages (the journal writes a save record for either) and the rueidis storage (a compare-and-swap over the values it read, inside its script) do both, and [`storagetest.Run`](../session/storagetest/storagetest.go) asserts them.
+
+**Symptom.** A storage of your own no longer compiles until `Shorten` takes the options. One that keeps the old behaviour still compiles after that but fails the two new conformance rows: under a lowered `MELODY_HTTP_SESSION_MAX_TTL` every read of an older entry calls `Shorten` again, and a session admitted after a rotation keeps owing its admission, so every read-only request runs `Admit` until a modifying save.
+
+**Remedy.** Rewrite `_ttl` (through `session.ShortenedValues`) in the write that moves the expiry, also when the expiry is already nearer, and never for a missing or lapsed entry; drop `_admissionPending` (through `session.AdmittedValues`) in `Admit`, also when the entry is already recorded under the account. A store that cannot rewrite its values atomically compares the values it read before it swaps, as the rueidis storage does, and leaves a save that landed in between alone. Behaviour: after the one shorten an entry carries the maximum as its ttl, so a sliding touch moves it to now plus the maximum, where before each read re-clamped it to its last save plus the maximum.
+
+### Security: the framework secret `MELODY_SECRET` and the derived first csrf secret
+
+**What changed.** The framework has a secret, `MELODY_SECRET` (`kernel.secret`, marked secret), read through [`KernelConfiguration.Secret()`](../config/contract/kernel.go) and `SecretGenerated()`. Outside development the boot refuses it missing or under 32 bytes; in development a missing one is a random value per process and an http process's boot writes `kernel.secretGenerated`. [`ApplicationConfig.WeakSecretAdmitted`](../application/application_new.go) is the Go-only door. [`http.CsrfToken`](../http/csrf.go) derives a session's first csrf secret as HMAC-SHA256 of the session id under it, so concurrent first mints of one session agree; [`http.RotateCsrfToken`](../http/csrf.go) stores a fresh random secret instead of dropping it.
+
+**Symptom.** A deployment outside development without `MELODY_SECRET` fails its boot naming the key; a `KernelConfiguration` of your own no longer compiles until it declares `Secret` and `SecretGenerated`; `CsrfToken` called on a request whose runtime holds no configuration answers an error; a test that read `_csrf` absent after `RotateCsrfToken` reads a new secret.
+
+**Remedy.** Set `MELODY_SECRET` to at least 32 random bytes (for example `openssl rand -base64 48`) in `.env.local` or `.env.<MELODY_ENV>` of every deployment outside development, the same value on every replica; a staging setup that cannot sets `ApplicationConfig.WeakSecretAdmitted`. A secret already stored in a session keeps verifying; a change of `MELODY_SECRET` changes only the first secret of sessions minted after it.
+
+### Security: the in-memory token store bounds the users it remembers
+
+**What changed.** [`InMemoryTokenStoreConfig.MaxRevokedUsers`](../security/in_memory_token_store.go), 100,000 when left out, at least 1, `bound.UnlimitedCount()` its door, bounds the users whose revocation counters the store keeps; past it the least recently revoked user is folded into a new incarnation of its bucket, so its tokens are refused and never answered current again. The store is documented for development, tests and a single process.
+
+**Symptom.** A process that revoked more than 100,000 distinct users signs out the folded user and the never-revoked users of its bucket, where before it kept every counter for its life.
+
+**Remedy.** Production uses the rueidis token store or a persistent store of your own; a process that must keep every counter sets `MaxRevokedUsers: bound.UnlimitedCount()`.
 
 ### Session: the storage and the manager touch and admit, and an account holds ten sessions by default
 
@@ -5566,7 +5662,7 @@ See [`package/SESSION.md`](./package/SESSION.md) for what a rotation has to guar
 
 **What changed.** [`config/contract.HttpConfiguration`](../config/contract/http.go) declares the four http settings the third major added after v3.13.0, and the framework's own configuration implements them, reading each from its key:
 
-- `StaticExcludedPaths() []string` — `MELODY_STATIC_EXCLUDED_PATHS` (`kernel.static.excluded_paths`), the path prefixes the built-in file server declines before it looks at the disk, a comma-separated list empty by default. Since the built-in file server sits outermost in the pipeline, excluding a prefix is how an application takes a part of the url back — to put authentication in front of a directory, or to serve it from a root of its own.
+- `StaticExcludedPaths() []string` — `MELODY_STATIC_EXCLUDED_PATHS` (`kernel.static.excluded_paths`), the path prefixes the built-in file server declines before it looks at the disk, a comma-separated list empty by default. Since the built-in file server sits outside every middleware registered through `Use`, inside only the security headers, excluding a prefix is how an application takes a part of the url back — to put authentication in front of a directory, or to serve it from a root of its own.
 - `SessionTtl() bound.Resolved[time.Duration]` — `MELODY_HTTP_SESSION_TTL` (`kernel.http.session_ttl`), how long a stored session stays valid; 24h by default, `unlimited` for no expiry, and a value below one second fails the boot.
 - `SessionTombstoneRetention() bound.Resolved[time.Duration]` — `MELODY_HTTP_SESSION_TOMBSTONE_RETENTION` (`kernel.http.session_tombstone_retention`), how long a deleted session id keeps refusing a write-back, five minutes by default; a value below one second and `unlimited` fail the boot, because a window that refuses nothing is not a shorter window but a disarmed logout defence.
 - `ShutdownTimeout() bound.Resolved[time.Duration]` — `MELODY_HTTP_SHUTDOWN_TIMEOUT` (`kernel.http.shutdown_timeout`), see the shutdown section below.

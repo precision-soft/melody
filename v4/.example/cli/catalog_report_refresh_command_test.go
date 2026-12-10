@@ -231,7 +231,7 @@ func newRefreshFixture(t *testing.T, option refreshFixtureOption) *refreshFixtur
 
     reportService, serviceErr := reporting.NewCatalogReportService(
         reporting.NewReportFormatter(),
-        service.NewProductService(productRepository, nil, nil, cacheInstance, nil, clockInstance, time.Hour),
+        service.NewProductService(productRepository, nil, nil, cacheInstance, cacheInstance, nil, clockInstance, time.Hour),
         journalRepository,
         cacheInstance,
         clockInstance,

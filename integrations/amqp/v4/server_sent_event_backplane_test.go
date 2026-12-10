@@ -1897,7 +1897,7 @@ func (instance *endingAfterFirstCheckContext) Err() error {
     return context.Canceled
 }
 
-func TestServerSentEventBackplane_AFailedPublishIsNotRetriedOnceTheCallersContextEnded(t *testing.T) {
+func TestServerSentEventBackplane_AFailedDialIsNotRetriedByThePublish(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
 
@@ -1907,6 +1907,7 @@ func TestServerSentEventBackplane_AFailedPublishIsNotRetriedOnceTheCallersContex
         ctx:       ctx,
         cancel:    cancel,
         reconnect: defaultReconnect,
+        callTimeout: time.Second,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dials.Add(1)
 
@@ -1915,8 +1916,8 @@ func TestServerSentEventBackplane_AFailedPublishIsNotRetriedOnceTheCallersContex
     }
 
     publishErr := instance.Publish(newReconnectRuntime(&endingAfterFirstCheckContext{Context: context.Background()}), "orders", melodyhttp.ServerSentEvent{Data: "x"})
-    if nil == publishErr || "sse backplane publish refused: the caller's context is done" != publishErr.Error() {
-        t.Fatalf("expected the retry refused under the ended context, got %v", publishErr)
+    if nil == publishErr || false == exception.ChainIs(publishErr, errServerSentEventBackplaneDialFailed) {
+        t.Fatalf("expected the dial failure answered, got %v", publishErr)
     }
 
     if 1 != dials.Load() {
@@ -2199,5 +2200,55 @@ func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndThe
 
     if publishErr := publish(); nil != publishErr {
         t.Fatalf("expected a publish to work once the pending open settled, got %v", publishErr)
+    }
+}
+
+func TestServerSentEventBackplane_APublishStartingADialWaitsForItOnlyAsLongAsTheCallTimeout(t *testing.T) {
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    release := make(chan struct{})
+    defer close(release)
+
+    var dials atomic.Int64
+    instance := &ServerSentEventBackplane{
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
+        reconnect:   defaultReconnect,
+        callTimeout: 100 * time.Millisecond,
+        publishHalf: publishHalf{joinBound: closeJoinTimeout},
+        dialer: func(dialContext context.Context) (*Connection, error) {
+            dials.Add(1)
+            /* a broker dropping the packets: the dial answers only at its own timeout */
+            <-release
+
+            return nil, errors.New("dial timed out")
+        },
+    }
+
+    startedAt := time.Now()
+    publishErr := instance.Publish(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "x"})
+    if nil == publishErr {
+        t.Fatalf("expected the publish refused while the dial is pending")
+    }
+
+    if elapsed := time.Since(startedAt); 2*time.Second < elapsed {
+        t.Fatalf("expected the publish released at its call timeout, held %s", elapsed)
+    }
+
+    if 1 != dials.Load() {
+        t.Fatalf("expected one dial for the publish, got %d", dials.Load())
+    }
+}
+
+func TestServerSentEventBackplane_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
+    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("no broker")
+    }), ServerSentEventBackplaneConfig{})
+
+    if closeErr := backplane.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
 }

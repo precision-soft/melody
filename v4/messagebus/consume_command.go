@@ -40,7 +40,7 @@ type RetryPolicy struct {
     /* FailureRequeueDelay is the delay before an exhausted message the failure transport rejected is requeued; 5s when left out, at least 1ms, unlimited refused. */
     FailureRequeueDelay bound.Duration
 
-    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue, for a transport-native dead letter to claim: 5 by default, at least 1, unlimited requeuing until the failure transport recovers. */
+    /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue. */
     MaxDeadLetterAttempts bound.Count
 }
 
@@ -85,7 +85,7 @@ var consumeCommandShutdownTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-/* NewConsumeCommand builds the command so it resolves the bus and the transport map from the run's scope at run time, which lets the framework register melody:messagebus:consume once the application registers its transports; a configuration field outside its rule is refused by name. */
+/* NewConsumeCommand resolves the bus and the transport map from the run's scope at run time. */
 func NewConsumeCommand(config ConsumeCommandConfig) *ConsumeCommand {
     retryPolicy, retryPolicyErr := resolveRetryPolicy(config.Retry)
     if nil != retryPolicyErr {
@@ -212,8 +212,9 @@ func (instance *ConsumeCommand) Run(
         return exception.NewError("a transport name is required", nil, nil)
     }
 
+    /* a nil or typed-nil entry names no transport, as for the failure transport, so it is refused here rather than panicking at its first Receive */
     transport, exists := session.transports[transportName]
-    if false == exists {
+    if false == exists || true == exception.IsNil(transport) {
         return exception.NewError(
             "unknown transport",
             map[string]any{"transport": transportName},
