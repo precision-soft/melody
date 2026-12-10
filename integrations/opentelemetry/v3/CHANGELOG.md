@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.2.4] - 2026-12-10 - Go 1.26 Past the Attribute Length Limit Advisory
+
 ### Changed
 
-- `go.mod`: **Breaking for a build on go 1.25**: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `go.opentelemetry.io/otel/sdk` v1.47.0 and `golang.org/x/net` v0.60.0 set; a module that requires this release builds with go 1.26 or later, while the framework and the other v3 integrations keep `go 1.25.0`. See the framework's `UPGRADE.md`.
+- `go.mod`: **Breaking** for a build on go 1.25: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `go.opentelemetry.io/otel/sdk` v1.47.0 and `golang.org/x/net` v0.60.0 set; a module that requires this release builds with go 1.26 or later, while the framework and the other v3 integrations keep `go 1.25.0`. See the framework's `UPGRADE.md`.
 
 ### Security
 
@@ -94,7 +96,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `metrics_middleware.go` + `tracing_middleware.go` — the `http.request.method` metric label and the span name now normalise a non-standard HTTP method to the OpenTelemetry `_OTHER` sentinel. Go's HTTP server accepts any RFC 7230 token as a method, so an unauthenticated caller emitting many distinct methods would otherwise create unbounded metric time-series and span names (an observability denial of service); only the nine standard verbs are kept verbatim.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.3...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.4...HEAD
+
+[v3.2.4]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.3...integrations/opentelemetry/v3.2.4
 
 [v3.2.3]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v3.2.2...integrations/opentelemetry/v3.2.3
 

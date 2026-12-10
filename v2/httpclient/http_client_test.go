@@ -579,6 +579,7 @@ func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredent
         "X-Call-Key":          "a per-request header",
         "Proxy-Authorization": "a per-request proxy credential",
         "Authorization":       "the bearer or basic credential",
+        "Cookie":              "a per-request cookie",
         "Referer":             "the previous hop's url",
     }
 
@@ -593,6 +594,7 @@ func TestHttpClient_AHopComingBackToTheOriginAfterTheChainLeftItCarriesNoCredent
                         authorizationCase.option,
                         WithHeader("X-Call-Key", "call-secret"),
                         WithHeader("Proxy-Authorization", "Basic proxy-secret"),
+                        WithHeader("Cookie", "session=cookie-secret"),
                     )
 
                     if "client-secret" != received[0].Get("X-Api-Key") {

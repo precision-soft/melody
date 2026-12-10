@@ -8,6 +8,8 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v3.14.8] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
+
 ### Security
 
 - httpclient: **Behavioural change**: once a redirect chain has left the original origin, every later hop goes without the headers the client attaches, a hop that comes back to the origin included. Such a hop carried them again, to a path the other origin chose: from another port of the origin's hostname, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; from another hostname, the configured headers and the request's headers, net/http withholding the other three itself (measured on Go 1.26.11). See `UPGRADE.md`.
@@ -1231,7 +1233,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.7...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.8...HEAD
+
+[v3.14.8]: https://github.com/precision-soft/melody/compare/v3.14.7...v3.14.8
 
 [v3.14.7]: https://github.com/precision-soft/melody/compare/v3.14.6...v3.14.7
 

@@ -10,6 +10,8 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v2.13.5] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
+
 ### Changed
 
 - `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
@@ -1283,7 +1285,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 - `go.mod` — introduce Melody v2 module (`github.com/precision-soft/melody/v2`)
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.5...HEAD
+
+[v2.13.5]: https://github.com/precision-soft/melody/compare/v2.13.4...v2.13.5
 
 [v2.13.4]: https://github.com/precision-soft/melody/compare/v2.13.3...v2.13.4
 

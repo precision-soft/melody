@@ -10,6 +10,8 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v1.19.5] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
+
 ### Changed
 
 - `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
@@ -1411,7 +1413,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.5...HEAD
+
+[v1.19.5]: https://github.com/precision-soft/melody/compare/v1.19.4...v1.19.5
 
 [v1.19.4]: https://github.com/precision-soft/melody/compare/v1.19.3...v1.19.4
 

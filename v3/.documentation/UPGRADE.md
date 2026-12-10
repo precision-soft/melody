@@ -16,14 +16,14 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.7]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.8]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
 ### Httpclient: a hop back to the origin after a redirect chain left it carries no credential
 
 **What changed.** The client's [redirect policy](../httpclient/http_client.go) strips the credentials it attaches from every hop once the chain has left the original origin, a hop that comes back to the origin included: the configured headers, the request's headers, the bearer or basic `Authorization`, `Cookie` and `Proxy-Authorization`. It compared each hop with the first request alone, and net/http builds every hop from the first request's headers, so a foreign host that redirected back to the origin had them sent again to a path it chose. Measured on Go 1.26.11: when the other origin was the origin's hostname on another port, every one of them came back, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; when it was another hostname, only the configured headers and the request's headers came back, because net/http withheld `Authorization`, `Cookie` and `Proxy-Authorization` itself. What net/http withholds on its own depends on the Go
-release the application is built with. A chain that never leaves the origin keeps them, as before.
+release the application is built with. A chain that never leaves the origin keeps them, as before. Shipped in `v3.14.8`.
 
 **Symptom.** A request whose redirects pass through another origin and come back, a sign-in bounce through an identity provider for one, reaches every hop after the other origin without the headers the client attaches: without the credentials, so the origin answers as to an anonymous caller, and without every other configured or per-request header as well, an `Accept`, a `User-Agent` or a correlation id among them, so the hop can also negotiate another representation.
 
@@ -31,9 +31,9 @@ release the application is built with. A chain that never leaves the origin keep
 
 ### OpenTelemetry: the integration builds with go 1.26
 
-**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.60.0, past four HTTP/2 advisories, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`.
+**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.60.0, past four HTTP/2 advisories, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`. Shipped in `integrations/opentelemetry/v3` `v3.2.4`.
 
-**Symptom.** An application built with a go 1.25 toolchain and `GOTOOLCHAIN=local` that raises the integration stops at `go mod tidy` or `go build` with "requires go >= 1.26.0"; with the default `GOTOOLCHAIN=auto` the go command downloads a 1.26 toolchain and builds with it.
+**Symptom.** An application built with a go 1.25 toolchain and `GOTOOLCHAIN=local` that raises the integration stops at `go mod tidy` or `go build` with "requires go >= 1.26.0"; with the default `GOTOOLCHAIN=auto` the go command downloads a 1.26 toolchain and builds with it, and `go get` or `go mod tidy` raises the application's own `go` line to `1.26.0`, the floor every build of it then needs.
 
 **Remedy.** Build with go 1.26 or later, or keep the integration at `v3.2.3` and its advisories with it.
 
