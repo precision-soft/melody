@@ -10,6 +10,8 @@ This integration is v3-only (`github.com/precision-soft/melody/integrations/open
 
 ## Installation
 
+The module declares `go 1.26.0`, above the framework's `go 1.25.0`: an application that requires it builds with go 1.26 or later.
+
 ```bash
 go get github.com/precision-soft/melody/integrations/opentelemetry/v3
 ```
