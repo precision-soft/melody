@@ -42,6 +42,8 @@ type gatedConn struct {
     heldReplies atomic.Bool
     releaseOnce sync.Once
     released    chan struct{}
+
+    pastDeadlineArmed func()
 }
 
 func newGatedConn(conn net.Conn) *gatedConn {
@@ -138,7 +140,24 @@ func (instance *gatedConn) recordDeadline(t time.Time) {
 func (instance *gatedConn) SetDeadline(t time.Time) error {
     instance.recordDeadline(t)
 
-    return instance.Conn.SetDeadline(t)
+    deadlineErr := instance.Conn.SetDeadline(t)
+
+    instance.mutex.Lock()
+    pastDeadlineArmed := instance.pastDeadlineArmed
+    instance.mutex.Unlock()
+
+    if nil != pastDeadlineArmed && false == t.IsZero() && false == time.Now().Before(t) {
+        pastDeadlineArmed()
+    }
+
+    return deadlineErr
+}
+
+/* OnPastDeadlineArmed runs the callback inside SetDeadline once a deadline already behind it is armed. */
+func (instance *gatedConn) OnPastDeadlineArmed(callback func()) {
+    instance.mutex.Lock()
+    instance.pastDeadlineArmed = callback
+    instance.mutex.Unlock()
 }
 
 func (instance *gatedConn) SetWriteDeadline(t time.Time) error {
@@ -580,4 +599,16 @@ func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
     case <-time.After(5 * time.Second):
         t.Fatal("expected the call to return on an error chain that reaches itself")
     }
+}
+
+func (instance *channelOpenGate) pendingOn(connection *amqp091.Connection) int {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    slot := instance.connections[connection]
+    if nil == slot {
+        return 0
+    }
+
+    return slot.pending
 }

@@ -229,7 +229,7 @@ func (instance *publishHalf) joinPublishWithin(closeContext context.Context, bud
     return publishJoin{joined: joined, writeInFlight: 0 < instance.writesInFlight.Load()}
 }
 
-/* closeOwnedConnectionWithin closes a connection the owner dialed, with a deadline: at once when the join failed over a write genuinely in flight, which is cut deliberately, and one budget ahead otherwise, so a clean close handshake gets its round trip while a socket wedged with nothing in flight still ends inside the budget. The close runs through closeConnectionWithin, so it returns within its bound even behind a shutdown the client already began; a close that did not return answers returned false, on which the owner leaves the channels to end with the connection, since a channel close takes the same channel and connection mutexes and would block the same way. It answers whether the close is to be reported: with a zero stretch, a budget an earlier component spent, the client cuts the handshake and answers an i/o timeout over a live connection, which is not reported, and neither is a close the caller left no time to return; a positive stretch that ran out, and the cut, are. */
+/* closeOwnedConnectionWithin closes a connection the owner dialed, with a deadline: at once when the join failed over a write genuinely in flight, which is cut deliberately, and one budget ahead otherwise, so a clean close handshake gets its round trip while a socket wedged with nothing in flight still ends inside the budget. The close runs through closeConnectionWithin, so it returns within its bound even behind a shutdown the client already began; a close that did not return answers returned false, on which the owner leaves the channels to end with the connection, since a channel close takes the same channel and connection mutexes and would block the same way. It answers whether the close is to be reported: with a zero stretch, a budget an earlier component spent, the client cuts the handshake and answers an i/o timeout over a live connection, which is not reported, and neither is a close the caller left no time to return; a positive stretch that ran out, and the cut, are. The cut is always answered as an error naming it, wrapping the client's answer, an i/o timeout or ErrClosed, whichever the client's reader and the close frame's send left; outside the cut, ErrClosed is ignored. */
 func (instance *publishHalf) closeOwnedConnectionWithin(closeContext context.Context, budget time.Duration, join publishJoin, connection *amqp091.Connection) (closeErr error, reported bool, returned bool) {
     cutWedgedWrite := join.wedgedWrite()
 
@@ -241,11 +241,20 @@ func (instance *publishHalf) closeOwnedConnectionWithin(closeContext context.Con
     reported = true == cutWedgedWrite || 0 < closeStretch
 
     closeErr, returned = closeConnectionWithin(closeContext, closeStretch, connection)
-    if true == returned {
-        closeErr = ignoringAlreadyClosed(closeErr)
+    if false == returned {
+        return closeErr, reported, returned
     }
 
-    return closeErr, reported, returned
+    if true == cutWedgedWrite {
+        /* the cut's past deadline also expires the client's reader, which may shut the connection before the close frame's send and turn the answer into ErrClosed; the write was cut either way */
+        return exception.NewError(
+            "amqp connection close cut a publish write in flight; the publish was abandoned",
+            nil,
+            closeErr,
+        ), reported, returned
+    }
+
+    return ignoringAlreadyClosed(closeErr), reported, returned
 }
 
 /* closeConnectionWithin runs the client's CloseDeadline on a goroutine of its own and waits for it under a bound, answering the client's answer and returned true, or an error naming the bound and returned false. A positive stretch arms the deadline that far ahead and the wait outlives it by closeGrace, so the client's own timeout is what is reported; under a caller's deadline that leaves no room past the stretch, the deadline is armed earlier instead, keeping the grace inside it, and a deadline that leaves less than two graces is split in half, so the close frame is still written and the handshake still tried. A zero stretch is a cut, whose deadline is already behind it, waited for under the join timeout within what is left of the caller's deadline. The close runs off the caller's path because it can wait behind what a wedged write holds across the socket call — the close frame's own send, or the client's shutdown it joins, which waits for the channel mutex that write holds — so a close made in line could block until that write returns; the goroutine ends when the client's shutdown completes. */
