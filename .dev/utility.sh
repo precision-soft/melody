@@ -576,7 +576,7 @@ wait_for_validation_lock() {
 
 compute_worktree_tree_hash() {
     local REPOSITORY_ROOT_PATH_STRING
-    REPOSITORY_ROOT_PATH_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    REPOSITORY_ROOT_PATH_STRING="$(git -C "${ROOT_DIR}" rev-parse --show-toplevel 2>/dev/null || true)"
     if [[ "" = "${REPOSITORY_ROOT_PATH_STRING}" ]]; then
         return 1
     fi
@@ -609,7 +609,7 @@ GENERATED_GO_FILE_PATH_LIST=(
 
 ignored_go_files_in_packages() {
     local REPOSITORY_ROOT_PATH_STRING
-    REPOSITORY_ROOT_PATH_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    REPOSITORY_ROOT_PATH_STRING="$(git -C "${ROOT_DIR}" rev-parse --show-toplevel 2>/dev/null || true)"
     if [[ "" = "${REPOSITORY_ROOT_PATH_STRING}" ]]; then
         return 0
     fi
