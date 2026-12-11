@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Security
+
+- `go.mod`: `golang.org/x/net` at v0.64.0, raised from v0.60.0, past GO-2026-7051 (excessive CPU in IDNA processing) and GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), reached through the otlp exporters and grpc, with `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
+
 ## [v3.2.4] - 2026-12-10 - Go 1.26 Past the Attribute Length Limit Advisory
 
 ### Changed

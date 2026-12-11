@@ -10,6 +10,11 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Security
+
+- tooling: the dev toolchain is go1.26.12, the release that fixes [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) in `net/http` and `net/http/httputil`, which govulncheck reports as reachable from every module built on an earlier go1.26 release: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.12`.
+- tooling: the e2e harness declares `go 1.26.0` and requires `golang.org/x/net` v0.64.0, past GO-2026-7051 and GO-2026-7052, with `golang.org/x/crypto` v0.60.0, `golang.org/x/mod` v0.42.0, `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
+
 ## [v1.19.5] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
 
 ### Changed
