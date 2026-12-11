@@ -337,6 +337,31 @@ func TestEnrollHandlerReplacesWithARecoveryCodeRedeemedFirst(t *testing.T) {
     if -1 == redeemedAt || redeemedAt > insertedAt {
         t.Fatalf("expected the recovery code redeemed before the enrollment was rewritten, got %q", statements)
     }
+
+    connector.mutex.Lock()
+    insertsOutsideTransaction := connector.insertsOutsideTransaction
+    connector.mutex.Unlock()
+    if 0 != insertsOutsideTransaction {
+        t.Fatalf("expected the replacement written in the redemption's transaction, got %d writes outside it", insertsOutsideTransaction)
+    }
+}
+
+func TestEnrollHandler_ARefusedReplacementLeavesTheRecoveryCodeUnspent(t *testing.T) {
+    store, connector := enrolledStore(t, "alice", "JBSWY3DPEHPK3PXP")
+    connector.insertErr = errors.New("the enrollment could not be written")
+    request, runtimeInstance := authenticatedTwoFactorRequest(t, "/twofactor/enroll", "alice", map[string]string{melodysecurity.DefaultTotpRecoveryHeaderName: "recovery-one"})
+
+    response, handlerErr := EnrollHandler(fixedStore(store), nil)(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr || nil == response || nethttp.StatusInternalServerError != response.StatusCode() {
+        t.Fatalf("expected a refused write answered 500, got %v, %v", response, handlerErr)
+    }
+
+    connector.mutex.Lock()
+    commits, rollbacks := connector.commits, connector.rollbacks
+    connector.mutex.Unlock()
+    if 0 != commits || 1 != rollbacks {
+        t.Fatalf("expected the redemption rolled back with the refused write, got %d commits and %d rollbacks, statements %q", commits, rollbacks, connector.recorded())
+    }
 }
 
 /* recordingNonceGuard remembers nothing and records the ttl each accepted code is burned under */

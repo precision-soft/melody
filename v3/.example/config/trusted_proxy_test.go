@@ -264,8 +264,8 @@ func slowLookupTable(t *testing.T, delay time.Duration) *atomic.Int64 {
     return lookups
 }
 
-/* the first resolution runs outside the lock too: while it is in flight, every other request is charged to its peer, a list that trusts nothing, instead of waiting behind a lookup that may hang, on the listener ahead of authentication */
-func TestTrustedProxyResolver_DoesNotHoldConcurrentRequestsOnTheFirstLookup(t *testing.T) {
+/* a request arriving while the first lookup runs waits for it rather than being charged to the balancer's one budget, and the two requests run one lookup between them */
+func TestTrustedProxyResolver_AConcurrentRequestWaitsForTheFirstLookupAndIsChargedToItsClient(t *testing.T) {
     lookups := slowLookupTable(t, 300*time.Millisecond)
     resolver := resolverOver(t, "load-balancer", time.Now)
 
@@ -279,24 +279,119 @@ func TestTrustedProxyResolver_DoesNotHoldConcurrentRequestsOnTheFirstLookup(t *t
     <-started
     time.Sleep(20 * time.Millisecond)
 
-    before := time.Now()
-    key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7"))
-    waited := time.Since(before)
+    key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.8"))
 
-    /* the first lookup outlives the request it runs under: the test waits for it, so the cleanup that restores the lookup table does not run under a goroutine still inside the table it replaces */
     <-finished
 
-    /* the lookup takes 300 ms, so a request held behind it would take nearly that long; a bound at two hundred separates the two under a loaded runner where a request served at once can still take tens of milliseconds */
-    if 200*time.Millisecond < waited {
-        t.Fatalf("a request during the first lookup waited %s for it, wanted it served at once", waited)
-    }
-
-    if balancerAddress != key {
-        t.Fatalf("a request during the first lookup was charged to %q, wanted its peer (a list that trusts nothing)", key)
+    if "203.0.113.8" != key {
+        t.Fatalf("a request during the first lookup was charged to %q, wanted the client behind the trusted proxy", key)
     }
 
     if 1 != lookups.Load() {
         t.Fatalf("two requests during the first resolution ran %d lookups, wanted one", lookups.Load())
+    }
+}
+
+func TestTrustedProxyResolver_AFirstLookupThatPanicsReleasesTheWaitersAndIsRunAgain(t *testing.T) {
+    lookups := &atomic.Int64{}
+    entered := make(chan struct{})
+    release := make(chan struct{})
+    previous := trustedProxyLookup
+    trustedProxyLookup = func(host string) ([]string, error) {
+        if 1 == lookups.Add(1) {
+            close(entered)
+            <-release
+            panic("lookup panicked")
+        }
+
+        return []string{balancerAddress}, nil
+    }
+    t.Cleanup(func() {
+        trustedProxyLookup = previous
+    })
+
+    resolver := resolverOver(t, "load-balancer", time.Now)
+
+    go func() {
+        defer func() {
+            _ = recover()
+        }()
+
+        resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7"))
+    }()
+    <-entered
+
+    waiting := make(chan string, 1)
+    go func() {
+        waiting <- resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.8"))
+    }()
+
+    time.Sleep(20 * time.Millisecond)
+    close(release)
+
+    select {
+    case key := <-waiting:
+        if balancerAddress != key {
+            t.Fatalf("expected the waiter answered over no trusted proxy, got %q", key)
+        }
+    case <-time.After(time.Second):
+        t.Fatalf("a request still waits after the first lookup panicked")
+    }
+
+    if key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.9")); "203.0.113.9" != key || 2 != lookups.Load() {
+        t.Fatalf("expected the next request to resolve the list again, got %q after %d lookups", key, lookups.Load())
+    }
+}
+
+func TestTrustedProxyResolver_TheWaitForTheFirstLookupIsBounded(t *testing.T) {
+    release := make(chan struct{})
+    previous := trustedProxyLookup
+    trustedProxyLookup = func(host string) ([]string, error) {
+        <-release
+
+        return []string{balancerAddress}, nil
+    }
+    t.Cleanup(func() {
+        trustedProxyLookup = previous
+    })
+
+    resolver := resolverOver(t, "load-balancer", time.Now)
+    if 2*time.Second != resolver.firstResolutionWait {
+        t.Fatalf("expected the wait bounded by one lookup timeout per name, got %s", resolver.firstResolutionWait)
+    }
+    resolver.firstResolutionWait = 50 * time.Millisecond
+
+    finished := make(chan struct{})
+    go func() {
+        resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7"))
+        close(finished)
+    }()
+    defer func() {
+        close(release)
+        <-finished
+    }()
+    time.Sleep(20 * time.Millisecond)
+
+    startedAt := time.Now()
+    key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.8"))
+    if balancerAddress != key || time.Second < time.Since(startedAt) {
+        t.Fatalf("expected the waiter answered over no trusted proxy once the wait passed, got %q after %s", key, time.Since(startedAt))
+    }
+}
+
+func TestTrustedProxyResolver_TheWaitForTheFirstLookupEndsWithTheRequestsContext(t *testing.T) {
+    resolver := newTrustedProxyResolver("load-balancer", time.Now)
+
+    ctx, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    containerInstance := melodycontainer.NewContainer()
+    runtimeInstance := melodyruntime.New(ctx, containerInstance.NewScope(), containerInstance)
+
+    startedAt := time.Now()
+    key := resolver.awaitFirstResolution(runtimeInstance)(requestForwardedBy(t, balancerAddress, "203.0.113.8"))
+    if balancerAddress != key || time.Second < time.Since(startedAt) {
+        t.Fatalf("expected a request whose context ended answered at once over no trusted proxy, got %q after %s", key, time.Since(startedAt))
     }
 }
 

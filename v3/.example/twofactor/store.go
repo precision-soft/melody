@@ -62,19 +62,73 @@ func (instance *Store) Enroll(
     userIdentifier string,
     issuer string,
 ) (string, string, []string, error) {
+    enrollment, secret, recoveryCodes, buildErr := newEnrollment(userIdentifier)
+    if nil != buildErr {
+        return "", "", nil, buildErr
+    }
+
+    if _, insertErr := instance.enrollmentUpsert(instance.database, enrollment).Exec(ctx); nil != insertErr {
+        return "", "", nil, insertErr
+    }
+
+    return secret, totp.OtpauthUri(issuer, userIdentifier, secret, totp.Config{}), recoveryCodes, nil
+}
+
+/* EnrollReplacingWithRecoveryCode redeems recoveryCode and writes the replacing enrollment in one transaction, so a refused write leaves the code unspent; it answers false and writes nothing when the code is not one of the account's. */
+func (instance *Store) EnrollReplacingWithRecoveryCode(
+    runtimeInstance melodyruntimecontract.Runtime,
+    userIdentifier string,
+    issuer string,
+    recoveryCode string,
+) (string, string, []string, bool, error) {
+    enrollment, secret, recoveryCodes, buildErr := newEnrollment(userIdentifier)
+    if nil != buildErr {
+        return "", "", nil, false, buildErr
+    }
+
+    redeemed := false
+
+    txErr := instance.database.RunInTx(
+        runtimeInstance.Context(),
+        nil,
+        func(ctx context.Context, tx bun.Tx) error {
+            var redeemErr error
+            redeemed, redeemErr = redeemRecoveryCodeWithin(ctx, tx, userIdentifier, recoveryCode)
+            if nil != redeemErr || false == redeemed {
+                return redeemErr
+            }
+
+            _, insertErr := instance.enrollmentUpsert(tx, enrollment).Exec(ctx)
+
+            return insertErr
+        },
+    )
+    if nil != txErr {
+        return "", "", nil, false, txErr
+    }
+
+    if false == redeemed {
+        return "", "", nil, false, nil
+    }
+
+    return secret, totp.OtpauthUri(issuer, userIdentifier, secret, totp.Config{}), recoveryCodes, true, nil
+}
+
+/* newEnrollment mints a fresh secret and recovery codes for a user, the row to write and the plaintext to answer once. */
+func newEnrollment(userIdentifier string) (*Enrollment, string, []string, error) {
     secret, secretErr := totp.GenerateSecret()
     if nil != secretErr {
-        return "", "", nil, secretErr
+        return nil, "", nil, secretErr
     }
 
     recoveryCodes, recoveryErr := totp.GenerateRecoveryCodes(0)
     if nil != recoveryErr {
-        return "", "", nil, recoveryErr
+        return nil, "", nil, recoveryErr
     }
 
     encodedCodes, marshalErr := json.Marshal(recoveryCodes)
     if nil != marshalErr {
-        return "", "", nil, marshalErr
+        return nil, "", nil, marshalErr
     }
 
     enrollment := &Enrollment{
@@ -84,18 +138,12 @@ func (instance *Store) Enroll(
         CreatedAt:      time.Now(),
     }
 
-    if _, insertErr := instance.enrollmentUpsert(enrollment).Exec(ctx); nil != insertErr {
-        return "", "", nil, insertErr
-    }
-
-    uri := totp.OtpauthUri(issuer, userIdentifier, secret, totp.Config{})
-
-    return secret, uri, recoveryCodes, nil
+    return enrollment, secret, recoveryCodes, nil
 }
 
 /* enrollmentUpsert is the write kept as a query, so the clause that makes a second enrollment a replacement is readable on its own. All three columns are written: the recovery codes belong to the secret they were minted beside. */
-func (instance *Store) enrollmentUpsert(enrollment *Enrollment) *bun.InsertQuery {
-    return instance.database.
+func (instance *Store) enrollmentUpsert(executor bun.IDB, enrollment *Enrollment) *bun.InsertQuery {
+    return executor.
         NewInsert().
         Model(enrollment).
         On("DUPLICATE KEY UPDATE").
@@ -169,57 +217,10 @@ func (instance *Store) RedeemRecoveryCode(
         runtimeInstance.Context(),
         nil,
         func(ctx context.Context, tx bun.Tx) error {
-            enrollment := &Enrollment{}
+            var redeemErr error
+            redeemed, redeemErr = redeemRecoveryCodeWithin(ctx, tx, userIdentifier, code)
 
-            selectErr := tx.NewSelect().
-                Model(enrollment).
-                Where("user_identifier = ?", userIdentifier).
-                For("UPDATE").
-                Limit(1).
-                Scan(ctx)
-            if nil != selectErr {
-                /* a missing row means no second factor: nothing to redeem, as in FindTotpSecret */
-                if true == errors.Is(selectErr, sql.ErrNoRows) {
-                    return nil
-                }
-
-                return selectErr
-            }
-
-            var codes []string
-            if unmarshalErr := json.Unmarshal([]byte(enrollment.RecoveryCodes), &codes); nil != unmarshalErr {
-                return unmarshalErr
-            }
-
-            remaining := make([]string, 0, len(codes))
-            for _, candidate := range codes {
-                if true == recoveryCodeMatches(candidate, code) {
-                    redeemed = true
-
-                    continue
-                }
-
-                remaining = append(remaining, candidate)
-            }
-
-            if false == redeemed {
-                return nil
-            }
-
-            encodedCodes, marshalErr := json.Marshal(remaining)
-            if nil != marshalErr {
-                return marshalErr
-            }
-
-            enrollment.RecoveryCodes = melodyencrypt.EncryptedString(encodedCodes)
-
-            _, updateErr := tx.NewUpdate().
-                Model(enrollment).
-                Column("recovery_codes").
-                WherePK().
-                Exec(ctx)
-
-            return updateErr
+            return redeemErr
         },
     )
     if nil != txErr {
@@ -227,6 +228,69 @@ func (instance *Store) RedeemRecoveryCode(
     }
 
     return redeemed, nil
+}
+
+/* redeemRecoveryCodeWithin is the redemption inside the caller's transaction: the enrollment loaded FOR UPDATE, the matching code removed and the remainder written back. */
+func redeemRecoveryCodeWithin(
+    ctx context.Context,
+    tx bun.Tx,
+    userIdentifier string,
+    code string,
+) (bool, error) {
+    enrollment := &Enrollment{}
+
+    selectErr := tx.NewSelect().
+        Model(enrollment).
+        Where("user_identifier = ?", userIdentifier).
+        For("UPDATE").
+        Limit(1).
+        Scan(ctx)
+    if nil != selectErr {
+        /* a missing row means no second factor: nothing to redeem, as in FindTotpSecret */
+        if true == errors.Is(selectErr, sql.ErrNoRows) {
+            return false, nil
+        }
+
+        return false, selectErr
+    }
+
+    var codes []string
+    if unmarshalErr := json.Unmarshal([]byte(enrollment.RecoveryCodes), &codes); nil != unmarshalErr {
+        return false, unmarshalErr
+    }
+
+    redeemed := false
+    remaining := make([]string, 0, len(codes))
+    for _, candidate := range codes {
+        if true == recoveryCodeMatches(candidate, code) {
+            redeemed = true
+
+            continue
+        }
+
+        remaining = append(remaining, candidate)
+    }
+
+    if false == redeemed {
+        return false, nil
+    }
+
+    encodedCodes, marshalErr := json.Marshal(remaining)
+    if nil != marshalErr {
+        return false, marshalErr
+    }
+
+    enrollment.RecoveryCodes = melodyencrypt.EncryptedString(encodedCodes)
+
+    if _, updateErr := tx.NewUpdate().
+        Model(enrollment).
+        Column("recovery_codes").
+        WherePK().
+        Exec(ctx); nil != updateErr {
+        return false, updateErr
+    }
+
+    return true, nil
 }
 
 var _ melodysecuritycontract.TwoFactorEnrollmentStore = (*Store)(nil)
