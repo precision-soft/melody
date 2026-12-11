@@ -1,6 +1,7 @@
 /var/
 /generated_conf/
 /.env.local
+/.env.local.e2e-backup
 
 /melody_default
 /melody_melody_env_embedded

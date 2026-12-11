@@ -7,7 +7,6 @@ import (
     "fmt"
     "io"
     "net/http"
-    "os"
     "strings"
 
     "github.com/uptrace/bun"
@@ -15,7 +14,6 @@ import (
 
 const mysqlLabel = "mysql and audit"
 
-const mysqlRateLimitKey = "melody-example-v3:rate_limit:"
 
 const (
     mysqlProductProbeName    = "e2e audit probe"
@@ -46,8 +44,8 @@ type mysqlAuditChange struct {
    The AUDIT half asserts the trail of a real catalogue write: an INSERT recording every field and an UPDATE recording only what moved, with both the old and the new value, attributed to the account that signed in rather than to an actor a handler put on the context for the occasion. A recorder that logged the operation but lost the change set produces a trail that satisfies a count assertion and is useless for its only purpose.
 
    The REDACTION half is the other thing a trail must get right: a password change has to be recorded as a change and must never carry the value. A trail that kept credentials is worse than no trail at all. */
-func runMysqlCheck(baseUrl string, redisAddress string) {
-    dsn := mysqlDsnOrSkip()
+func runMysqlCheck(target supervisedExample, redisAddress string) {
+    dsn := mysqlDsnOrSkip(target)
     if "" == dsn {
         return
     }
@@ -67,22 +65,22 @@ func runMysqlCheck(baseUrl string, redisAddress string) {
     }()
 
     /* the budget has to be given back before anything here signs in: the sign-in goes through the same throttled login door the EXAMPLE OVER HTTP section deliberately exhausts. */
-    resetExampleRateLimitCounters(mysqlLabel, redisAddress, mysqlRateLimitKey)
+    resetExampleRateLimitCounters(mysqlLabel, redisAddress, target.rateLimitPrefix())
 
-    assertMysqlEncryptedAtRest(baseUrl, database)
+    assertMysqlEncryptedAtRest(target, database)
 
     client := newExampleHttpClient()
-    signInExampleHttpAdmin(client, baseUrl)
+    signInExampleHttpAdmin(client, target)
 
-    assertMysqlProductAuditTrail(client, baseUrl, database)
-    assertMysqlCurrencyWrites(client, baseUrl, database)
-    assertMysqlCatalogueIntegrity(client, baseUrl, database)
-    assertMysqlPasswordRedactedInTrail(client, baseUrl, database)
-    assertMysqlDeletedAccountReleasesItsEnrollment(client, baseUrl, database)
+    assertMysqlProductAuditTrail(target, client, database)
+    assertMysqlCurrencyWrites(client, target, database)
+    assertMysqlCatalogueIntegrity(target, client, database)
+    assertMysqlPasswordRedactedInTrail(target, client, database)
+    assertMysqlDeletedAccountReleasesItsEnrollment(client, target, database)
 }
 
-func mysqlDsnOrSkip() string {
-    dsn := os.Getenv("MYSQL_DSN")
+func mysqlDsnOrSkip(target supervisedExample) string {
+    dsn := target.mysqlDsn()
     if "" == dsn {
         skip(
             "%s: MYSQL_DSN is not set — neither the ciphertext nor the audit trail was read out of band, so nothing here was checked against the database",
@@ -94,14 +92,10 @@ func mysqlDsnOrSkip() string {
 }
 
 /* assertMysqlEncryptedAtRest enrolls a second factor, then reads the stored secret the harness's own way. The enrollment is the section's own rather than borrowed from TWO-FACTOR, which removes the row it created when it is done; a section that depended on another's leftovers would pass or fail on running order. It signs in as the ADMINISTRATOR for the same reason: the identifier is the token's now, so the account it enrolls is the one it signs in as, and TWO-FACTOR — which enrolls the editor and asserts the plain user is NOT enrolled — must not be able to meet this row whichever order the two run in. */
-func assertMysqlEncryptedAtRest(baseUrl string, database *bun.DB) {
-    client := newSignedInLiveExampleClient(baseUrl, exampleHttpAdminUsername, exampleHttpAdminPassword)
+func assertMysqlEncryptedAtRest(target supervisedExample, database *bun.DB) {
+    client := newSignedInLiveExampleClient(target, exampleHttpAdminUsername, exampleHttpAdminPassword)
 
-    response := client.call(mysqlLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
-    requireLiveExampleStatus(mysqlLabel, twoFactorEnrollRoute, response, http.StatusOK)
-
-    enrollment := twoFactorEnrollPayload{}
-    decodeLiveExamplePayload(mysqlLabel, response, &enrollment)
+    enrollment := enrollSupervisedTwoFactor(target, mysqlLabel, client)
 
     if "" == enrollment.Secret {
         fail("%s: the enrollment returned an empty secret, so there is nothing to look for in the column", mysqlLabel)
@@ -112,15 +106,15 @@ func assertMysqlEncryptedAtRest(baseUrl string, database *bun.DB) {
         fail("%s: the enrollment echoed no identifier, so the harness cannot find the row it wrote", mysqlLabel)
     }
 
-    defer removeMysqlEnrollment(database, user)
+    defer removeMysqlEnrollment(target, database, user)
 
     /* os.Exit runs no deferred function, and an administrator left enrolled answers every later administrator sign-in with the second-factor challenge */
     removeEnrollmentOnFailure := pushFailureCleanup(func() {
-        removeMysqlEnrollment(database, user)
+        removeMysqlEnrollment(target, database, user)
     })
     defer removeEnrollmentOnFailure()
 
-    stored := readMysqlEnrollmentSecret(database, user)
+    stored := readMysqlEnrollmentSecret(target, database, user)
 
     if 0 == len(stored) {
         fail("%s: the harness's own read of the enrollment for %q found an EMPTY column — the row holds no ciphertext at all", mysqlLabel, user)
@@ -142,7 +136,7 @@ func assertMysqlEncryptedAtRest(baseUrl string, database *bun.DB) {
     }
 
     /* the application must still be able to read what it wrote, or the encryption would have cost the feature rather than protected it: a code computed from the enrolled secret has to verify */
-    code := assertTwoFactorCodeAccepted(client, enrollment.Secret)
+    code := assertTwoFactorCodeAccepted(target, client, enrollment.Secret)
     if "" == code {
         fail("%s: the enrolled second factor produced no code", mysqlLabel)
     }
@@ -150,13 +144,13 @@ func assertMysqlEncryptedAtRest(baseUrl string, database *bun.DB) {
     pass(
         "the second factor's shared secret is %d bytes of ciphertext in %s with no trace of the %d-character secret, and the application still verified a code computed from it",
         len(stored),
-        twoFactorTable,
+        target.table(exampleTwoFactorTableName),
         len(enrollment.Secret),
     )
 }
 
-func readMysqlEnrollmentSecret(database *bun.DB, user string) []byte {
-    query := fmt.Sprintf("SELECT secret FROM %s WHERE %s = ?", twoFactorTable, twoFactorPrimaryKeyColumn)
+func readMysqlEnrollmentSecret(target supervisedExample, database *bun.DB, user string) []byte {
+    query := fmt.Sprintf("SELECT secret FROM %s WHERE %s = ?", target.table(exampleTwoFactorTableName), twoFactorPrimaryKeyColumn)
 
     stored := []byte{}
     if scanErr := database.QueryRowContext(context.Background(), query, user).Scan(&stored); nil != scanErr {
@@ -166,10 +160,10 @@ func readMysqlEnrollmentSecret(database *bun.DB, user string) []byte {
     return stored
 }
 
-func removeMysqlEnrollment(database *bun.DB, user string) {
+func removeMysqlEnrollment(target supervisedExample, database *bun.DB, user string) {
     _, deleteErr := database.
         NewDelete().
-        Table(twoFactorTable).
+        Table(target.table(exampleTwoFactorTableName)).
         Where(twoFactorPrimaryKeyColumn+" = ?", user).
         Exec(context.Background())
     if nil != deleteErr {
@@ -178,14 +172,16 @@ func removeMysqlEnrollment(database *bun.DB, user string) {
 }
 
 /* assertMysqlProductAuditTrail drives a real catalogue write and pins what the trail recorded. The probe is created and renamed inside this section and removed at the end, so the expected content is exact. */
-func assertMysqlProductAuditTrail(client *http.Client, baseUrl string, database *bun.DB) {
-    removeExampleV3ProductProbes(mysqlLabel, database, mysqlProductProbeNames)
-    defer removeExampleV3ProductProbes(mysqlLabel, database, mysqlProductProbeNames)
+func assertMysqlProductAuditTrail(target supervisedExample, client *http.Client, database *bun.DB) {
+    baseUrl := target.baseUrl
+
+    removeExampleProductProbes(target, mysqlLabel, database, mysqlProductProbeNames)
+    defer removeExampleProductProbes(target, mysqlLabel, database, mysqlProductProbeNames)
 
     productId := createMysqlProductProbe(client, baseUrl)
-    updateMysqlProductProbe(client, baseUrl, productId)
+    updateMysqlProductProbe(client, baseUrl, productId, target.major)
 
-    trail := readMysqlAuditTrail(database, "product", productId)
+    trail := readMysqlAuditTrail(target, database, "product", productId)
 
     if 2 != len(trail) {
         fail(
@@ -204,7 +200,7 @@ func assertMysqlProductAuditTrail(client *http.Client, baseUrl string, database 
     }
 
     /* the actor is whoever the request authenticated as. An entry attributed to a constant the handler chose would answer "who changed this" with the name of the code path rather than of a person */
-    adminIdentifier := requireMysqlUserIdentifier(database, exampleHttpAdminUsername)
+    adminIdentifier := requireMysqlUserIdentifier(target, database, exampleHttpAdminUsername)
     for index, entry := range trail {
         if adminIdentifier != entry.Actor {
             fail(
@@ -229,7 +225,7 @@ func assertMysqlProductAuditTrail(client *http.Client, baseUrl string, database 
         fail("%s: the INSERT entry records updated_at, which the registry ignores — the ignore list is not applied", mysqlLabel)
     }
 
-    /* the UPDATE must record ONLY what moved and must carry the previous value: an entry that repeated every field, or that dropped the old value, makes the trail unable to answer "what changed" — its only question */
+    /* an entry that repeats every field or drops the prior value cannot answer "what changed" */
     updateChanges := decodeMysqlChanges(trail[1])
     if 2 != len(updateChanges) {
         fail(
@@ -266,44 +262,60 @@ func assertMysqlProductAuditTrail(client *http.Client, baseUrl string, database 
         productId,
         adminIdentifier,
     )
-    assertMysqlProductDeleteCarriesNoBeforeImage(client, baseUrl, database, productId)
+    assertMysqlProductDeleteCarriesItsBeforeImage(target, client, database, productId)
 }
 
-/* the product is registered without the delete before-image, so its delete records the operation and no field: the trail says the row went, and the cost of loading and locking it first is not paid. The user entity, which captures, is the other half, read when the redaction probe account is removed */
-func assertMysqlProductDeleteCarriesNoBeforeImage(client *http.Client, baseUrl string, database *bun.DB, productId string) {
+/* the product delete records the row it locked, so the trail keeps what was deleted */
+func assertMysqlProductDeleteCarriesItsBeforeImage(target supervisedExample, client *http.Client, database *bun.DB, productId string) {
+    baseUrl := target.baseUrl
+
     requireMysqlWrite(client, "DELETE", baseUrl, "/products/api/delete/"+productId+"/", "", "delete the audit probe")
 
-    /* the probe is gone from the table, so the cleanup that finds probes by name no longer reaches its trail: it is removed here, on the failure path as well, or the trail would keep entries naming a product that no longer exists */
+    /* the probe left the table, so the name-based cleanup cannot reach its trail */
     removeTrailOnFailure := pushFailureCleanup(func() {
-        removeExampleV3AuditTrail(mysqlLabel, database, "product", productId)
+        removeExampleAuditTrail(target, mysqlLabel, database, "product", productId)
     })
     defer func() {
         removeTrailOnFailure()
-        removeExampleV3AuditTrail(mysqlLabel, database, "product", productId)
+        removeExampleAuditTrail(target, mysqlLabel, database, "product", productId)
     }()
 
-    trail := readMysqlAuditTrail(database, "product", productId)
+    trail := readMysqlAuditTrail(target, database, "product", productId)
     if 3 != len(trail) || "DELETE" != trail[2].Operation {
         fail("%s: after the delete the trail of %s holds %d entries, wanted INSERT, UPDATE and DELETE", mysqlLabel, productId, len(trail))
     }
 
     deleteChanges := decodeMysqlChanges(trail[2])
-    if 0 != len(deleteChanges) {
-        fail("%s: the DELETE entry of %s records %d field(s) although the product does not capture a before-image: %s", mysqlLabel, productId, len(deleteChanges), trail[2].Changes)
+    /* the third major's product delete records no field; the fourth records the row it locked */
+    if 4 > target.major {
+        if 0 != len(deleteChanges) {
+            fail("%s: the DELETE entry of %s records %d field(s) although the third major's product delete records none: %s", mysqlLabel, productId, len(deleteChanges), trail[2].Changes)
+        }
+        pass("the delete of %s through its door is recorded with no field, as the third major's product delete", productId)
+
+        return
     }
-    pass("the delete of %s through its door is recorded with no field, as an entity that does not capture its before-image", productId)
+
+    identifierChange := mysqlChangeOf(deleteChanges, "id")
+    nameChange := mysqlChangeOf(deleteChanges, "name")
+    if productId != fmt.Sprintf("%v", identifierChange.Old) || nil != identifierChange.New || mysqlProductProbeRenamed != fmt.Sprintf("%v", nameChange.Old) || nil != nameChange.New {
+        fail("%s: the DELETE entry of %s does not carry the product's before-image (id, renamed name as old values): %s", mysqlLabel, productId, trail[2].Changes)
+    }
+    pass("the delete of %s records its before-image: the identifier and the name %q as old values", productId, mysqlProductProbeRenamed)
 }
 
 /* assertMysqlPasswordRedactedInTrail changes the password of an account the section creates for the purpose. It is never a seeded account: the seeded credentials are what every other section signs in with, and a run that left one of them changed would take the whole harness down with it on the next execution. */
-func assertMysqlPasswordRedactedInTrail(client *http.Client, baseUrl string, database *bun.DB) {
+func assertMysqlPasswordRedactedInTrail(target supervisedExample, client *http.Client, database *bun.DB) {
+    baseUrl := target.baseUrl
+
     username := liveExampleUnique("e2e-redaction")
 
     userId := createMysqlUserProbe(client, baseUrl, username)
-    defer removeMysqlUserProbe(client, baseUrl, database, userId)
+    defer removeMysqlUserProbe(target, client, database, userId)
 
     updateMysqlUserProbePassword(client, baseUrl, userId, username)
 
-    trail := readMysqlAuditTrail(database, "user", userId)
+    trail := readMysqlAuditTrail(target, database, "user", userId)
 
     if 2 != len(trail) {
         fail(
@@ -361,39 +373,45 @@ func createMysqlProductProbe(client *http.Client, baseUrl string) string {
     return created.Id
 }
 
-func updateMysqlProductProbe(client *http.Client, baseUrl string, productId string) {
+func updateMysqlProductProbe(client *http.Client, baseUrl string, productId string, major int) {
     body := `{"name":"` + mysqlProductProbeRenamed + `","description":"probe","categoryId":"cat-1","price":11,"currencyId":"cur-eur","stock":2}`
+
+    /* the fourth major's update names the version its editor read, the probe's first */
+    if 4 <= major {
+        body = `{"name":"` + mysqlProductProbeRenamed + `","description":"probe","categoryId":"cat-1","price":11,"currencyId":"cur-eur","stock":2,"version":1}`
+    }
 
     requireMysqlWrite(client, "PUT", baseUrl, "/products/api/update/"+productId+"/", body, "rename the audit probe")
 }
 
 /* assertMysqlDeletedAccountReleasesItsEnrollment enrolls a second factor on a throwaway account and deletes the account through the admin door, then reads the enrollment table the harness's own way. A row that outlives its account is a second factor nobody holds, and before the identifier sequence it was the next holder's: the schema cascades the row with the account and a subscriber releases it ahead of the cache listener, and what is asserted is the state, not either mechanism's word for it. The row is read BEFORE the deletion too, so a release is not confused with an enrollment that never landed. */
-func assertMysqlDeletedAccountReleasesItsEnrollment(client *http.Client, baseUrl string, database *bun.DB) {
+func assertMysqlDeletedAccountReleasesItsEnrollment(client *http.Client, target supervisedExample, database *bun.DB) {
+    baseUrl := target.baseUrl
+
     username := liveExampleUnique("e2e-release")
 
     userId := createMysqlUserProbe(client, baseUrl, username)
 
-    enrolled := newSignedInLiveExampleClient(baseUrl, username, "first-password")
-    response := enrolled.call(mysqlLabel, liveExampleRequest{method: "POST", path: twoFactorEnrollRoute})
-    requireLiveExampleStatus(mysqlLabel, twoFactorEnrollRoute, response, http.StatusOK)
+    enrolled := newSignedInLiveExampleClient(target, username, "first-password")
+    enrollSupervisedTwoFactor(target, mysqlLabel, enrolled)
 
-    if before := countMysqlEnrollments(database, userId); 1 != before {
+    if before := countMysqlEnrollments(target, database, userId); 1 != before {
         fail("%s: the enrollment of %q is held in %d rows before the deletion, wanted the one row the enrollment wrote", mysqlLabel, userId, before)
     }
 
     requireMysqlWrite(client, "DELETE", baseUrl, "/users/api/delete/"+userId+"/", "", "delete the enrolled probe account")
 
-    if after := countMysqlEnrollments(database, userId); 0 != after {
+    if after := countMysqlEnrollments(target, database, userId); 0 != after {
         fail("%s: the enrollment of the deleted account %q still holds %d rows — the next holder of the identifier starts enrolled with this one's secret", mysqlLabel, userId, after)
     }
 
-    removeExampleV3AuditTrail(mysqlLabel, database, "user", userId)
+    removeExampleAuditTrail(target, mysqlLabel, database, "user", userId)
 
-    pass("deleting an enrolled account through the admin door leaves no row for its identifier in %s (read out of band, one row before)", twoFactorTable)
+    pass("deleting an enrolled account through the admin door leaves no row for its identifier in %s (read out of band, one row before)", target.table(exampleTwoFactorTableName))
 }
 
-func countMysqlEnrollments(database *bun.DB, user string) int {
-    query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = ?", twoFactorTable, twoFactorPrimaryKeyColumn)
+func countMysqlEnrollments(target supervisedExample, database *bun.DB, user string) int {
+    query := fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE %s = ?", target.table(exampleTwoFactorTableName), twoFactorPrimaryKeyColumn)
 
     count := 0
     if scanErr := database.QueryRowContext(context.Background(), query, user).Scan(&count); nil != scanErr {
@@ -404,7 +422,7 @@ func countMysqlEnrollments(database *bun.DB, user string) int {
 }
 
 func createMysqlUserProbe(client *http.Client, baseUrl string, username string) string {
-    body := `{"username":"` + username + `","password":"first-password","roles":["ROLE_USER"]}`
+    body := `{"username":"` + username + `","email":"` + username + `@example.test","password":"first-password","roles":["ROLE_USER"]}`
 
     payload := requireMysqlWrite(client, "POST", baseUrl, "/users/api/create/", body, "create the redaction probe account")
 
@@ -426,23 +444,25 @@ func updateMysqlUserProbePassword(client *http.Client, baseUrl string, userId st
     requireMysqlWrite(client, "PUT", baseUrl, "/users/api/update/"+userId+"/", body, "change the probe account's password")
 }
 
-func removeMysqlUserProbe(client *http.Client, baseUrl string, database *bun.DB, userId string) {
+func removeMysqlUserProbe(target supervisedExample, client *http.Client, database *bun.DB, userId string) {
+    baseUrl := target.baseUrl
+
     requireMysqlWrite(client, "DELETE", baseUrl, "/users/api/delete/"+userId+"/", "", "remove the redaction probe account")
 
     /* the account is gone, so its trail is removed on the failure path as well: an assertion failing below would otherwise leave entries naming an account that no longer exists */
     removeTrailOnFailure := pushFailureCleanup(func() {
-        removeExampleV3AuditTrail(mysqlLabel, database, "user", userId)
+        removeExampleAuditTrail(target, mysqlLabel, database, "user", userId)
     })
     defer removeTrailOnFailure()
 
-    assertMysqlUserDeleteCarriesItsBeforeImage(database, userId)
+    assertMysqlUserDeleteCarriesItsBeforeImage(target, database, userId)
 
-    removeExampleV3AuditTrail(mysqlLabel, database, "user", userId)
+    removeExampleAuditTrail(target, mysqlLabel, database, "user", userId)
 }
 
 /* the user entity captures its delete before-image, so the DELETE entry carries what the account held: its identifier and roles as old values with no new one, and the password as the redaction marker, never the hash — the trail of a deleted account is what recovers who it was and what it could do */
-func assertMysqlUserDeleteCarriesItsBeforeImage(database *bun.DB, userId string) {
-    trail := readMysqlAuditTrail(database, "user", userId)
+func assertMysqlUserDeleteCarriesItsBeforeImage(target supervisedExample, database *bun.DB, userId string) {
+    trail := readMysqlAuditTrail(target, database, "user", userId)
     if 0 == len(trail) || "DELETE" != trail[len(trail)-1].Operation {
         fail("%s: the trail of the deleted account %s does not end on a DELETE entry (%d entries)", mysqlLabel, userId, len(trail))
     }
@@ -502,7 +522,7 @@ func requireMysqlWrite(client *http.Client, method string, baseUrl string, path 
     return string(payload)
 }
 
-func readMysqlAuditTrail(database *bun.DB, entity string, entityId string) []mysqlAuditRow {
+func readMysqlAuditTrail(target supervisedExample, database *bun.DB, entity string, entityId string) []mysqlAuditRow {
     rows := make([]mysqlAuditRow, 0, 2)
 
     selectErr := database.
@@ -511,7 +531,7 @@ func readMysqlAuditTrail(database *bun.DB, entity string, entityId string) []mys
         ColumnExpr("actor AS actor").
         ColumnExpr("entity_id AS entity_id").
         ColumnExpr("changes AS changes").
-        Table(exampleV3AuditTable).
+        Table(target.table(exampleAuditTableName)).
         Where("entity = ?", entity).
         Where("entity_id = ?", entityId).
         Order("id ASC").
@@ -523,17 +543,17 @@ func readMysqlAuditTrail(database *bun.DB, entity string, entityId string) []mys
     return rows
 }
 
-func requireMysqlUserIdentifier(database *bun.DB, username string) string {
+func requireMysqlUserIdentifier(target supervisedExample, database *bun.DB, username string) string {
     identifiers := make([]string, 0, 1)
 
     selectErr := database.
         NewSelect().
         ColumnExpr("id").
-        Table(exampleV3UserTable).
+        Table(target.table(exampleUserTableName)).
         Where("username = ?", username).
         Scan(context.Background(), &identifiers)
     if nil != selectErr {
-        fail("%s: look up %q in %s: %v", mysqlLabel, username, exampleV3UserTable, selectErr)
+        fail("%s: look up %q in %s: %v", mysqlLabel, username, target.table(exampleUserTableName), selectErr)
     }
 
     if 1 != len(identifiers) {

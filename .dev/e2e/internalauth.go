@@ -33,22 +33,30 @@ type internalAuthPayload struct {
 /* runInternalAuthCheck exercises the cross-app HMAC scheme ACROSS A REAL SERVICE BOUNDARY: the envelope is minted by the example's internal:sign command in one process and verified by the running application in another, over http, through the whole request pipeline. The in-process hmac.go section stays exactly as it is — it drives the token source directly against a live redis nonce guard. This route's firewall carries the shared redis guard too when the example wires redis, and the accepted envelope's nonce is read back out of band under the example's prefix: the replay refusal alone cannot tell the shared guard from the in-process one, since the development stack runs one process.
 
    Every negative mints its OWN envelope. Reusing one would make each negative pass for the wrong reason: the second presentation of any envelope is refused as a replay, so a broken signature check would still look correct. */
-func runInternalAuthCheck(baseUrl string, redisAddress string) {
+func runInternalAuthCheck(target supervisedExample, redisAddress string) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
-    assertInternalAuthAcceptedAndReplayed(client, redisAddress)
+    assertInternalAuthAcceptedAndReplayed(target, client, redisAddress)
     assertInternalAuthRejected(client, "no internal-auth header at all", internalAuthRoute, nil, "")
-    /* the machine firewall carries its own rule for every path under /internal: an unsigned call to a path no route serves is refused by the firewall's entry point, not answered 404 by routing it would reach if no rule claimed it */
+    /* an unsigned call to an unrouted path is refused by the firewall, not answered 404 by routing */
     assertInternalAuthRejected(client, "an unsigned call to an unrouted path under /internal", "/internal/not-routed/", nil, "")
-    assertInternalAuthTamperedSignature(client)
-    assertInternalAuthBodyMismatch(client)
-    assertInternalAuthQueryMismatch(client)
-    assertInternalAuthRefusesAnEnvelopePastTheHorizon(client)
+    assertInternalAuthTamperedSignature(target, client)
+    assertInternalAuthBodyMismatch(target, client)
+    assertInternalAuthQueryMismatch(target, client)
+    assertInternalAuthRefusesAnEnvelopePastTheHorizon(target, client)
 }
 
 /* assertInternalAuthAcceptedAndReplayed covers the positive and the replay in one place because they must share one envelope: the replay negative is only meaningful for an envelope that was ACCEPTED first. */
-func assertInternalAuthAcceptedAndReplayed(client *liveExampleClient, redisAddress string) {
-    envelope, elapsed := mintInternalAuthEnvelope("--actor", "user-42")
+func assertInternalAuthAcceptedAndReplayed(target supervisedExample, client *liveExampleClient, redisAddress string) {
+    mintArguments := []string{"--actor", "user-42"}
+    if 4 <= target.major {
+        /* from the fourth major the actor carries no tenant unless one is signed */
+        mintArguments = append(mintArguments, "--actor-attributes", "tenant=acme")
+    }
+
+    envelope, elapsed := mintInternalAuthEnvelope(target, mintArguments...)
 
     response := client.call(internalAuthLabel, liveExampleRequest{
         method:     "POST",
@@ -135,13 +143,13 @@ func assertInternalAuthAcceptedAndReplayed(client *liveExampleClient, redisAddre
 
     pass("the same envelope presented a second time was refused with 401 (its nonce was consumed)")
 
-    assertInternalAuthNonceSharedInRedis(envelope, redisAddress)
+    assertInternalAuthNonceSharedInRedis(target, envelope, redisAddress)
 
-    /* a stale-envelope negative is deliberately NOT asserted here: the envelope's lifetime is exampleHmacEnvelopeLifetime (30s) and internal:sign has no flag to backdate one, so the only way to observe expiry over http would be to sleep 31 seconds inside the run. The expiry check is covered by the framework's own unit tests, which can move the clock. */
+    /* no stale-envelope negative: observing expiry over http would take a 31s sleep; the unit tests move the clock */
 }
 
-func assertInternalAuthTamperedSignature(client *liveExampleClient) {
-    envelope, _ := mintInternalAuthEnvelope()
+func assertInternalAuthTamperedSignature(target supervisedExample, client *liveExampleClient) {
+    envelope, _ := mintInternalAuthEnvelope(target)
 
     tampered := tokenAuthTamperedSignature(envelope)
     if tampered == envelope {
@@ -152,8 +160,8 @@ func assertInternalAuthTamperedSignature(client *liveExampleClient) {
 }
 
 /* assertInternalAuthBodyMismatch signs one body and sends a different one. The envelope carries a hash of the body it was minted for, so this is the assertion that a valid envelope cannot be lifted onto a rewritten request — the exact attack a man-in-the-middle attempts against a signed api call. */
-func assertInternalAuthBodyMismatch(client *liveExampleClient) {
-    envelope, _ := mintInternalAuthEnvelope("--body", `{"order":"SO-1001"}`)
+func assertInternalAuthBodyMismatch(target supervisedExample, client *liveExampleClient) {
+    envelope, _ := mintInternalAuthEnvelope(target, "--body", `{"order":"SO-1001"}`)
 
     assertInternalAuthRejected(
         client,
@@ -165,8 +173,8 @@ func assertInternalAuthBodyMismatch(client *liveExampleClient) {
 }
 
 /* assertInternalAuthQueryMismatch signs a query string and sends another. The query is signed separately from the path, so an envelope minted for ?tenant=acme must not authorize ?tenant=victim — without this bind, a signed call can be redirected onto another tenant's data while every other check still passes. */
-func assertInternalAuthQueryMismatch(client *liveExampleClient) {
-    envelope, _ := mintInternalAuthEnvelope("--path", internalAuthRoute+"?tenant=acme")
+func assertInternalAuthQueryMismatch(target supervisedExample, client *liveExampleClient) {
+    envelope, _ := mintInternalAuthEnvelope(target, "--path", internalAuthRoute+"?tenant=acme")
 
     assertInternalAuthRejected(
         client,
@@ -205,8 +213,8 @@ func assertInternalAuthRejected(client *liveExampleClient, what string, path str
 }
 
 /* mintInternalAuthEnvelope runs internal:sign and returns the envelope together with how long the mint took. The default path the command signs is internalAuthRoute, so a caller that passes no --path gets an envelope bound to the route the section calls. The printed HEADER NAME is verified against the constant here rather than ignored: the command prints it precisely so a client does not have to guess, and a divergence would otherwise surface as an unexplained 401 in every assertion below. */
-func mintInternalAuthEnvelope(arguments ...string) (string, time.Duration) {
-    output, elapsed := runExampleMintCommand(internalAuthLabel, append([]string{"internal:sign"}, arguments...)...)
+func mintInternalAuthEnvelope(target supervisedExample, arguments ...string) (string, time.Duration) {
+    output, elapsed := runExampleMintCommand(target, internalAuthLabel, append([]string{"internal:sign"}, arguments...)...)
 
     if false == internalAuthOutputNamesHeader(output) {
         fail(
@@ -231,7 +239,7 @@ func internalAuthOutputNamesHeader(output string) bool {
 }
 
 /* the firewall bounds how far ahead an envelope's expiry may sit (MaxFutureExpiry, five minutes), since its nonce guard remembers each nonce until its envelope expires: an envelope minted for an hour is refused, and one minted for four minutes, inside the horizon, is accepted — the control that the refusal is the horizon's and not the --ttl flag's */
-func assertInternalAuthRefusesAnEnvelopePastTheHorizon(client *liveExampleClient) {
+func assertInternalAuthRefusesAnEnvelopePastTheHorizon(target supervisedExample, client *liveExampleClient) {
     call := func(envelope string) int {
         return client.call(internalAuthLabel, liveExampleRequest{
             method:     "POST",
@@ -240,12 +248,12 @@ func assertInternalAuthRefusesAnEnvelopePastTheHorizon(client *liveExampleClient
         }).statusCode
     }
 
-    insideEnvelope, insideElapsed := mintInternalAuthEnvelope("--ttl", "4m")
+    insideEnvelope, insideElapsed := mintInternalAuthEnvelope(target, "--ttl", "4m")
     if status := call(insideEnvelope); http.StatusOK != status {
         fail("%s: an envelope minted for four minutes answered %d, wanted 200 inside the five-minute horizon%s", internalAuthLabel, status, exampleMintDelayDiagnostic(insideElapsed))
     }
 
-    pastEnvelope, _ := mintInternalAuthEnvelope("--ttl", "1h")
+    pastEnvelope, _ := mintInternalAuthEnvelope(target, "--ttl", "1h")
     if status := call(pastEnvelope); http.StatusUnauthorized != status {
         fail("%s: an envelope minted for an hour answered %d, wanted 401 past the five-minute horizon", internalAuthLabel, status)
     }
@@ -253,11 +261,9 @@ func assertInternalAuthRefusesAnEnvelopePastTheHorizon(client *liveExampleClient
     pass("an envelope minted for four minutes is accepted and one minted for an hour is refused 401: the firewall bounds the expiry horizon")
 }
 
-/* internalAuthNoncePrefix is the key prefix the example's shared nonce guard remembers accepted nonces under (config/security.go) */
-const internalAuthNoncePrefix = "melody-example-v3:nonce:"
 
 /* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as the envelope lives */
-func assertInternalAuthNonceSharedInRedis(envelope string, redisAddress string) {
+func assertInternalAuthNonceSharedInRedis(target supervisedExample, envelope string, redisAddress string) {
     if "" == redisAddress {
         fmt.Println("SKIPPED: the shared nonce guard needs REDIS_ADDRESS; without redis the example keeps the in-process guard")
 
@@ -286,9 +292,9 @@ func assertInternalAuthNonceSharedInRedis(envelope string, redisAddress string) 
     defer redisClient.Close()
 
     /* the token source namespaces a nonce by its scheme and key id before the guard's prefix, so the key is found by the example's prefix and the nonce rather than spelled from that layout */
-    keyList, keysErr := redisClient.Do(context.Background(), redisClient.B().Keys().Pattern(internalAuthNoncePrefix+"*"+payload.Nonce).Build()).AsStrSlice()
+    keyList, keysErr := redisClient.Do(context.Background(), redisClient.B().Keys().Pattern(target.noncePrefix()+"*"+payload.Nonce).Build()).AsStrSlice()
     if nil != keysErr || 1 != len(keyList) {
-        fail("%s: the accepted nonce %s is remembered under %d keys below %s (%v), wanted exactly one — the firewall is not on the shared guard", internalAuthLabel, payload.Nonce, len(keyList), internalAuthNoncePrefix, keysErr)
+        fail("%s: the accepted nonce %s is remembered under %d keys below %s (%v), wanted exactly one — the firewall is not on the shared guard", internalAuthLabel, payload.Nonce, len(keyList), target.noncePrefix(), keysErr)
     }
 
     remainingMilliseconds, ttlErr := redisClient.Do(context.Background(), redisClient.B().Pttl().Key(keyList[0]).Build()).AsInt64()
@@ -297,10 +303,10 @@ func assertInternalAuthNonceSharedInRedis(envelope string, redisAddress string) 
     }
 
     /* PTTL answers -2 for a key that does not exist and -1 for one without an expiry */
-    horizonMilliseconds := (payload.ExpiresAt - time.Now().Unix() + 1) * 1000
+    horizonMilliseconds := (payload.ExpiresAt-time.Now().Unix()+1)*1000 + target.nonceLeeway.Milliseconds()
     if 0 >= remainingMilliseconds || horizonMilliseconds < remainingMilliseconds {
-        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most as long as the envelope's %d ms — the firewall is not on the shared guard", internalAuthLabel, internalAuthNoncePrefix, remainingMilliseconds, horizonMilliseconds)
+        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most as long as the envelope's %d ms — the firewall is not on the shared guard", internalAuthLabel, target.noncePrefix(), remainingMilliseconds, horizonMilliseconds)
     }
 
-    pass("%s: the accepted envelope's nonce is remembered in redis under %s for %d ms, the shared guard every replica reads", internalAuthLabel, internalAuthNoncePrefix, remainingMilliseconds)
+    pass("%s: the accepted envelope's nonce is remembered in redis under %s for %d ms, the shared guard every replica reads", internalAuthLabel, target.noncePrefix(), remainingMilliseconds)
 }

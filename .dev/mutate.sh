@@ -8,7 +8,7 @@
 #
 #   file ~ expected line ~ occurrence ~ anchor ~ replacement ~ package ~ -run pattern [~ build tags]
 #
-# Blank lines and lines opening with # are skipped.
+# Blank lines and lines opening with # are skipped. A last row with no closing newline is read like any other.
 #
 # The mutation is applied to a container-local copy of the tree, never through the mount: writing
 # through /app reaches the host working tree, and a restore that copies back has left mutants
@@ -31,6 +31,9 @@
 #
 # The unmutated copy must be green for every package the table names before any mutant runs: a red
 # result over an already-red package says nothing about the mutation.
+#
+# The exit status is 0 only when every row was killed: a survivor, a broken row or a table with no row exits 1,
+# so a caller that checks the status cannot read an unproven guard as proven.
 
 set -uo pipefail
 
@@ -61,7 +64,7 @@ survived=0
 broken=0
 total=0
 
-while IFS='~' read -r file line occurrence anchor replacement package runpattern tags; do
+while IFS='~' read -r file line occurrence anchor replacement package runpattern tags || [ -n "${file}" ]; do
     [ -z "${file}" ] && continue
     case "${file}" in \#*) continue ;; esac
     echo "${package} ${tags}"
@@ -93,7 +96,7 @@ done < "${TABLE}" | sort -u | while IFS=' ' read -r package tags; do
     fi
 done || exit 1
 
-while IFS='~' read -r file line occurrence anchor replacement package runpattern tags; do
+while IFS='~' read -r file line occurrence anchor replacement package runpattern tags || [ -n "${file}" ]; do
     [ -z "${file}" ] && continue
     case "${file}" in \#*) continue ;; esac
 
@@ -102,9 +105,9 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
     # the eighth field is optional: a source behind a build tag is invisible to the default build,
     # so both its guard and its test only exist under that tag
     if [ -n "${tags}" ]; then
-        TAGFLAG="-tags ${tags}"
+        TAGFLAG=(-tags "${tags}")
     else
-        TAGFLAG=""
+        TAGFLAG=()
     fi
 
     if [ -z "${anchor}" ] || [ -z "${line}" ] || [ -z "${occurrence}" ] || [ -z "${package}" ] || [ -z "${runpattern}" ]; then
@@ -149,7 +152,7 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
         continue
     fi
 
-    listed=$(go test ${TAGFLAG} "${package}" -run "${runpattern}" -list "${runpattern}" 2>&1)
+    listed=$(go test "${TAGFLAG[@]}" "${package}" -run "${runpattern}" -list "${runpattern}" 2>&1)
     if grep -qE "build failed|cannot use|undefined:|syntax error|declared and not used|too many|not enough" <<<"${listed}"; then
         echo "[${total}] BROKEN: the mutant does not compile"
         broken=$((broken + 1))
@@ -165,7 +168,7 @@ while IFS='~' read -r file line occurrence anchor replacement package runpattern
         continue
     fi
 
-    if go test ${TAGFLAG} "${package}" -run "${runpattern}" >/dev/null 2>&1; then
+    if go test "${TAGFLAG[@]}" "${package}" -run "${runpattern}" >/dev/null 2>&1; then
         echo "[${total}] SURVIVED: ${file}:${line} '${anchor}' -> '${replacement}' (${matched} test(s))"
         survived=$((survived + 1))
     else
@@ -180,3 +183,12 @@ rm -f "${BACKUP}"
 
 echo "----"
 echo "total=${total} killed=${killed} survived=${survived} broken=${broken}"
+
+if [ 0 -eq "${total}" ]; then
+    echo "the table ${TABLE} holds no row, so nothing was proven"
+    exit 1
+fi
+
+if [ 0 -lt "${survived}" ] || [ 0 -lt "${broken}" ]; then
+    exit 1
+fi

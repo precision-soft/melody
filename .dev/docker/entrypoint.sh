@@ -14,9 +14,9 @@ touch ${HOME}/.bash_history
 # put the shared icons (logo/favicon) into every example's public/ directory. They live in ONE place in
 # the tree — <root>/.assets — and are git-ignored under the examples, so a checkout carries no copy that
 # could go stale. The mapping from source name to served name is not restated here: each example's
-# assets/sync-icons.mjs owns it, and this loop runs that script. It runs for all three majors rather than
-# only the one this container serves, because the end-to-end harness builds all three out of the tree.
-for EXAMPLE in "${WORKDIR}.example" "${WORKDIR}v2/.example" "${WORKDIR}v3/.example"; do
+# assets/sync-icons.mjs owns it, and this loop runs that script. It runs for every major rather than
+# only the one this container serves, because the end-to-end harness builds them all out of the tree.
+for EXAMPLE in "${WORKDIR}.example" "${WORKDIR}v2/.example" "${WORKDIR}v3/.example" "${WORKDIR}v4/.example"; do
     [[ -f "${EXAMPLE}/assets/sync-icons.mjs" ]] || continue
     command -v node >/dev/null 2>&1 || continue
     ( cd "${EXAMPLE}/assets" && node sync-icons.mjs ) >/dev/null 2>&1 \
@@ -26,10 +26,10 @@ done
 
 # write the files the tree does not commit because a generator produces them (.dev/generate.sh names them), before
 # any example is built, so a fresh checkout runs without a step of its own. Every container runs it, for the same
-# reason the icons are synced for all three majors: the end-to-end harness builds the examples out of the tree.
+# reason the icons are synced for all four majors: the end-to-end harness builds the examples out of the tree.
 bash "${WORKDIR}.dev/generate.sh" \
     && echo "[melody-dev] generated files written" \
-    || echo "[melody-dev] generating the uncommitted files FAILED; the v3 example does not compile without generated/wiring_gen.go"
+    || echo "[melody-dev] generating the uncommitted files FAILED; the v3 and v4 examples do not compile without their generated wiring"
 
 REFLEX_ENABLED="${MELODY_DEV_REFLEX_ENABLED:-1}"
 EXAMPLE_DIR="${MELODY_DEV_EXAMPLE_DIR:-${WORKDIR}v3/.example}"
@@ -47,8 +47,9 @@ cd "${EXAMPLE_DIR}"
 # MELODY_DEV_LOG_ROTATE_BYTES the file is renamed to <file>.1 (one generation, replaced at the next rotation) and the
 # serving process is sent SIGHUP, which the framework's file journal answers by reopening its path. Only a major whose
 # serving process arms that reopen can be rotated this way: a process that does not would take SIGHUP's terminating
-# disposition, so the value is 0 (off) unless the service sets it. The target is the child of the supervisor's own run
-# command started in this directory, never a cli process the e2e harness runs beside it. A hold file next to the
+# disposition, so the value is 0 (off) unless the service sets it; the fourth major's journal rotates itself and its
+# service leaves it off. The target is the child of the supervisor's own run command started in this directory, never
+# a cli process the e2e harness runs beside it. A hold file next to the
 # journal, touched by the harness when a run starts, pauses the rotation for two hours, because the harness counts
 # and reads journal lines across its sections and a rotation in the middle would move them out of the file it reads.
 LOG_ROTATE_BYTES="${MELODY_DEV_LOG_ROTATE_BYTES:-0}"
@@ -109,8 +110,8 @@ fi
 # The bundle is NOT committed — it is generated from assets/app.ts and git-ignored — so a build that
 # cannot run leaves no app.js at all: the pages load and every interaction through
 # window.melodyExample.* is dead until `cd assets && npm ci && npm run build` succeeds.
-# Which example this builds is decided by MELODY_DEV_EXAMPLE_DIR, so each of the three supervised
-# services (dev-v1, dev-v2, dev) builds its own major's bundle.
+# Which example this builds is decided by MELODY_DEV_EXAMPLE_DIR, so each of the supervised
+# services (dev-v1, dev-v2, dev, dev-v4) builds its own major's bundle.
 if [[ -f "assets/package.json" ]] && command -v npm >/dev/null 2>&1; then
     echo "[melody-dev] building example frontend bundle"
     (

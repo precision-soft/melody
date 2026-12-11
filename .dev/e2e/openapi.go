@@ -9,34 +9,47 @@ import (
 
 const openApiLabel = "openapi served"
 
-/* openApiRoute is the route the example publishes the document on (config/http.go), and it is PUBLIC there — the access control lists ^/openapi.json — so an anonymous probe is the right probe. */
 const openApiRoute = "/openapi.json"
 
-/* openApiExpectedTitle mirrors the Info the example builds in config/openapi.go. Asserting it is what proves the document came from THIS application's registry rather than from a generator default. */
 const openApiExpectedTitle = "Melody Example API"
 
-/* openApiDescribedOperationCount is how many operations config/openapi.go describes by hand (the product create, the currency create, the i18n greeting and the reading export). The path count of the served document must exceed it: a document generated from an empty router carries only the described operations, and everything below would then assert on a document that never saw the booted route table. */
-const openApiDescribedOperationCount = 4
-
-/* the operation the section pins. It is chosen because it is the one the example describes with a TYPED response, so it proves both halves of the generator at once: the operation exists because the ROUTER reported the route, and its response body references a component schema because the REGISTRY described the handler's own type. A generator that lost the registry would still emit the operation, with the bare "default" response every undescribed route gets — which is exactly the regression the $ref assertion catches. */
-/* openApiValidatedPath is the operation whose request body the example describes from a type carrying validate tags (the product create), as the document spells its path. */
+/* the one operation described with a typed response, so it proves both the router and the registry */
 const openApiValidatedPath = "/products/api/create"
 
-const (
-    openApiPinnedPath      = "/{_locale}/i18n/greeting"
-    openApiPinnedMethod    = "get"
-    openApiPinnedOperation = "example.i18n.greeting"
-    openApiPinnedSchema    = "GreetingResponse"
-)
+type openApiPin struct {
+    path      string
+    method    string
+    operation string
+    schema    string
 
-/* runOpenApiCheck proves the document the SERVING process produces, which is a different property from stack.sh's OPENAPI GENERATE check: that one greps a file a command wrote in a separate process, so it can only ever prove the generator. This one asks the live application for its own document over http and therefore also covers the handler, the router the handler reads its routes from and the registry it resolves out of the container. */
-func runOpenApiCheck(baseUrl string) {
+    describedOperationCount int
+}
+
+func openApiPinFor(target supervisedExample) openApiPin {
+    if true == target.catalogueTranslated {
+        return openApiPin{path: "/categories/api/update/{id}", method: "put", operation: "example.categories.api.update", schema: "ApiResponse_category.CategoryResponse", describedOperationCount: 20}
+    }
+
+    return openApiPin{path: "/{_locale}/i18n/greeting", method: "get", operation: "example.i18n.greeting", schema: "GreetingResponse", describedOperationCount: 4}
+}
+
+func runOpenApiCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
+
+    /* the fourth major's document lists every path, internal and admin ones among them, so it is the admin's alone */
+    if 4 <= target.major {
+        anonymous := client.call(openApiLabel, liveExampleRequest{method: "GET", path: openApiRoute, headerList: map[string]string{"Accept": "application/json"}})
+        requireLiveExampleStatus(openApiLabel, openApiRoute, anonymous, http.StatusUnauthorized)
+        pass("%s refuses an anonymous caller with 401", openApiRoute)
+
+        client = newSignedInLiveExampleClient(target, exampleHttpAdminUsername, exampleHttpAdminPassword)
+    }
 
     response := client.get(openApiLabel, openApiRoute)
     requireLiveExampleStatus(openApiLabel, openApiRoute, response, http.StatusOK)
 
-    /* the decode is itself a negative: an html error page, a proxy notice or a login redirect body served with a 200 all fail here, and each of those would satisfy a status-only assertion */
     document := map[string]any{}
     if decodeErr := json.Unmarshal(response.body, &document); nil != decodeErr {
         fail(
@@ -50,9 +63,70 @@ func runOpenApiCheck(baseUrl string) {
     pass("%s decoded as json over live http", openApiRoute)
 
     assertOpenApiInfo(document)
-    assertOpenApiBootedRoutes(document)
+    assertOpenApiBootedRoutes(document, openApiPinFor(target))
     assertOpenApiReferencesResolve(document)
     assertOpenApiRequestSchemaCarriesTheValidateConstraints(document)
+
+    if true == target.catalogueTranslated {
+        assertOpenApiPictureUploadCarriesItsMultipartBody(document)
+        assertOpenApiDescribesTheEnvelopeRefusalsAndSecurity(document, openApiPinFor(target))
+    }
+}
+
+/* the fourth major describes the envelope its doors answer, their refusals and the schemes a caller presents */
+func assertOpenApiDescribesTheEnvelopeRefusalsAndSecurity(document map[string]any, pin openApiPin) {
+    components, _ := document["components"].(map[string]any)
+    schemas, _ := components["schemas"].(map[string]any)
+    envelope, _ := schemas[pin.schema].(map[string]any)
+    properties, _ := envelope["properties"].(map[string]any)
+    for _, property := range []string{"success", "payload", "errors"} {
+        if nil == properties[property] {
+            fail("%s: %s describes no %q, so it is not the envelope the doors answer (%v)", openApiLabel, pin.schema, property, properties)
+        }
+    }
+    pass("the %s component is the {success,payload,errors} envelope the doors answer", pin.schema)
+
+    securitySchemes, _ := components["securitySchemes"].(map[string]any)
+    csrf, _ := securitySchemes["csrf"].(map[string]any)
+    if 6 != len(securitySchemes) || "X-CSRF-Token" != csrf["name"] || nil == securitySchemes["metricsBearer"] {
+        fail("%s: the document describes the security schemes %v, wanted session, csrf, jwt, deviceToken, internalSignature and metricsBearer", openApiLabel, openApiSortedKeys(securitySchemes))
+    }
+
+    paths, _ := document["paths"].(map[string]any)
+    pathItem, _ := paths[pin.path].(map[string]any)
+    operation, _ := pathItem[pin.method].(map[string]any)
+    responses, _ := operation["responses"].(map[string]any)
+    security, _ := operation["security"].([]any)
+    for _, status := range []string{"400", "401", "403", "404"} {
+        if nil == responses[status] {
+            fail("%s: %s %s describes no %s refusal (%v)", openApiLabel, pin.method, pin.path, status, openApiSortedKeys(responses))
+        }
+    }
+    requirement := map[string]any{}
+    if 1 == len(security) {
+        requirement, _ = security[0].(map[string]any)
+    }
+    if 2 != len(requirement) || nil == requirement["session"] || nil == requirement["csrf"] {
+        fail("%s: %s %s does not require the session with the csrf token, the one requirement it names being %v", openApiLabel, pin.method, pin.path, operation["security"])
+    }
+    pass("%s %s describes its 4xx refusals and requires the session with the csrf token; %d security schemes published", pin.method, pin.path, len(securitySchemes))
+}
+
+/* the fourth major's picture upload takes a multipart part, which its descriptor publishes since no type derives it */
+func assertOpenApiPictureUploadCarriesItsMultipartBody(document map[string]any) {
+    paths, _ := document["paths"].(map[string]any)
+    pathItem, _ := paths["/products/api/picture/{id}"].(map[string]any)
+    operation, _ := pathItem["post"].(map[string]any)
+    requestBody, _ := operation["requestBody"].(map[string]any)
+    content, _ := requestBody["content"].(map[string]any)
+    mediaType, _ := content["multipart/form-data"].(map[string]any)
+    schema, _ := mediaType["schema"].(map[string]any)
+    properties, _ := schema["properties"].(map[string]any)
+    picture, _ := properties["picture"].(map[string]any)
+    if true != requestBody["required"] || "binary" != picture["format"] {
+        fail("%s: post /products/api/picture/{id} publishes no multipart body with a binary picture part (%v)", openApiLabel, requestBody)
+    }
+    pass("post /products/api/picture/{id} publishes its required multipart/form-data body with the binary picture part")
 }
 
 func assertOpenApiInfo(document map[string]any) {
@@ -76,71 +150,70 @@ func assertOpenApiInfo(document map[string]any) {
     pass("the served document carries the example's own info.title (%q)", title)
 }
 
-/* assertOpenApiBootedRoutes is the "generated from the real router" half. Three things are asserted and each one fails on a different regression: the path count exceeds the number of hand-described operations (a document built from an empty router would not), the pinned operation is present under its declared method with its declared operation id (a router whose route names were lost would emit a synthesised one), and its 200 response references a component schema (a handler that lost the registry emits the bare "default" response instead). */
-func assertOpenApiBootedRoutes(document map[string]any) {
+func assertOpenApiBootedRoutes(document map[string]any, pin openApiPin) {
     paths, isMap := document["paths"].(map[string]any)
     if false == isMap {
         fail("%s: the document carries no paths object", openApiLabel)
     }
 
-    if openApiDescribedOperationCount >= len(paths) {
+    if pin.describedOperationCount >= len(paths) {
         fail(
             "%s: the document holds %d path(s), which is at or below the %d operation(s) config/openapi.go describes by hand — it was generated from an empty router, so nothing here reflects the booted route table",
             openApiLabel,
             len(paths),
-            openApiDescribedOperationCount,
+            pin.describedOperationCount,
         )
     }
-    pass("the document holds %d paths, more than the %d hand-described operations (it saw the booted router)", len(paths), openApiDescribedOperationCount)
+    pass("the document holds %d paths, more than the %d hand-described operations (it saw the booted router)", len(paths), pin.describedOperationCount)
 
-    pathItem, pathExists := paths[openApiPinnedPath].(map[string]any)
+    pathItem, pathExists := paths[pin.path].(map[string]any)
     if false == pathExists {
         fail(
             "%s: the document has no %q path — the booted route table holds it, so the generator dropped it (paths present: %s)",
             openApiLabel,
-            openApiPinnedPath,
+            pin.path,
             strings.Join(openApiSortedKeys(paths), ", "),
         )
     }
 
-    operation, operationExists := pathItem[openApiPinnedMethod].(map[string]any)
+    operation, operationExists := pathItem[pin.method].(map[string]any)
     if false == operationExists {
-        fail("%s: %q carries no %q operation", openApiLabel, openApiPinnedPath, openApiPinnedMethod)
+        fail("%s: %q carries no %q operation", openApiLabel, pin.path, pin.method)
     }
 
     operationId, isString := operation["operationId"].(string)
-    if false == isString || openApiPinnedOperation != operationId {
+    if false == isString || pin.operation != operationId {
         fail(
             "%s: %s %s reports operationId %q, wanted the route name %q",
             openApiLabel,
-            openApiPinnedMethod,
-            openApiPinnedPath,
+            pin.method,
+            pin.path,
             operationId,
-            openApiPinnedOperation,
+            pin.operation,
         )
     }
-    pass("%s %s carries the booted route's own name as its operationId (%s)", openApiPinnedMethod, openApiPinnedPath, operationId)
+    pass("%s %s carries the booted route's own name as its operationId (%s)", pin.method, pin.path, operationId)
 
     reference := openApiResponseSchemaReference(operation)
     if "" == reference {
         fail(
             "%s: the 200 response of %s %s references no component schema — the handler produced a document without the registry's descriptors, so every described response degraded to the bare \"default\" one",
             openApiLabel,
-            openApiPinnedMethod,
-            openApiPinnedPath,
+            pin.method,
+            pin.path,
         )
     }
-    if false == strings.HasSuffix(reference, "/"+openApiPinnedSchema) {
+    if false == strings.HasSuffix(reference, "/"+pin.schema) {
         fail(
             "%s: the 200 response of %s %s references %q, wanted the %s component",
             openApiLabel,
-            openApiPinnedMethod,
-            openApiPinnedPath,
+            pin.method,
+            pin.path,
             reference,
-            openApiPinnedSchema,
+            pin.schema,
         )
     }
-    pass("the 200 response of %s %s references the %s component schema", openApiPinnedMethod, openApiPinnedPath, openApiPinnedSchema)
+    pass("the 200 response of %s %s references the %s component schema", pin.method, pin.path, pin.schema)
 }
 
 func openApiResponseSchemaReference(operation map[string]any) string {
@@ -177,7 +250,6 @@ func openApiResponseSchemaReference(operation map[string]any) string {
     return reference
 }
 
-/* assertOpenApiReferencesResolve walks the whole document and resolves every $ref against it. An unresolvable one is a document no tooling can read — a generator that emitted a reference to a component it forgot to register produces a file that validates as json, passes a status assertion, and breaks every client generator that reads it. The walk is a graph walk over maps and slices, so it also covers references nested inside array items and inside composed schemas. */
 func assertOpenApiReferencesResolve(document map[string]any) {
     referenceList := []string{}
     openApiCollectReferences(document, &referenceList)
@@ -223,7 +295,7 @@ func openApiCollectReferences(node any, into *[]string) {
     }
 }
 
-/* openApiResolves follows a local json pointer ("#/components/schemas/Name"). A reference into another document is reported as unresolvable on purpose: the example publishes one self-contained document, so an external reference there is a generator defect and not a valid style choice. */
+/* an external reference is a generator defect: the example publishes one self-contained document */
 func openApiResolves(document map[string]any, reference string) bool {
     if false == strings.HasPrefix(reference, "#/") {
         return false
@@ -250,7 +322,6 @@ func openApiResolves(document map[string]any, reference string) bool {
     return true
 }
 
-/* openApiUnescapePointerSegment decodes the two json-pointer escapes; a component name containing a slash is legal and would otherwise be reported as a dangling reference. */
 func openApiUnescapePointerSegment(segment string) string {
     return strings.ReplaceAll(strings.ReplaceAll(segment, "~1", "/"), "~0", "~")
 }
@@ -266,7 +337,7 @@ func openApiSortedKeys(node map[string]any) []string {
     return keys
 }
 
-/* the product create body is described from the request type's validate tags, so the schema the operation references carries them as json schema: the fields notBlank marks are required, and the length, pattern and bound constraints land on their properties. The schema is reached through the operation's own reference, because two request types share the name CreateRequest and the generator suffixes the second */
+/* reached through the operation's reference: two request types share the name CreateRequest and the generator suffixes the second */
 func assertOpenApiRequestSchemaCarriesTheValidateConstraints(document map[string]any) {
     paths, _ := document["paths"].(map[string]any)
     pathItem, _ := paths[openApiValidatedPath].(map[string]any)

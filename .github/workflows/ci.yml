@@ -22,7 +22,7 @@ jobs:
                 with:
                     go-version-file: go.work
                     cache: true
-            # the files a generator writes are not committed, and the v3 example compiles only with its
+            # the files a generator writes are not committed, and the v3 and v4 examples compile only with their
             # generated wiring. Mirrors the generation `.dev/validate/all.sh` runs before its lanes.
             -   name: generate the uncommitted files
                 run: .dev/generate.sh
@@ -31,7 +31,10 @@ jobs:
                     GOFLAGS: ${{ matrix.tags != '' && format('-tags={0}', matrix.tags) || '' }}
                 run: |
                     set -euo pipefail
-                    for module_directory in $(go list -m -f '{{.Dir}}' | sort); do
+                    # assigned first: a failing go list inside the for list would leave the loop empty and green
+                    module_directory_list="$(go list -m -f '{{.Dir}}' | sort)"
+                    test -n "${module_directory_list}"
+                    for module_directory in ${module_directory_list}; do
                         echo "=== ${module_directory} (tags: '${{ matrix.tags }}') ==="
                         (cd "${module_directory}" && go vet ./... && go test ./...)
                     done
@@ -39,9 +42,9 @@ jobs:
             # GOWORK=off against the local replaces), so the workspace loop above
             # never compiles it; without this a break in the harness — or a stale
             # framework pin in its go.mod — surfaces only when someone runs
-            # run.sh/stack.sh by hand. Mirrors run_e2e_harness_checks in
+            # run.sh/stack-v*.sh by hand. Mirrors run_e2e_harness_checks in
             # `.dev/validate/all.sh`.
-            -   name: vet and test the e2e harness module (outside the workspace)
+            -   name: vet and test the e2e harness modules (outside the workspace)
                 if: matrix.tags == ''
                 env:
                     GOWORK: "off"
@@ -49,7 +52,10 @@ jobs:
                     set -euo pipefail
                     (cd .dev/e2e && go vet ./...)
                     (cd .dev/e2e && go test -count=1 ./...)
+                    (cd .dev/e2e/v4lib && go vet ./...)
                     (cd .dev/validate/typecheck && go vet ./...)
+                    (cd .dev/validate/typecheck && go test -count=1 ./...)
+                    .dev/validate/vulnmodule.sh --self-test
 
     # the package documents against the code of every major. The three majors are near-copies whose
     # documents drifted independently, and nothing compared them: a symbol one major documents while
@@ -122,14 +128,15 @@ jobs:
             -   name: race detector on the concurrency-carrying core packages
                 run: |
                     set -euo pipefail
-                    for major_directory in . v2 v3; do
+                    for major_directory in . v2 v3 v4; do
                         (cd "${major_directory}" && go test -race -count=1 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/...)
                     done
                     (cd v3 && go test -race -count=1 ./mailer/... ./lock/... ./messagebus/... ./openapi/...)
-                    for cron_directory in integrations/cron integrations/cron/v2 integrations/cron/v3; do
+                    (cd v4 && go test -race -count=1 ./mailer/... ./lock/... ./messagebus/... ./openapi/... ./storage/...)
+                    for cron_directory in integrations/cron integrations/cron/v2 integrations/cron/v3 integrations/cron/v4; do
                         (cd "${cron_directory}" && go test -race -count=1 ./...)
                     done
-                    for bunorm_directory in integrations/bunorm integrations/bunorm/v2 integrations/bunorm/v3; do
+                    for bunorm_directory in integrations/bunorm integrations/bunorm/v2 integrations/bunorm/v3 integrations/bunorm/v4; do
                         (cd "${bunorm_directory}" && go test -race -count=1 ./...)
                     done
 
@@ -145,9 +152,15 @@ jobs:
             rabbitmq:
                 image: rabbitmq:3.13
                 ports: [ '5672:5672' ]
+                options: >-
+                    --health-cmd="rabbitmq-diagnostics -q ping"
+                    --health-interval=5s --health-timeout=5s --health-retries=30
             redis:
                 image: redis:7-alpine
                 ports: [ '6379:6379' ]
+                options: >-
+                    --health-cmd="redis-cli ping"
+                    --health-interval=5s --health-timeout=5s --health-retries=20
             mysql:
                 image: mysql:8.4
                 env:
@@ -174,6 +187,9 @@ jobs:
                 env:
                     SERVICES: s3
                 ports: [ '4566:4566' ]
+                options: >-
+                    --health-cmd="curl -sf http://localhost:4566/_localstack/health"
+                    --health-interval=5s --health-timeout=5s --health-retries=30
         env:
             AMQP_DSN: amqp://guest:guest@localhost:5672/
             REDIS_ADDRESS: localhost:6379
@@ -193,6 +209,10 @@ jobs:
                 with:
                     go-version-file: go.work
                     cache: true
+            # the v4 example's config package compiles only with its generated wiring, which all.sh writes
+            # before every lane
+            -   name: generate the uncommitted files
+                run: .dev/generate.sh
             -   name: live suites (every integration module, race detector on)
                 run: |
                     set -euo pipefail
@@ -209,13 +229,48 @@ jobs:
                             echo "::endgroup::"
                         done
                     # the bookkeeping init of the examples whose journal lives on postgres
-                    # (v1 and v3) against the live postgres, named because the examples
-                    # are not integration modules
-                    for EXAMPLE_DIRECTORY in .example v3/.example; do
+                    # (v1, v3 and v4) against the live postgres, named because the examples
+                    # are not integration modules; named-test.sh fails a unit whose named
+                    # test skipped or matched nothing, which `go test -run` answers ok
+                    for EXAMPLE_DIRECTORY in .example v3/.example v4/.example; do
                         echo "::group::live ${EXAMPLE_DIRECTORY} migration bookkeeping"
-                        (cd "${EXAMPLE_DIRECTORY}" && go test -race -count=1 -run TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres ./migration)
+                        (cd "${EXAMPLE_DIRECTORY}" && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./migration TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres)
                         echo "::endgroup::"
                     done
+                    # the v4 example's tests gated on redis and mysql, the same names
+                    # in the same order as LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example redis and mysql"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./config \
+                        TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked \
+                        TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys \
+                        TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider \
+                        TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured \
+                        TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql \
+                        TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql \
+                        TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql \
+                        TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql \
+                        TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue \
+                        TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql \
+                        TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledBackOneNoneOnMySql \
+                        TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql \
+                        TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken)
+                    echo "::endgroup::"
+                    # the same names in the same order as LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example repository on mysql"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./repository \
+                        TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql \
+                        TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql \
+                        TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql \
+                        TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_SendsOncePerMessageIdAndTheRecordIsTheDatabasesOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_AFailedSendLeavesTheIdFreeForTheRedeliveryOnMySql \
+                        TestBunWelcomeEmailDeliveryRepository_TwoConsumersOfOneIdSendItOnceOnMySql)
+                    echo "::endgroup::"
+                    # the same names as LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING in all.sh
+                    echo "::group::live v4/.example product pictures on localstack"
+                    (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./handler/product \
+                        TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLocalstack)
+                    echo "::endgroup::"
 
     # govulncheck over every module, gated on the REACHABLE findings against
     # `.dev/validate/vulncheck.baseline`. No other job reads a security advisory, so a vulnerable function
@@ -225,14 +280,19 @@ jobs:
     # has to run inside it. A fresh image built here on a newer golang base fails the stale rows loudly —
     # which is the signal that the local image is behind and the baseline is due a reseed, not a fault of
     # this job. Kept off pull requests because it builds the dev image; `workflow_dispatch` runs it on a
-    # branch on demand.
+    # branch on demand. The same entry point runs run_vulncheck_checks' second lane, `.dev/validate/vulnmodule.sh`:
+    # every module's build list, its tests included, read with the workspace off and compared with the
+    # advisories' ranges against `.dev/validate/vulnmodule.baseline`, the version a module pins for its
+    # consumers that go.work lifts and govulncheck's test-only blind spot.
     vulncheck:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
         timeout-minutes: 20
         steps:
             -   uses: actions/checkout@v4
-            -   name: govulncheck over every module against the vulncheck baseline
+                with:
+                    fetch-depth: 0
+            -   name: govulncheck and the built versions of every module against the vulncheck and vulnmodule baselines
                 run: .dev/validate/all.sh --vulncheck
 
     # every integration module against the framework version its own go.mod PINS, mirroring
@@ -252,6 +312,8 @@ jobs:
         timeout-minutes: 25
         steps:
             -   uses: actions/checkout@v4
+                with:
+                    fetch-depth: 0
             -   name: integration modules against the version each go.mod pins
                 run: .dev/validate/all.sh --compatibility
 
@@ -277,6 +339,20 @@ jobs:
             -   name: exported surface of every published module against its last tag
                 run: .dev/validate/all.sh --apidiff
 
+    # the inventory of the fourth major's defaults against the code, mirroring run_defaults_checks in
+    # `.dev/validate/all.sh`, through the same entry point: every limit, boot-warning code, file mode and
+    # door field of a v4-line module has its row in `v4/.documentation/DEFAULTS.md`, every row names a
+    # declaration, and what the tree still owes is held in `.dev/validate/defaults.baseline`. It runs inside
+    # the dev image, where the type checker builds; kept off pull requests like the jobs above.
+    defaults:
+        if: github.event_name != 'pull_request'
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        steps:
+            -   uses: actions/checkout@v4
+            -   name: defaults inventory of the fourth major against the code
+                run: .dev/validate/all.sh --defaults
+
     # the live e2e harness and the stack checks: the only lane that drives booted applications over the
     # wire. Every other job compiles the harness and runs its unit tests, so a middleware whose ordering
     # only matters once a real request traverses the chain, a route the router registers but never answers,
@@ -296,4 +372,4 @@ jobs:
                 run: .dev/validate/all.sh --e2e
             -   name: compose logs on failure
                 if: failure()
-                run: docker compose -f .dev/docker/docker-compose.yml --env-file .dev/docker/.env logs --tail=200
+                run: docker compose -f .dev/docker/docker-compose.yml --env-file .dev/docker/.env --profile all logs --tail=200

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `go.mod`: **Breaking** for a build on go 1.25: declares `go 1.26.0`, raised from `go 1.25.0`, the floor `golang.org/x/net` v0.64.0 sets; a module that requires this release builds with go 1.26 or later. See the framework's `UPGRADE.md`.
+
+### Security
+
+- `go.mod`: `golang.org/x/net` at v0.64.0, raised from v0.55.0, past GO-2026-7051 (excessive CPU in IDNA processing) and GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), reached through the minio client, with `golang.org/x/crypto` v0.60.0, `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
+
 ## [v3.1.3] - 2026-11-13 - Bounded Put of Unknown Size
 
 ### Fixed

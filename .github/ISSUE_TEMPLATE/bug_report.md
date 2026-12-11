@@ -8,6 +8,7 @@ assignees: ""
 
 **Affected version line**
 
+- [ ] v4 (`github.com/precision-soft/melody/v4`) — in development, unreleased
 - [ ] v3 (`github.com/precision-soft/melody/v3`) — actively maintained
 - [ ] v2 (`github.com/precision-soft/melody/v2`) — maintenance
 - [ ] v1 (`github.com/precision-soft/melody`) — maintenance

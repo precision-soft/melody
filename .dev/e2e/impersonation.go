@@ -9,7 +9,6 @@ const impersonationLabel = "switch-user over http"
 
 /* the example's switch-user demo resolves two targets (config/impersonation.go): "bob" holds ROLE_USER and "carol" holds ROLE_EDITOR + ROLE_USER. Anything else is unknown to the resolver, which is the fail-closed case probed below. */
 const (
-    impersonationTarget        = "bob"
     impersonationUnknownTarget = "e2e-no-such-user"
     impersonationCaller        = "e2e-switch-admin"
     impersonationPlainCaller   = "e2e-plain-user"
@@ -26,10 +25,13 @@ audit trail can name who acted. The two negatives are what make the section wort
     narrowed to somebody else; continuing with the caller's own broader rights executes it with authority the
     operator believed was constrained.
 */
-func runImpersonationCheck(baseUrl string) {
+func runImpersonationCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     client := newLiveExampleClient(baseUrl)
 
     switchOutput, switchElapsed := runExampleMintCommand(
+        target,
         impersonationLabel,
         "auth:token",
         "--user", impersonationCaller,
@@ -39,6 +41,7 @@ func runImpersonationCheck(baseUrl string) {
     switchToken := exampleMintedToken(impersonationLabel, switchOutput)
 
     plainOutput, plainElapsed := runExampleMintCommand(
+        target,
         impersonationLabel,
         "auth:token",
         "--user", impersonationPlainCaller,
@@ -46,18 +49,18 @@ func runImpersonationCheck(baseUrl string) {
     )
     plainToken := exampleMintedToken(impersonationLabel, plainOutput)
 
-    assertImpersonationCarriesBothIdentities(client, switchToken, switchElapsed)
-    assertImpersonationWithoutSwitchRoleContinuesAsCaller(client, plainToken, plainElapsed)
+    assertImpersonationCarriesBothIdentities(target, client, switchToken, switchElapsed)
+    assertImpersonationWithoutSwitchRoleContinuesAsCaller(target, client, plainToken, plainElapsed)
     assertImpersonationUnknownTargetFailsClosed(client, switchToken, switchElapsed)
 }
 
-func assertImpersonationCarriesBothIdentities(client *liveExampleClient, token string, mintElapsed time.Duration) {
+func assertImpersonationCarriesBothIdentities(target supervisedExample, client *liveExampleClient, token string, mintElapsed time.Duration) {
     response := client.call(impersonationLabel, liveExampleRequest{
         method: "GET",
         path:   tokenAuthRoute,
         headerList: map[string]string{
             "Authorization": "Bearer " + token,
-            "X-Switch-User": impersonationTarget,
+            "X-Switch-User": target.switchTarget,
         },
     })
 
@@ -73,12 +76,12 @@ func assertImpersonationCarriesBothIdentities(client *liveExampleClient, token s
     payload := tokenAuthPayload{}
     decodeLiveExamplePayload(impersonationLabel, response, &payload)
 
-    if impersonationTarget != payload.UserIdentifier {
+    if target.switchTarget != payload.UserIdentifier {
         fail(
             "%s: the request ran as %q, wanted the switch target %q",
             impersonationLabel,
             payload.UserIdentifier,
-            impersonationTarget,
+            target.switchTarget,
         )
     }
     if nil == payload.Impersonator {
@@ -115,13 +118,13 @@ func assertImpersonationCarriesBothIdentities(client *liveExampleClient, token s
 }
 
 /* assertImpersonationWithoutSwitchRoleContinuesAsCaller is the most valuable assertion in this batch: the response is a 200 either way, so the only thing separating correct behaviour from an account-takeover primitive is WHICH identity the body names. */
-func assertImpersonationWithoutSwitchRoleContinuesAsCaller(client *liveExampleClient, token string, mintElapsed time.Duration) {
+func assertImpersonationWithoutSwitchRoleContinuesAsCaller(target supervisedExample, client *liveExampleClient, token string, mintElapsed time.Duration) {
     response := client.call(impersonationLabel, liveExampleRequest{
         method: "GET",
         path:   tokenAuthRoute,
         headerList: map[string]string{
             "Authorization": "Bearer " + token,
-            "X-Switch-User": impersonationTarget,
+            "X-Switch-User": target.switchTarget,
         },
     })
 
@@ -137,7 +140,7 @@ func assertImpersonationWithoutSwitchRoleContinuesAsCaller(client *liveExampleCl
     payload := tokenAuthPayload{}
     decodeLiveExamplePayload(impersonationLabel, response, &payload)
 
-    if impersonationTarget == payload.UserIdentifier {
+    if target.switchTarget == payload.UserIdentifier {
         fail(
             "%s: a caller WITHOUT the switch role became %q by sending one header — every authenticated user can act as any other, and the response is a 200 that reveals nothing",
             impersonationLabel,
