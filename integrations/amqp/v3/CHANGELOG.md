@@ -6,9 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.3.5] - 2026-12-10 - Bounded Channel Open and a Reported Cut Write
+
 ### Changed
 
 - `README.md`: how `CloseWithContext` spends a deadline on the transport and the Server-Sent Events backplane, and what bounds a late dial.
+
+### Fixed
+
+- `transport.go`, `server_sent_event_backplane.go`, `channel_open_gate.go` — **Behavioural change**: a channel open and its setup (the topology declarations with confirm mode or the prefetch on the transport, the exchange, queue, bind and consume on the backplane) is bounded by `TransportConfig.PublishTimeout` on the transport and by `ServerSentEventBackplaneConfig.CallTimeout` on the backplane, and by the context of the `Send` or the `Receive` on the transport and the backplane's own; a broker that stopped answering held the `Send`, the subscription and the backplane `Publish` until the socket died (5s in the live test, the time the replies were held; now 0.5s and 0.3s); an open that does not answer is abandoned and fails the call without a retry, so a backplane whose broker takes longer than `CallTimeout` for the subscription's round trips subscribes no more until `CallTimeout` is raised; each transport and each backplane leaves at most one abandoned open pending per connection, and
+  while it is pending every further open of that owner on that connection is refused at once until it answers or the connection closes; each owner runs one open at a time per connection, a call waiting for the open in flight under its context alone before its own budget starts
+- `publish_half.go` — **Behavioural change**: `Close` on a transport or a backplane that dialed its connection itself, when closing that connection cuts a publish write in flight, returns `amqp connection close cut a publish write in flight; the publish was abandoned`, wrapping the client's answer, where it swallowed the client's `ErrClosed` and reported nothing whenever the client's reader shut the connection before the close frame was sent
 
 ## [v3.3.4] - 2026-11-06 - Bounded Error Chain Search
 
@@ -185,7 +193,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `transport.go`, `server_sent_event_backplane.go` — `resetPublishChannel` is now identity-aware: it closes the cached publish channel only when it is still the one the failing caller used. Two publishers that both failed on the same dead channel could otherwise have the second caller's reset close the healthy channel the first caller had just reopened, turning a recoverable single-retry into a spurious publish error on an otherwise-healthy broker. `publishOnce` now returns the channel it used and `resetPublishChannel` compares identity before closing.
 - `transport.go` — `consumeChannelForAck` now applies the same `IsClosed()` guard as `ensureConsumeChannel`/`ensurePublishChannel`. It returned the cached consume channel without checking whether the broker had closed it, so when a channel-level loss occurred between a delivery and its `Ack`/`Nack` — before the consume loop reset the channel — the acknowledgement was attempted on the already-closed channel. It now treats a non-nil but closed channel as absent and returns the clean `"amqp consume channel is not open"` error, letting the still-unacknowledged message redeliver on the next consume generation (at-least-once preserved).
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.5...HEAD
+
+[v3.3.5]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.4...integrations/amqp/v3.3.5
 
 [v3.3.4]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.3...integrations/amqp/v3.3.4
 
