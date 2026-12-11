@@ -8,6 +8,11 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Changed
+
+- `.documentation/package/SECURITY.md`: the in-memory token store keeps one revocation boundary per revoked user and per revoked device for the life of the process unless a retention is set.
+- `.documentation/package/CONTAINER.md`: every pointer the teardown walk records stays reachable from the container until its teardown ends, unless an override evicted the service that holds it.
+
 ## [v3.14.8] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
 
 ### Security
