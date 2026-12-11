@@ -6,6 +6,7 @@ import (
     nethttp "net/http"
     "net/http/httptest"
     "os"
+    "path/filepath"
     "reflect"
     "strings"
     "testing"
@@ -143,7 +144,7 @@ func TestFrameworkDoors_RefuseATokenTheFrameworkDidNotBuild(t *testing.T) {
 /* a loopback port nothing listens on: the boot's dial of the broker is refused at once, never held for the dial timeout */
 const closedLoopbackAmqpDsn = "amqp://guest:guest@127.0.0.1:1/"
 
-func environmentFilesWithAmqpDsn(t *testing.T, dsn string) fs.FS {
+func environmentFilesWith(t *testing.T, valueByKey map[string]string) fs.FS {
     t.Helper()
 
     source := embeddedEnvironmentFiles
@@ -157,19 +158,39 @@ func environmentFilesWithAmqpDsn(t *testing.T, dsn string) fs.FS {
     }
 
     lines := strings.Split(string(content), "\n")
-    replaced := 0
+    replacedByKey := map[string]int{}
     for index, line := range lines {
-        if true == strings.HasPrefix(line, "AMQP_DSN=") {
-            lines[index] = "AMQP_DSN=" + dsn
-            replaced++
+        for key, value := range valueByKey {
+            if true == strings.HasPrefix(line, key+"=") {
+                lines[index] = key + "=" + value
+                replacedByKey[key]++
+            }
         }
     }
 
-    if 1 != replaced {
-        t.Fatalf("expected the committed .env to set AMQP_DSN once, found %d", replaced)
+    for key := range valueByKey {
+        if 1 != replacedByKey[key] {
+            t.Fatalf("expected the committed .env to set %s once, found %d", key, replacedByKey[key])
+        }
     }
 
-    return fstest.MapFS{".env": &fstest.MapFile{Data: []byte(strings.Join(lines, "\n"))}}
+    overridden := []byte(strings.Join(lines, "\n"))
+
+    /* without melody_env_embedded the .env and public/ are read from the working directory, so the test moves into a copy */
+    workingDirectory := t.TempDir()
+    if writeErr := os.WriteFile(filepath.Join(workingDirectory, ".env"), overridden, 0o600); nil != writeErr {
+        t.Fatalf("write the overridden .env: %v", writeErr)
+    }
+    publicDirectory, absErr := filepath.Abs("public")
+    if nil != absErr {
+        t.Fatalf("resolve the public directory: %v", absErr)
+    }
+    if linkErr := os.Symlink(publicDirectory, filepath.Join(workingDirectory, "public")); nil != linkErr {
+        t.Fatalf("link the public directory: %v", linkErr)
+    }
+    t.Chdir(workingDirectory)
+
+    return fstest.MapFS{".env": &fstest.MapFile{Data: overridden}}
 }
 
 /* the file server answers ahead of routing, so every door, each locale of a localized one expanded, must sit under an entry of MELODY_STATIC_EXCLUDED_PATHS, matched as the file server matches it, and every entry must claim a door, a stale one hiding a file under public/ for nothing */
@@ -255,7 +276,12 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
         context.Background(),
         application.ApplicationConfig{
             Version:            applicationVersion,
-            EnvironmentFiles:   environmentFilesWithAmqpDsn(t, closedLoopbackAmqpDsn),
+            /* the ci matrix runs no redis, so the stores live in this process */
+            EnvironmentFiles:   environmentFilesWith(t, map[string]string{
+                "AMQP_DSN":            closedLoopbackAmqpDsn,
+                "REDIS_ADDRESS":       "",
+                "APP_SESSION_STORAGE": "memory",
+            }),
             PublicFiles:        embeddedPublicFiles,
             EnvironmentKeys:    config.EnvironmentKeys(),
             ParameterOverrides: config.ParameterOverrides(),
