@@ -276,11 +276,12 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
         context.Background(),
         application.ApplicationConfig{
             Version:            applicationVersion,
-            /* the ci matrix runs no redis, so the stores live in this process */
+            /* the ci matrix runs no redis and no collector, so the stores live in this process and nothing is exported */
             EnvironmentFiles:   environmentFilesWith(t, map[string]string{
-                "AMQP_DSN":            closedLoopbackAmqpDsn,
-                "REDIS_ADDRESS":       "",
-                "APP_SESSION_STORAGE": "memory",
+                "AMQP_DSN":                    closedLoopbackAmqpDsn,
+                "REDIS_ADDRESS":               "",
+                "APP_SESSION_STORAGE":         "memory",
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "",
             }),
             PublicFiles:        embeddedPublicFiles,
             EnvironmentKeys:    config.EnvironmentKeys(),
