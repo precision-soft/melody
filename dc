@@ -3,7 +3,18 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-. "${PWD}/.dev/utility.sh"
+# the root is where this script lives, followed through links, so it runs by path from any directory
+DC_PATH_STRING="${BASH_SOURCE[0]}"
+while [[ -L "${DC_PATH_STRING}" ]]; do
+    DC_LINK_STRING="$(readlink "${DC_PATH_STRING}")"
+    if [[ "/" = "${DC_LINK_STRING:0:1}" ]]; then
+        DC_PATH_STRING="${DC_LINK_STRING}"
+    else
+        DC_PATH_STRING="$(dirname "${DC_PATH_STRING}")/${DC_LINK_STRING}"
+    fi
+done
+
+. "$(cd -P "$(dirname "${DC_PATH_STRING}")" && pwd)/.dev/utility.sh"
 
 install_git_hooks() {
     # installed only when missing or pointing elsewhere, and swapped in by a rename, so two concurrent calls never
