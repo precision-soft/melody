@@ -2,31 +2,25 @@ package encrypt
 
 import (
     "context"
-    "database/sql"
     "database/sql/driver"
     "errors"
     "fmt"
-    "io"
     "reflect"
     "sort"
     "strings"
     "testing"
 
-    melodycli "github.com/precision-soft/melody/v4/cli"
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
-    "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/schema"
 )
 
@@ -40,16 +34,6 @@ func (instance fakeConnector) Driver() driver.Driver {
     return fakeDriver{}
 }
 
-type fakeDriver struct{}
-
-func (instance fakeDriver) Open(string) (driver.Conn, error) {
-    return nil, errors.New("fake driver never opens")
-}
-
-func newMysqlDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
-}
-
 type moduleRegistrar struct {
     containercontract.Container
 }
@@ -60,10 +44,6 @@ func (instance moduleRegistrar) Environment() string {
 
 func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.MustRegister(serviceName, provider, options)
-}
-
-func newModuleRegistrar() moduleRegistrar {
-    return moduleRegistrar{Container: container.NewContainer(container.ContainerConfig{})}
 }
 
 func TestModule_RefusesAConfigWithNoCipherAndNoContexts(t *testing.T) {
@@ -108,10 +88,6 @@ func (instance foreignDialect) Name() dialect.Name {
     return dialect.SQLite
 }
 
-func newForeignDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(fakeConnector{}), foreignDialect{Dialect: mysqldialect.New()})
-}
-
 func TestModule_StillRefusesADialectThatIsNeither(t *testing.T) {
     preserveRegistries(t)
     previousDefault := NewFakeCipher()
@@ -135,10 +111,6 @@ func TestModule_StillRefusesADialectThatIsNeither(t *testing.T) {
             }
         })
     }
-}
-
-func newPgSqlDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(fakeConnector{}), pgSqlNamedDialect{Dialect: mysqldialect.New()})
 }
 
 func TestModule_AdmitsAPostgreSqlDatabase(t *testing.T) {
@@ -435,45 +407,6 @@ func (instance *fakeKernel) Clock() clockcontract.Clock {
 
 var _ kernelcontract.Kernel = (*fakeKernel)(nil)
 
-func runEncryptCommand(t *testing.T, command clicontract.Command, arguments []string) error {
-    t.Helper()
-
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
-
-    capturing := &capturingCommand{Command: command, runtimeInstance: runtimeInstance}
-
-    if executeErr := melodycli.DispatchCommand(
-        context.Background(),
-        capturing,
-        runtimeInstance,
-        arguments,
-        io.Discard,
-        melodycli.DispatchOptions{},
-    ); nil != executeErr {
-        t.Fatalf("cli command execution failed: %v", executeErr)
-    }
-
-    return capturing.capturedErr
-}
-
-func assertPanicsWithMessage(t *testing.T, expected string, callback func()) {
-    t.Helper()
-
-    defer func() {
-        recovered := recover()
-        if nil == recovered {
-            t.Fatalf("expected a panic containing %q", expected)
-        }
-
-        if false == strings.Contains(fmt.Sprintf("%v", recovered), expected) {
-            t.Fatalf("expected the panic to mention %q, got %v", expected, recovered)
-        }
-    }()
-
-    callback()
-}
-
 func TestModule_RegisterCliCommandsDoesNotInvokeDatabaseFactory(t *testing.T) {
     database := newMysqlDatabase()
 
@@ -724,16 +657,6 @@ func (instance labelBinding) SealBinding() string {
     return instance.label
 }
 
-type pointerBinding struct{}
-
-func (instance *pointerBinding) CipherName() string {
-    return "test:crm"
-}
-
-func (instance *pointerBinding) SealBinding() string {
-    return "customer.pointer"
-}
-
 type otherCompartmentBinding struct{}
 
 func (instance otherCompartmentBinding) CipherName() string {
@@ -762,14 +685,6 @@ func (instance badLabelBinding) CipherName() string {
 
 func (instance badLabelBinding) SealBinding() string {
     return "users"
-}
-
-type pointerDefaultBinding struct {
-    *DefaultCipherReference
-}
-
-func (instance pointerDefaultBinding) SealBinding() string {
-    return "users.pointer_default"
 }
 
 type secondCompartmentIbanBinding struct{}

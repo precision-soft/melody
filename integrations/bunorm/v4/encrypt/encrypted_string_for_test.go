@@ -10,28 +10,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-type crmCipherReference struct{}
-
-func (instance crmCipherReference) CipherName() string {
-    return "test:crm"
-}
-
-type billingCipherReference struct{}
-
-func (instance billingCipherReference) CipherName() string {
-    return "test:billing"
-}
-
-func useCompartmentCiphers(t *testing.T) {
-    t.Helper()
-
-    crmProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})
-    billingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": newKey(23)}})
-
-    installCipher(t, "test:crm", NewCipher(crmProvider))
-    installCipher(t, "test:billing", NewCipher(billingProvider))
-}
-
 func TestEncryptedStringFor_RoundTripPerCompartment(t *testing.T) {
     useCompartmentCiphers(t)
 

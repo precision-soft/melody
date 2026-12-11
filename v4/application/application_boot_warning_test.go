@@ -16,7 +16,6 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/lock"
@@ -65,21 +64,6 @@ func newModuleHazardModule(name string) *bootWarningTestModule {
             Context: loggingcontract.Context{"endpoint": "s3.example.com"},
         }},
     }
-}
-
-func refusalOf(t *testing.T, call func()) *exception.Error {
-    t.Helper()
-
-    var refusal *exception.Error
-    func() {
-        defer func() {
-            refusal, _ = recover().(*exception.Error)
-        }()
-
-        call()
-    }()
-
-    return refusal
 }
 
 func TestBootModuleBootWarnings_AModuleCodeIsWrittenWithTheBootWarningsAndHonoursTheIgnoreKeyInBothProcesses(t *testing.T) {
@@ -849,6 +833,11 @@ type lateTeardownCollaboratorProbe struct {
 
 type lateTeardownHolderProbe struct {
     collaborator *lateTeardownCollaboratorProbe
+}
+
+/* the teardown closes it, so it may close after what it holds */
+func (instance *lateTeardownHolderProbe) CloseWithContext(closeContext context.Context) error {
+    return nil
 }
 
 const lateTeardownCollaboratorWarningFragment = "holds a service filed only after it"

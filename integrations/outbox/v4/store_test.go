@@ -20,12 +20,6 @@ import (
     "github.com/uptrace/bun/driver/pgdriver"
 )
 
-func outboxTestStore(t *testing.T) *Store {
-    t.Helper()
-
-    return outboxTestStoreWith(t, StoreConfig{})
-}
-
 /* a table of this suite's own, so the third major's suite, which owns DefaultTableName in the same database, can run beside it */
 const outboxTestTableName = "melody_outbox_v4_test"
 
@@ -66,17 +60,6 @@ func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
     }
 
     return store
-}
-
-func enqueueOutboxRows(t *testing.T, store *Store, count int) {
-    t.Helper()
-
-    ctx := context.Background()
-    for index := 0; index < count; index++ {
-        if enqueueErr := store.Enqueue(ctx, store.database, "payload", EnqueueOptions{}); nil != enqueueErr {
-            t.Fatalf("enqueue: %v", enqueueErr)
-        }
-    }
 }
 
 func TestStore_ClaimMarksInFlightAndHidesFromNextClaim(t *testing.T) {

@@ -6,7 +6,9 @@ import (
     "context"
     "fmt"
     "io"
+    "log"
     "os"
+    "runtime/debug"
     "strconv"
     "strings"
     "sync"
@@ -290,4 +292,39 @@ func countRecords(t *testing.T, generations []string) map[string]int {
     }
 
     return counts
+}
+
+/* the stack is bounded so a recursion regression ends the binary in milliseconds instead of growing a gigabyte */
+func boundTextValueStack() func() {
+    previous := debug.SetMaxStack(64 << 20)
+
+    return func() {
+        debug.SetMaxStack(previous)
+    }
+}
+
+func captureStandardLog(callback func()) string {
+    buffer := &bytes.Buffer{}
+
+    previousWriter := log.Writer()
+    previousFlags := log.Flags()
+
+    log.SetOutput(buffer)
+    log.SetFlags(0)
+
+    defer func() {
+        log.SetOutput(previousWriter)
+        log.SetFlags(previousFlags)
+    }()
+
+    callback()
+
+    return buffer.String()
+}
+
+type panickingMessageError struct {
+}
+
+func (instance *panickingMessageError) Error() string {
+    panic("the error message dereferences a nil field")
 }

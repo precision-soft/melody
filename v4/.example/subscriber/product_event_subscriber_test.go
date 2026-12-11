@@ -101,3 +101,18 @@ func TestProductEventSubscriber_DropsItsEntriesFromTheCatalogueNamespaceAlone(t 
         t.Fatalf("expected the product list dropped from the catalogue namespace alone, held: %v", held)
     }
 }
+
+func TestProductEventSubscriber_DropsTheViewCountersFromTheProductViewStoreAlone(t *testing.T) {
+    fixture := namespacedUnderTest(t)
+    fixture.plant(t, service.CacheKeyProductViews("prod-7"))
+    fixture.plant(t, service.CacheKeyProductDailyViews("prod-7"))
+
+    listener := NewProductEventSubscriber().SubscribedEvents()[event.EventProductDeleted][0].Listener()
+    _ = listener(fixture.runtimeInstance, melodyevent.NewEvent(event.EventProductDeleted, event.NewProductDeletedEvent("prod-7"), melodyclock.NewSystemClock().Now()))
+
+    for _, key := range []string{service.CacheKeyProductViews("prod-7"), service.CacheKeyProductDailyViews("prod-7")} {
+        if held := fixture.heldBy(key); true == held["productView"] || false == held["catalogue"] || false == held["currency"] || false == held["application"] {
+            t.Fatalf("expected %s dropped from the product view store alone, held: %v", key, held)
+        }
+    }
+}

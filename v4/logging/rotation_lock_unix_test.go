@@ -324,6 +324,55 @@ func TestAcquireRotationLock_AGrantOnALockFileNoLongerAtThePathIsTakenAgain(t *t
     }
 }
 
+func TestReopenableFileWriter_ACloseDoesNotWaitForACompressionLockAnotherHolderKeeps(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "application.log")
+
+    writer, errorOutput := newRotationTestWriter(t, logPath, rotationPolicy{maxBytes: 10, maxGenerations: 5, compress: true, clock: clock.NewFrozenClock(rotationTestEpoch)})
+
+    var holder *os.File
+    holderTaken := make(chan struct{})
+    var takeOnce sync.Once
+    writer.beforeCompress = func() {
+        takeOnce.Do(func() {
+            var lockErr error
+            holder, lockErr = acquireRotationLock(rotationLockPath(logPath), DefaultLogFileMode, true)
+            if nil != lockErr {
+                t.Errorf("unexpected lock error: %v", lockErr)
+            }
+            close(holderTaken)
+        })
+    }
+    defer func() {
+        if nil != holder {
+            _ = holder.Close()
+        }
+    }()
+
+    writeRecords(t, writer, "record-1\n", "record-2\n", "record-3\n")
+
+    select {
+    case <-holderTaken:
+    case <-time.After(5 * time.Second):
+        t.Fatalf("expected a rotation to start a compression")
+    }
+
+    closed := make(chan error, 1)
+    go func() { closed <- writer.CloseWithContext(context.Background()) }()
+
+    select {
+    case closeErr := <-closed:
+        if nil != closeErr {
+            t.Fatalf("unexpected close error: %v", closeErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatalf("expected the close not to wait for a compression lock another holder keeps")
+    }
+
+    if "" != errorOutput.String() {
+        t.Fatalf("expected a busy lock to leave the generations plain without a report, got %q", errorOutput.String())
+    }
+}
+
 func TestReopenableFileWriter_ARotationPostponedForOverAMinuteIsReportedOnce(t *testing.T) {
     logPath := filepath.Join(t.TempDir(), "application.log")
     frozenClock := clock.NewFrozenClock(rotationTestEpoch)

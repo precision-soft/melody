@@ -20,90 +20,7 @@ import (
     "github.com/uptrace/bun"
 )
 
-type recordingStorage struct {
-    mutex   sync.Mutex
-    saved   []Entry
-    entered chan struct{}
-    release chan struct{}
-    blocked bool
-}
-
-func (instance *recordingStorage) Save(ctx context.Context, table string, entries []Entry) error {
-    if false == instance.blocked {
-        instance.blocked = true
-        close(instance.entered)
-        <-instance.release
-    }
-
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.saved = append(instance.saved, entries...)
-
-    return nil
-}
-
-func (instance *recordingStorage) count() int {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    return len(instance.saved)
-}
-
-type capturingLogger struct {
-    mutex    sync.Mutex
-    messages []string
-    contexts []loggingcontract.Context
-}
-
-func (instance *capturingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-
-func (instance *capturingLogger) Debug(message string, context loggingcontract.Context) {}
-
-func (instance *capturingLogger) Info(message string, context loggingcontract.Context) {}
-
-func (instance *capturingLogger) Warning(message string, context loggingcontract.Context) {}
-
-func (instance *capturingLogger) Error(message string, context loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.messages = append(instance.messages, message)
-    instance.contexts = append(instance.contexts, context)
-}
-
-func (instance *capturingLogger) Emergency(message string, context loggingcontract.Context) {}
-
-func (instance *capturingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *capturingLogger) CauseChainDepth() int {
-    return 8
-}
-
-func (instance *capturingLogger) count() int {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    return len(instance.messages)
-}
-
 var _ loggingcontract.Logger = (*capturingLogger)(nil)
-
-func installDefaultAsyncStorageLogger(t *testing.T) *capturingLogger {
-    t.Helper()
-
-    logger := &capturingLogger{}
-    previous := defaultAuditLogger
-    defaultAuditLogger = func() loggingcontract.Logger { return logger }
-    t.Cleanup(func() {
-        defaultAuditLogger = previous
-    })
-
-    return logger
-}
 
 func contextGivingEachStretch(t *testing.T, grace time.Duration) context.Context {
     t.Helper()
@@ -152,13 +69,6 @@ func (instance *contextIgnoringStorage) Save(ctx context.Context, table string, 
     <-instance.release
 
     return nil
-}
-
-func newRecordingStorage() *recordingStorage {
-    return &recordingStorage{
-        entered: make(chan struct{}),
-        release: make(chan struct{}),
-    }
 }
 
 func TestNewAsyncStorage_AnAbsentConfigTakesTheDefaults(t *testing.T) {

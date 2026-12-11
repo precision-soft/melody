@@ -344,15 +344,20 @@ func migrateWhileLocked(ctx context.Context, database *bun.DB, migrator *migrate
 
 /* Reset brings the database back to the schema this application declares, whatever shape it is in */
 func Reset(ctx context.Context, database *bun.DB) error {
-    return resetSet(ctx, database, Migrations, catalogMigrationSetName, migrationUnlockCommand, melodymysql.IsDuplicateKey)
+    return ResetWith(ctx, database, nil)
+}
+
+/* ResetWith is Reset running beforeDrop once it holds the migration lock and before it writes the marker, so a reset refused at the lock has done nothing and a beforeDrop failure drops nothing */
+func ResetWith(ctx context.Context, database *bun.DB, beforeDrop func() error) error {
+    return resetSet(ctx, database, Migrations, catalogMigrationSetName, migrationUnlockCommand, melodymysql.IsDuplicateKey, beforeDrop)
 }
 
 /* ResetArchive is the same door for the archive set on its own database */
 func ResetArchive(ctx context.Context, database *bun.DB) error {
-    return resetSet(ctx, database, ArchiveMigrations, archiveMigrationSetName, archiveMigrationUnlockCommand, melodypgsql.IsDuplicateKey)
+    return resetSet(ctx, database, ArchiveMigrations, archiveMigrationSetName, archiveMigrationUnlockCommand, melodypgsql.IsDuplicateKey, nil)
 }
 
-func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migrations, setName string, unlockCommand string, lockHeld func(error) bool) error {
+func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migrations, setName string, unlockCommand string, lockHeld func(error) bool, beforeDrop func() error) error {
     if nil == database {
         return exception.NewError("migration: bun database is nil", nil, nil)
     }
@@ -379,7 +384,7 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
         return lockErr
     }
 
-    return resetWhileLocked(ctx, migrator, newResetMarker(database, migrationSet), migrationSet, unlockCommand, lockHeld)
+    return resetWhileLocked(ctx, migrator, newResetMarker(database, migrationSet), migrationSet, unlockCommand, lockHeld, beforeDrop)
 }
 
 func acquireResetLock(ctx context.Context, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) error {
@@ -412,7 +417,7 @@ func acquireResetLock(ctx context.Context, migrator *migrate.Migrator, setName s
 }
 
 /* bun's Reset would drop the lock table and the lock with it */
-func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, resetMarker *migrate.Migrator, migrationSet *migrate.Migrations, unlockCommand string, lockHeld func(error) bool) (resetErr error) {
+func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, resetMarker *migrate.Migrator, migrationSet *migrate.Migrations, unlockCommand string, lockHeld func(error) bool, beforeDrop func() error) (resetErr error) {
     markerWritten := false
     schemaBack := false
 
@@ -446,6 +451,12 @@ func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, resetMark
             ))
         }
     }()
+
+    if nil != beforeDrop {
+        if beforeDropErr := beforeDrop(); nil != beforeDropErr {
+            return beforeDropErr
+        }
+    }
 
     /* a marker a crashed reset left is this reset's own from here on */
     if markerErr := resetMarker.Lock(ctx); nil != markerErr && false == lockHeld(markerErr) {

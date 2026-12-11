@@ -270,45 +270,56 @@ func putAndRevokeAllRefuseAnIdentifierNoWriteAccepts(t *testing.T, harness Harne
     }
 }
 
+/* a runtime without a context, as a hand-built one, whose doors must refuse it rather than dereference it */
+type contextlessRuntime struct {
+    containercontract.Runtime
+}
+
+func (instance *contextlessRuntime) Context() context.Context {
+    return nil
+}
+
 func everyDoorRefusesANilRuntime(t *testing.T, harness Harness) {
     claims := securitycontract.Claims{UserIdentifier: "user-nil", Roles: []string{"ROLE_USER"}}
-    doors := map[string]func() error{
-        "Put": func() error {
-            return harness.Store.Put(nil, "token-nil", claims, bound.Of(time.Hour))
-        },
-        "Lookup": func() error {
-            _, _, err := harness.Store.Lookup(nil, "token-nil")
 
-            return err
-        },
-        "Delete": func() error {
-            return harness.Store.Delete(nil, "token-nil")
-        },
-        "DeleteByUser": func() error {
-            _, err := harness.Store.DeleteByUser(nil, "user-nil")
+    var typedNil *contextlessRuntime
+    for _, refused := range []containercontract.Runtime{nil, typedNil, &contextlessRuntime{}} {
+        doors := map[string]func() error{
+            "Put": func() error {
+                return harness.Store.Put(refused, "token-nil", claims, bound.Of(time.Hour))
+            },
+            "Lookup": func() error {
+                _, _, err := harness.Store.Lookup(refused, "token-nil")
 
-            return err
-        },
-        "PurgeExpired": func() error {
-            _, err := harness.Store.PurgeExpired(nil)
+                return err
+            },
+            "Delete": func() error {
+                return harness.Store.Delete(refused, "token-nil")
+            },
+            "DeleteByUser": func() error {
+                _, err := harness.Store.DeleteByUser(refused, "user-nil")
 
-            return err
-        },
-        "RevokeAll": func() error {
-            _, err := harness.Store.RevokeAll(nil, "user-nil", securitycontract.RevocationOptions{})
+                return err
+            },
+            "PurgeExpired": func() error {
+                _, err := harness.Store.PurgeExpired(refused)
 
-            return err
-        },
-        "RevocationGeneration": func() error {
-            _, err := harness.Store.RevocationGeneration(nil, "user-nil", securitycontract.RevocationOptions{})
+                return err
+            },
+            "RevokeAll": func() error {
+                _, err := harness.Store.RevokeAll(refused, "user-nil", securitycontract.RevocationOptions{})
 
-            return err
-        },
-    }
+                return err
+            },
+            "RevocationGeneration": func() error {
+                _, err := harness.Store.RevocationGeneration(refused, "user-nil", securitycontract.RevocationOptions{})
 
-    for door, call := range doors {
-        if err := call(); nil == err {
-            t.Fatalf("%s answered no error on a nil runtime", door)
+                return err
+            },
+        }
+
+        for door, call := range doors {
+            requireRefusedAsAnArgument(t, call(), fmt.Sprintf("%s on an absent runtime (%T)", door, refused))
         }
     }
 

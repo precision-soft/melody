@@ -8,7 +8,6 @@ import (
     "net/http/httptest"
     "reflect"
     "strings"
-    "sync"
     "testing"
     "time"
 
@@ -24,7 +23,6 @@ import (
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 func TestKernelEvents_ReportTheInstancesTheyWereBuiltWith(t *testing.T) {
@@ -287,10 +285,6 @@ func firstResponderDispatch(t *testing.T, eventName string, payload any, decide 
     return behindRan
 }
 
-func firstResponderRequest() *KernelRequestEvent {
-    return NewKernelRequestEvent(newTestRuntime(), testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/x", nil)))
-}
-
 func TestKernelRequestEvent_AnAnswerStopsTheDispatch(t *testing.T) {
     if true == firstResponderDispatch(t, kernelcontract.EventKernelRequest, firstResponderRequest(), func(payload any) {
         payload.(*KernelRequestEvent).SetResponse(EmptyResponse(nethttp.StatusNoContent))
@@ -432,37 +426,6 @@ func TestKernel_AnAnswerAheadOfARequiredControllerListenerFailsClosed(t *testing
     }
 }
 
-type afterFailureRecordingLogger struct {
-    errorContextRecordingLogger
-
-    warningMutex    sync.Mutex
-    warningMessages []string
-    warningContexts []loggingcontract.Context
-    infoMessages    []string
-}
-
-func (instance *afterFailureRecordingLogger) Warning(message string, context loggingcontract.Context) {
-    instance.warningMutex.Lock()
-    defer instance.warningMutex.Unlock()
-
-    instance.warningMessages = append(instance.warningMessages, message)
-    instance.warningContexts = append(instance.warningContexts, context)
-}
-
-func (instance *afterFailureRecordingLogger) Info(message string, context loggingcontract.Context) {
-    instance.warningMutex.Lock()
-    defer instance.warningMutex.Unlock()
-
-    instance.infoMessages = append(instance.infoMessages, message)
-}
-
-func (instance *afterFailureRecordingLogger) warnings() ([]string, []loggingcontract.Context) {
-    instance.warningMutex.Lock()
-    defer instance.warningMutex.Unlock()
-
-    return append([]string(nil), instance.warningMessages...), append([]loggingcontract.Context(nil), instance.warningContexts...)
-}
-
 type closeRecordingBody struct {
     io.Reader
     closed int
@@ -472,14 +435,6 @@ func (instance *closeRecordingBody) Close() error {
     instance.closed = instance.closed + 1
 
     return nil
-}
-
-func responseWithClosingBody(status int, text string) (httpcontract.Response, *closeRecordingBody) {
-    body := &closeRecordingBody{Reader: strings.NewReader(text)}
-    response := TextResponse(status, text)
-    response.SetBodyReader(body)
-
-    return response, body
 }
 
 func TestKernelResponseEvent_AReplacementAfterAFailureIsRefusedWithoutTheDoor(t *testing.T) {

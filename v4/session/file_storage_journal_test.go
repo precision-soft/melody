@@ -49,34 +49,6 @@ func crashAt(t *testing.T, storage *FileStorage, point journalPoint, callback fu
     callback()
 }
 
-func newJournalStorage(t *testing.T, path string, config FileStorageConfig) *FileStorage {
-    t.Helper()
-
-    storage, storageErr := NewFileStorage(path, config)
-    if nil != storageErr {
-        t.Fatalf("unexpected storage error: %v", storageErr)
-    }
-
-    return storage
-}
-
-func journalSize(t *testing.T, path string) int64 {
-    t.Helper()
-
-    stat, statErr := os.Stat(sessionJournalPath(path))
-    if nil != statErr {
-        t.Fatalf("unexpected journal stat error: %v", statErr)
-    }
-
-    return stat.Size()
-}
-
-func journalRecordCount(t *testing.T, path string) int {
-    t.Helper()
-
-    return strings.Count(mustReadJournal(t, path), "\n") - 1
-}
-
 func readSnapshot(t *testing.T, path string) map[string]fileSessionEntry {
     t.Helper()
 
@@ -86,14 +58,6 @@ func readSnapshot(t *testing.T, path string) map[string]fileSessionEntry {
     }
 
     return snapshot
-}
-
-func mustSave(t *testing.T, storage *FileStorage, sessionId string, data map[string]any) {
-    t.Helper()
-
-    if saveErr := storage.Save(sessionRuntime(), sessionId, data, bound.Of(time.Hour)); nil != saveErr {
-        t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
-    }
 }
 
 func TestFileStorage_Journal_ASaveAppendsOneRecordAndLeavesTheSnapshotUntouched(t *testing.T) {

@@ -19,14 +19,6 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-func newBufferedOutput(noColor bool) (*commandOutput, *bytes.Buffer) {
-    buffer := &bytes.Buffer{}
-    option := output.Options{}
-    option.NoColor = noColor
-
-    return newCommandOutput(buffer, nil, option), buffer
-}
-
 func TestCommandOutput_PrintSuccess(t *testing.T) {
     colored, coloredBuffer := newBufferedOutput(false)
     colored.printSuccess("done")

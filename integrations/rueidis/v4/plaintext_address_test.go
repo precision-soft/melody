@@ -17,14 +17,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-type plaintextAddressEnvironmentSource struct {
-    values map[string]string
-}
-
-func (instance *plaintextAddressEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return instance.values, nil
-}
-
 func newPlaintextAddressRuntime(t *testing.T, ctx context.Context, values map[string]string) (containercontract.Runtime, *capturingLogger) {
     t.Helper()
 

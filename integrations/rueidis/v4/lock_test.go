@@ -19,11 +19,6 @@ import (
     redisclient "github.com/redis/rueidis"
 )
 
-func newLockRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
-}
-
 func newCancelledLockRuntime() containercontract.Runtime {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 

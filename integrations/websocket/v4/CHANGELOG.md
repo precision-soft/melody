@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Behavioural change** — `handler.go`: a request carrying no `Connection: Upgrade` and `Upgrade: websocket` is answered `426 Upgrade Required`, naming the websocket upgrade, before the hub provider runs or a subscriber slot is taken, and is not journalled, where every plain GET took a slot and wrote a warning, so a scanner drove the journal and could answer 429 at a full hub.
 - **Behavioural change** — `handler.go`: a refused upgrade is recorded at warning as `websocket upgrade refused`, where it was recorded at error as `websocket upgrade failed`: the library has already answered the client, and the refusal is the client's request.
 
+### Fixed
+
+- `handler.go`: a handshake whose method is not GET, a HEAD upgrade the kernel's HEAD fallback routes to the stream handler, is answered 405 before the hub, as the other refusals `Accept` would give are, where it took a hub slot and wrote a `websocket upgrade refused` warning per request.
+
 ### Security
 
 - `go.mod`: `golang.org/x/sys` is raised from `v0.24.0` to `v0.44.0`, the version that fixes GO-2026-5024, with the framework's requirement.

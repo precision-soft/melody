@@ -1937,27 +1937,6 @@ func TestScopeClose_AnAliasGroupIsAsOldAsItsOldestMember(t *testing.T) {
     }
 }
 
-func waitUntilParkedOnALock(t *testing.T, frame string) {
-    t.Helper()
-
-    buffer := make([]byte, 1<<20)
-    deadline := time.Now().Add(5 * time.Second)
-    for time.Now().Before(deadline) {
-        written := runtime.Stack(buffer, true)
-        for _, goroutineStack := range strings.Split(string(buffer[:written]), "\n\n") {
-            header, _, _ := strings.Cut(goroutineStack, "\n")
-            parked := strings.Contains(header, "[sync.Mutex.Lock") || strings.Contains(header, "[sync.RWMutex.Lock") || strings.Contains(header, "[sync.RWMutex.RLock")
-            if true == parked && true == strings.Contains(goroutineStack, frame) {
-                return
-            }
-        }
-
-        time.Sleep(time.Millisecond)
-    }
-
-    t.Fatalf("expected a goroutine in %s parked on a lock", frame)
-}
-
 func TestScope_OverrideClosedDuringTheLockHandOffIsStillRefused(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
     containerInstance := serviceContainer.(*container)
@@ -2247,18 +2226,6 @@ func TestScope_Close_CarriesTheFailureDetailsOfAPanickingCloseBesideItsLine(t *t
     }
 
     assertCloseFailureDetails(t, typedError.Context(), "scope:service:app.scoped.panics")
-}
-
-type scopedContextDoorOnlyService struct {
-    closes      int
-    hadDeadline bool
-}
-
-func (instance *scopedContextDoorOnlyService) CloseWithContext(closeContext context.Context) error {
-    instance.closes = instance.closes + 1
-    _, instance.hadDeadline = closeContext.Deadline()
-
-    return nil
 }
 
 func TestScope_Close_ClosesAServiceThatCarriesOnlyCloseWithContextAndHandsItTheDeadline(t *testing.T) {

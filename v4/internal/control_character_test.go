@@ -246,6 +246,26 @@ func TestEscapeJsonC1Block_SpellsEveryC1RuneAsAJsonEscape(t *testing.T) {
     }
 }
 
+func TestEscapeJsonDiagnosticText_SpellsTheInvisibleRunesAsJsonEscapesTheReaderDecodesBack(t *testing.T) {
+    value := "a\u202eb\u2066c\u200bd\u0085e"
+
+    document, marshalErr := json.Marshal(map[string]string{"path": value})
+    if nil != marshalErr {
+        t.Fatalf("marshal: %v", marshalErr)
+    }
+
+    escaped := EscapeJsonDiagnosticText(document)
+
+    if `{"path":"a\u202eb\u2066c\u200bd\u0085e"}` != string(escaped) {
+        t.Fatalf("expected every invisible and C1 rune spelled as a json escape, got %s", escaped)
+    }
+
+    decoded := map[string]string{}
+    if unmarshalErr := json.Unmarshal(escaped, &decoded); nil != unmarshalErr || value != decoded["path"] {
+        t.Fatalf("expected the reader to decode the same text back, got %q (%v)", decoded["path"], unmarshalErr)
+    }
+}
+
 func TestEscapeJsonC1Block_LeavesEveryOtherByteAsItWas(t *testing.T) {
     for _, document := range [][]byte{
         []byte("\"caf\xc3\xa9 \xc2\xa0 \xc2\xbf tab\\t line\\" + "u2028\""),

@@ -2,7 +2,6 @@ package security
 
 import (
     "errors"
-    "io"
     nethttp "net/http"
     "net/http/httptest"
     "testing"
@@ -569,55 +568,57 @@ func TestAccessControlListener_WhenDecisionGranted_EmitsAuthorizationGranted(t *
 }
 
 func TestAccessControlListener_KeepsTheRegexRuleThatDecidedOnTheSecurityContext(t *testing.T) {
-    kernel := newTestKernel()
-    runtimeInstance := newTestRuntime()
+    for compiledSource, expectedSource := range map[Source]Source{SourceFirewall: SourceFirewall, SourceMerged: SourceMerged, "": SourceFirewall} {
+        kernel := newTestKernel()
+        runtimeInstance := newTestRuntime()
 
-    firewall := NewCompiledFirewall(CompiledFirewallConfig{
-        TokenSource:                 &doorTokenSource{},
-        Name:                        "main",
-        Matcher:                     NewPathPrefixMatcher("/"),
-        MatcherDescription:          "m",
-        AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRegexRule("^/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
-        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
-        LoginPath:                   "/admin/login",
-        LoginHandler:                &doorLoginHandler{},
-        LogoutPath:                  "/admin/logout",
-        LogoutHandler:               &doorLogoutHandler{},
-        RoleHierarchySource:         SourceFirewall,
-        AccessDecisionManagerSource: SourceFirewall,
-        AccessControlSource:         SourceFirewall,
-    })
+        firewall := NewCompiledFirewall(CompiledFirewallConfig{
+            TokenSource:                 &doorTokenSource{},
+            Name:                        "main",
+            Matcher:                     NewPathPrefixMatcher("/"),
+            MatcherDescription:          "m",
+            AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRegexRule("^/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
+            AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+            LoginPath:                   "/admin/login",
+            LoginHandler:                &doorLoginHandler{},
+            LogoutPath:                  "/admin/logout",
+            LogoutHandler:               &doorLogoutHandler{},
+            RoleHierarchySource:         SourceFirewall,
+            AccessDecisionManagerSource: SourceFirewall,
+            AccessControlSource:         compiledSource,
+        })
 
-    securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil))
-    SecurityContextSetOnRuntime(runtimeInstance, securityContext)
+        securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil))
+        SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+        registry := NewFirewallRegistry(
+            NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
+        )
 
-    RegisterKernelAccessControlListener(kernel, registry)
+        RegisterKernelAccessControlListener(kernel, registry)
 
-    request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
-    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+        request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
+        requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
 
-    _, err := kernel.EventDispatcher().DispatchName(
-        runtimeInstance,
-        "kernel.request",
-        requestEvent,
-    )
-    if nil != err {
-        t.Fatalf("unexpected error: %v", err)
-    }
+        _, err := kernel.EventDispatcher().DispatchName(
+            runtimeInstance,
+            "kernel.request",
+            requestEvent,
+        )
+        if nil != err {
+            t.Fatalf("unexpected error: %v", err)
+        }
 
-    matchedRule := securityContext.MatchedRule()
-    if nil == matchedRule {
-        t.Fatalf("expected the rule that decided to be kept on the security context")
-    }
-    if "^/admin" != matchedRule.Pattern() || accesscontrol.MatchingRegex != matchedRule.Matching() {
-        t.Fatalf("unexpected record: pattern %q, mode %s", matchedRule.Pattern(), matchedRule.Matching())
-    }
-    if SourceFirewall != matchedRule.Source() || "main" != matchedRule.Firewall() || 0 != matchedRule.RuleIndex() {
-        t.Fatalf("unexpected record metadata: source %v, firewall %q, index %d", matchedRule.Source(), matchedRule.Firewall(), matchedRule.RuleIndex())
+        matchedRule := securityContext.MatchedRule()
+        if nil == matchedRule {
+            t.Fatalf("expected the rule that decided to be kept on the security context")
+        }
+        if "^/admin" != matchedRule.Pattern() || accesscontrol.MatchingRegex != matchedRule.Matching() {
+            t.Fatalf("unexpected record: pattern %q, mode %s", matchedRule.Pattern(), matchedRule.Matching())
+        }
+        if expectedSource != matchedRule.Source() || "main" != matchedRule.Firewall() || 0 != matchedRule.RuleIndex() {
+            t.Fatalf("unexpected record metadata: source %v, firewall %q, index %d", matchedRule.Source(), matchedRule.Firewall(), matchedRule.RuleIndex())
+        }
     }
 }
 
@@ -631,7 +632,7 @@ func TestAccessControlListener_WhenDecisionDenied_EmitsAuthorizationDeniedAndRef
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
-        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
+        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: exception.Forbidden("denied")},
         LoginPath:                   "/admin/login",
         LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
@@ -859,7 +860,7 @@ func TestAccessControlListener_ADeniedHandlerAnsweringATypedNilIsRefusedNotServe
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
-        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
+        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: exception.Forbidden("denied")},
         AccessDeniedHandler:         &accessControlListenerTestAccessDeniedHandler{response: (*httpPkg.Response)(nil), err: nil},
         LoginPath:                   "/admin/login",
         LoginHandler:                &doorLoginHandler{},
@@ -900,7 +901,7 @@ func TestAccessControlListener_AMissingDecisionManagerIsRefused(t *testing.T) {
         Matcher:                     NewPathPrefixMatcher("/"),
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
-        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
+        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: exception.Forbidden("denied")},
         LoginPath:                   "/admin/login",
         LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",
@@ -962,7 +963,7 @@ func TestAccessControlListener_TheDecisionIsDecideAllOverTheWholeAttributeSet(t 
     runtimeInstance := newTestRuntime()
 
     decisionManager := &accessControlListenerTestAccessDecisionManager{
-        decideAllErr: errors.New("access denied"),
+        decideAllErr: exception.Forbidden("access denied"),
         decideAnyErr: nil,
     }
 
@@ -1149,10 +1150,6 @@ func newRefusalSiteFirewall(config CompiledFirewallConfig) *CompiledFirewall {
     return NewCompiledFirewall(config)
 }
 
-func newRefusalSiteAccessControl() *AccessControl {
-    return NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})
-}
-
 func TestSecurityRefusals_ReachAnApplicationListenerAndKeepTheirStatus(t *testing.T) {
     failure := exception.Conflict("the site's own failure")
     authenticated := &resolutionListenerTestTokenSource{resolveToken: NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil)}
@@ -1336,18 +1333,6 @@ func TestSecurityListeners_DoNotRunOnAnEarlierRefusal(t *testing.T) {
     }
 }
 
-type closeCountingBody struct {
-    closed int
-}
-
-func (instance *closeCountingBody) Read(buffer []byte) (int, error) { return 0, io.EOF }
-
-func (instance *closeCountingBody) Close() error {
-    instance.closed++
-
-    return nil
-}
-
 func TestAccessControlListener_AResponseBesideAFirewallAnswerersErrorIsClosed(t *testing.T) {
     newResponse := func(body *closeCountingBody) httpcontract.Response {
         response := httpPkg.EmptyResponse(nethttp.StatusTeapot)
@@ -1370,7 +1355,7 @@ func TestAccessControlListener_AResponseBesideAFirewallAnswerersErrorIsClosed(t 
             body:     entryPointBody,
         },
         "denied handler": {
-            firewall: newRefusalSiteFirewall(CompiledFirewallConfig{AccessControl: newRefusalSiteAccessControl(), AccessDecisionManager: &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")}, AccessDeniedHandler: &accessControlListenerTestAccessDeniedHandler{response: newResponse(deniedHandlerBody), err: errors.New("handler failed")}, AccessDeniedHandlerSource: SourceFirewall}),
+            firewall: newRefusalSiteFirewall(CompiledFirewallConfig{AccessControl: newRefusalSiteAccessControl(), AccessDecisionManager: &accessControlListenerTestAccessDecisionManager{decideAllErr: exception.Forbidden("denied")}, AccessDeniedHandler: &accessControlListenerTestAccessDeniedHandler{response: newResponse(deniedHandlerBody), err: errors.New("handler failed")}, AccessDeniedHandlerSource: SourceFirewall}),
             token:    NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil),
             body:     deniedHandlerBody,
         },
@@ -1409,67 +1394,6 @@ type unavailableRouteFixture struct {
 
 func newUnavailableRouteFixture(token securitycontract.Token, retryAfter bound.Duration) *unavailableRouteFixture {
     return newUnavailableRouteFixtureOver(&resolutionListenerTestTokenSource{resolveToken: token}, retryAfter)
-}
-
-func newUnavailableRouteFixtureOver(tokenSource securitycontract.TokenSource, retryAfter bound.Duration) *unavailableRouteFixture {
-    fixture := &unavailableRouteFixture{
-        kernel:          newTestKernel(),
-        entryPoint:      &accessControlListenerTestEntryPoint{response: httpPkg.TextResponse(nethttp.StatusUnauthorized, "sign in")},
-        decisionManager: &accessControlListenerTestAccessDecisionManager{},
-        logger:          &recordingLogger{},
-    }
-
-    firewall := newRefusalSiteFirewall(CompiledFirewallConfig{
-        TokenSource: tokenSource,
-        AccessControl: NewAccessControl([]AccessControlRule{
-            accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
-            accesscontrol.NewExactRule("/public", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
-        }),
-        AccessDecisionManager: fixture.decisionManager,
-        EntryPoint:            fixture.entryPoint,
-        EntryPointSource:      SourceFirewall,
-        UnavailableRetryAfter: retryAfter,
-    })
-
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
-    RegisterKernelSecurityResolutionListener(fixture.kernel, registry)
-    RegisterKernelAccessControlListener(fixture.kernel, registry)
-
-    dispatcher := fixture.kernel.EventDispatcher()
-    dispatcher.AddListener(
-        securitycontract.EventSecurityAuthorizationDenied,
-        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-            reason := ""
-            if deniedErr := eventValue.Payload().(*AuthorizationDeniedEvent).Err(); nil != deniedErr {
-                reason, _ = exception.LogContext(deniedErr, exception.LogContextOptions{})["reason"].(string)
-            }
-            fixture.deniedReasons = append(fixture.deniedReasons, reason)
-            fixture.deniedCauses = append(fixture.deniedCauses, eventValue.Payload().(*AuthorizationDeniedEvent).Err())
-
-            return nil
-        },
-        eventcontract.ListenerConfig{},
-    )
-    dispatcher.AddListener(
-        securitycontract.EventSecurityAuthorizationGranted,
-        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-            fixture.grantedCount++
-
-            return nil
-        },
-        eventcontract.ListenerConfig{},
-    )
-    dispatcher.AddListener(
-        kernelcontract.EventKernelException,
-        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-            fixture.observedErr = eventValue.Payload().(*httpPkg.KernelExceptionEvent).Err()
-
-            return nil
-        },
-        eventcontract.ListenerConfig{Priority: 10},
-    )
-
-    return fixture
 }
 
 func (instance *unavailableRouteFixture) serve(t *testing.T, path string) (*httptest.ResponseRecorder, bool, bool) {
@@ -1770,6 +1694,21 @@ func TestAccessControlListener_AnUnmarkedDecisionErrorIsRefusedAsBefore(t *testi
                 t.Fatalf("expected the handler consulted once and one denial event carrying the decision, got %d calls, %v", fixture.deniedHandler.calls, fixture.deniedCauses)
             }
         })
+    }
+}
+
+func TestAccessControlListener_AVotersDefectIsNotServedAsTheHandlersDenial(t *testing.T) {
+    defectErr := errors.New("voter returned vote result 7")
+    fixture := newDecisionOutageFixture(&accessControlListenerTestAccessDecisionManager{decideAllErr: defectErr}, bound.Duration{})
+
+    recorder, _, _ := fixture.serve(t, "/admin")
+
+    if nethttp.StatusInternalServerError != recorder.Code || 0 != fixture.deniedHandler.calls {
+        t.Fatalf("expected a 500 without consulting the access denied handler, got %d %q, %d calls", recorder.Code, recorder.Body.String(), fixture.deniedHandler.calls)
+    }
+
+    if 1 != len(fixture.deniedCauses) || false == errors.Is(fixture.deniedCauses[0], defectErr) {
+        t.Fatalf("expected one denial event carrying the defect, got %v", fixture.deniedCauses)
     }
 }
 

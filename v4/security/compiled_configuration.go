@@ -142,6 +142,37 @@ func NewCompiledFirewall(config CompiledFirewallConfig) *CompiledFirewall {
         )
     }
 
+    verifyCompiledDoorPath(config.Name, "CompiledFirewallConfig.LoginPath", config.LoginPath)
+    verifyCompiledDoorPath(config.Name, "CompiledFirewallConfig.LogoutPath", config.LogoutPath)
+    verifyCompiledDoorPath(config.Name, "CompiledFirewallConfig.CsrfTokenPath", config.CsrfTokenPath)
+
+    /* only the login door reads the authenticator, and only the login and csrf token doors the rate limit, so without them neither would ever run */
+    if "" == config.LoginPath && false == exception.IsNil(config.LoginAuthenticator) {
+        exception.Panic(
+            exception.NewError(
+                "a security firewall door's collaborator is declared without its door",
+                exceptioncontract.Context{
+                    "firewallName": config.Name,
+                    "field":        "CompiledFirewallConfig.LoginAuthenticator",
+                },
+                nil,
+            ),
+        )
+    }
+
+    if "" == config.LoginPath && "" == config.CsrfTokenPath && nil != config.LoginRateLimit {
+        exception.Panic(
+            exception.NewError(
+                "a security firewall door's collaborator is declared without its door",
+                exceptioncontract.Context{
+                    "firewallName": config.Name,
+                    "field":        "CompiledFirewallConfig.LoginRateLimit",
+                },
+                nil,
+            ),
+        )
+    }
+
     loginMethods := compiledDoorMethods(config.Name, "CompiledFirewallConfig.LoginMethods", config.LoginMethods)
     logoutMethods := compiledDoorMethods(config.Name, "CompiledFirewallConfig.LogoutMethods", config.LogoutMethods)
     verifyCompiledDoorTargetPath(config.Name, "CompiledFirewallConfig.LoginTargetPath", config.LoginTargetPath)
@@ -285,6 +316,25 @@ func compiledDoorMethods(firewallName string, field string, methods []string) []
     }
 
     return normalized
+}
+
+/* a path the router would not serve as written leaves its door silently unanswered */
+func verifyCompiledDoorPath(firewallName string, field string, path string) {
+    if "" == path || true == internal.DoorPathIsLiteral(path) {
+        return
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "a security firewall door path must be a literal canonical path",
+            exceptioncontract.Context{
+                "firewallName": firewallName,
+                "field":        field,
+                "value":        path,
+            },
+            nil,
+        ),
+    )
 }
 
 func verifyCompiledDoorTargetPath(firewallName string, field string, targetPath string) {

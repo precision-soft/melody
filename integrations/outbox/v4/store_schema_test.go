@@ -14,9 +14,7 @@ import (
     _ "github.com/go-sql-driver/mysql"
     "github.com/precision-soft/melody/v4/exception"
     bun "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/dialect/pgdialect"
-    "github.com/uptrace/bun/driver/pgdriver"
 )
 
 func TestStore_SchemaStatements_MatchTheGoldenFilePerDialect(t *testing.T) {
@@ -124,55 +122,6 @@ type liveSchemaDialect struct {
     indexQuery    string
     expectedIndex string
     dropStatement string
-}
-
-func liveSchemaDialects() []liveSchemaDialect {
-    return []liveSchemaDialect{
-        {
-            name: "mysql",
-            database: func(t *testing.T) *bun.DB {
-                dsn := os.Getenv("MYSQL_DSN")
-                if "" == dsn {
-                    t.Skip("MYSQL_DSN not set; skipping the live mysql schema test")
-                }
-
-                sqldb, openErr := sql.Open("mysql", dsn)
-                if nil != openErr {
-                    t.Fatalf("open mysql: %v", openErr)
-                }
-
-                t.Cleanup(func() {
-                    sqldb.Close()
-                })
-
-                return bun.NewDB(sqldb, mysqldialect.New())
-            },
-            columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position",
-            indexQuery:    "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?",
-            expectedIndex: "transport, status, id, available_at",
-            dropStatement: "DROP TABLE IF EXISTS `%s`",
-        },
-        {
-            name: "pgsql",
-            database: func(t *testing.T) *bun.DB {
-                dsn := os.Getenv("POSTGRES_DSN")
-                if "" == dsn {
-                    t.Skip("POSTGRES_DSN not set; skipping the live postgresql schema test")
-                }
-
-                sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
-                t.Cleanup(func() {
-                    sqldb.Close()
-                })
-
-                return bun.NewDB(sqldb, pgdialect.New())
-            },
-            columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
-            indexQuery:    "SELECT substring(indexdef from '\\((.*)\\)') FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 AND indexname = $2",
-            expectedIndex: "transport, status, id, available_at",
-            dropStatement: "DROP TABLE IF EXISTS \"%s\"",
-        },
-    }
 }
 
 func TestStore_SchemaStatements_BuildTheTableTheModelDescribes(t *testing.T) {
@@ -286,7 +235,6 @@ func TestStore_EnsureSchema_GivesAnExistingTableTheClaimIndexOnceOnEitherDialect
         })
     }
 }
-
 
 func TestStore_EnsureSchema_RefusesAClaimIndexOnTheEarlierColumnsOnEitherDialect(t *testing.T) {
     for _, live := range liveSchemaDialects() {

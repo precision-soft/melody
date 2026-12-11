@@ -159,3 +159,57 @@ func (instance *allowingRateLimiter) Refund(runtimeInstance containercontract.Ru
 func openAccessControl() *security.AccessControl {
     return security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}})})
 }
+
+type fixedVoteVoter struct {
+    attribute string
+    result    securitycontract.VoteResult
+}
+
+func (instance *fixedVoteVoter) Supports(attribute string, subject any) bool {
+    return instance.attribute == attribute
+}
+
+func (instance *fixedVoteVoter) Vote(runtimeInstance containercontract.Runtime, token securitycontract.Token, attribute string, subject any) (securitycontract.VoteResult, error) {
+    return instance.result, nil
+}
+
+type noopLoginHandler struct{}
+
+func (instance *noopLoginHandler) Login(
+    _ containercontract.Runtime,
+    _ httpcontract.Request,
+    _ securitycontract.LoginInput,
+) (*securitycontract.LoginResult, error) {
+    return &securitycontract.LoginResult{Token: security.NewAnonymousToken(), Response: nil}, nil
+}
+
+type noopLogoutHandler struct{}
+
+func (instance *noopLogoutHandler) Logout(
+    _ containercontract.Runtime,
+    _ httpcontract.Request,
+    _ securitycontract.LogoutInput,
+) (*securitycontract.LogoutResult, error) {
+    return &securitycontract.LogoutResult{Response: nil}, nil
+}
+
+type typedNilDeniedHandlerProbe struct {
+}
+
+func (instance *typedNilDeniedHandlerProbe) Handle(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    decisionErr error,
+) (httpcontract.Response, error) {
+    return nil, nil
+}
+
+type typedNilEntryPointProbe struct {
+}
+
+func (instance *typedNilEntryPointProbe) Start(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+) (httpcontract.Response, error) {
+    return nil, nil
+}

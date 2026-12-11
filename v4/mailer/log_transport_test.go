@@ -270,10 +270,13 @@ func TestNewLogTransport_RefusesATypedNilLoggerNamingTheField(t *testing.T) {
     NewLogTransport(LogTransportConfig{Logger: absentLogger})
 }
 
-func TestLogTransport_RefusesANilRuntime(t *testing.T) {
-    _, sendErr := NewLogTransport(LogTransportConfig{Logger: &capturingLogger{}}).Send(nil, mailercontract.Message{})
-    if nil == sendErr {
-        t.Fatalf("expected a nil runtime refused")
+func TestLogTransport_RefusesANilRuntimeNamingTheDoor(t *testing.T) {
+    _, sendErr := NewLogTransport(LogTransportConfig{Logger: &capturingLogger{}}).Send(nil, mailercontract.Message{
+        From: mailercontract.Address{Email: "shop@example.com"},
+        To:   []mailercontract.Address{{Email: "ada@example.com"}},
+    })
+    if nil == sendErr || "mailer.LogTransport.Send" != exception.LogContext(sendErr, exception.LogContextOptions{})["door"] {
+        t.Fatalf("expected a nil runtime refused naming the door, got %v", sendErr)
     }
 }
 

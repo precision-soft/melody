@@ -74,6 +74,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `transport.go`: a subscribe whose context ends while `basic.consume` is unanswered is told by a marker on the call's answer, where it compared the answer with `context.Cause`, which panicked for a cause of a type that is not comparable, a slice-based error list for one.
+- `dead_letter_replay.go`: the dead-letter replay drops the `CC` and `BCC` headers, rabbitmq's sender-selected distribution, so a republish through the default exchange reaches this transport's queue alone, where a dead-lettered message carrying `CC` was also copied to every queue it named.
 - `transport.go`, `server_sent_event_backplane.go`, `connection_owner.go`: `CloseWithContext(nil)` closes as under a context without a deadline, where it panicked.
 - `transport.go`: a receive's `basic.consume` and a released subscription's `basic.cancel` are bounded by `CallTimeout`; an unanswered one resets the consume channel, where the receive parked until the connection died.
 - `channel_open_gate.go`: a channel open whose caller's context ended keeps its turn until it answers or `CallTimeout` runs out, so a healthy open a cancelled caller left no longer refuses the other opens of its connection with `ErrChannelOpenPending`; only an open unanswered at `CallTimeout` is abandoned.

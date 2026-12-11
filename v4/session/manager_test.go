@@ -397,6 +397,16 @@ func TestManager_SaveSession_ReturnsErrorWhenSessionIdEmpty(t *testing.T) {
     }
 }
 
+func TestManager_SaveSession_RefusesAMalformedIdBeforeTheStorage(t *testing.T) {
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(time.Minute)})
+
+    sessionInstance := &Session{id: "not-a-session-id", values: map[string]any{"a": "b"}, modified: true}
+
+    if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil == saveErr || false == strings.Contains(saveErr.Error(), "session id is invalid in save session") {
+        t.Fatalf("expected the manager's malformed id refusal, got %v", saveErr)
+    }
+}
+
 func TestManager_DeleteSession_RemovesSession(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
@@ -4980,6 +4990,27 @@ func TestManager_TouchSession_RecoversTheAdmissionWithSlidingOff(t *testing.T) {
             t.Fatalf("expected no touch with sliding off, got %v", storage.touchTtls)
         }
     })
+}
+
+func TestManager_SaveSession_ARecoveredAdmissionOfAnEntryThatLapsedSinceTheLoadIsSettledAfterTheWrite(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+
+    pendingId := "0123456789abcdef0123456789abcdef"
+    seedPendingEntry(t, storage, pendingId, "account-1", nil)
+
+    loaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    frozenClock.Advance(25 * time.Hour)
+
+    loaded.Set("cart", "one line")
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); nil != saveErr {
+        t.Fatalf("expected the lapsed entry written back and admitted, got %v", saveErr)
+    }
+
+    if _, pending := storedEntryValues(t, storage, pendingId)[SessionKeyAdmissionPending]; true == pending || true == AdmissionOwed(loaded) {
+        t.Fatalf("expected the admission settled after the write, got %v", storedEntryValues(t, storage, pendingId))
+    }
 }
 
 func TestManager_TouchSession_AFailedRecoveredAdmissionIsReturnedAndTriedAgainAtTheNextRead(t *testing.T) {

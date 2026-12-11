@@ -10,25 +10,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-func captureStandardLog(callback func()) string {
-    buffer := &bytes.Buffer{}
-
-    previousWriter := log.Writer()
-    previousFlags := log.Flags()
-
-    log.SetOutput(buffer)
-    log.SetFlags(0)
-
-    defer func() {
-        log.SetOutput(previousWriter)
-        log.SetFlags(previousFlags)
-    }()
-
-    callback()
-
-    return buffer.String()
-}
-
 func TestDefaultLogger_WritesTheLevelLabelAndTheMessage(t *testing.T) {
     logger := NewDefaultLogger(DefaultLoggerConfig{})
 

@@ -188,6 +188,11 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
             /* answered by the transport or not, the failed row holds the rows past the probe, the probe the one row sent ahead of it */
             failure = resolved
             index = index + probed
+
+            /* a resolution whose claim was lost to another relay is no failure of this run: that relay owns the row now */
+            if nil == failure {
+                continue
+            }
         }
 
         if handled, holdErr := instance.holdUnreached(runtimeInstance, pending.Id, *failure, due[index+1:], keepLease); nil != holdErr {
@@ -573,6 +578,10 @@ func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runt
         if nil == probeErr && nil != probeResult && nil == probeResult.unavailable && false == probeResult.noVerdict {
             /* a probe refused on a verdict means the transport answers: the first failure is its message's too */
             _, charged, chargeErr := instance.chargeFailedSend(runtimeInstance, unavailable.pending, unavailable.sendErr, unavailable.storedError, false)
+            if nil == charged {
+                /* the first row went to another relay, and the probe's own refusal still holds the rows behind it */
+                charged = probeResult
+            }
 
             return charged, 1, false, chargeErr
         }
@@ -598,9 +607,10 @@ func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runt
     passes := instance.outagePasses.Add(1)
     availableAt := time.Now().Add(instance.outageBackoff(passes))
 
+    /* the probe is handed back even when the first row's write failed, since the batch ends past the probe and releases only the rows after it */
     handBackErr := instance.handBackUncharged(runtimeInstance, unavailable, availableAt, true)
-    if nil == handBackErr && nil != probeUnavailable {
-        handBackErr = instance.handBackUncharged(runtimeInstance, *probeUnavailable, availableAt, false)
+    if nil != probeUnavailable {
+        handBackErr = errors.Join(handBackErr, instance.handBackUncharged(runtimeInstance, *probeUnavailable, availableAt, false))
     }
 
     return &failedSend{cause: unavailable.sendErr, retryAt: availableAt}, probed, false, handBackErr

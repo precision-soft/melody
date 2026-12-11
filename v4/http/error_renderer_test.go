@@ -244,16 +244,6 @@ func (instance *panickingSerializer) ContentType() string {
     return "application/x-panic"
 }
 
-func newErrorRendererTextAndJsonRuntime() containercontract.Runtime {
-    return newErrorRendererTestRuntime(
-        logging.NewNopLogger(),
-        map[string]serializercontract.Serializer{
-            "application/json": serializer.NewJsonSerializer(),
-            "text/plain":       serializer.NewPlainTextSerializer(serializer.PlainTextSerializerConfig{}),
-        },
-    )
-}
-
 func plainTextErrorLinesWithoutTime(t *testing.T, body string, timeIndex int) []string {
     t.Helper()
 

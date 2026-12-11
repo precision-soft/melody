@@ -250,65 +250,6 @@ func TestApplicationRegisterHttpMiddlewares_HandsThemToThePipeline(t *testing.T)
     }
 }
 
-type warningRecordingLogger struct {
-    mutex    sync.Mutex
-    warnings []string
-}
-
-func (instance *warningRecordingLogger) record(level loggingcontract.Level, message string) {
-    if loggingcontract.LevelWarning != level {
-        return
-    }
-
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.warnings = append(instance.warnings, message)
-}
-
-func (instance *warningRecordingLogger) warningsContaining(fragment string) []string {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    matches := make([]string, 0, len(instance.warnings))
-
-    for _, warning := range instance.warnings {
-        if true == strings.Contains(warning, fragment) {
-            matches = append(matches, warning)
-        }
-    }
-
-    return matches
-}
-
-func (instance *warningRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-    instance.record(level, message)
-}
-
-func (instance *warningRecordingLogger) Debug(message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Info(message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Warning(message string, context loggingcontract.Context) {
-    instance.record(loggingcontract.LevelWarning, message)
-}
-
-func (instance *warningRecordingLogger) Error(message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Emergency(message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *warningRecordingLogger) CauseChainDepth() int {
-    return 8
-}
-
 var _ loggingcontract.Logger = (*warningRecordingLogger)(nil)
 
 const cacheWarningFragment = "cache"
@@ -321,61 +262,6 @@ func registerTestEventDispatcher(applicationInstance *Application) {
         },
         containercontract.RegisterOptions{},
     )
-}
-
-func newCacheWarningTestApplication(t *testing.T, mode string, logger loggingcontract.Logger) *Application {
-    t.Helper()
-
-    return newCacheWarningTestApplicationOver(t, mode, map[string]string{}, logger)
-}
-
-func newCacheWarningTestApplicationOver(t *testing.T, mode string, extraValues map[string]string, logger loggingcontract.Logger) *Application {
-    t.Helper()
-
-    values := map[string]string{
-        config.HttpAddressKey: freeLoopbackAddress(t),
-    }
-    for key, value := range extraValues {
-        values[key] = value
-    }
-
-    environment, environmentErr := config.NewEnvironment(
-        context.Background(),
-        &mapEnvironmentSource{
-            values: values,
-        },
-    )
-    if nil != environmentErr {
-        t.Fatalf("unexpected environment error: %v", environmentErr)
-    }
-
-    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{})
-    if nil != configurationErr {
-        t.Fatalf("unexpected configuration error: %v", configurationErr)
-    }
-
-    applicationInstance := &Application{
-        ctx:                  context.Background(),
-        configuration:        configuration,
-        runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: mode}),
-        kernel:               newTestKernel(),
-        httpMiddlewares:      newHttpMiddlewareRegistry(newStaticFileServerConfig(testhelper.NewEmbeddedStaticFs(), configuration)),
-        moduleConfigurations: make(map[string]any),
-    }
-
-    applicationInstance.RegisterService(
-        logging.ServiceLogger,
-        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
-            return logger, nil
-        },
-        containercontract.RegisterOptions{},
-    )
-
-    registerTestEventDispatcher(applicationInstance)
-
-    applicationInstance.registerCache()
-
-    return applicationInstance
 }
 
 func TestRunHttp_WritesNoWarningAboutTheDefaultCacheBackend(t *testing.T) {
@@ -1435,15 +1321,6 @@ func TestWrapHttpShutdownHook_FilesAPanicWhoseErrorOrUnwrapPanics(t *testing.T) 
     }
 }
 
-type decoratorContributingModule struct {
-    fakeModule
-    decorators []applicationcontract.HttpHandlerDecorator
-}
-
-func (instance decoratorContributingModule) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel) []applicationcontract.HttpHandlerDecorator {
-    return instance.decorators
-}
-
 func recordingHttpHandlerDecorator(name string, sequence *[]string) applicationcontract.HttpHandlerDecorator {
     return func(next nethttp.Handler) nethttp.Handler {
         return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
@@ -1938,36 +1815,6 @@ func (instance *loadFailingApplicationSessionStorage) Delete(runtimeInstance con
 
 func (instance *loadFailingApplicationSessionStorage) CloseWithContext(closeContext context.Context) error {
     return nil
-}
-
-func prepareSessionReaderOverAnOutage(serviceContainer containercontract.Container, httpRouter httpcontract.Router) {
-
-    serviceContainer.MustOverrideProtectedInstance(
-        session.ServiceSessionManager,
-        session.NewManager(&loadFailingApplicationSessionStorage{}, session.ManagerConfig{Ttl: bound.Of(time.Hour)}),
-        container.OverrideOptions{},
-    )
-
-    httpRouter.Handle(
-        "/reads-the-session",
-        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            if _, sessionErr := http.RequestSession(request); nil != sessionErr {
-                return nil, sessionErr
-            }
-
-            return http.TextResponse(nethttp.StatusOK, "ok"), nil
-        },
-        http.RouteOptions{Methods: []string{nethttp.MethodGet}},
-    )
-}
-
-func serveSessionReader(t *testing.T, applicationInstance *Application) int {
-    t.Helper()
-
-    request := httptest.NewRequest(nethttp.MethodGet, "/reads-the-session", nil)
-    request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"})
-
-    return serveTestRequest(t, applicationInstance, request).Code
 }
 
 func TestApplication_InstallsTheSessionPolicyOnTheHttpKernel(t *testing.T) {

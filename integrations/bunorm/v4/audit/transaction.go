@@ -20,6 +20,16 @@ type Transaction struct {
     CreatedAt time.Time `bun:"created_at,notnull"`
 }
 
+/* Extras is a LONGTEXT on MySQL, since a TEXT holds 65,535 bytes and a strict server refuses a longer extras json */
+type mysqlTransactionSchema struct {
+    bun.BaseModel `bun:"table:melody_audit_transaction,alias:melody_audit_transaction"`
+
+    Id        int64     `bun:"id,pk,autoincrement"`
+    Actor     string    `bun:"actor"`
+    Extras    string    `bun:"extras,type:longtext"`
+    CreatedAt time.Time `bun:"created_at,notnull"`
+}
+
 type transactionContextKey struct{}
 
 func transactionIdFromContext(ctx context.Context) int64 {

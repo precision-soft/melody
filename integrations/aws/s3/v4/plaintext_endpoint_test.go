@@ -7,7 +7,6 @@ import (
     "testing"
 
     "github.com/minio/minio-go/v7"
-    "github.com/minio/minio-go/v7/pkg/credentials"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -109,25 +108,6 @@ func newTestConfiguration(t *testing.T, values map[string]string) configcontract
     }
 
     return configuration
-}
-
-/* the judged hosts live for the process, so each test starts from none */
-func forgetJudgedPlaintextEndpoints(t *testing.T) {
-    t.Helper()
-
-    processPlaintextEndpointJudge.judged.Clear()
-    t.Cleanup(processPlaintextEndpointJudge.judged.Clear)
-}
-
-func newClientFor(t *testing.T, endpoint string, secure bool) *minio.Client {
-    t.Helper()
-
-    client, clientErr := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4("access", "secret", ""), Secure: secure, Region: "us-east-1"})
-    if nil != clientErr {
-        t.Fatalf("client for %q: %v", endpoint, clientErr)
-    }
-
-    return client
 }
 
 func TestEndpointIsLocal_OnlyLocalhostAndLoopbackStaySilent(t *testing.T) {

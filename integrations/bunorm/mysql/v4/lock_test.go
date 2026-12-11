@@ -22,10 +22,6 @@ import (
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
-func newLockRuntime() containercontract.Runtime {
-    return newLockRuntimeWithContext(context.Background())
-}
-
 func newLockRuntimeWithContext(ctx context.Context) containercontract.Runtime {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     return runtime.NewRun(ctx, serviceContainer.NewScope())

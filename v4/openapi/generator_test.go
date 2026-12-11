@@ -40,15 +40,6 @@ func keysOf(paths map[string]PathItem) []string {
     return keys
 }
 
-func containsString(values []string, target string) bool {
-    for _, value := range values {
-        if target == value {
-            return true
-        }
-    }
-    return false
-}
-
 func TestGenerate_MultiMethodRouteEmitsDistinctOperationsAndUniqueOperationIds(t *testing.T) {
     routes := []httpcontract.RouteDefinition{
         fakeRoute{name: "thing.handle", pattern: "/thing/", methods: []string{"GET", "POST"}},

@@ -10,7 +10,6 @@ import (
     "net"
     "os"
     "testing"
-    "time"
 
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun/driver/pgdriver"
@@ -122,29 +121,6 @@ func (instance *cyclicChainError) Error() string {
 
 func (instance *cyclicChainError) Unwrap() error {
     return instance.next
-}
-
-func newCyclicChainError() *cyclicChainError {
-    first := &cyclicChainError{}
-    first.next = &cyclicChainError{next: first}
-
-    return first
-}
-
-func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
-    t.Helper()
-
-    done := make(chan struct{})
-    go func() {
-        defer close(done)
-        callback()
-    }()
-
-    select {
-    case <-done:
-    case <-time.After(5 * time.Second):
-        t.Fatal("expected the call to return on an error chain that reaches itself")
-    }
 }
 
 func TestIsDuplicateKey_ReturnsOnACyclicChain(t *testing.T) {

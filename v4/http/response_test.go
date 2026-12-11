@@ -121,14 +121,6 @@ func TestClose_WithNonCloserReader(t *testing.T) {
     }
 }
 
-type failingCloser struct {
-    io.Reader
-}
-
-func (instance *failingCloser) Close() error {
-    return errors.New("close failed")
-}
-
 func TestClose_ReturnsErrorFromCloser(t *testing.T) {
     response := &Response{
         statusCode: 200,

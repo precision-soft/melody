@@ -459,12 +459,14 @@ func (instance *errorRecordingLogger) recorded() []melodyloggingcontract.Context
 }
 
 type catalogueUnderTest struct {
-    product  *ProductService
-    category *CategoryService
-    currency *CurrencyService
-    cache    melodycachecontract.Cache
-    logger   *errorRecordingLogger
-    runtime  melodycontainercontract.Runtime
+    product   *ProductService
+    category  *CategoryService
+    currency  *CurrencyService
+    cache     melodycachecontract.Cache
+    /* the view counters sit in a store of their own, as in the application, so a test tells the two apart */
+    viewCache melodycachecontract.Cache
+    logger    *errorRecordingLogger
+    runtime   melodycontainercontract.Runtime
 }
 
 func newCatalogueUnderTest(t *testing.T, refusing bool) *catalogueUnderTest {
@@ -491,6 +493,9 @@ func newCatalogueUnderTest(t *testing.T, refusing bool) *catalogueUnderTest {
     cacheInstance := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{MaxItems: melodybound.Of(128), CleanupInterval: melodybound.Of(time.Minute), Clock: clockInstance}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
     t.Cleanup(func() { _ = cacheInstance.CloseWithContext(context.Background()) })
 
+    viewCache := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{MaxItems: melodybound.Of(128), CleanupInterval: melodybound.Of(time.Minute), Clock: clockInstance}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    t.Cleanup(func() { _ = viewCache.CloseWithContext(context.Background()) })
+
     var dispatcher melodyeventcontract.EventDispatcher = melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: clockInstance})
     if true == refusing {
         dispatcher = &refusingDispatcher{EventDispatcher: dispatcher}
@@ -514,12 +519,13 @@ func newCatalogueUnderTest(t *testing.T, refusing bool) *catalogueUnderTest {
     currencyService := NewCurrencyService(currencyRepository, productRepository, cacheInstance, dispatcher, clockInstance)
 
     return &catalogueUnderTest{
-        product:  NewProductService(productRepository, categoryService, currencyService, cacheInstance, cacheInstance, dispatcher, clockInstance, time.Hour),
-        category: categoryService,
-        currency: currencyService,
-        cache:    cacheInstance,
-        logger:   logger,
-        runtime:  melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
+        product:   NewProductService(productRepository, categoryService, currencyService, cacheInstance, viewCache, dispatcher, clockInstance, time.Hour),
+        category:  categoryService,
+        currency:  currencyService,
+        cache:     cacheInstance,
+        viewCache: viewCache,
+        logger:    logger,
+        runtime:   melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
     }
 }
 

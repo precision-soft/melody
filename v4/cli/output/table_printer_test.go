@@ -436,20 +436,6 @@ func (instance *failingTableWriter) Write(payload []byte) (int, error) {
     return len(payload), nil
 }
 
-type shortTableWriter struct {
-    dropped int
-}
-
-func (instance *shortTableWriter) Write(payload []byte) (int, error) {
-    if 0 == len(payload) {
-        return 0, nil
-    }
-
-    instance.dropped = instance.dropped + 1
-
-    return len(payload) - 1, nil
-}
-
 func TestTablePrinter_ReportsAShortWriteAsAFailure(t *testing.T) {
     envelope := NewEnvelope(NewMeta("cmd", MetaConfig{StartedAt: time.Now()}))
 

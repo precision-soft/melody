@@ -6,9 +6,7 @@ import (
     "testing"
 
     configcontract "github.com/precision-soft/melody/v4/config/contract"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -87,11 +85,6 @@ func TestValidateNamespace_TheRule(t *testing.T) {
     }
 }
 
-type kernelAnsweringConfiguration struct {
-    configcontract.Configuration
-    kernel configcontract.KernelConfiguration
-}
-
 func (instance kernelAnsweringConfiguration) Kernel() configcontract.KernelConfiguration {
     return instance.kernel
 }
@@ -105,29 +98,6 @@ func (instance *namespaceAnsweringKernel) Namespace() string {
     return instance.namespace
 }
 
-func runtimeOverConfiguration(t *testing.T, configuration configcontract.Configuration) containercontract.Runtime {
-    t.Helper()
-
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    t.Cleanup(func() { _ = serviceContainer.CloseWithContext(context.Background()) })
-
-    if nil != configuration {
-        serviceContainer.MustRegister(
-            ServiceConfig,
-            func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
-                return configuration, nil
-            },
-            container.RegisterOptions{},
-        )
-    }
-
-    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
-}
-
-type typedNilConfigurationScope struct {
-    containercontract.Scope
-}
-
 func (instance typedNilConfigurationScope) Get(ctx context.Context, serviceName string) (any, error) {
     if ServiceConfig == serviceName {
         var configuration *Configuration
@@ -136,11 +106,6 @@ func (instance typedNilConfigurationScope) Get(ctx context.Context, serviceName 
     }
 
     return instance.Scope.Get(ctx, serviceName)
-}
-
-type foreignScopeRuntime struct {
-    containercontract.Runtime
-    scope containercontract.Scope
 }
 
 func (instance foreignScopeRuntime) Scope() containercontract.Scope {

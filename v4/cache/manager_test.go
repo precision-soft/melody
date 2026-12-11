@@ -799,16 +799,6 @@ func TestManager_EveryDoorHandsTheCallersContextToTheBackend(t *testing.T) {
     }
 }
 
-type refusingSerializer struct{}
-
-func (instance refusingSerializer) Serialize(value any) ([]byte, error) {
-    return nil, errors.New("serialization refused")
-}
-
-func (instance refusingSerializer) Deserialize(payload []byte, target any) error {
-    return errors.New("deserialization refused")
-}
-
 func TestManager_ANilRuntimeIsRefusedBeforeTheValueIsSerialized(t *testing.T) {
     backend := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(10), CleanupInterval: bound.Of(time.Hour)})
     defer backend.CloseWithContext(context.Background())

@@ -468,3 +468,32 @@ func TestTracingMiddleware_AnAbortAfterACommittedHeaderKeepsTheCommittedStatus(t
         t.Fatalf("expected the committed 200 recorded, got %d", recordedStatus)
     }
 }
+
+func TestTracingMiddleware_NamesTheRouteByItsMatchedPatternOrUnmatched(t *testing.T) {
+    recorder := tracetest.NewSpanRecorder()
+    provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+    middleware := mustTracingMiddleware(provider.Tracer("melody-test-route"))
+
+    matchedRequest, runtimeInstance := testRequestAndRuntime()
+    matchedRequest.Attributes().Set(melodyhttp.RouteAttributePattern, "/orders/:id")
+    unmatchedRequest, _ := testRequestAndRuntime()
+
+    for _, request := range []httpcontract.Request{matchedRequest, unmatchedRequest} {
+        if _, handlerErr := middleware(okHandler())(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+            t.Fatalf("handler: %v", handlerErr)
+        }
+    }
+
+    var routes []string
+    for _, span := range recorder.Ended() {
+        for _, spanAttribute := range span.Attributes() {
+            if "http.route" == string(spanAttribute.Key) {
+                routes = append(routes, spanAttribute.Value.AsString())
+            }
+        }
+    }
+
+    if 2 != len(routes) || "/orders/:id" != routes[0] || "unmatched" != routes[1] {
+        t.Fatalf("expected the spans to carry the matched pattern then unmatched, never the raw path, got %v", routes)
+    }
+}

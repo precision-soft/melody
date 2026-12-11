@@ -131,7 +131,11 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 accessDecisionManager = firewall.AccessDecisionManager()
                 entryPoint = firewall.EntryPoint()
                 accessDeniedHandler = firewall.AccessDeniedHandler()
-                accessControlSource = SourceFirewall
+                /* the compiled source, so a global access control merged into the firewall is not reported as the firewall's own */
+                accessControlSource = securityContext.AccessControlSource()
+                if SourceNone == accessControlSource {
+                    accessControlSource = SourceFirewall
+                }
             }
 
             if nil == accessControl {
@@ -365,6 +369,26 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 }
 
                 requestEvent.Refuse(newAuthorizationUnavailableRefusal(firewall, decisionErr))
+
+                return nil
+            }
+
+            /* an error answering no status is a voter's defect, which the access denied handler's 403 would serve as an ordinary denial */
+            if nil == exception.AsHttpException(decisionErr) {
+                _, eventSecurityAuthorizationDeniedErr := eventDispatcher.DispatchName(
+                    runtimeInstance,
+                    securitycontract.EventSecurityAuthorizationDenied,
+                    NewAuthorizationDeniedEvent(
+                        requestEvent.Request(),
+                        attributes,
+                        decisionErr,
+                    ),
+                )
+                if nil != eventSecurityAuthorizationDeniedErr {
+                    return eventSecurityAuthorizationDeniedErr
+                }
+
+                requestEvent.Refuse(decisionErr)
 
                 return nil
             }

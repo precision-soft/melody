@@ -178,7 +178,7 @@ func evaluatePlural(name string, style []rune, parameters map[string]any, locale
         return interpolate(block, parameters, locale, pound, true, depth+1)
     }
 
-    category := pluralCategory(locale, number)
+    category := pluralCategory(locale, pluralCategoryNumber(pound, number))
     if block, found := selectors[category]; true == found {
         return interpolate(block, parameters, locale, pound, true, depth+1)
     }
@@ -252,6 +252,7 @@ const (
     patternDefectWithoutOther        = "a select or plural has no other block"
     patternDefectNestedTooDeep       = "a select or plural is nested deeper than 32 levels"
     patternDefectUnclosedQuote       = "an apostrophe before # in a plural block must be '#' or ''#"
+    patternDefectRepeatedKeyword     = "a selector keyword appears twice in one select or plural"
 )
 
 type patternDefect struct {
@@ -329,6 +330,8 @@ func findSelectorDefect(style []rune, base int, argumentOffset int, depth int, i
     }
 
     hasOther := false
+    /* the last of two blocks under one keyword would win silently, as a repeated message id would */
+    seenKeywords := make(map[string]struct{})
 
     index := 0
     for index < len(style) {
@@ -363,6 +366,11 @@ func findSelectorDefect(style []rune, base int, argumentOffset int, depth int, i
         if -1 == closeIndex {
             return &patternDefect{offset: base + keywordStart, reason: patternDefectKeywordWithoutBlock}
         }
+
+        if _, repeated := seenKeywords[keyword]; true == repeated {
+            return &patternDefect{offset: base + keywordStart, reason: patternDefectRepeatedKeyword}
+        }
+        seenKeywords[keyword] = struct{}{}
 
         if "other" == keyword {
             hasOther = true
@@ -441,11 +449,67 @@ func formatPoundValue(raw any, number float64) string {
         return strconv.FormatUint(typed, 10)
     case json.Number:
         return typed.String()
+    case string:
+        /* past 2^53 the integer's own digits, which the float would round, written without a plus sign or leading zeros; a fraction is written from the float */
+        if canonical, isInteger := canonicalIntegerText(strings.TrimSpace(typed)); maxExactInteger <= math.Abs(number) && true == isInteger {
+            return canonical
+        }
+
+        return formatNumber(number)
     case float32:
         return strconv.FormatFloat(float64(typed), 'f', -1, 32)
     default:
         return formatNumber(number)
     }
+}
+
+/* the plural rules read at most the last six digits and whether the number is large, so past 2^53 a stand-in carrying both keeps the category exact */
+func pluralCategoryNumber(pound string, number float64) float64 {
+    if maxExactInteger > math.Abs(number) {
+        return number
+    }
+
+    digits := strings.TrimPrefix(pound, "-")
+    if 6 > len(digits) || false == isAllDigits(digits) {
+        return number
+    }
+
+    lastSixDigits, _ := strconv.Atoi(digits[len(digits)-6:])
+
+    return 1_000_000 + float64(lastSixDigits)
+}
+
+/* canonicalIntegerText answers a signed decimal integer as formatNumber would write it, the plus sign and the leading zeros dropped */
+func canonicalIntegerText(text string) (string, bool) {
+    sign := ""
+    digits := text
+    if true == strings.HasPrefix(digits, "-") {
+        sign = "-"
+        digits = digits[1:]
+    } else if true == strings.HasPrefix(digits, "+") {
+        digits = digits[1:]
+    }
+
+    if "" == digits || false == isAllDigits(digits) {
+        return "", false
+    }
+
+    digits = strings.TrimLeft(digits, "0")
+    if "" == digits {
+        return "0", true
+    }
+
+    return sign + digits, true
+}
+
+func isAllDigits(text string) bool {
+    for _, character := range text {
+        if '0' > character || '9' < character {
+            return false
+        }
+    }
+
+    return true
 }
 
 func toFloat(value any) (float64, bool) {
@@ -471,15 +535,15 @@ func toFloat(value any) (float64, bool) {
     case uint64:
         return float64(typed), true
     case float32:
-        return float64(typed), true
+        return finiteNumber(float64(typed))
     case float64:
-        return typed, true
+        return finiteNumber(typed)
     case json.Number:
         parsed, parseErr := typed.Float64()
         if nil != parseErr {
             return 0, false
         }
-        return parsed, true
+        return finiteNumber(parsed)
     case string:
         /* the decimal grammar of the other numeric doors: "Inf", "NaN", "0x10" and "1e3" are text, not numbers */
         parsed, _, parseErr := internal.Float64(typed, "plural")
@@ -490,6 +554,15 @@ func toFloat(value any) (float64, bool) {
     default:
         return 0, false
     }
+}
+
+/* finiteNumber answers NaN and the infinities as no count, as the text "NaN" is none */
+func finiteNumber(number float64) (float64, bool) {
+    if true == math.IsNaN(number) || true == math.IsInf(number, 0) {
+        return 0, false
+    }
+
+    return number, true
 }
 
 const maxExactInteger = 9007199254740992.0

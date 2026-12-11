@@ -92,6 +92,15 @@ func TestConfiguration_AnEmptyPatternListMarksNothingByName(t *testing.T) {
     }
 }
 
+func TestConfiguration_TheFrameworkSecretStaysMarkedWithThePatternsOff(t *testing.T) {
+    configuration := newSecretNameConfiguration(t, map[string]string{"MELODY_SECRET": strings.Repeat("s", 32)}, nil, []string{})
+    mustResolve(t, configuration)
+
+    if false == configuration.MustGet("kernel.secret").IsSecret() {
+        t.Fatalf("expected the framework secret marked by its table's flag, not only by the name patterns")
+    }
+}
+
 func TestConfiguration_AnExplicitMarkStandsWithThePatternsOff(t *testing.T) {
     secretKey := applicationKey("APP_SIGNING", "app.signing", "")
     secretKey.Secret = true

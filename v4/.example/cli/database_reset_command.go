@@ -141,15 +141,26 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
 
     /* the catalogue is reset whole before the archive, so an archive refusal cannot leave an empty catalogue behind */
     if true == storage.IsPersistent() {
-        /* the pictures go before the rows that name them, so a store that refuses leaves the catalogue untouched */
-        pictureCount, pictureErr := deleteProductPictures(runtimeInstance, storage)
+        /* the pictures go under the migration lock and before the rows that name them, so a store that refuses leaves the catalogue untouched and a reset refused at the lock deletes no picture */
+        picturesDeleted := false
+        pictureCount := 0
+        var pictureErr error
+        resetErr := migration.ResetWith(ctx, storage.Database(), func() error {
+            pictureCount, pictureErr = deleteProductPictures(runtimeInstance, storage)
+            picturesDeleted = nil == pictureErr
+
+            return pictureErr
+        })
         if nil != pictureErr {
-            return databaseResetStepFailure("deleting the products' pictures from the object store", "catalogue", databaseLocationLabel(storage.Location()), pictureErr)
+            /* the reset's error carries the picture failure and a failed lock release joined to it */
+            return databaseResetStepFailure("deleting the products' pictures from the object store", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
         }
 
-        fmt.Fprintf(writer, "catalogue reset: %d product pictures were deleted from the object store\n", pictureCount)
+        if true == picturesDeleted {
+            fmt.Fprintf(writer, "catalogue reset: %d product pictures were deleted from the object store\n", pictureCount)
+        }
 
-        if resetErr := migration.Reset(ctx, storage.Database()); nil != resetErr {
+        if nil != resetErr {
             return databaseResetStepFailure("dropping and recreating the schema", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
         }
 

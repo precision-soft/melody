@@ -1,6 +1,7 @@
 package internal
 
 import (
+    "bytes"
     "strings"
     "unicode/utf8"
 )
@@ -145,6 +146,41 @@ func writeControlRuneSpelling(builder *strings.Builder, currentRune rune) {
     builder.WriteString(`\x`)
     writeHexByte(builder, byte(currentRune))
 }
+
+/* EscapeJsonDiagnosticText escapes the C1 block and the invisible runes of a marshalled journal record as json escapes, which the encoder writes only inside strings, so the document stays valid. */
+func EscapeJsonDiagnosticText(document []byte) []byte {
+    escaped := EscapeJsonC1Block(document)
+    /* every invisible rune is encoded under the lead bytes e2 80 or e2 81, so a record without them is answered without a decode or a copy */
+    if false == bytes.Contains(escaped, invisibleRuneLeadU2000) && false == bytes.Contains(escaped, invisibleRuneLeadU2040) {
+        return escaped
+    }
+
+    if false == utf8.Valid(escaped) || false == bytes.ContainsFunc(escaped, isInvisibleRune) {
+        return escaped
+    }
+
+    var builder strings.Builder
+    builder.Grow(len(escaped) + 16)
+
+    for _, currentRune := range string(escaped) {
+        if true == isInvisibleRune(currentRune) {
+            builder.WriteString(`\u`)
+            writeHexByte(&builder, byte(currentRune>>8))
+            writeHexByte(&builder, byte(currentRune))
+
+            continue
+        }
+
+        builder.WriteRune(currentRune)
+    }
+
+    return []byte(builder.String())
+}
+
+var (
+    invisibleRuneLeadU2000 = []byte{0xe2, 0x80}
+    invisibleRuneLeadU2040 = []byte{0xe2, 0x81}
+)
 
 const c1LeadByte byte = 0xc2
 

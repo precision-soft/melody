@@ -51,7 +51,7 @@ func userUpdateUnderTest(t *testing.T) (*deleteCountingCache, melodycontainercon
         },
         melodycontainer.RegisterOptions{},
     )
-    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance)
+    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance, cacheInstance)
 
     return cacheInstance, melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
 }

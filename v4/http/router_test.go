@@ -1,7 +1,6 @@
 package http
 
 import (
-    "context"
     "errors"
     "fmt"
     nethttp "net/http"
@@ -18,19 +17,6 @@ import (
     "github.com/precision-soft/melody/v4/internal/routeseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
-
-type testEnvironmentSource struct {
-    values map[string]string
-}
-
-func (instance *testEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    copied := make(map[string]string, len(instance.values))
-    for key, value := range instance.values {
-        copied[key] = value
-    }
-
-    return copied, nil
-}
 
 func TestRouter_HandleAndServeHttp_HappyPath(t *testing.T) {
     router := NewRouter()
@@ -1173,10 +1159,6 @@ func TestRouteHandler_DeclaresOneRegistrationDoor(t *testing.T) {
     if reflect.TypeFor[string]() != method.Type.In(0) || reflect.TypeFor[httpcontract.Handler]() != method.Type.In(1) || reflect.TypeFor[httpcontract.RouteOptions]() != method.Type.In(2) {
         t.Fatalf("expected Handle(string, Handler, RouteOptions), got %s", method.Type)
     }
-}
-
-func csrfProtectionTestHandler(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-    return TextResponse(nethttp.StatusOK, "ok"), nil
 }
 
 func TestRouter_Protection_StoresACopyUnderTheReservedAttribute(t *testing.T) {

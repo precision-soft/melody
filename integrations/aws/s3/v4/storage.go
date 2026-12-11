@@ -433,12 +433,11 @@ func newSizeCheckedReader(ctx context.Context, key string, source io.Reader, siz
 
 /* sizeCheckedReader stops one byte short once the body holds more than declared, and refuses a body ending before it, so the bucket commits nothing at the key */
 type sizeCheckedReader struct {
-    key         string
-    size        int64
-    source      *bufio.Reader
-    remaining   int64
-    rejected    atomic.Bool
-    lastByteErr error
+    key       string
+    size      int64
+    source    *bufio.Reader
+    remaining int64
+    rejected  atomic.Bool
 }
 
 func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
@@ -490,9 +489,9 @@ func (instance *sizeCheckedReader) guardLastByte() error {
         return peekErr
     }
 
-    /* bufio hands this error over once, so it is kept for endOfBody rather than lost behind the last byte */
+    /* the last byte is withheld rather than handed out ahead of the fault: the single-shot put reads through an io.LimitReader, which never asks for the end of the body */
     if nil != peekErr && false == exception.ChainIs(peekErr, io.EOF) {
-        instance.lastByteErr = peekErr
+        return peekErr
     }
 
     return nil
@@ -500,10 +499,6 @@ func (instance *sizeCheckedReader) guardLastByte() error {
 
 /* a failed probe is surfaced rather than read as io.EOF, which would fabricate an exact-match verdict */
 func (instance *sizeCheckedReader) endOfBody() error {
-    if nil != instance.lastByteErr {
-        return instance.lastByteErr
-    }
-
     peeked, peekErr := instance.source.Peek(1)
     if 0 < len(peeked) {
         return instance.reject()

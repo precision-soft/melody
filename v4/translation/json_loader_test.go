@@ -291,6 +291,17 @@ func TestJsonDirectoryLoader_RefusesARepeatedMessageId(t *testing.T) {
     }
 }
 
+func TestJsonDirectoryLoader_RefusesANullMessage(t *testing.T) {
+    directory := t.TempDir()
+    writeCatalogFile(t, directory, "messages.en.json", `{"farewell": "bye", "greeting": null}`)
+
+    _, loadErr := NewJsonDirectoryLoader(directory).Load(context.Background())
+    melodyErr, isMelodyErr := loadErr.(*exception.Error)
+    if false == isMelodyErr || "translation file holds a null message" != melodyErr.Error() || "greeting" != melodyErr.Context()["messageId"] {
+        t.Fatalf("expected the null message refused, got %v", loadErr)
+    }
+}
+
 func TestJsonDirectoryLoader_AnEmptyObjectIsAnEmptyCatalog(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{}`)

@@ -923,12 +923,6 @@ func TestHttpClient_ErrorsDoNotCarryUrlSecrets(t *testing.T) {
     }
 }
 
-func renderErrorForLog(t *testing.T, err error) string {
-    t.Helper()
-
-    return fmt.Sprintf("%v %v", err.Error(), exception.LogContext(err, exception.LogContextOptions{}))
-}
-
 func TestHttpClient_CloseReleasesIdleConnections(t *testing.T) {
     var dialed int64
 
@@ -2994,7 +2988,6 @@ func TestHttpClient_ADecoratorStillWrapsTheConfiguredTransport(t *testing.T) {
         t.Fatalf("expected the decorator to see the request, got %d", len(recorder.requests))
     }
 }
-
 
 func TestHttpClient_TheClientResponseBodyCapIsInheritedAndTheRequestCapWins(t *testing.T) {
     payload := bytes.Repeat([]byte("a"), 20)

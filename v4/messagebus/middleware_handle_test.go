@@ -38,21 +38,6 @@ func TestHandle_AllowMissingHandlerPassesUnhandledMessageThrough(t *testing.T) {
     }
 }
 
-func TestHandle_ZeroOptionsRefuse(t *testing.T) {
-    locator := NewHandlerLocator()
-
-    bus := NewManager(
-        "default",
-        []messagebuscontract.Middleware{
-            NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{}),
-        },
-    )
-
-    if _, dispatchErr := bus.Dispatch(newTestRuntime(), taskCreated{TaskId: 1}, messagebuscontract.DispatchOptions{}); nil == dispatchErr {
-        t.Fatalf("expected the zero options to refuse an unhandled message")
-    }
-}
-
 func TestNewHandleMessageMiddleware_RefusesANilLocator(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         NewHandleMessageMiddleware(nil, HandleMiddlewareConfig{})

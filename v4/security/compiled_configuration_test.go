@@ -16,6 +16,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     httpPkg "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    httpmiddleware "github.com/precision-soft/melody/v4/http/middleware"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -550,6 +551,33 @@ func TestNewCompiledFirewall_RefusesADoorTargetPathOutsideTheApplication(t *test
             })
         }
     }
+}
+
+func TestNewCompiledFirewall_RefusesADoorPathTheRouterWouldNotServe(t *testing.T) {
+    for _, path := range []string{"login", "/login/../admin", "/login?next=1", "/users/:id", "/%6Cogin"} {
+        for field, config := range map[string]CompiledFirewallConfig{
+            "CompiledFirewallConfig.LoginPath":  {Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginPath: path, LoginHandler: &doorLoginHandler{}},
+            "CompiledFirewallConfig.LogoutPath": {Name: "main", Matcher: NewPathPrefixMatcher("/"), LogoutPath: path, LogoutHandler: &doorLogoutHandler{}},
+        } {
+            expectPanicNamingField(t, field, func() {
+                _ = NewCompiledFirewall(config)
+            })
+        }
+    }
+}
+
+func TestNewCompiledFirewall_RefusesALoginAuthenticatorWithoutTheLoginDoor(t *testing.T) {
+    expectPanicNamingField(t, "CompiledFirewallConfig.LoginAuthenticator", func() {
+        _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginAuthenticator: &testAuthenticator{}})
+    })
+}
+
+func TestNewCompiledFirewall_RefusesALoginRateLimitWithoutADoorItMeters(t *testing.T) {
+    gate := httpmiddleware.NewRateLimitGate(httpmiddleware.NewFixedWindowLimiter("test", 1, time.Minute, httpmiddleware.LimiterConfig{}), httpmiddleware.RateLimitConfig{})
+
+    expectPanicNamingField(t, "CompiledFirewallConfig.LoginRateLimit", func() {
+        _ = NewCompiledFirewall(CompiledFirewallConfig{Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginRateLimit: gate})
+    })
 }
 
 func TestNewCompiledFirewall_RefusesAChallengeHoldingALineBreak(t *testing.T) {

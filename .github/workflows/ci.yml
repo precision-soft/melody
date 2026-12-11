@@ -132,7 +132,7 @@ jobs:
                         (cd "${major_directory}" && go test -race -count=1 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/...)
                     done
                     (cd v3 && go test -race -count=1 ./mailer/... ./lock/... ./messagebus/... ./openapi/...)
-                    (cd v4 && go test -race -count=1 ./mailer/... ./lock/... ./messagebus/... ./openapi/...)
+                    (cd v4 && go test -race -count=1 ./mailer/... ./lock/... ./messagebus/... ./openapi/... ./storage/...)
                     for cron_directory in integrations/cron integrations/cron/v2 integrations/cron/v3 integrations/cron/v4; do
                         (cd "${cron_directory}" && go test -race -count=1 ./...)
                     done

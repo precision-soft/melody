@@ -12,23 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
-func forwardedRequest(remoteAddr string, forwardedFor string) httpcontract.Request {
-    request := httptest.NewRequest(nethttp.MethodGet, "/test", nil)
-    request.RemoteAddr = remoteAddr
-    if "" != forwardedFor {
-        request.Header.Set("X-Forwarded-For", forwardedFor)
-    }
-
-    return testhelper.NewHttpTestRequestFromHttpRequest(request)
-}
-
-func trustingPolicy(trustedProxies ...string) httpcontract.ForwardedHeadersPolicy {
-    return httpcontract.ForwardedHeadersPolicy{
-        TrustForwardedHeaders: true,
-        TrustedProxyList:      trustedProxies,
-    }
-}
-
 func TestForwardedClientIpResolver_ResolvesClientBehindTrustedProxy(t *testing.T) {
     resolver := NewForwardedClientIpResolver(trustingPolicy("10.0.0.0/8"))
 

@@ -9,37 +9,9 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
-
-type recordingCommand struct {
-    name   string
-    flags  []clicontract.Flag
-    calls  int
-    result error
-}
-
-func (instance *recordingCommand) Name() string {
-    return instance.name
-}
-
-func (instance *recordingCommand) Description() string {
-    return "records invocations"
-}
-
-func (instance *recordingCommand) Flags() []clicontract.Flag {
-    return instance.flags
-}
-
-func (instance *recordingCommand) Run(
-    runtimeInstance containercontract.Runtime,
-    commandContext *clicontract.CommandContext,
-) error {
-    instance.calls++
-    return instance.result
-}
 
 func TestExclusiveCommand_DelegatesMetadata(t *testing.T) {
     inner := &recordingCommand{

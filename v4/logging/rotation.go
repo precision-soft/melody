@@ -515,9 +515,12 @@ func (instance *ReopenableFileWriter) compressGenerations() {
         instance.beforeCompress()
     }
 
-    lockFile, lockErr := acquireRotationLock(rotationLockPath(instance.path), instance.fileMode, true)
+    /* not awaited, so a holder that stopped never parks this goroutine and the Close waiting on it; the generations stay plain until the next rotation compresses them */
+    lockFile, lockErr := acquireRotationLock(rotationLockPath(instance.path), instance.fileMode, false)
     if nil != lockErr {
-        _, _ = fmt.Fprintf(instance.errorOutput, "melody: the log journal generations could not be compressed: %v\n", lockErr)
+        if false == errors.Is(lockErr, errRotationLockBusy) {
+            _, _ = fmt.Fprintf(instance.errorOutput, "melody: the log journal generations could not be compressed: %v\n", lockErr)
+        }
 
         return
     }

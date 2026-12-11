@@ -4,7 +4,6 @@ import (
     "context"
     "database/sql"
     "errors"
-    "os"
     "strings"
     "testing"
     "time"
@@ -19,28 +18,6 @@ import (
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
 )
-
-func newLockRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
-}
-
-func pgLockDatabase(t *testing.T) *bun.DB {
-    t.Helper()
-
-    dsn := os.Getenv("POSTGRES_DSN")
-    if "" == dsn {
-        t.Skip("POSTGRES_DSN not set; skipping pgsql lock integration test")
-    }
-
-    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
-    t.Cleanup(func() {
-        sqldb.Close()
-    })
-
-    return bun.NewDB(sqldb, pgdialect.New())
-}
 
 func TestPgsqlLock_MutualExclusionAndRelease(t *testing.T) {
     locker := NewLocker(pgLockDatabase(t), LockerConfig{})

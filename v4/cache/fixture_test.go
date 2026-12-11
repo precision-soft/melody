@@ -2,16 +2,20 @@ package cache
 
 import (
     "context"
+    "errors"
     "fmt"
     "reflect"
+    "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func testRuntime() containercontract.Runtime {
@@ -97,4 +101,52 @@ func unboxTestAnswer(value any) any {
     boxed, _ := value.(rememberedValue[any])
 
     return boxed.value
+}
+
+type refusingSerializer struct{}
+
+func (instance refusingSerializer) Serialize(value any) ([]byte, error) {
+    return nil, errors.New("serialization refused")
+}
+
+func (instance refusingSerializer) Deserialize(payload []byte, target any) error {
+    return errors.New("deserialization refused")
+}
+
+type cacheTestStringer interface {
+    String() string
+}
+
+type cacheTestNamed struct {
+    Name string
+}
+
+func (instance cacheTestNamed) String() string {
+    return instance.Name
+}
+
+func rememberErrContext(err error) map[string]any {
+    typedErr, isTyped := err.(*exception.Error)
+    if false == isTyped {
+        return nil
+    }
+
+    return typedErr.Context()
+}
+
+type cacheTestUser struct {
+    Name string
+    Tags []string
+    Meta map[string]int
+}
+
+func newCacheTestManager(t *testing.T) (*Manager, *cacheTestCountingBackend) {
+    t.Helper()
+
+    inner := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(100), CleanupInterval: bound.Of(time.Hour), Clock: clock.NewSystemClock()})
+    t.Cleanup(func() { _ = inner.CloseWithContext(context.Background()) })
+
+    backend := &cacheTestCountingBackend{Backend: inner}
+
+    return NewManager(backend, NewJsonSerializer(), ManagerConfig{}), backend
 }

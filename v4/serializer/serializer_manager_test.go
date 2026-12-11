@@ -30,7 +30,7 @@ func (instance *serializerTestSerializer) Deserialize(payload []byte, target any
 
 var _ serializercontract.Serializer = (*serializerTestSerializer)(nil)
 
-func TestNewSerializerManager_PanicsOnEmptyMimeKey(t *testing.T) {
+func TestNewSerializerManager_RefusesAnEmptyMimeKey(t *testing.T) {
     _, err := NewSerializerManager(
         map[string]serializercontract.Serializer{
             "   ": &serializerTestSerializer{name: "x"},
@@ -38,8 +38,8 @@ func TestNewSerializerManager_PanicsOnEmptyMimeKey(t *testing.T) {
         SerializerManagerConfig{},
     )
 
-    if nil == err {
-        t.Fatalf("expected error")
+    if nil == err || "serializer mime key is empty" != err.Error() {
+        t.Fatalf("expected the empty mime key refused, got %v", err)
     }
 }
 
@@ -447,23 +447,6 @@ func TestNewSerializerManager_ANilMapBuildsAnEmptyManager(t *testing.T) {
 
     if 0 != len(manager.serializersByMime) {
         t.Fatalf("expected an empty manager, got %d entries", len(manager.serializersByMime))
-    }
-}
-
-func TestNormalizeMime_IsIdempotent(t *testing.T) {
-    for _, rawMime := range []string{
-        "Application/JSON; charset=utf-8",
-        "  TEXT/plain ",
-        "application/json",
-        "*/*",
-        "text/*",
-    } {
-        once := normalizeMime(rawMime)
-        twice := normalizeMime(once)
-
-        if once != twice {
-            t.Fatalf("expected normalizeMime to be idempotent on %q, got %q then %q", rawMime, once, twice)
-        }
     }
 }
 

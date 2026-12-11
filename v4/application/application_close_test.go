@@ -3,8 +3,6 @@ package application
 import (
     "context"
     "errors"
-    "io"
-    "os"
     "strings"
     "testing"
     "time"
@@ -15,7 +13,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
-    "github.com/precision-soft/melody/v4/logging"
 )
 
 func TestApplicationClose_AnApplicationWithoutAKernelHasNothingToTearDown(t *testing.T) {
@@ -112,12 +109,6 @@ func TestApplicationClose_AFailureItDiscoversItselfTravelsOut(t *testing.T) {
     if nil == closeErr {
         t.Fatalf("expected the teardown to report the failure it discovered")
     }
-}
-
-type failingCloseProbe struct{}
-
-func (instance *failingCloseProbe) CloseWithContext(closeContext context.Context) error {
-    return errFailingCloseProbe
 }
 
 var errFailingCloseProbe = errors.New("the service refused to close")
@@ -240,47 +231,6 @@ func TestApplicationClose_ASiblingCloseWaitsForThePerformersTeardown(t *testing.
     if siblingErr := <-siblingDone; nil != siblingErr {
         t.Fatalf("expected the sibling to report nothing, got %v", siblingErr)
     }
-}
-
-type overrunSleeper struct {
-    sleep time.Duration
-}
-
-func (instance *overrunSleeper) CloseWithContext(closeContext context.Context) error {
-    time.Sleep(instance.sleep)
-
-    return nil
-}
-
-func captureEmergencyLogger(t *testing.T, action func()) string {
-    t.Helper()
-
-    logging.CloseEmergencyLogger(context.Background())
-
-    readEnd, writeEnd, pipeErr := os.Pipe()
-    if nil != pipeErr {
-        t.Fatalf("unexpected pipe error: %v", pipeErr)
-    }
-
-    originalStderr := os.Stderr
-    os.Stderr = writeEnd
-    defer func() {
-        os.Stderr = originalStderr
-    }()
-
-    action()
-
-    logging.CloseEmergencyLogger(context.Background())
-
-    _ = writeEnd.Close()
-    os.Stderr = originalStderr
-
-    output, readErr := io.ReadAll(readEnd)
-    if nil != readErr {
-        t.Fatalf("unexpected read error: %v", readErr)
-    }
-
-    return string(output)
 }
 
 func TestApplicationClose_AnOverrunTheContainerReportsIsWrittenAsAWarningAndReturnsNil(t *testing.T) {
@@ -431,7 +381,6 @@ func TestApplication_ACloseEndedByTheTeardownTimeoutNamesIt(t *testing.T) {
         t.Fatalf("expected the close to name the teardown timeout, got %v", closeErr)
     }
 }
-
 
 func TestApplicationClose_AServiceWhoseTeardownWalkTheBudgetEndedIsNamedInAWarning(t *testing.T) {
     for _, testCase := range []struct {

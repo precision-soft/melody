@@ -75,35 +75,6 @@ func TestBoot_TheRootsRoutesRegisterBeforeAnyModules(t *testing.T) {
     }
 }
 
-type servingProbeApplicationCommand struct {
-    ran        bool
-    resolveErr error
-}
-
-func (instance *servingProbeApplicationCommand) Name() string {
-    return "probe:serving"
-}
-
-func (instance *servingProbeApplicationCommand) Description() string {
-    return "reports whether the configuration refuses a resolve while the command runs"
-}
-
-func (instance *servingProbeApplicationCommand) Flags() []clicontract.Flag {
-    return []clicontract.Flag{}
-}
-
-func (instance *servingProbeApplicationCommand) Run(
-    runtimeInstance containercontract.Runtime,
-    commandContext *clicontract.CommandContext,
-) error {
-    instance.ran = true
-
-    configuration := config.ConfigMustFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
-    instance.resolveErr = configuration.Resolve()
-
-    return nil
-}
-
 func TestRun_MarksTheConfigurationServingBeforeItDispatches(t *testing.T) {
     originalArguments := os.Args
     os.Args = []string{"probe", "probe:serving"}
@@ -250,12 +221,6 @@ func TestRun_LeavesARegistryWhoseProviderFailsAloneAndDispatches(t *testing.T) {
     if false == probe.ran {
         t.Fatal("expected the command to run beside a registry whose provider failed")
     }
-}
-
-type failingCloser struct{}
-
-func (instance *failingCloser) CloseWithContext(closeContext context.Context) error {
-    return exception.NewError("the probe service refuses to close", nil, nil)
 }
 
 func newFailingCloseApplication(t *testing.T) *Application {
@@ -750,28 +715,6 @@ func TestApplication_Mode_AnswersTheModeTheFlagsResolved(t *testing.T) {
     }
 }
 
-func newEnvironmentRefusalApplication(t *testing.T, mode string, environmentValues map[string]string) *Application {
-    t.Helper()
-
-    environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: environmentValues})
-    if nil != environmentErr {
-        t.Fatalf("unexpected environment error: %v", environmentErr)
-    }
-
-    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{WeakSecretAdmitted: true})
-    if nil != configurationErr {
-        t.Fatalf("unexpected configuration error: %v", configurationErr)
-    }
-
-    return &Application{
-        ctx:                  context.Background(),
-        configuration:        configuration,
-        runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: mode}),
-        kernel:               newTestKernel(),
-        moduleConfigurations: make(map[string]any),
-    }
-}
-
 func TestRefuseHttpBootWithoutEnvironment_RefusesAnHttpBootOnZeroKeys(t *testing.T) {
     applicationInstance := newEnvironmentRefusalApplication(t, config.ModeHttp, map[string]string{})
 
@@ -914,29 +857,6 @@ func TestRegisterConfiguration_RefusesANameNothingConsumes(t *testing.T) {
 }
 
 const runPanicPathProbeMarker = "MELODY_TEST_RUN_PANIC_PATH_PROBE"
-
-type panickingProbeApplicationCommand struct{}
-
-func (instance *panickingProbeApplicationCommand) Name() string {
-    return "probe:panic"
-}
-
-func (instance *panickingProbeApplicationCommand) Description() string {
-    return "panics to drive the process-boundary handler"
-}
-
-func (instance *panickingProbeApplicationCommand) Flags() []clicontract.Flag {
-    return []clicontract.Flag{}
-}
-
-func (instance *panickingProbeApplicationCommand) Run(
-    runtimeInstance containercontract.Runtime,
-    commandContext *clicontract.CommandContext,
-) error {
-    exception.Panic(exception.NewError("the probe command exploded", nil, nil))
-
-    return nil
-}
 
 func TestRun_PanicPathWritesTheFatalRecordThroughTheLiveLoggerBeforeTeardown(t *testing.T) {
     projectDirectory := os.Getenv(runPanicPathProbeMarker)
@@ -1629,14 +1549,6 @@ func TestCloseAndExitOnFailure_AnOverrunAloneExitsZero(t *testing.T) {
     if false == strings.Contains(written, "overran its deadline") {
         t.Fatalf("expected the overrun in the journal, got %q", written)
     }
-}
-
-type contextClosingApplicationProbe struct {
-    close func(closeContext context.Context) error
-}
-
-func (instance *contextClosingApplicationProbe) CloseWithContext(closeContext context.Context) error {
-    return instance.close(closeContext)
 }
 
 func TestRun_ClosesIndependentDependentsTogetherUnderTheConfiguredBudget(t *testing.T) {

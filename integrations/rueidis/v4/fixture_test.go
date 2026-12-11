@@ -9,21 +9,27 @@ import (
     "io"
     "net"
     "os"
+    "reflect"
     "strings"
     "sync"
     "sync/atomic"
     "testing"
     "time"
 
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/precision-soft/melody/v4/session"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
+    "github.com/redis/rueidis"
     redisclient "github.com/redis/rueidis"
-    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
 type stubClient struct {
@@ -628,4 +634,171 @@ func expectRefusalNamingDoor(t *testing.T, refusal error, door string) {
     if nil == refusal || door != exception.LogContext(refusal, exception.LogContextOptions{})["door"] {
         t.Fatalf("expected a nil-runtime refusal naming %s, got %v", door, refusal)
     }
+}
+
+type closeCountingClient struct {
+    rueidis.Client
+    closed atomic.Int64
+}
+
+func (instance *closeCountingClient) Close() {
+    instance.closed.Add(1)
+}
+
+func closedTestClient(t *testing.T) rueidis.Client {
+    t.Helper()
+
+    address := os.Getenv("REDIS_ADDRESS")
+    if "" == address {
+        t.Skip("REDIS_ADDRESS not set; skipping redis rate limiter integration test")
+    }
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{address}})
+    if nil != clientErr {
+        t.Fatalf("could not connect to redis: %v", clientErr)
+    }
+
+    client.Close()
+
+    return client
+}
+
+type containerRegistrar struct {
+    target containercontract.Container
+}
+
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
+func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.target.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
+    return instance.target.Register(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.target.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    return nil
+}
+
+func countingListener(t *testing.T) (string, *atomic.Int64) {
+    t.Helper()
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    t.Cleanup(func() {
+        listener.Close()
+    })
+
+    accepted := &atomic.Int64{}
+
+    go func() {
+        for {
+            connection, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+
+            accepted.Add(1)
+            connection.Close()
+        }
+    }()
+
+    return listener.Addr().String(), accepted
+}
+
+type fakeClient struct {
+    rueidis.Client
+}
+
+type lapsedDeadlineContext struct {
+    context.Context
+}
+
+func (instance lapsedDeadlineContext) Deadline() (time.Time, bool) {
+    return time.Now().Add(-time.Second), true
+}
+
+func newLockRuntime() containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
+}
+
+type plaintextAddressEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *plaintextAddressEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return instance.values, nil
+}
+
+type rateLimiterCyclicError struct {
+    next error
+}
+
+func (instance *rateLimiterCyclicError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *rateLimiterCyclicError) Unwrap() error {
+    return instance.next
+}
+
+func rateLimiterTestClient(t *testing.T) rueidis.Client {
+    t.Helper()
+
+    address := os.Getenv("REDIS_ADDRESS")
+    if "" == address {
+        t.Skip("REDIS_ADDRESS not set; skipping redis rate limiter integration test")
+    }
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{address}})
+    if nil != clientErr {
+        t.Fatalf("could not connect to redis: %v", clientErr)
+    }
+
+    t.Cleanup(client.Close)
+
+    return client
+}
+
+func resolveSessionRoleStorage(t *testing.T, values map[string]string, sessionConfig SessionStorageConfig) (*SessionStorage, *capturingLogger) {
+    t.Helper()
+
+    logger := &capturingLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{})
+
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &plaintextAddressEnvironmentSource{values: values})
+    if nil != environmentErr {
+        t.Fatalf("environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("configuration: %v", configurationErr)
+    }
+
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return configuration, nil
+    }, container.RegisterOptions{})
+
+    NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &sessionConfig}).RegisterServices(&containerRegistrar{target: serviceContainer})
+
+    return container.MustFromResolver[sessioncontract.Storage](t.Context(), serviceContainer, session.ServiceSessionStorage).(*SessionStorage), logger
 }

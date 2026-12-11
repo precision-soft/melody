@@ -34,21 +34,6 @@ type scopedRuntimeProbe struct {
     value string
 }
 
-func boundScope(t *testing.T, serviceContainer containercontract.Container, kind containercontract.Kind) containercontract.Scope {
-    t.Helper()
-
-    scopeInstance := serviceContainer.NewScope()
-    t.Cleanup(func() {
-        _ = scopeInstance.CloseWithContext(context.Background())
-    })
-
-    if bindErr := scopeInstance.(runtimeseam.KindBinder).BindRuntimeKind(runtimeseam.Token{}, kind); nil != bindErr {
-        t.Fatalf("unexpected bind error: %v", bindErr)
-    }
-
-    return scopeInstance
-}
-
 func TestRuntime_AContainerServiceFirstResolvedThroughABoundScopeReadsItsKindTheWaitingContextAndASuspendedScope(t *testing.T) {
     for _, kind := range []containercontract.Kind{containercontract.KindRequest, containercontract.KindRun} {
         serviceContainer := NewContainer(ContainerConfig{})

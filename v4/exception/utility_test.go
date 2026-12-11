@@ -368,17 +368,6 @@ func TestLogContext_TypedNilErrorWithExtra_ReturnsACopyOfTheExtra(t *testing.T) 
     }
 }
 
-type nilProviderWrapper struct {
-}
-
-func (instance *nilProviderWrapper) Error() string {
-    return "wrapper"
-}
-
-func (instance *nilProviderWrapper) Unwrap() error {
-    return (*HttpException)(nil)
-}
-
 func TestLogContext_TypedNilProviderInChain_DoesNotPanic(t *testing.T) {
     context := LogContext(&nilProviderWrapper{}, LogContextOptions{})
 
@@ -1261,8 +1250,6 @@ func TestBuildCauseContextChain_StaysIndexAlignedWithBuildCauseChainAcrossAJoin(
     }
 }
 
-type panickingUnwrapError struct{}
-
 func (panickingUnwrapError) Error() string {
     return "a link whose Unwrap panics"
 }
@@ -1280,8 +1267,6 @@ func (panickingJoinUnwrapError) Error() string {
 func (panickingJoinUnwrapError) Unwrap() []error {
     panic("Unwrap() []error panics")
 }
-
-type panickingAsError struct{}
 
 func (panickingAsError) Error() string {
     return "a link whose As panics"
@@ -1586,29 +1571,6 @@ func (instance *cyclicChainError) Error() string {
 
 func (instance *cyclicChainError) Unwrap() error {
     return instance.next
-}
-
-func newCyclicChainError() *cyclicChainError {
-    first := &cyclicChainError{}
-    first.next = &cyclicChainError{next: first}
-
-    return first
-}
-
-func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
-    t.Helper()
-
-    done := make(chan struct{})
-    go func() {
-        defer close(done)
-        callback()
-    }()
-
-    select {
-    case <-done:
-    case <-time.After(5 * time.Second):
-        t.Fatal("expected the call to return on an error chain that reaches itself")
-    }
 }
 
 type cyclicContextChainError struct {

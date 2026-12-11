@@ -262,12 +262,22 @@ func TestProductService_AnswersTheCommittedRowWhenADispatchFails(t *testing.T) {
     catalogue.assertCommittedDispatchFailure(t, event.EventProductUpdated, "prod-committed", CacheKeyProductList, CacheKeyProductById("prod-committed"))
 
     catalogue.logger.records = nil
-    catalogue.prime(t, CacheKeyProductList, CacheKeyProductById("prod-committed"), CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed"))
+    catalogue.prime(t, CacheKeyProductList, CacheKeyProductById("prod-committed"))
+    for _, key := range []string{CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed")} {
+        if setErr := catalogue.viewCache.Set(exampleTestRuntime(), key, "stale", melodybound.UnlimitedDuration(), melodycachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("prime %s in the view store: %v", key, setErr)
+        }
+    }
     deleted, deleteErr := catalogue.product.DeleteById(catalogue.runtime, nil, "prod-committed")
     if nil != deleteErr || false == deleted {
         t.Fatalf("expected the delete answered, got %t, %v", deleted, deleteErr)
     }
-    catalogue.assertCommittedDispatchFailure(t, event.EventProductDeleted, "prod-committed", CacheKeyProductList, CacheKeyProductById("prod-committed"), CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed"))
+    catalogue.assertCommittedDispatchFailure(t, event.EventProductDeleted, "prod-committed", CacheKeyProductList, CacheKeyProductById("prod-committed"))
+    for _, key := range []string{CacheKeyProductViews("prod-committed"), CacheKeyProductDailyViews("prod-committed")} {
+        if held, _ := catalogue.viewCache.Has(exampleTestRuntime(), key); true == held {
+            t.Fatalf("expected %s dropped from the view store after the failed event", key)
+        }
+    }
 }
 
 func TestProductService_TheSecondOfTwoSavesFromOneReadIsRefusedAndTheFirstStands(t *testing.T) {
@@ -322,7 +332,7 @@ func TestProductService_ARefusedUpdateLeavesTheStoredEntityUntouched(t *testing.
         t.Fatalf("build the product repository: %v", productRepositoryErr)
     }
 
-    productService := NewProductService(&refusingUpdateProductRepository{ProductRepository: productRepository}, catalogue.category, catalogue.currency, catalogue.cache, catalogue.cache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), melodyclock.NewSystemClock(), time.Hour)
+    productService := NewProductService(&refusingUpdateProductRepository{ProductRepository: productRepository}, catalogue.category, catalogue.currency, catalogue.cache, catalogue.viewCache, melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()}), melodyclock.NewSystemClock(), time.Hour)
 
     before, _, _ := productRepository.FindById(exampleTestRuntime(), "prod-1")
     name := before.Name

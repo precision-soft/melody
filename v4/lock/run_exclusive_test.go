@@ -9,27 +9,11 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
-
-func testRuntimeWithContext(ctx context.Context) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
-
-type acquireFailingLocker struct {
-    releases         atomic.Int32
-    releasesDetached atomic.Int32
-}
-
-func (instance *acquireFailingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &acquireFailingLock{locker: instance}, nil
-}
 
 type acquireFailingLock struct {
     locker *acquireFailingLocker
@@ -74,12 +58,6 @@ func (instance *refreshFailingLock) Release(runtimeInstance containercontract.Ru
 
 func (instance *refreshFailingLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
     return exception.NewError("lease lost", nil, nil)
-}
-
-type contextCancelledAcquireLocker struct{}
-
-func (instance *contextCancelledAcquireLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &contextCancelledAcquireLock{}, nil
 }
 
 type contextCancelledAcquireLock struct{}
@@ -170,7 +148,7 @@ func TestRunExclusive_AFailedAcquireIsReleasedOnADetachedRuntime(t *testing.T) {
         }
 
         locker := &acquireFailingLocker{}
-        _, _ = RunExclusive(testRuntimeWithContext(cancelledContext), locker, "cron:lost-answer", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
+        _, _ = RunExclusive(testRuntimeUnder(cancelledContext), locker, "cron:lost-answer", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
             return nil
         })
 
@@ -184,7 +162,7 @@ func TestRunExclusive_AcquireCancellationIsShutdownNotError(t *testing.T) {
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    runtimeInstance := testRuntimeWithContext(cancelledContext)
+    runtimeInstance := testRuntimeUnder(cancelledContext)
 
     called := false
     ran, runErr := RunExclusive(runtimeInstance, &contextCancelledAcquireLocker{}, "cron:sigterm", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
@@ -250,7 +228,7 @@ func TestRunExclusive_ReleasesEvenWhenCallerContextIsCancelled(t *testing.T) {
     cancelledContext, cancel := context.WithCancel(context.Background())
     defer cancel()
 
-    runtimeInstance := testRuntimeWithContext(cancelledContext)
+    runtimeInstance := testRuntimeUnder(cancelledContext)
 
     ran, runErr := RunExclusive(runtimeInstance, locker, "cron:sigterm", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(childRuntime containercontract.Runtime) error {
         cancel()
@@ -368,7 +346,7 @@ func TestResolveRefreshSchedule(t *testing.T) {
 func TestRunExclusive_ATtlBelowTheMinimumIsRefusedBeforeTheLockIsCreated(t *testing.T) {
     for _, refusedTtl := range []bound.Duration{bound.Of(time.Microsecond), bound.Of(2*time.Millisecond - time.Microsecond)} {
         acquired, runErr := RunExclusive(
-            testRuntimeWithContext(context.Background()),
+            testRuntimeUnder(context.Background()),
             &createLockForbiddenLocker{t: t},
             "tiny-ttl",
             ExclusiveOptions{Ttl: refusedTtl},
@@ -436,7 +414,7 @@ func TestRunExclusive_DoesNotHangWhenARefreshIsInFlightAtReturn(t *testing.T) {
         defer close(done)
 
         _, runErr := RunExclusive(
-            testRuntimeWithContext(context.Background()),
+            testRuntimeUnder(context.Background()),
             locker,
             "blocking",
             ExclusiveOptions{Ttl: bound.Of(1 * time.Second)},
@@ -461,7 +439,7 @@ func TestRunExclusive_ContextCancellationIsShutdownNotLostLease(t *testing.T) {
     parentContext, cancelParent := context.WithCancel(context.Background())
     defer cancelParent()
 
-    runtimeInstance := testRuntimeWithContext(parentContext)
+    runtimeInstance := testRuntimeUnder(parentContext)
     entered := make(chan struct{})
     locker := &blockingRefreshLocker{entered: entered}
 
@@ -503,7 +481,7 @@ func TestRunExclusive_ARenewalThatNeverAnswersStopsTheCallback(t *testing.T) {
     cancelled := false
 
     ran, err := RunExclusive(
-        testRuntimeWithContext(runContext),
+        testRuntimeUnder(runContext),
         locker,
         "job:hanging-refresh",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -569,7 +547,7 @@ func TestRunExclusive_ASlowButSuccessfulRenewalDoesNotLoseTheLease(t *testing.T)
     completed := false
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:slow-store",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -599,7 +577,7 @@ func TestRunExclusive_ARenewalThatCannotLandBeforeTheDemotionInstantLosesTheLeas
     locker := &slowSucceedingRefreshLocker{delay: 150 * time.Millisecond}
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:slower-store",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -629,7 +607,7 @@ func TestRunExclusive_APersistentlyFailingRenewalStillLosesTheLease(t *testing.T
     completed := false
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:dead-store",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -691,7 +669,7 @@ func TestRunExclusive_ASingleFailedRenewalIsSurvivedByTheNextOne(t *testing.T) {
     completed := false
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:flaky-store",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -748,7 +726,7 @@ func TestRunExclusive_LeaseIsDatedFromTheAcquireIssueInstant(t *testing.T) {
     locker := &slowAcquireCountingLocker{acquireDelay: 600 * time.Millisecond}
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "job:slow-acquire",
         ExclusiveOptions{Ttl: bound.Of(400 * time.Millisecond)},
@@ -821,7 +799,7 @@ func TestRunExclusive_LostLeaseKeepsTheCallbackErrorInTheChain(t *testing.T) {
     callbackErr := exception.NewError("callback failed for its own reason", nil, nil)
 
     _, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         &refreshFailingLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})},
         "job:joined-cause",
         ExclusiveOptions{Ttl: bound.Of(100 * time.Millisecond)},
@@ -840,31 +818,11 @@ func TestRunExclusive_LostLeaseKeepsTheCallbackErrorInTheChain(t *testing.T) {
     }
 }
 
-type panickingRefreshLocker struct{}
-
-func (instance *panickingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &panickingRefreshLock{}, nil
-}
-
-type panickingRefreshLock struct{}
-
-func (instance *panickingRefreshLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
-    return true, nil
-}
-
-func (instance *panickingRefreshLock) Release(runtimeInstance containercontract.Runtime) error {
-    return nil
-}
-
 var errPanickingRefreshBackend = exception.NewError("backend exploded", nil, nil)
-
-func (instance *panickingRefreshLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
-    panic(errPanickingRefreshBackend)
-}
 
 func TestRunExclusive_PanickingRefreshDemotesInsteadOfKillingTheProcess(t *testing.T) {
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         &panickingRefreshLocker{},
         "job:refresh-panics",
         ExclusiveOptions{Ttl: bound.Of(50 * time.Millisecond)},
@@ -892,30 +850,6 @@ func TestRunExclusive_PanickingRefreshDemotesInsteadOfKillingTheProcess(t *testi
     if panicStack := chainContextValue(runErr, "lock refresh panicked", "panicStack"); false == strings.Contains(panicStack, "panickingRefreshLock") {
         t.Fatalf("expected the stack the refresh panicked on, got %q", panicStack)
     }
-}
-
-func chainContextValue(err error, fragment string, key string) string {
-    if nil == err {
-        return ""
-    }
-
-    if melodyErr, isMelodyErr := err.(*exception.Error); true == isMelodyErr && true == strings.Contains(melodyErr.Message(), fragment) {
-        value, _ := melodyErr.Context()[key].(string)
-
-        return value
-    }
-
-    if joined, isJoined := err.(interface{ Unwrap() []error }); true == isJoined {
-        for _, branch := range joined.Unwrap() {
-            if value := chainContextValue(branch, fragment, key); "" != value {
-                return value
-            }
-        }
-
-        return ""
-    }
-
-    return chainContextValue(errors.Unwrap(err), fragment, key)
 }
 
 func TestLeaseDemotionClockRenew_ASuccessAnsweredPastTheDemotionInstantDemotes(t *testing.T) {
@@ -1021,7 +955,7 @@ func TestRunExclusive_RenewalLeaseIsDatedFromTheRenewalIssueInstant(t *testing.T
     locker := &slowThenFailingRefreshLocker{firstDelay: 300 * time.Millisecond}
 
     _, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "job:slow-renewal",
         ExclusiveOptions{Ttl: bound.Of(400 * time.Millisecond)},
@@ -1068,7 +1002,7 @@ func (instance *nilContextExclusiveRuntime) Context() context.Context { return n
 
 func TestRunExclusiveAndLeaderGate_RefuseARuntimeWithoutAContextBeforeAcquiring(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{})
-    noContext := &nilContextExclusiveRuntime{Runtime: testRuntimeWithContext(context.Background())}
+    noContext := &nilContextExclusiveRuntime{Runtime: testRuntimeUnder(context.Background())}
 
     testhelper.AssertPanicsWithError(t, func() {
         _, _ = RunExclusive(noContext, locker, "no-context", ExclusiveOptions{Ttl: bound.Of(time.Minute)}, func(containercontract.Runtime) error { return nil })
@@ -1078,7 +1012,7 @@ func TestRunExclusiveAndLeaderGate_RefuseARuntimeWithoutAContextBeforeAcquiring(
         _ = NewLeaderGate(locker, "no-context", LeaderGateConfig{Ttl: bound.Of(time.Minute)}).Run(noContext)
     }, "leader gate runtime context is nil")
 
-    acquired, acquireErr := mustCreateLock(locker.CreateLock("no-context", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("no-context", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected no lock to be held by the refused runs, got acquired=%v err=%v", acquired, acquireErr)
     }
@@ -1097,7 +1031,7 @@ func TestRunExclusive_RefusesATypedNilScopeBeforeAcquiring(t *testing.T) {
         )
     }, "run exclusive runtime scope is nil")
 
-    acquired, acquireErr := mustCreateLock(locker.CreateLock("typed-nil-scope", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("typed-nil-scope", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected no lock to be held by the refused run, got acquired=%v err=%v", acquired, acquireErr)
     }
@@ -1147,7 +1081,7 @@ func (instance *refreshHoldingLocker) CreateLock(name string, options lockcontra
 
 func TestRunExclusive_ACallbackPanicJoinsTheRefreshBeforeReleasing(t *testing.T) {
     locker := &refreshHoldingLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     var recovered any
     func() {
@@ -1214,7 +1148,7 @@ func cancellationDelayUnder(t *testing.T, locker lockcontract.Locker, ttl time.D
     cancelledAfter := time.Duration(0)
 
     _, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:demotion-instant",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -1257,15 +1191,6 @@ func TestRunExclusive_AFailingRenewalCancelsTheCallbackBeforeTheLeaseLapses(t *t
     }
 }
 
-type contextIgnoringRefreshLocker struct {
-    inner lockcontract.Locker
-    delay time.Duration
-}
-
-func (instance *contextIgnoringRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &contextIgnoringRefreshLock{inner: mustCreateLock(instance.inner.CreateLock(name, options)), delay: instance.delay}, nil
-}
-
 type contextIgnoringRefreshLock struct {
     inner lockcontract.Lock
     delay time.Duration
@@ -1276,13 +1201,13 @@ func (instance *contextIgnoringRefreshLock) Acquire(runtimeInstance containercon
 }
 
 func (instance *contextIgnoringRefreshLock) Release(runtimeInstance containercontract.Runtime) error {
-    return instance.inner.Release(testRuntimeWithContext(context.Background()))
+    return instance.inner.Release(testRuntimeUnder(context.Background()))
 }
 
 func (instance *contextIgnoringRefreshLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
     time.Sleep(instance.delay)
 
-    return instance.inner.Refresh(testRuntimeWithContext(context.Background()), options)
+    return instance.inner.Refresh(testRuntimeUnder(context.Background()), options)
 }
 
 func TestRunExclusive_ARenewalIgnoringItsContextCancelsTheCallbackAtTheDemotionInstant(t *testing.T) {
@@ -1299,7 +1224,7 @@ func TestRunExclusive_ACallbackThatReturnedBeforeTheInstantIsACleanRunWhateverTh
     locker := &contextIgnoringRefreshLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{}), delay: 900 * time.Millisecond}
 
     ran, runErr := RunExclusive(
-        testRuntimeWithContext(context.Background()),
+        testRuntimeUnder(context.Background()),
         locker,
         "worker:returned-before-the-instant",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
@@ -1343,15 +1268,6 @@ func TestRunExclusive_AnUnlimitedTtlHandsTheLockerASessionLock(t *testing.T) {
     if false == locker.firstTtl(t).IsUnlimited() {
         t.Fatalf("expected the locker to be handed an unlimited ttl, got %s", locker.firstTtl(t))
     }
-}
-
-type releaseDeadlineLocker struct {
-    remaining  chan time.Duration
-    releaseErr chan error
-}
-
-func (instance *releaseDeadlineLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &releaseDeadlineLock{remaining: instance.remaining, releaseErr: instance.releaseErr}, nil
 }
 
 type releaseDeadlineLock struct {
@@ -1416,7 +1332,7 @@ func TestRunExclusive_RenewsTheLeaseWhileTheCallbackWindsDownAfterAStop(t *testi
     locker := &countingRefreshLocker{inner: inner}
 
     var atStop int64
-    ran, err := RunExclusive(testRuntimeWithContext(parentContext), locker, "job:wind-down", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+    ran, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:wind-down", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
         cancelParent()
         <-childRuntime.Context().Done()
         atStop = locker.refreshes()
@@ -1433,7 +1349,7 @@ func TestRunExclusive_RenewsTheLeaseWhileTheCallbackWindsDownAfterAStop(t *testi
         t.Fatalf("expected the lease renewed while the callback wound down, got %d renewals after the stop", renewed)
     }
 
-    if acquired, _ := mustCreateLock(inner.CreateLock("job:wind-down", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Second)})).Acquire(testRuntimeWithContext(context.Background())); false == acquired {
+    if acquired, _ := mustCreateLock(inner.CreateLock("job:wind-down", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Second)})).Acquire(testRuntimeUnder(context.Background())); false == acquired {
         t.Fatal("expected the lock released once the callback returned")
     }
 }
@@ -1445,7 +1361,7 @@ func TestRunExclusive_StopsRenewingPastTheStopRenewalLimit(t *testing.T) {
     locker := &countingRefreshLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}
 
     var pastLimit int64
-    _, err := RunExclusive(testRuntimeWithContext(parentContext), locker, "job:past-limit", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond), StopRenewalLimit: bound.Of(60 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+    _, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:past-limit", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond), StopRenewalLimit: bound.Of(60 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
         cancelParent()
 
         time.Sleep(100 * time.Millisecond)
@@ -1470,7 +1386,7 @@ func TestRunExclusive_ALeaseLostDuringTheWindDownIsReported(t *testing.T) {
 
     locker := &switchableRefreshLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}
 
-    _, err := RunExclusive(testRuntimeWithContext(parentContext), locker, "job:lost-in-wind-down", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+    _, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:lost-in-wind-down", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
         locker.fail.Store(true)
         cancelParent()
 
@@ -1485,7 +1401,7 @@ func TestRunExclusive_ALeaseLostDuringTheWindDownIsReported(t *testing.T) {
 }
 
 func TestRunExclusive_RefusesAStopRenewalLimitBelowTheRefreshInterval(t *testing.T) {
-    _, err := RunExclusive(testRuntimeWithContext(context.Background()), NewInMemoryLocker(InMemoryLockerConfig{}), "job:limit", ExclusiveOptions{Ttl: bound.Of(time.Second), StopRenewalLimit: bound.Of(100 * time.Millisecond)}, func(containercontract.Runtime) error {
+    _, err := RunExclusive(testRuntimeUnder(context.Background()), NewInMemoryLocker(InMemoryLockerConfig{}), "job:limit", ExclusiveOptions{Ttl: bound.Of(time.Second), StopRenewalLimit: bound.Of(100 * time.Millisecond)}, func(containercontract.Runtime) error {
         t.Fatal("expected the callback not run")
 
         return nil
@@ -1517,7 +1433,7 @@ func TestRunExclusive_TheJoinInterruptsARefreshBlockedAtReturn(t *testing.T) {
     locker := &blockingRefreshLocker{entered: entered}
 
     var returnedAt time.Time
-    _, runErr := RunExclusive(testRuntimeWithContext(context.Background()), locker, "blocking-join", ExclusiveOptions{Ttl: bound.Of(4 * time.Second)}, func(childRuntime containercontract.Runtime) error {
+    _, runErr := RunExclusive(testRuntimeUnder(context.Background()), locker, "blocking-join", ExclusiveOptions{Ttl: bound.Of(4 * time.Second)}, func(childRuntime containercontract.Runtime) error {
         waitErr := waitForRefreshInFlight(childRuntime, entered)
         returnedAt = time.Now()
 

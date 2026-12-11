@@ -26,36 +26,6 @@ type routerCommandTestEnvelope struct {
     } `json:"data"`
 }
 
-func newRouterTestRuntime(routeCount int) *testRuntime {
-    router := http.NewRouter()
-
-    for index := 0; index < routeCount; index++ {
-        router.Handle(
-            fmt.Sprintf("/route/%02d", index),
-            func(
-                runtimeInstance containercontract.Runtime,
-                writer nethttp.ResponseWriter,
-                request httpcontract.Request,
-            ) (httpcontract.Response, error) {
-                return nil, nil
-            },
-            http.RouteOptions{Name: fmt.Sprintf("route.%02d", index), Methods: []string{nethttp.MethodGet}},
-        )
-    }
-
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    serviceContainer.MustRegister(
-        http.ServiceRouter,
-        func(resolver containercontract.Resolver) (httpcontract.Router, error) {
-            return router, nil
-        },
-        container.RegisterOptions{},
-    )
-
-    return newTestRuntime(serviceContainer)
-}
-
 func decodeRouterCommandEnvelope(t *testing.T, rendered string) routerCommandTestEnvelope {
     t.Helper()
 

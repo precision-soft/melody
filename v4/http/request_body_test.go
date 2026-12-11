@@ -21,13 +21,6 @@ import (
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
-func newJsonPostRequest(target string, body io.Reader) *nethttp.Request {
-    httpRequest := httptest.NewRequest(nethttp.MethodPost, target, body)
-    httpRequest.Header.Set("Content-Type", "application/json")
-
-    return httpRequest
-}
-
 func TestRequest_BindJsonOversizedBodyReturns413(t *testing.T) {
     var bindErr error
 
@@ -188,20 +181,6 @@ func TestRequest_BindJsonInvalidJsonCarriesTheDecoderCause(t *testing.T) {
 type bindAndValidateSubject struct {
     Email string `json:"email" validate:"notBlank,email"`
     Name  string `json:"name" validate:"notBlank,min=3"`
-}
-
-func newHttpTestContainerWithValidator() containercontract.Container {
-    serviceContainer := newHttpTestContainer()
-
-    serviceContainer.MustRegister(
-        validation.ServiceValidator,
-        func(resolver containercontract.Resolver) (*validation.Validator, error) {
-            return validation.NewValidator(validation.ValidatorConfig{}), nil
-        },
-        containercontract.RegisterOptions{},
-    )
-
-    return serviceContainer
 }
 
 func bindAndValidateOutcome(body string) (error, int, string) {

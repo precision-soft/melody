@@ -441,22 +441,7 @@ func (instance *cancellationEchoRepository) ClaimDueMessages(runtimeInstance con
     return instance.fakeRepository.ClaimDueMessages(runtimeInstance, limit, visibility, options)
 }
 
-type capturingCommand struct {
-    clicontract.Command
-    runtimeInstance containercontract.Runtime
-    capturedErr     error
-}
-
 var _ clicontract.Command = (*capturingCommand)(nil)
-
-func (instance *capturingCommand) Run(
-    dispatchedRuntime containercontract.Runtime,
-    commandContext *clicontract.CommandContext,
-) error {
-    instance.capturedErr = instance.Command.Run(instance.runtimeInstance, commandContext)
-
-    return nil
-}
 
 func TestRelayCommand_ADeadlineExplainedErrorStillExitsClean(t *testing.T) {
     parentContext, cancelParent := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))

@@ -412,6 +412,14 @@ func TestResolveErrorContextJson_RendersTheCycleAsAMarker(t *testing.T) {
     }
 }
 
+func TestResolveErrorContextJson_KeepsAnIntegerPastTwoToTheFiftyThirdExact(t *testing.T) {
+    result := resolveErrorContextJson(exception.NewError("boom", exceptioncontract.Context{"accountId": int64(1234567890123456789)}, nil), fullVerbosityTableOptions())
+
+    if false == strings.Contains(result, "1234567890123456789") {
+        t.Fatalf("expected the int64 id rendered exactly, got %q", result)
+    }
+}
+
 func TestSanitizeErrorContextValue_SharedSiblingContainerIsNotACycle(t *testing.T) {
     shared := map[string]any{
         "serviceName": "shared.service",
@@ -1959,8 +1967,30 @@ func TestContainerCommand_TheTeardownBlockNamesATypeAliasByTheTypesOwnString(t *
         t.Fatalf("expected the type alias to be named by the type's own string, got %q", rendered)
     }
 
-    if true == strings.Contains(rendered, "\x00") || true == strings.Contains(rendered, "precision-soft/melody/v4/debug\x00") {
+    /* the table printer escapes a NUL as the four characters \x00, so the escaped spelling is the one a leaked key would show */
+    if true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, "precision-soft/melody/v4/debug") {
         t.Fatalf("expected no raw identity key in the block, got %q", rendered)
+    }
+}
+
+func TestContainerCommand_TheTeardownBlockNamesATypeOnlyNodeByTheTypesOwnString(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    container.MustRegisterType(serviceContainer, func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "type only"}, nil }, container.RegisterOptions{})
+
+    if _, resolveErr := container.FromResolverByType[*teardownViewStorage](t.Context(), serviceContainer); nil != resolveErr {
+        t.Fatalf("resolve by type: %v", resolveErr)
+    }
+
+    for _, format := range []string{"--format=table", "--format=json"} {
+        rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{format})
+        if nil != runErr {
+            t.Fatalf("%s: expected no error, got %v", format, runErr)
+        }
+
+        if ("--format=table" == format && false == strings.Contains(rendered, "type:*debug.teardownViewStorage")) || true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, `\u0000`) {
+            t.Fatalf("%s: expected the type-only node named by the type's own string, got %q", format, rendered)
+        }
     }
 }
 

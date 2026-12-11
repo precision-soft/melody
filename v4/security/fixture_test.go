@@ -1,11 +1,16 @@
 package security
 
 import (
+    "bytes"
     "context"
     "crypto/ecdsa"
     "crypto/elliptic"
+    "crypto/hmac"
     "crypto/rand"
     "crypto/rsa"
+    "crypto/sha256"
+    "encoding/base64"
+    "encoding/json"
     "errors"
     "io"
     nethttp "net/http"
@@ -31,11 +36,13 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
+    httpPkg "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/precision-soft/melody/v4/security/accesscontrol"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -987,4 +994,728 @@ func jwtTestEcdsaKey(t *testing.T, curve elliptic.Curve) *ecdsa.PrivateKey {
     }
 
     return key
+}
+
+type alwaysApplyingMatcher struct{}
+
+func (instance *alwaysApplyingMatcher) Matches(request httpcontract.Request) bool {
+    return true
+}
+
+type closeCountingBody struct {
+    closed int
+}
+
+func (instance *closeCountingBody) Read(buffer []byte) (int, error) { return 0, io.EOF }
+
+func (instance *closeCountingBody) Close() error {
+    instance.closed++
+
+    return nil
+}
+
+type countingDecisionManager struct {
+    calls int
+}
+
+func (instance *countingDecisionManager) DecideAll(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
+    instance.calls++
+
+    return nil
+}
+
+func (instance *countingDecisionManager) DecideAny(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
+    instance.calls++
+
+    return nil
+}
+
+type customHmacSecretProvider struct {
+    secret          []byte
+    keyId           string
+    application     string
+    currentKeyIdErr error
+    secretErr       error
+    applicationErr  error
+    mutex           sync.Mutex
+    seenRuntimes    []containercontract.Runtime
+}
+
+func (instance *customHmacSecretProvider) record(runtimeInstance containercontract.Runtime) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.seenRuntimes = append(instance.seenRuntimes, runtimeInstance)
+}
+
+func (instance *customHmacSecretProvider) runtimesSeen() []containercontract.Runtime {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return append([]containercontract.Runtime{}, instance.seenRuntimes...)
+}
+
+func (instance *customHmacSecretProvider) currentKeyIdValue() string {
+    if "" == instance.keyId {
+        return "key-custom"
+    }
+
+    return instance.keyId
+}
+
+func (instance *customHmacSecretProvider) CurrentKeyId(runtimeInstance containercontract.Runtime) (string, error) {
+    instance.record(runtimeInstance)
+
+    if nil != instance.currentKeyIdErr {
+        return "", instance.currentKeyIdErr
+    }
+
+    return instance.currentKeyIdValue(), nil
+}
+
+func (instance *customHmacSecretProvider) Secret(runtimeInstance containercontract.Runtime, keyId string) ([]byte, bool, error) {
+    instance.record(runtimeInstance)
+
+    if nil != instance.secretErr {
+        return nil, false, instance.secretErr
+    }
+
+    if instance.currentKeyIdValue() != keyId {
+        return nil, false, nil
+    }
+
+    return append([]byte{}, instance.secret...), true, nil
+}
+
+func (instance *customHmacSecretProvider) ApplicationForKeyId(runtimeInstance containercontract.Runtime, keyId string) (string, bool, error) {
+    instance.record(runtimeInstance)
+
+    if nil != instance.applicationErr {
+        return "", false, instance.applicationErr
+    }
+
+    if instance.currentKeyIdValue() != keyId {
+        return "", false, nil
+    }
+
+    if "" != instance.application {
+        return instance.application, true, nil
+    }
+
+    return "wms-service", true, nil
+}
+
+func decodeJwtSegment(t *testing.T, tokenString string, index int) map[string]any {
+    t.Helper()
+
+    segment, decodeErr := base64.RawURLEncoding.DecodeString(strings.Split(tokenString, ".")[index])
+    if nil != decodeErr {
+        t.Fatalf("decode: %v", decodeErr)
+    }
+
+    decoded := map[string]any{}
+    if unmarshalErr := json.Unmarshal(segment, &decoded); nil != unmarshalErr {
+        t.Fatalf("unmarshal: %v", unmarshalErr)
+    }
+
+    return decoded
+}
+
+type doorAuthenticator struct {
+    calls                     int
+    unsupported               bool
+    token                     securitycontract.Token
+    err                       error
+    runtimes                  []containercontract.Runtime
+    sessionIdAtAuthentication string
+}
+
+func (instance *doorAuthenticator) Supports(request httpcontract.Request) bool {
+    return false == instance.unsupported
+}
+
+func (instance *doorAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    instance.calls++
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+        instance.sessionIdAtAuthentication = sessionInstance.Id()
+    }
+
+    return instance.token, instance.err
+}
+
+type doorLoginHandler struct {
+    rotate           bool
+    calls            int
+    input            securitycontract.LoginInput
+    sessionWrittenTo string
+    response         httpcontract.Response
+    err              error
+}
+
+func (instance *doorLoginHandler) Login(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    input securitycontract.LoginInput,
+) (*securitycontract.LoginResult, error) {
+    instance.calls++
+    instance.input = input
+
+    if nil != instance.err {
+        return nil, instance.err
+    }
+
+    if true == instance.rotate {
+        if _, rotateErr := http.RegenerateRequestSession(request); nil != rotateErr {
+            return nil, rotateErr
+        }
+    }
+
+    token := input.Token
+    if false == token.IsAuthenticated() {
+        token = NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)
+    }
+
+    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+        instance.sessionWrittenTo = sessionInstance.Id()
+        sessionInstance.Set("identity", token.UserIdentifier())
+    }
+
+    return &securitycontract.LoginResult{Token: token, Response: instance.response}, nil
+}
+
+type doorLogoutHandler struct {
+    rotate   bool
+    calls    int
+    input    securitycontract.LogoutInput
+    response httpcontract.Response
+    err      error
+}
+
+func (instance *doorLogoutHandler) Logout(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    input securitycontract.LogoutInput,
+) (*securitycontract.LogoutResult, error) {
+    instance.calls++
+    instance.input = input
+
+    if nil != instance.err {
+        return nil, instance.err
+    }
+
+    if true == instance.rotate {
+        if _, rotateErr := http.RegenerateRequestSession(request); nil != rotateErr {
+            return nil, rotateErr
+        }
+    }
+
+    return &securitycontract.LogoutResult{Response: instance.response}, nil
+}
+
+type doorTokenSource struct {
+    token              securitycontract.Token
+    recordsSession     bool
+    sessionIdAtResolve string
+}
+
+func (instance *doorTokenSource) Name() string { return "door" }
+
+func (instance *doorTokenSource) Stateless() bool { return false }
+
+func (instance *doorTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    if true == instance.recordsSession {
+        if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
+            instance.sessionIdAtResolve = sessionInstance.Id()
+        }
+    }
+
+    if nil != instance.token {
+        return instance.token, nil
+    }
+
+    return NewAnonymousToken(), nil
+}
+
+func expectShortSecretRefusal(t *testing.T, key string, field string, secretLength int, minimumLength int, keyId string, callback func()) {
+    t.Helper()
+
+    defer func() {
+        t.Helper()
+
+        refusal, isRefusal := recover().(*exception.Error)
+        if false == isRefusal {
+            t.Fatalf("expected a refusal naming %s", field)
+        }
+
+        context := refusal.Context()
+        if field != context[key] || secretLength != context["secretLength"] || minimumLength != context["minimumLength"] {
+            t.Fatalf("expected %s refused at %d under %d, got %q %v", field, secretLength, minimumLength, refusal.Message(), context)
+        }
+
+        if "" != keyId && keyId != context["keyId"] {
+            t.Fatalf("expected the key id %q named, got %v", keyId, context)
+        }
+
+        for _, value := range context {
+            if rendered, isString := value.(string); true == isString && true == strings.Contains(rendered, "short") {
+                t.Fatalf("expected the secret never named, got %v", context)
+            }
+        }
+    }()
+
+    callback()
+}
+
+type failingNonceGuard struct {
+    failure error
+}
+
+func (instance *failingNonceGuard) Remember(_ containercontract.Runtime, _ string, _ bound.Duration) (bool, error) {
+    return false, instance.failure
+}
+
+type failingTokenStore struct {
+    failure error
+}
+
+func (instance *failingTokenStore) Lookup(
+    _ containercontract.Runtime,
+    _ string,
+) (securitycontract.Claims, bool, error) {
+    return securitycontract.Claims{}, false, instance.failure
+}
+
+func hmacRequest(method string, path string, body []byte, headerName string, headerValue string) httpcontract.Request {
+    var reader io.Reader
+    if 0 < len(body) {
+        reader = bytes.NewReader(body)
+    }
+
+    request := httptest.NewRequest(method, path, reader)
+    if "" != headerValue {
+        request.Header.Set(headerName, headerValue)
+    }
+
+    return testhelper.NewHttpTestRequestFromHttpRequest(request)
+}
+
+func hmacTestApplications() *StaticHmacApplicationRegistry {
+    return NewStaticHmacApplicationRegistry(map[string][]string{
+        "wms-service": {"ROLE_SERVICE", "ROLE_WMS"},
+    })
+}
+
+func hmacTestRuntime() containercontract.Runtime {
+    return runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+}
+
+func hmacTestSecrets() *StaticHmacSecretProvider {
+    return NewStaticHmacSecretProvider(HmacKeyRing{
+        CurrentKeyId: "key-current",
+        Keys: map[string]HmacKey{
+            "key-current":  {Application: "wms-service", Secret: []byte("current-shared-secret-value-0001")},
+            "key-previous": {Application: "wms-service", Secret: []byte("previous-shared-secret-value-002")},
+        },
+    })
+}
+
+func hmacTestSource(guard securitycontract.NonceGuard) *HmacTokenSource {
+    return NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
+        NonceGuard: guard,
+    })
+}
+
+func jwtIssuerTestRing(t *testing.T) *JwtKeyRing {
+    t.Helper()
+
+    return NewJwtKeyRing(JwtKeyRingConfig{
+        Keys: []securitycontract.JwtKey{
+            {KeyId: "hmac-1", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret)},
+            {KeyId: "rsa-1", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0)},
+            {KeyId: "ec-1", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestEcdsaKey(t, elliptic.P256())},
+        },
+        CurrentKeyId: "hmac-1",
+    })
+}
+
+func jwtTestSigningInput(header map[string]any, claims map[string]any) string {
+    headerJson, _ := json.Marshal(header)
+    payloadJson, _ := json.Marshal(claims)
+
+    return base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
+}
+
+func keySetTestClaims() map[string]any {
+    return map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()}
+}
+
+type loadFailingSessionManager struct {
+    sessioncontract.Manager
+    err error
+}
+
+func (instance *loadFailingSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
+    return nil, instance.err
+}
+
+func (instance *loadFailingSessionManager) NewSession(runtimeInstance containercontract.Runtime) (sessioncontract.Session, error) {
+    return nil, instance.err
+}
+
+type mapUserResolver struct {
+    usersById map[string]securitycontract.Token
+}
+
+func (instance *mapUserResolver) ResolveImpersonatedUser(
+    _ containercontract.Runtime,
+    identifier string,
+) (securitycontract.Token, error) {
+    token, exists := instance.usersById[identifier]
+    if false == exists {
+        return nil, exception.NewError("user not found", map[string]any{"identifier": identifier}, nil)
+    }
+
+    return token, nil
+}
+
+func newDoorFixture(t *testing.T, mutate func(*CompiledFirewallConfig)) *doorFixture {
+    t.Helper()
+
+    login := &doorLoginHandler{}
+    logout := &doorLogoutHandler{}
+
+    config := CompiledFirewallConfig{
+        Name:          "main",
+        Matcher:       NewPathPrefixMatcher("/"),
+        TokenSource:   &doorTokenSource{},
+        LoginPath:     doorLoginPath,
+        LoginHandler:  login,
+        LogoutPath:    doorLogoutPath,
+        LogoutHandler: logout,
+    }
+
+    if nil != mutate {
+        mutate(&config)
+    }
+
+    kernel := newTestKernel()
+    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil))
+    RegisterKernelSecurityResolutionListener(kernel, registry)
+
+    failures := 0
+    successes := 0
+    kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginFailure, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        failures++
+
+        return nil
+    }, eventcontract.ListenerConfig{})
+    kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginSuccess, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        successes++
+
+        return nil
+    }, eventcontract.ListenerConfig{})
+
+    return &doorFixture{kernel: kernel, login: login, logout: logout, logger: &recordingLogger{}, failures: &failures, successes: &successes}
+}
+
+func newRefusalSiteAccessControl() *AccessControl {
+    return NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})
+}
+
+func newTokenSourceTestRuntime(t *testing.T) (containercontract.Runtime, eventcontract.EventDispatcher) {
+    t.Helper()
+
+    return newTokenSourceTestRuntimeLogging(t, logging.NewNopLogger())
+}
+
+func newTokenSourceTestRuntimeLogging(t *testing.T, logger loggingcontract.Logger) (containercontract.Runtime, eventcontract.EventDispatcher) {
+    t.Helper()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
+
+    registerErr := serviceContainer.Register(
+        event.ServiceEventDispatcher,
+        func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
+            return dispatcher, nil
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected error: %v", registerErr)
+    }
+
+    loggerRegisterErr := serviceContainer.Register(
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
+    if nil != loggerRegisterErr {
+        t.Fatalf("unexpected error: %v", loggerRegisterErr)
+    }
+
+    return runtime.NewRequest(context.Background(), serviceContainer.NewScope()), dispatcher
+}
+
+func newUnavailableRouteFixtureOver(tokenSource securitycontract.TokenSource, retryAfter bound.Duration) *unavailableRouteFixture {
+    fixture := &unavailableRouteFixture{
+        kernel:          newTestKernel(),
+        entryPoint:      &accessControlListenerTestEntryPoint{response: httpPkg.TextResponse(nethttp.StatusUnauthorized, "sign in")},
+        decisionManager: &accessControlListenerTestAccessDecisionManager{},
+        logger:          &recordingLogger{},
+    }
+
+    firewall := newRefusalSiteFirewall(CompiledFirewallConfig{
+        TokenSource: tokenSource,
+        AccessControl: NewAccessControl([]AccessControlRule{
+            accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+            accesscontrol.NewExactRule("/public", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        }),
+        AccessDecisionManager: fixture.decisionManager,
+        EntryPoint:            fixture.entryPoint,
+        EntryPointSource:      SourceFirewall,
+        UnavailableRetryAfter: retryAfter,
+    })
+
+    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    RegisterKernelSecurityResolutionListener(fixture.kernel, registry)
+    RegisterKernelAccessControlListener(fixture.kernel, registry)
+
+    dispatcher := fixture.kernel.EventDispatcher()
+    dispatcher.AddListener(
+        securitycontract.EventSecurityAuthorizationDenied,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            reason := ""
+            if deniedErr := eventValue.Payload().(*AuthorizationDeniedEvent).Err(); nil != deniedErr {
+                reason, _ = exception.LogContext(deniedErr, exception.LogContextOptions{})["reason"].(string)
+            }
+            fixture.deniedReasons = append(fixture.deniedReasons, reason)
+            fixture.deniedCauses = append(fixture.deniedCauses, eventValue.Payload().(*AuthorizationDeniedEvent).Err())
+
+            return nil
+        },
+        eventcontract.ListenerConfig{},
+    )
+    dispatcher.AddListener(
+        securitycontract.EventSecurityAuthorizationGranted,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            fixture.grantedCount++
+
+            return nil
+        },
+        eventcontract.ListenerConfig{},
+    )
+    dispatcher.AddListener(
+        kernelcontract.EventKernelException,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            fixture.observedErr = eventValue.Payload().(*httpPkg.KernelExceptionEvent).Err()
+
+            return nil
+        },
+        eventcontract.ListenerConfig{Priority: 10},
+    )
+
+    return fixture
+}
+
+func recordSecurityLoginEvents(dispatcher eventcontract.EventDispatcher) *[]string {
+    dispatchedNameList := make([]string, 0)
+
+    eventNameList := []string{
+        securitycontract.EventSecurityLoginSuccess,
+        securitycontract.EventSecurityLoginFailure,
+    }
+
+    for _, eventName := range eventNameList {
+        recordedName := eventName
+
+        dispatcher.AddListener(
+            eventName,
+            func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+                dispatchedNameList = append(dispatchedNameList, recordedName)
+
+                return nil
+            },
+            eventcontract.ListenerConfig{},
+        )
+    }
+
+    return &dispatchedNameList
+}
+
+type registryTestMatcher struct {
+    matches bool
+}
+
+func (instance *registryTestMatcher) Matches(request httpcontract.Request) bool {
+    return instance.matches
+}
+
+type resolutionListenerTestMatcher struct {
+    matches bool
+}
+
+func (instance *resolutionListenerTestMatcher) Matches(request httpcontract.Request) bool {
+    return instance.matches
+}
+
+type resolutionListenerTestRule struct {
+    err      error
+    runtimes []containercontract.Runtime
+}
+
+func (instance *resolutionListenerTestRule) Applies(request httpcontract.Request) bool { return true }
+
+func (instance *resolutionListenerTestRule) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return instance.err
+}
+
+type resolutionListenerTestTokenSource struct {
+    resolveToken securitycontract.Token
+    resolveErr   error
+}
+
+func (instance *resolutionListenerTestTokenSource) Name() string { return "test" }
+
+func (instance *resolutionListenerTestTokenSource) Stateless() bool { return false }
+
+func (instance *resolutionListenerTestTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    return instance.resolveToken, instance.resolveErr
+}
+
+type revocationGenerationStoreStub struct {
+    mutex       sync.Mutex
+    generations map[string]uint64
+    failure     error
+    askedUser   string
+    askedDevice string
+}
+
+func (instance *revocationGenerationStoreStub) RevokeAll(
+    _ containercontract.Runtime,
+    userIdentifier string,
+    options securitycontract.RevocationOptions,
+) (securitycontract.RevocationGeneration, error) {
+    instance.mutex.Lock()
+    if nil == instance.generations {
+        instance.generations = map[string]uint64{}
+    }
+
+    instance.generations[userIdentifier+"|"+options.DeviceIdentifier] += 1
+    instance.mutex.Unlock()
+
+    return instance.RevocationGeneration(nil, userIdentifier, options)
+}
+
+func (instance *revocationGenerationStoreStub) RevocationGeneration(
+    _ containercontract.Runtime,
+    userIdentifier string,
+    options securitycontract.RevocationOptions,
+) (securitycontract.RevocationGeneration, error) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.askedUser = userIdentifier
+    instance.askedDevice = options.DeviceIdentifier
+
+    if nil != instance.failure {
+        return securitycontract.RevocationGeneration{}, instance.failure
+    }
+
+    generation := securitycontract.RevocationGeneration{User: instance.generations[userIdentifier+"|"], Incarnation: "stub-incarnation"}
+    if "" != options.DeviceIdentifier {
+        generation.Device = instance.generations[userIdentifier+"|"+options.DeviceIdentifier]
+    }
+
+    return generation, nil
+}
+
+type runtimeRecordingAuthenticator struct {
+    runtimes []containercontract.Runtime
+}
+
+func (instance *runtimeRecordingAuthenticator) Supports(request httpcontract.Request) bool {
+    return true
+}
+
+func (instance *runtimeRecordingAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+
+    return NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), nil
+}
+
+type securityTestToken struct {
+    roles []string
+}
+
+func (instance *securityTestToken) UserIdentifier() string     { return "u" }
+func (instance *securityTestToken) Roles() []string            { return instance.roles }
+func (instance *securityTestToken) IsAuthenticated() bool      { return true }
+func (instance *securityTestToken) Scope() map[string]any      { return map[string]any{} }
+func (instance *securityTestToken) Attributes() map[string]any { return map[string]any{} }
+
+type securityTestVoter struct {
+    attribute string
+    result    securitycontract.VoteResult
+}
+
+func signJwtHs256(secret []byte, claims map[string]any) string {
+    headerJson, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": "JWT"})
+    payloadJson, _ := json.Marshal(claims)
+
+    signingInput := base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
+
+    mac := hmac.New(sha256.New, secret)
+    mac.Write([]byte(signingInput))
+
+    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func signJwtWithHeader(secret []byte, header map[string]any, claims map[string]any) string {
+    headerJson, _ := json.Marshal(header)
+    payloadJson, _ := json.Marshal(claims)
+
+    signingInput := base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
+
+    mac := hmac.New(sha256.New, secret)
+    mac.Write([]byte(signingInput))
+
+    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+type staticJwtSigningKeySource struct {
+    key securitycontract.JwtKey
+}
+
+func (instance *staticJwtSigningKeySource) SigningKey(runtimeInstance containercontract.Runtime) (securitycontract.JwtKey, error) {
+    return instance.key, nil
+}
+
+type testAuthenticator struct {
+    supportsCallback     func(request httpcontract.Request) bool
+    authenticateCallback func(request httpcontract.Request) (securitycontract.Token, error)
+}
+
+func (instance *testAuthenticator) Supports(request httpcontract.Request) bool {
+    return instance.supportsCallback(request)
+}
+
+func (instance *testAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    return instance.authenticateCallback(request)
+}
+
+type unavailableAuthenticatedToken struct {
+    AuthenticatedToken
+}
+
+func (instance *unavailableAuthenticatedToken) IsAuthenticated() bool { return true }
+
+func (instance *unavailableAuthenticatedToken) AuthenticationUnavailableCause() error {
+    return exception.MarkInfrastructureFailure(errors.New("redis is down"))
 }

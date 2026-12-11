@@ -26,52 +26,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-type fakeLogger struct{}
-
-func (instance *fakeLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Debug(message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Info(message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Warning(message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Error(message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Emergency(message string, context loggingcontract.Context) {
-}
-
-func (instance *fakeLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *fakeLogger) CauseChainDepth() int {
-    return 8
-}
-
 var _ loggingcontract.Logger = (*fakeLogger)(nil)
-
-type fakeProvider struct {
-    openCount int
-}
-
-func (instance *fakeProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    instance.openCount = instance.openCount + 1
-
-    /* a real stub database: the registry refuses a provider answering neither a database nor an error */
-    database, _ := newCloseRaceDatabase()
-
-    return database, nil
-}
-
-func (instance *fakeProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    return instance.Open(runtimeInstance, parameters, logger)
-}
 
 type blockingProvider struct {
     openStarted chan struct{}
@@ -482,13 +437,6 @@ type closeRaceDialect struct {
     tables *schema.Tables
 }
 
-func newCloseRaceDialect() *closeRaceDialect {
-    instance := &closeRaceDialect{}
-    instance.tables = schema.NewTables(instance)
-
-    return instance
-}
-
 func (instance *closeRaceDialect) Init(database *sql.DB) {
 }
 
@@ -550,13 +498,6 @@ type closeRaceDriver struct{}
 
 func (instance *closeRaceDriver) Open(name string) (driver.Conn, error) {
     return nil, errors.New("open by data source name is not supported by the close-race driver")
-}
-
-func newCloseRaceDatabase() (*bun.DB, chan struct{}) {
-    closeSignal := make(chan struct{})
-    connector := &closeRaceConnector{closeSignal: closeSignal}
-
-    return bun.NewDB(sql.OpenDB(connector), newCloseRaceDialect()), closeSignal
 }
 
 type closeRaceProvider struct {
@@ -814,18 +755,6 @@ func TestManagerRegistry_MigrationDatabaseOfADelegatingProviderIsASecondPool(t *
     }
 }
 
-type sharedPoolProvider struct {
-    database *bun.DB
-}
-
-func (instance *sharedPoolProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    return instance.database, nil
-}
-
-func (instance *sharedPoolProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    return instance.database, nil
-}
-
 func TestManagerRegistry_MigrationDatabaseSharesTheNamesPoolByIdentity(t *testing.T) {
     database, closeSignal := newCloseRaceDatabase()
     provider := &sharedPoolProvider{database: database}
@@ -1043,10 +972,6 @@ func (instance *failClosingConnector) Close() error {
 
 var _ io.Closer = (*failClosingConnector)(nil)
 
-func newFailClosingDatabase(closeErr error) *bun.DB {
-    return bun.NewDB(sql.OpenDB(&failClosingConnector{closeErr: closeErr}), newCloseRaceDialect())
-}
-
 type pinnedDatabaseProvider struct {
     database *bun.DB
 }
@@ -1127,6 +1052,39 @@ func TestManagerRegistry_CloseKeepsALoneCloseFailureUntouched(t *testing.T) {
     var exceptionErr *exception.Error
     if true == errors.As(closeErr, &exceptionErr) {
         t.Fatalf("expected no aggregation wrapper around a lone failure, got %v", closeErr)
+    }
+}
+
+func TestManagerRegistry_CloseNamesTheOpensItAbandonedBesideALoneCloseFailure(t *testing.T) {
+    alphaErr := errors.New("alpha close refused")
+
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "alpha", Provider: &pinnedDatabaseProvider{database: newFailClosingDatabase(alphaErr)}, Parameters: testConnectionParameters, IsDefault: true},
+            ProviderDefinition{Name: "beta", Provider: &fakeProvider{}, Parameters: testConnectionParameters},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry error: %v", registryErr)
+    }
+
+    if _, managerErr := registry.Manager(testRuntime(), "alpha"); nil != managerErr {
+        t.Fatalf("manager error: %v", managerErr)
+    }
+
+    pendingOpen := &managerOpen{done: make(chan struct{})}
+    registry.lock.Lock()
+    registry.pendingOpenByName["beta"] = pendingOpen
+    registry.lock.Unlock()
+    defer close(pendingOpen.done)
+
+    closeContext, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+    defer cancel()
+
+    closeErr := registry.CloseWithContext(closeContext)
+    if false == errors.Is(closeErr, alphaErr) || 1 != exception.LogContext(closeErr, exception.LogContextOptions{})["abandonedOpens"] {
+        t.Fatalf("expected the close failure kept and the abandoned open named, got %v", closeErr)
     }
 }
 
@@ -1789,41 +1747,6 @@ func TestManagerRegistry_AnUnknownMigrationDefinitionNamesTheRequestedAndTheRegi
     if "repots" != melodyErr.Context()["requested"] {
         t.Fatalf("expected the requested name in the record, got %v", melodyErr.Context()["requested"])
     }
-}
-
-type blockingCloseConnector struct {
-    closeEntered chan struct{}
-    releaseClose chan struct{}
-    closeOnce    sync.Once
-}
-
-func (instance *blockingCloseConnector) Connect(ctx context.Context) (driver.Conn, error) {
-    return nil, errors.New("connect is not supported by the blocking-close connector")
-}
-
-func (instance *blockingCloseConnector) Driver() driver.Driver {
-    return &closeRaceDriver{}
-}
-
-func (instance *blockingCloseConnector) Close() error {
-    instance.closeOnce.Do(
-        func() {
-            close(instance.closeEntered)
-        },
-    )
-
-    <-instance.releaseClose
-
-    return nil
-}
-
-func newBlockingCloseDatabase() (*bun.DB, chan struct{}, chan struct{}) {
-    closeEntered := make(chan struct{})
-    releaseClose := make(chan struct{})
-
-    connector := &blockingCloseConnector{closeEntered: closeEntered, releaseClose: releaseClose}
-
-    return bun.NewDB(sql.OpenDB(connector), newCloseRaceDialect()), closeEntered, releaseClose
 }
 
 type fixedDatabaseProvider struct {

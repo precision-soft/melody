@@ -657,19 +657,7 @@ func TestClose_ConcurrentCallersShareTheResult(t *testing.T) {
     }
 }
 
-type blockingCloser struct {
-    release  chan struct{}
-    observed chan struct{}
-}
-
 var errBlockingCloserFailed = errors.New("the blocking closer failed")
-
-func (instance *blockingCloser) CloseWithContext(closeContext context.Context) error {
-    instance.observed <- struct{}{}
-    <-instance.release
-
-    return errBlockingCloserFailed
-}
 
 type panickingCloseService struct{}
 
@@ -4094,18 +4082,6 @@ func TestContainer_Close_TheViewLeavesNoExpandedTypeEdgeBehindOnTheSequentialPat
     }
 }
 
-type contextDoorOnlyService struct {
-    closes      int
-    hadDeadline bool
-}
-
-func (instance *contextDoorOnlyService) CloseWithContext(closeContext context.Context) error {
-    instance.closes = instance.closes + 1
-    _, instance.hadDeadline = closeContext.Deadline()
-
-    return nil
-}
-
 func TestContainer_Close_ClosesAServiceThatCarriesOnlyCloseWithContextAndHandsItTheDeadline(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})
     service := &contextDoorOnlyService{}
@@ -5158,20 +5134,6 @@ func newDeclarationProbeRecorder() (*closeOrderRecorder, *[]string) {
     closeSequence := make([]string, 0, 4)
 
     return &closeOrderRecorder{mutex: &mutex, closeSequence: &closeSequence}, &closeSequence
-}
-
-func teardownDependenciesOf(t *testing.T, serviceContainer containercontract.Container, nodeKey string) []string {
-    t.Helper()
-
-    for _, entry := range serviceContainer.(teardownPlanner).TeardownPlan() {
-        if nodeKey == entry.NodeKey {
-            return entry.Dependencies
-        }
-    }
-
-    t.Fatalf("expected %s in the teardown plan", nodeKey)
-
-    return nil
 }
 
 func TestContainer_Close_ADanglingDeclarationClosesSequentiallyAndReportsTheRefusal(t *testing.T) {

@@ -1096,10 +1096,10 @@ func TestSizeCheckedReader_SurfacesAProbeFailureAtTheBoundaryInsteadOfFabricatin
     fault := errors.New("transport broke at the boundary")
     reader := newSizeCheckedReader(context.Background(), "key", &faultAfterPayloadReader{payload: []byte("abcd"), fault: fault}, 4)
 
-    payload, readErr := io.ReadAll(reader)
+    payload, readErr := io.ReadAll(boundedPutReader(reader, 4))
 
-    if "abcd" != string(payload) {
-        t.Fatalf("expected the declared bytes through, got %q", payload)
+    if "abc" != string(payload) {
+        t.Fatalf("expected the last declared byte withheld behind the probe failure, got %q", payload)
     }
 
     if nil == readErr || false == errors.Is(readErr, fault) {
@@ -1128,9 +1128,13 @@ func TestSizeCheckedReader_SurfacesAFaultArrivingBesideTheLastDeclaredByte(t *te
     fault := errors.New("http: request body too large")
     reader := newSizeCheckedReader(context.Background(), "key", &lastByteBesideFaultReader{payload: []byte("abcd"), fault: fault}, 4)
 
-    _, readErr := io.ReadAll(reader)
+    read, readErr := io.ReadAll(boundedPutReader(reader, 4))
     if nil == readErr || false == errors.Is(readErr, fault) {
-        t.Fatalf("expected the fault beside the last declared byte to surface rather than read as an exact match, got %v", readErr)
+        t.Fatalf("expected the fault beside the last declared byte to surface through the put body rather than read as an exact match, got %v", readErr)
+    }
+
+    if "abc" != string(read) {
+        t.Fatalf("expected the last declared byte withheld behind the fault, got %q", read)
     }
 }
 

@@ -88,13 +88,15 @@ func TestInMemoryStorage_Delete_RemovesSession(t *testing.T) {
     }
 }
 
-func TestInMemoryStorage_Close_DoesNotError(t *testing.T) {
+func TestInMemoryStorage_CloseWithContextClosesTheStorage(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Minute)})
 
-    err := manager.CloseWithContext(t.Context())
-    if nil != err {
-        t.Fatalf("unexpected error")
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if saveErr := storage.Save(sessionRuntime(), "0123456789abcdef0123456789abcdef", map[string]any{"a": "b"}, bound.Of(time.Minute)); false == errors.Is(saveErr, ErrStorageClosed) {
+        t.Fatalf("expected a closed storage to refuse a save, got %v", saveErr)
     }
 }
 

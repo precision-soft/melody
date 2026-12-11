@@ -2239,6 +2239,9 @@ func TestStreamHandler_AHandshakeTheLibraryWouldRefuseIsAnsweredBeforeTheHubUnre
     badKey := upgradeRequestFrom(t, server.URL, "13", "")
     badKey.Header.Set("Sec-WebSocket-Key", "short")
 
+    headUpgrade := upgradeRequestFrom(t, server.URL, "13", "")
+    headUpgrade.Method = nethttp.MethodHead
+
     for name, testCase := range map[string]struct {
         request *nethttp.Request
         status  int
@@ -2246,6 +2249,7 @@ func TestStreamHandler_AHandshakeTheLibraryWouldRefuseIsAnsweredBeforeTheHubUnre
         "foreign origin": {request: upgradeRequestFrom(t, server.URL, "13", "http://elsewhere.example"), status: nethttp.StatusForbidden},
         "old version":    {request: upgradeRequestFrom(t, server.URL, "8", ""), status: nethttp.StatusBadRequest},
         "bad key":        {request: badKey, status: nethttp.StatusBadRequest},
+        "head":           {request: headUpgrade, status: nethttp.StatusMethodNotAllowed},
     } {
         response, getErr := nethttp.DefaultClient.Do(testCase.request)
         if nil != getErr {
@@ -2503,25 +2507,31 @@ func TestStreamHandler_AFullHubIsRefusedWith429BeforeTheUpgradeAndHoldsNoSlot(t 
     _ = ctx
 }
 
-func TestStreamHandler_ARefusedUpgradeReleasesTheSlotItHeld(t *testing.T) {
+func TestStreamHandler_AnUpgradeAcceptRefusesReleasesTheSlotItHeld(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{MaxSubscribers: bound.Of(1)})
     defer hub.CloseWithContext(context.Background())
 
-    wsUrl := serveStreamHandlerAnsweringRefusals(t, hub, StreamHandlerConfig{
+    handler := NewStreamHandler(hub, StreamHandlerConfig{
         TopicResolver:  func(request httpcontract.Request) string { return "demo" },
         OriginPatterns: []string{"*"},
     })
 
-    plainResponse, getErr := nethttp.DefaultClient.Do(upgradeRequestFrom(t, "http"+strings.TrimPrefix(wsUrl, "ws"), "12", ""))
-    if nil != getErr {
-        t.Fatalf("unexpected get error: %v", getErr)
+    /* a recorder cannot be hijacked, so the request passes every check before the hub and Accept refuses it after the slot was taken */
+    request := upgradeRequestFrom(t, "http://example.com/stream", "13", "")
+    runtimeInstance := runtimeWithLogger(context.Background(), &levelCapturingLogger{})
+    if _, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), melodyhttp.NewRequest(request, runtimeInstance, melodyhttp.RequestConfig{})); nil != handlerErr {
+        t.Fatalf("expected the refused upgrade answered by the library, got %v", handlerErr)
     }
-    _ = plainResponse.Body.Close()
 
-    awaitSubscriberCount(t, hub, 0)
     if 0 != hub.SubscriberCount("demo") {
         t.Fatal("expected the slot of a refused upgrade released")
     }
+
+    held, subscribeErr := hub.Subscribe("demo", melodyhttp.SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("expected the hub's only slot free again, got %v", subscribeErr)
+    }
+    hub.Unsubscribe(held)
 }
 
 func TestStreamHandler_ASubscriberTheHubDisconnectsOnOverflowIsClosedWithPolicyViolation(t *testing.T) {

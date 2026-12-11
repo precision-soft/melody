@@ -7,15 +7,16 @@ import (
     "errors"
     "sync"
     "testing"
-
-    "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect/mysqldialect"
+    "time"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
+    "github.com/uptrace/bun/schema"
 )
 
 func testRuntime() containercontract.Runtime {
@@ -280,4 +281,158 @@ func (instance *countingQueryHook) seen() []string {
     defer instance.mutex.Unlock()
 
     return append([]string(nil), instance.queries...)
+}
+
+func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
+    t.Helper()
+
+    done := make(chan struct{})
+    go func() {
+        defer close(done)
+        callback()
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the call to return on an error chain that reaches itself")
+    }
+}
+
+type blockingCloseConnector struct {
+    closeEntered chan struct{}
+    releaseClose chan struct{}
+    closeOnce    sync.Once
+}
+
+func (instance *blockingCloseConnector) Connect(ctx context.Context) (driver.Conn, error) {
+    return nil, errors.New("connect is not supported by the blocking-close connector")
+}
+
+func (instance *blockingCloseConnector) Driver() driver.Driver {
+    return &closeRaceDriver{}
+}
+
+func (instance *blockingCloseConnector) Close() error {
+    instance.closeOnce.Do(
+        func() {
+            close(instance.closeEntered)
+        },
+    )
+
+    <-instance.releaseClose
+
+    return nil
+}
+
+type fakeLogger struct{}
+
+func (instance *fakeLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Debug(message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Info(message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Warning(message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Error(message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Emergency(message string, context loggingcontract.Context) {
+}
+
+func (instance *fakeLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *fakeLogger) CauseChainDepth() int {
+    return 8
+}
+
+type fakeProvider struct {
+    openCount int
+}
+
+func (instance *fakeProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    instance.openCount = instance.openCount + 1
+
+    /* a real stub database: the registry refuses a provider answering neither a database nor an error */
+    database, _ := newCloseRaceDatabase()
+
+    return database, nil
+}
+
+func (instance *fakeProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return instance.Open(runtimeInstance, parameters, logger)
+}
+
+func newBlockingCloseDatabase() (*bun.DB, chan struct{}, chan struct{}) {
+    closeEntered := make(chan struct{})
+    releaseClose := make(chan struct{})
+
+    connector := &blockingCloseConnector{closeEntered: closeEntered, releaseClose: releaseClose}
+
+    return bun.NewDB(sql.OpenDB(connector), newCloseRaceDialect()), closeEntered, releaseClose
+}
+
+func newCloseRaceDatabase() (*bun.DB, chan struct{}) {
+    closeSignal := make(chan struct{})
+    connector := &closeRaceConnector{closeSignal: closeSignal}
+
+    return bun.NewDB(sql.OpenDB(connector), newCloseRaceDialect()), closeSignal
+}
+
+func newCloseRaceDialect() *closeRaceDialect {
+    instance := &closeRaceDialect{}
+    instance.tables = schema.NewTables(instance)
+
+    return instance
+}
+
+func newCyclicChainError() *cyclicChainError {
+    first := &cyclicChainError{}
+    first.next = &cyclicChainError{next: first}
+
+    return first
+}
+
+func newFailClosingDatabase(closeErr error) *bun.DB {
+    return bun.NewDB(sql.OpenDB(&failClosingConnector{closeErr: closeErr}), newCloseRaceDialect())
+}
+
+type sharedPoolProvider struct {
+    database *bun.DB
+}
+
+func (instance *sharedPoolProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return instance.database, nil
+}
+
+func (instance *sharedPoolProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return instance.database, nil
+}
+
+type sliceCarryingLogger struct {
+    records []string
+}
+
+func (instance sliceCarryingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+}
+
+func (instance sliceCarryingLogger) Debug(message string, context loggingcontract.Context)     {}
+func (instance sliceCarryingLogger) Info(message string, context loggingcontract.Context)      {}
+func (instance sliceCarryingLogger) Warning(message string, context loggingcontract.Context)   {}
+func (instance sliceCarryingLogger) Error(message string, context loggingcontract.Context)     {}
+func (instance sliceCarryingLogger) Emergency(message string, context loggingcontract.Context) {}
+
+func (instance sliceCarryingLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance sliceCarryingLogger) CauseChainDepth() int {
+    return 8
 }

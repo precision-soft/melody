@@ -474,21 +474,6 @@ func ownershipLineDialects() []struct {
     }
 }
 
-func containsExactLeadingLine(content string, line string) bool {
-    lines := strings.SplitN(content, "\n", ownershipMarkerLineLimit+1)
-    if ownershipMarkerLineLimit < len(lines) {
-        lines = lines[:ownershipMarkerLineLimit]
-    }
-
-    for _, candidate := range lines {
-        if line == strings.TrimSpace(candidate) {
-            return true
-        }
-    }
-
-    return false
-}
-
 func ownershipLineArguments(tempDir string, dialect string, extra []string) []string {
     return append([]string{
         "--logs-directory", filepath.Join(tempDir, "logs"),

@@ -30,139 +30,6 @@ const (
     doorLogoutPath = "/logout"
 )
 
-type doorLoginHandler struct {
-    rotate           bool
-    calls            int
-    input            securitycontract.LoginInput
-    sessionWrittenTo string
-    response         httpcontract.Response
-    err              error
-}
-
-func (instance *doorLoginHandler) Login(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-    input securitycontract.LoginInput,
-) (*securitycontract.LoginResult, error) {
-    instance.calls++
-    instance.input = input
-
-    if nil != instance.err {
-        return nil, instance.err
-    }
-
-    if true == instance.rotate {
-        if _, rotateErr := http.RegenerateRequestSession(request); nil != rotateErr {
-            return nil, rotateErr
-        }
-    }
-
-    token := input.Token
-    if false == token.IsAuthenticated() {
-        token = NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)
-    }
-
-    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
-        instance.sessionWrittenTo = sessionInstance.Id()
-        sessionInstance.Set("identity", token.UserIdentifier())
-    }
-
-    return &securitycontract.LoginResult{Token: token, Response: instance.response}, nil
-}
-
-type doorLogoutHandler struct {
-    rotate   bool
-    calls    int
-    input    securitycontract.LogoutInput
-    response httpcontract.Response
-    err      error
-}
-
-func (instance *doorLogoutHandler) Logout(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-    input securitycontract.LogoutInput,
-) (*securitycontract.LogoutResult, error) {
-    instance.calls++
-    instance.input = input
-
-    if nil != instance.err {
-        return nil, instance.err
-    }
-
-    if true == instance.rotate {
-        if _, rotateErr := http.RegenerateRequestSession(request); nil != rotateErr {
-            return nil, rotateErr
-        }
-    }
-
-    return &securitycontract.LogoutResult{Response: instance.response}, nil
-}
-
-type doorAuthenticator struct {
-    calls                     int
-    unsupported               bool
-    token                     securitycontract.Token
-    err                       error
-    runtimes                  []containercontract.Runtime
-    sessionIdAtAuthentication string
-}
-
-func (instance *doorAuthenticator) Supports(request httpcontract.Request) bool {
-    return false == instance.unsupported
-}
-
-func (instance *doorAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-    instance.calls++
-    instance.runtimes = append(instance.runtimes, runtimeInstance)
-
-    if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
-        instance.sessionIdAtAuthentication = sessionInstance.Id()
-    }
-
-    return instance.token, instance.err
-}
-
-type doorTokenSource struct {
-    token              securitycontract.Token
-    recordsSession     bool
-    sessionIdAtResolve string
-}
-
-func (instance *doorTokenSource) Name() string { return "door" }
-
-func (instance *doorTokenSource) Stateless() bool { return false }
-
-func (instance *doorTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-    if true == instance.recordsSession {
-        if sessionInstance, sessionErr := http.RequestSession(request); nil == sessionErr {
-            instance.sessionIdAtResolve = sessionInstance.Id()
-        }
-    }
-
-    if nil != instance.token {
-        return instance.token, nil
-    }
-
-    return NewAnonymousToken(), nil
-}
-
-type countingDecisionManager struct {
-    calls int
-}
-
-func (instance *countingDecisionManager) DecideAll(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
-    instance.calls++
-
-    return nil
-}
-
-func (instance *countingDecisionManager) DecideAny(runtimeInstance containercontract.Runtime, token securitycontract.Token, attributes []string, subject any) error {
-    instance.calls++
-
-    return nil
-}
-
 type doorFixture struct {
     kernel   *testKernel
     login    *doorLoginHandler
@@ -170,46 +37,6 @@ type doorFixture struct {
     logger   *recordingLogger
     failures *int
     successes *int
-}
-
-func newDoorFixture(t *testing.T, mutate func(*CompiledFirewallConfig)) *doorFixture {
-    t.Helper()
-
-    login := &doorLoginHandler{}
-    logout := &doorLogoutHandler{}
-
-    config := CompiledFirewallConfig{
-        Name:          "main",
-        Matcher:       NewPathPrefixMatcher("/"),
-        TokenSource:   &doorTokenSource{},
-        LoginPath:     doorLoginPath,
-        LoginHandler:  login,
-        LogoutPath:    doorLogoutPath,
-        LogoutHandler: logout,
-    }
-
-    if nil != mutate {
-        mutate(&config)
-    }
-
-    kernel := newTestKernel()
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil))
-    RegisterKernelSecurityResolutionListener(kernel, registry)
-
-    failures := 0
-    successes := 0
-    kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginFailure, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-        failures++
-
-        return nil
-    }, eventcontract.ListenerConfig{})
-    kernel.eventDispatcher.AddListener(securitycontract.EventSecurityLoginSuccess, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-        successes++
-
-        return nil
-    }, eventcontract.ListenerConfig{})
-
-    return &doorFixture{kernel: kernel, login: login, logout: logout, logger: &recordingLogger{}, failures: &failures, successes: &successes}
 }
 
 func (instance *doorFixture) serve(t *testing.T, method string, target string, headers map[string]string) *httptest.ResponseRecorder {
@@ -1032,19 +859,6 @@ func (instance *hangupDuringRotationSessionManager) RegenerateSession(runtimeIns
     instance.hangup()
 
     return instance.Manager.RegenerateSession(runtimeInstance, sessionInstance)
-}
-
-type loadFailingSessionManager struct {
-    sessioncontract.Manager
-    err error
-}
-
-func (instance *loadFailingSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
-    return nil, instance.err
-}
-
-func (instance *loadFailingSessionManager) NewSession(runtimeInstance containercontract.Runtime) (sessioncontract.Session, error) {
-    return nil, instance.err
 }
 
 const doorFirewallRetryAfter = 9 * time.Second

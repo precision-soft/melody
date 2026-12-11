@@ -763,18 +763,23 @@ func TestPortOrDefault_AnEmptyPortDialsTheDriversDefault(t *testing.T) {
     }
 }
 
-func TestOpen_ACancelledContextReachesTheAttemptInFlight(t *testing.T) {
+func TestOpen_ACancellationMidDialReachesTheAttemptInFlight(t *testing.T) {
     provider := newTestProvider(ProviderConfig{
         Timeout: TimeoutConfig{ConnectTimeout: bound.Of(10 * time.Second), ReadTimeout: bound.Of(10 * time.Second), WriteTimeout: bound.Of(10 * time.Second)},
         Retry:   singleAttemptRetry,
     })
 
-    cancelledContext, cancel := context.WithCancel(context.Background())
-    cancel()
+    /* cancelled once the attempt dials, so only an attempt reading the caller's context ends before its connect timeout */
+    midFlightContext, cancel := context.WithCancel(context.Background())
+    go func() {
+        time.Sleep(200 * time.Millisecond)
+        cancel()
+    }()
+    defer cancel()
 
     started := time.Now()
     _, openErr := provider.Open(
-        testRuntimeUnder(cancelledContext),
+        testRuntimeUnder(midFlightContext),
         newTestParameters("203.0.113.1", "3306", "melody", "melody", "melody"),
         nil,
     )
@@ -785,7 +790,7 @@ func TestOpen_ACancelledContextReachesTheAttemptInFlight(t *testing.T) {
     }
 
     if 2*time.Second < elapsed {
-        t.Fatalf("expected the cancellation to reach the attempt in flight, waited %v", elapsed)
+        t.Fatalf("expected the mid-dial cancellation to reach the attempt, waited %v", elapsed)
     }
 }
 

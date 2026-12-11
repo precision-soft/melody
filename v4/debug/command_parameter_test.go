@@ -80,12 +80,6 @@ func (instance *parameterTestEnvironmentSource) Load(ctx context.Context) (map[s
 
 var _ configcontract.EnvironmentSource = (*parameterTestEnvironmentSource)(nil)
 
-func newParameterTestRuntime(t *testing.T) *testRuntime {
-    t.Helper()
-
-    return newParameterTestRuntimeWith(t, map[string]string{}, config.ConfigurationConfig{})
-}
-
 func newParameterTestRuntimeWith(t *testing.T, values map[string]string, configurationConfig config.ConfigurationConfig) *testRuntime {
     t.Helper()
 

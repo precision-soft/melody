@@ -7,7 +7,6 @@ import (
     "go/ast"
     "go/parser"
     "go/token"
-    "io"
     "math"
     nethttp "net/http"
     "net/http/httptest"
@@ -1064,36 +1063,6 @@ func TestKernel_SessionSaveFailureOnPanicRecoveryPathStillDeliversAResponse(t *t
     }
 }
 
-type errorCountingLogger struct {
-    errorCount   int64
-    warningCount int64
-}
-
-func (instance *errorCountingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-
-func (instance *errorCountingLogger) Debug(message string, context loggingcontract.Context) {}
-
-func (instance *errorCountingLogger) Info(message string, context loggingcontract.Context) {}
-
-func (instance *errorCountingLogger) Warning(message string, context loggingcontract.Context) {
-    atomic.AddInt64(&instance.warningCount, 1)
-}
-
-func (instance *errorCountingLogger) Error(message string, context loggingcontract.Context) {
-    atomic.AddInt64(&instance.errorCount, 1)
-}
-
-func (instance *errorCountingLogger) Emergency(message string, context loggingcontract.Context) {}
-
-func (instance *errorCountingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *errorCountingLogger) CauseChainDepth() int {
-    return 8
-}
-
 func TestKernel_HandlerPathResponseDispatchErrorRespectsAlreadyLogged(t *testing.T) {
     router := NewRouter()
     router.Handle(
@@ -1132,19 +1101,6 @@ func TestKernel_HandlerPathResponseDispatchErrorRespectsAlreadyLogged(t *testing
     if 1 != atomic.LoadInt64(&countingLogger.errorCount) {
         t.Fatalf("expected the dispatch error to be logged exactly once on the handler-response path, got %d error logs", atomic.LoadInt64(&countingLogger.errorCount))
     }
-}
-
-type closeTrackingReader struct {
-    closed atomic.Bool
-}
-
-func (instance *closeTrackingReader) Read(buffer []byte) (int, error) {
-    return 0, io.EOF
-}
-
-func (instance *closeTrackingReader) Close() error {
-    instance.closed.Store(true)
-    return nil
 }
 
 type panicOnceSessionStorage struct {
@@ -1558,69 +1514,6 @@ type sessionOutageServed struct {
     handlerSawSession bool
     terminateCalls    int
     errorRecords      int64
-}
-
-func serveOverSessionManager(t *testing.T, sessionManager sessioncontract.Manager, path string, withCookie bool) sessionOutageServed {
-    t.Helper()
-
-    served := sessionOutageServed{}
-
-    router := NewRouter()
-    router.Handle(
-        "/page",
-        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            served.handlerCalls = served.handlerCalls + 1
-
-            publishedSession, sessionReadErr := RequestSession(request)
-            if nil != sessionReadErr {
-                return nil, sessionReadErr
-            }
-
-            served.handlerSawSession = false == exception.IsNil(publishedSession)
-
-            return TextResponse(nethttp.StatusOK, "ok"), nil
-        },
-        RouteOptions{Methods: []string{nethttp.MethodGet}},
-    )
-    router.Handle(
-        "/quiet",
-        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            served.handlerCalls = served.handlerCalls + 1
-
-            return TextResponse(nethttp.StatusOK, "ok"), nil
-        },
-        RouteOptions{Methods: []string{nethttp.MethodGet}},
-    )
-
-    countingLogger := &errorCountingLogger{}
-
-    serviceContainer := newHttpTestContainerWithSessionManager(sessionManager)
-    serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, countingLogger, container.OverrideOptions{})
-
-    event.EventDispatcherMustFromResolver(t.Context(), serviceContainer).AddListener(
-        kernelcontract.EventKernelTerminate,
-        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-            served.terminateCalls = served.terminateCalls + 1
-
-            return nil
-        },
-        eventcontract.ListenerConfig{},
-    )
-
-    handler := NewKernel(router, KernelConfig{UnavailableRetryAfter: bound.Of(7 * time.Second)}).ServeHttp(serviceContainer)
-
-    request := httptest.NewRequest(nethttp.MethodGet, path, nil)
-    if true == withCookie {
-        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
-    }
-
-    served.recorder = httptest.NewRecorder()
-
-    handler.ServeHTTP(served.recorder, request)
-
-    served.errorRecords = atomic.LoadInt64(&countingLogger.errorCount)
-
-    return served
 }
 
 func TestKernel_ASessionStorageOutageIsMetOnlyByTheRouteThatReadsIt(t *testing.T) {
@@ -2527,66 +2420,6 @@ func TestKernel_MintsASessionWhenTheManagerAnswersWithATypedNil(t *testing.T) {
     if "" == strings.TrimSpace(recorder.Body.String()) {
         t.Fatalf("expected the minted session to carry an id")
     }
-}
-
-type warningRecordingLogger struct {
-    mutex           sync.Mutex
-    warningMessages []string
-    warningContexts []loggingcontract.Context
-}
-
-func (instance *warningRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Debug(message string, context loggingcontract.Context) {}
-
-func (instance *warningRecordingLogger) Info(message string, context loggingcontract.Context) {}
-
-func (instance *warningRecordingLogger) Warning(message string, context loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.warningMessages = append(instance.warningMessages, message)
-    instance.warningContexts = append(instance.warningContexts, context)
-}
-
-func (instance *warningRecordingLogger) Error(message string, context loggingcontract.Context) {}
-
-func (instance *warningRecordingLogger) Emergency(message string, context loggingcontract.Context) {
-}
-
-func (instance *warningRecordingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *warningRecordingLogger) CauseChainDepth() int {
-    return 8
-}
-
-func (instance *warningRecordingLogger) hasWarning(message string) bool {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    for _, loggedMessage := range instance.warningMessages {
-        if message == loggedMessage {
-            return true
-        }
-    }
-
-    return false
-}
-
-func (instance *warningRecordingLogger) warningContextFor(message string) (loggingcontract.Context, bool) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    for index, loggedMessage := range instance.warningMessages {
-        if message == loggedMessage {
-            return instance.warningContexts[index], true
-        }
-    }
-
-    return nil, false
 }
 
 func TestKernel_TheNoRouteRecordRedactsQueryValues(t *testing.T) {
@@ -6827,17 +6660,6 @@ func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercont
     }
 
     return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
-}
-
-func newTouchCountingSessionManager(t *testing.T, touchErr error) (sessioncontract.Manager, *touchCountingSessionStorage) {
-    t.Helper()
-
-    storage := &touchCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{}), touchErr: touchErr}
-    if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
-        t.Fatalf("unexpected error seeding the session: %v", saveErr)
-    }
-
-    return session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute), SlidingExpiry: true, TouchInterval: bound.Of(time.Second)}), storage
 }
 
 func TestKernel_ARequestThatOnlyReadsItsSessionTouchesItOnce(t *testing.T) {

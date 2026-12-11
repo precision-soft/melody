@@ -1615,6 +1615,30 @@ func (instance *refusingWriter) Write(payload []byte) (int, error) {
     return 0, errors.New("the journal destination refuses every record")
 }
 
+func TestJsonLogger_SpellsTheInvisibleRunesAsJsonEscapes(t *testing.T) {
+    logger, buffer := testNewJsonLogger()
+
+    logger.Info("path /a\u202etxt.exe", map[string]any{"header": "x\u2066y\u200bz"})
+
+    line := buffer.Bytes()
+
+    for _, invisible := range []string{"\u202e", "\u2066", "\u200b"} {
+        if true == bytes.Contains(line, []byte(invisible)) {
+            t.Fatalf("a raw invisible rune %U survived in %q", []rune(invisible)[0], line)
+        }
+    }
+
+    var payload map[string]any
+    if decodeErr := json.Unmarshal(line, &payload); nil != decodeErr {
+        t.Fatalf("invalid json: %v for %q", decodeErr, line)
+    }
+
+    context, isMap := payload["context"].(map[string]any)
+    if "path /a\u202etxt.exe" != payload["message"] || false == isMap || "x\u2066y\u200bz" != context["header"] {
+        t.Fatalf("expected the record decoded to the values given, got %#v", payload)
+    }
+}
+
 func TestJsonLogger_SpellsTheC1BlockAsJsonEscapes(t *testing.T) {
     logger, buffer := testNewJsonLogger()
 

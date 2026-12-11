@@ -214,7 +214,8 @@ func notificationUnderTest(t *testing.T) notificationFixture {
         },
         melodycontainer.RegisterOptions{},
     )
-    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance)
+    /* the view counters share the catalogue's cache here, so a test reads them where it primed them */
+    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance, cacheInstance)
     melodycontainer.MustRegister(
         containerInstance,
         ServiceCatalogNotificationHub,
@@ -273,7 +274,7 @@ func receivedNotification(t *testing.T, page *melodyhttp.ServerSentEventSubscrib
     return catalogNotification{}
 }
 
-func registerNamespacedCaches(containerInstance melodycontainercontract.Container, catalogue melodycachecontract.Cache, currency melodycachecontract.Cache) {
+func registerNamespacedCaches(containerInstance melodycontainercontract.Container, catalogue melodycachecontract.Cache, currency melodycachecontract.Cache, productView melodycachecontract.Cache) {
     melodycontainer.MustRegister(
         containerInstance,
         examplecache.ServiceCatalogueCache,
@@ -290,12 +291,11 @@ func registerNamespacedCaches(containerInstance melodycontainercontract.Containe
         },
         melodycontainer.RegisterOptions{},
     )
-    /* the view counters share the catalogue's cache here, so a test reads them where it primed them */
     melodycontainer.MustRegister(
         containerInstance,
         examplecache.ServiceProductViewCache,
         func(resolver melodycontainercontract.Resolver) (examplecache.ProductViewCache, error) {
-            return catalogue, nil
+            return productView, nil
         },
         melodycontainer.RegisterOptions{},
     )
@@ -305,6 +305,7 @@ type namespacedFixture struct {
     application     melodycachecontract.Cache
     catalogue       melodycachecontract.Cache
     currency        melodycachecontract.Cache
+    productView     melodycachecontract.Cache
     runtimeInstance melodycontainercontract.Runtime
 }
 
@@ -324,6 +325,11 @@ func namespacedUnderTest(t *testing.T) namespacedFixture {
         t.Fatalf("currency namespace: %v", currencyErr)
     }
 
+    productView, productViewErr := examplecache.NewNamespacedCache(backend, examplecache.NewGobSerializer(), examplecache.StoreProductView)
+    if nil != productViewErr {
+        t.Fatalf("product view store: %v", productViewErr)
+    }
+
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
     t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
     melodycontainer.MustRegister(
@@ -334,12 +340,13 @@ func namespacedUnderTest(t *testing.T) namespacedFixture {
         },
         melodycontainer.RegisterOptions{},
     )
-    registerNamespacedCaches(containerInstance, catalogue, currency)
+    registerNamespacedCaches(containerInstance, catalogue, currency, productView)
 
     return namespacedFixture{
         application:     application,
         catalogue:       catalogue,
         currency:        currency,
+        productView:     productView,
         runtimeInstance: melodyruntime.NewRun(context.Background(), containerInstance.NewScope()),
     }
 }
@@ -347,7 +354,7 @@ func namespacedUnderTest(t *testing.T) namespacedFixture {
 func (instance namespacedFixture) plant(t *testing.T, key string) {
     t.Helper()
 
-    for _, cacheInstance := range []melodycachecontract.Cache{instance.application, instance.catalogue, instance.currency} {
+    for _, cacheInstance := range []melodycachecontract.Cache{instance.application, instance.catalogue, instance.currency, instance.productView} {
         if setErr := cacheInstance.Set(exampleTestRuntime(), key, "planted", melodybound.Of(time.Hour), melodycachecontract.SetOptions{}); nil != setErr {
             t.Fatalf("planting %s: %v", key, setErr)
         }
@@ -356,7 +363,7 @@ func (instance namespacedFixture) plant(t *testing.T, key string) {
 
 func (instance namespacedFixture) heldBy(key string) map[string]bool {
     held := map[string]bool{}
-    for name, cacheInstance := range map[string]melodycachecontract.Cache{"application": instance.application, "catalogue": instance.catalogue, "currency": instance.currency} {
+    for name, cacheInstance := range map[string]melodycachecontract.Cache{"application": instance.application, "catalogue": instance.catalogue, "currency": instance.currency, "productView": instance.productView} {
         held[name], _ = cacheInstance.Has(exampleTestRuntime(), key)
     }
 

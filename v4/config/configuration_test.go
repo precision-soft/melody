@@ -514,22 +514,23 @@ func TestRegisterRuntime_BeforeBootLeavesAForwardReferenceForTheBootPass(t *test
     }
 }
 
+/* names no secret name pattern matches, so only the declaration can mark */
 func TestRegisterRuntimeSecret_MarksOnlyTheDeclaredParameter(t *testing.T) {
     configuration := newResolvedConfiguration(
         t,
         map[string]string{
             "CLIENT_ID":     "public-identifier",
-            "CLIENT_SECRET": "P4ssPhrase",
+            "CLIENT_CIPHER": "P4ssPhrase",
         },
         func(configuration *Configuration) {
             configuration.RegisterRuntime("app.client_id", "%env(CLIENT_ID)%")
-            configuration.RegisterRuntimeSecret("app.client_secret", "%env(CLIENT_SECRET)%")
+            configuration.RegisterRuntimeSecret("app.client_cipher", "%env(CLIENT_CIPHER)%")
         },
     )
 
     expectations := map[string]bool{
         "app.client_id":     false,
-        "app.client_secret": true,
+        "app.client_cipher": true,
     }
 
     for name, expectedSecret := range expectations {
@@ -558,17 +559,18 @@ func TestRegisterRuntimeSecret_LeavesTheValueIntact(t *testing.T) {
     }
 }
 
+/* names no secret name pattern matches, so only the declaration and its travel can mark */
 func TestRegisterRuntimeSecret_PropagatesToParametersThatReadIt(t *testing.T) {
     configuration := newResolvedConfiguration(
         t,
-        map[string]string{"DATABASE_PASSWORD": "P4ssPhrase"},
+        map[string]string{"DATABASE_CIPHER": "P4ssPhrase"},
         func(configuration *Configuration) {
-            configuration.RegisterRuntimeSecret("database.password", "%env(DATABASE_PASSWORD)%")
-            configuration.RegisterRuntime("database.dsn", "postgres://app:%database.password%@db:5432/app")
+            configuration.RegisterRuntimeSecret("database.cipher", "%env(DATABASE_CIPHER)%")
+            configuration.RegisterRuntime("database.address", "postgres://app:%database.cipher%@db:5432/app")
         },
     )
 
-    dsnParameter := configuration.Get("database.dsn")
+    dsnParameter := configuration.Get("database.address")
     if nil == dsnParameter {
         t.Fatalf("expected the dsn parameter to exist")
     }
@@ -809,32 +811,6 @@ func TestRuntimeParameter_ConversionErrorNamesTheParameter(t *testing.T) {
 func TestMain(mainInstance *testing.M) {
     log.SetOutput(io.Discard)
     os.Exit(mainInstance.Run())
-}
-
-func newResolvedConfiguration(
-    t *testing.T,
-    environmentValues map[string]string,
-    declare func(configuration *Configuration),
-) *Configuration {
-    t.Helper()
-
-    configuration, newConfigurationErr := NewConfiguration(
-        &Environment{values: environmentValues},
-        "/srv/app",
-        ConfigurationConfig{},
-    )
-    if nil != newConfigurationErr {
-        t.Fatalf("expected the configuration to build, got %v", newConfigurationErr)
-    }
-
-    declare(configuration)
-
-    resolveErr := configuration.Resolve()
-    if nil != resolveErr {
-        t.Fatalf("expected the parameters to resolve, got %v", resolveErr)
-    }
-
-    return configuration
 }
 
 func TestRegisterRuntime_ALateParameterInheritsTheSecretMarkOfTheEnvironmentKeyItReads(t *testing.T) {

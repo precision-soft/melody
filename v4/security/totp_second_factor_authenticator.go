@@ -253,7 +253,7 @@ func (instance *TotpSecondFactorAuthenticator) verifyPresentedFactor(
         return instance.authenticateWithTotpCode(runtimeInstance, request, token, secret, code)
     }
 
-    redeemed, _, recoveryErr := instance.tryRecoveryCode(runtimeInstance, request, token)
+    redeemed, recoveryErr := instance.tryRecoveryCode(runtimeInstance, request, token)
     if nil != recoveryErr {
         return nil, recoveryErr
     }
@@ -361,20 +361,20 @@ func (instance *TotpSecondFactorAuthenticator) authenticateWithTotpCode(
     return token, nil
 }
 
-/* tryRecoveryCode redeems a single-use recovery code supplied on the recovery header when the enrollment store implements TwoFactorRecoveryStore, and reports whether one was accepted and consumed and whether one was supplied. A store without that door answers neither: the header is not read, so the caller answers the plain challenge rather than the rejected form. The store enforces single use atomically, so no replay-guard entry is recorded. */
+/* a store without TwoFactorRecoveryStore answers false and the header is not read; the store enforces single use, so no replay-guard entry is recorded */
 func (instance *TotpSecondFactorAuthenticator) tryRecoveryCode(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
     token securitycontract.Token,
-) (bool, bool, error) {
+) (bool, error) {
     recoveryStore, supportsRecovery := instance.enrollments.(securitycontract.TwoFactorRecoveryStore)
     if false == supportsRecovery {
-        return false, false, nil
+        return false, nil
     }
 
     recoveryCode := request.Header(instance.recoveryHeaderName)
     if "" == recoveryCode {
-        return false, false, nil
+        return false, nil
     }
 
     redeemed, redeemErr := recoveryStore.RedeemRecoveryCode(
@@ -383,10 +383,10 @@ func (instance *TotpSecondFactorAuthenticator) tryRecoveryCode(
         recoveryCode,
     )
     if nil != redeemErr {
-        return false, true, storeFailure("could not redeem the two-factor recovery code", redeemErr)
+        return false, storeFailure("could not redeem the two-factor recovery code", redeemErr)
     }
 
-    return redeemed, true, nil
+    return redeemed, nil
 }
 
 /* codeAlreadyUsed records an accepted code through the replay guard and reports whether it was already used within its validity window. It relies on the constructor always installing a guard, so a literal without one fails loudly instead of disabling replay protection. The nonce keys on the normalized code, as Verify compares it, so a captured code cannot be replayed by re-spacing it. */

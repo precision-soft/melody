@@ -8,7 +8,6 @@ import (
     "net"
     nethttp "net/http"
     "net/netip"
-    "slices"
     "sort"
     "strconv"
     "sync"
@@ -513,7 +512,7 @@ func (instance *SlidingWindowLimiter) Reset(runtimeInstance containercontract.Ru
     return nil
 }
 
-/* Refund drops up to units of the key's most recent marks while the window options.Window names is still held. */
+/* Refund drops up to units of the key's most recent marks stamped with the window options.Window names, while that window is still held. */
 func (instance *SlidingWindowLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
     if refusalErr := containercontract.RefuseNilRuntime(runtimeInstance, "middleware.SlidingWindowLimiter.Refund"); nil != refusalErr {
         return refusalErr
@@ -548,16 +547,32 @@ func (instance *SlidingWindowLimiter) Refund(runtimeInstance containercontract.R
         return nil
     }
 
-    /* a Reset since drops the named mark, so the marks a later call left are not taken for it */
-    if false == slices.ContainsFunc(window.requests[liveFrom:], func(mark time.Time) bool { return markedAt == mark.UnixNano() }) {
+    /* only the named marks are dropped, so a later call's marks stay charged and a Reset since leaves nothing to take */
+    refunded := 0
+    kept := window.requests[:liveFrom]
+    for index := len(window.requests) - 1; index >= liveFrom; index-- {
+        if refunded < units && markedAt == window.requests[index].UnixNano() {
+            refunded++
+        }
+    }
+
+    if 0 == refunded {
         return nil
     }
 
-    refunded := min(units, len(window.requests)-liveFrom)
-    window.requests = window.requests[:len(window.requests)-refunded]
-    if 0 < refunded {
-        instance.room.forgetSpent()
+    remaining := refunded
+    for _, mark := range window.requests[liveFrom:] {
+        if 0 < remaining && markedAt == mark.UnixNano() {
+            remaining--
+
+            continue
+        }
+
+        kept = append(kept, mark)
     }
+
+    window.requests = kept
+    instance.room.forgetSpent()
 
     return nil
 }

@@ -9,28 +9,14 @@ import (
     "encoding/pem"
     "errors"
     "strings"
-    "sync"
     "testing"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
-
-func signJwtHs256(secret []byte, claims map[string]any) string {
-    headerJson, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": "JWT"})
-    payloadJson, _ := json.Marshal(claims)
-
-    signingInput := base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
-
-    mac := hmac.New(sha256.New, secret)
-    mac.Write([]byte(signingInput))
-
-    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
 
 func signJwtWithAlg(secret []byte, algorithm string, claims map[string]any) string {
     headerJson, _ := json.Marshal(map[string]any{"alg": algorithm, "typ": "JWT"})
@@ -111,10 +97,13 @@ func TestJwtTokenValidator_RejectsOutOfRangeExp(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
     validator := newTestJwtValidator(secret, JwtConfig{})
 
-    tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": 1e19})
+    /* 1e15 and -1 fit an int64, so only the range guard refuses them; 1e19 would also be refused as expired after the overflow */
+    for _, exp := range []float64{1e15, -1, 1e19} {
+        tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": exp})
 
-    if _, validateErr := validator.Validate(testRuntime(), tokenString); nil == validateErr {
-        t.Fatalf("expected an out-of-range exp to be rejected")
+        if _, validateErr := validator.Validate(testRuntime(), tokenString); nil == validateErr || "jwt exp claim is malformed" != validateErr.Error() {
+            t.Fatalf("expected the out-of-range exp %v refused as malformed, got %v", exp, validateErr)
+        }
     }
 }
 
@@ -497,53 +486,6 @@ func TestJwtTokenValidator_PopulatesScopeClaim(t *testing.T) {
     }
 }
 
-type revocationGenerationStoreStub struct {
-    mutex       sync.Mutex
-    generations map[string]uint64
-    failure     error
-    askedUser   string
-    askedDevice string
-}
-
-func (instance *revocationGenerationStoreStub) RevokeAll(
-    _ containercontract.Runtime,
-    userIdentifier string,
-    options securitycontract.RevocationOptions,
-) (securitycontract.RevocationGeneration, error) {
-    instance.mutex.Lock()
-    if nil == instance.generations {
-        instance.generations = map[string]uint64{}
-    }
-
-    instance.generations[userIdentifier+"|"+options.DeviceIdentifier] += 1
-    instance.mutex.Unlock()
-
-    return instance.RevocationGeneration(nil, userIdentifier, options)
-}
-
-func (instance *revocationGenerationStoreStub) RevocationGeneration(
-    _ containercontract.Runtime,
-    userIdentifier string,
-    options securitycontract.RevocationOptions,
-) (securitycontract.RevocationGeneration, error) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.askedUser = userIdentifier
-    instance.askedDevice = options.DeviceIdentifier
-
-    if nil != instance.failure {
-        return securitycontract.RevocationGeneration{}, instance.failure
-    }
-
-    generation := securitycontract.RevocationGeneration{User: instance.generations[userIdentifier+"|"], Incarnation: "stub-incarnation"}
-    if "" != options.DeviceIdentifier {
-        generation.Device = instance.generations[userIdentifier+"|"+options.DeviceIdentifier]
-    }
-
-    return generation, nil
-}
-
 /* the claim JwtIssuer writes from a generation */
 func generationClaim(generation securitycontract.RevocationGeneration) map[string]any {
     return map[string]any{"user": generation.User, "device": generation.Device, "incarnation": generation.Incarnation}
@@ -823,18 +765,6 @@ func TestNewJwtTokenValidator_RefusesATypedNilStoreAndANegativeLeeway(t *testing
     })
 }
 
-func signJwtWithHeader(secret []byte, header map[string]any, claims map[string]any) string {
-    headerJson, _ := json.Marshal(header)
-    payloadJson, _ := json.Marshal(claims)
-
-    signingInput := base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
-
-    mac := hmac.New(sha256.New, secret)
-    mac.Write([]byte(signingInput))
-
-    return signingInput + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-
 func TestNewJwtTokenValidator_RefusesAnUnlimitedOrTooWideLeeway(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
 
@@ -975,10 +905,6 @@ func TestJwtTokenValidator_SubjectRefusalNamesTheClaimAndItsThreeShapes(t *testi
             }
         })
     }
-}
-
-func keySetTestClaims() map[string]any {
-    return map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()}
 }
 
 func hs256Key(secret string) securitycontract.JwtKey {
@@ -1179,13 +1105,6 @@ func TestJwtTokenValidator_AShortKeyOfACustomSetVerifiesNothing(t *testing.T) {
     if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
         t.Fatalf("expected a 32-byte key to verify, got %v", validateErr)
     }
-}
-
-func jwtTestSigningInput(header map[string]any, claims map[string]any) string {
-    headerJson, _ := json.Marshal(header)
-    payloadJson, _ := json.Marshal(claims)
-
-    return base64.RawURLEncoding.EncodeToString(headerJson) + "." + base64.RawURLEncoding.EncodeToString(payloadJson)
 }
 
 func TestJwtTokenValidator_AnHs256TokenOverAnAsymmetricKeyIsRefused(t *testing.T) {

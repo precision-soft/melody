@@ -932,31 +932,6 @@ func TestRunHeartbeatOnlyMessageInStdout(t *testing.T) {
     }
 }
 
-type fakeTemplate struct {
-    name    string
-    content string
-    called  *int
-}
-
-func (instance *fakeTemplate) Name() string {
-    return instance.name
-}
-
-func (instance *fakeTemplate) Render(entries []Entry, options RenderOptions) (string, error) {
-    if nil != instance.called {
-        *instance.called++
-    }
-    return instance.content, nil
-}
-
-func (instance *fakeTemplate) OwnershipMarker(applicationName string) string {
-    return ""
-}
-
-func (instance *fakeTemplate) RendersUserColumn() bool {
-    return true
-}
-
 func TestInstallTemplate_AddsToRegistry(t *testing.T) {
     command := newGenerateCommandForTest(nil)
 

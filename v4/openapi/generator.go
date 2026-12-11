@@ -624,29 +624,6 @@ func pathItemCarriesMethod(method string) bool {
     return false
 }
 
-func operationFor(pathItem *PathItem, method string) *Operation {
-    switch strings.ToUpper(method) {
-    case nethttp.MethodGet:
-        return pathItem.Get
-    case nethttp.MethodPost:
-        return pathItem.Post
-    case nethttp.MethodPut:
-        return pathItem.Put
-    case nethttp.MethodPatch:
-        return pathItem.Patch
-    case nethttp.MethodDelete:
-        return pathItem.Delete
-    case nethttp.MethodOptions:
-        return pathItem.Options
-    case nethttp.MethodHead:
-        return pathItem.Head
-    case nethttp.MethodTrace:
-        return pathItem.Trace
-    }
-
-    return nil
-}
-
 func assignOperation(pathItem *PathItem, method string, operation *Operation) {
     switch strings.ToUpper(method) {
     case nethttp.MethodGet:

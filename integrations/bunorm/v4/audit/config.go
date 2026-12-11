@@ -130,7 +130,12 @@ const auditSchemaLockKey = int64(0x6d656c6f61756474)
 
 func (instance *Registry) ensureSchemaOn(ctx context.Context, database bun.IDB, dialectName dialect.Name) error {
     /* named unquoted as the audit tables are, a plain identifier validated at construction, so PostgreSQL folds a mixed-case name alike for both */
-    if _, transactionErr := database.NewCreateTable().Model((*Transaction)(nil)).ModelTableExpr(instance.transactionTable).IfNotExists().Exec(ctx); nil != transactionErr {
+    var transactionSchema any = (*Transaction)(nil)
+    if dialect.MySQL == dialectName {
+        transactionSchema = (*mysqlTransactionSchema)(nil)
+    }
+
+    if _, transactionErr := database.NewCreateTable().Model(transactionSchema).ModelTableExpr(instance.transactionTable).IfNotExists().Exec(ctx); nil != transactionErr {
         return exception.NewError("could not create the audit transaction table", map[string]any{"table": instance.transactionTable}, transactionErr)
     }
 

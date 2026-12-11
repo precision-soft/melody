@@ -7,7 +7,6 @@ import (
     "time"
 
     melodyconfig "github.com/precision-soft/melody/v4/config"
-    "github.com/redis/rueidis"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
@@ -17,10 +16,6 @@ import (
     "github.com/precision-soft/melody/v4/session"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
-
-type fakeClient struct {
-    rueidis.Client
-}
 
 type spyServiceRegistrar struct {
     names   []string

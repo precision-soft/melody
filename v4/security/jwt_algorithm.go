@@ -250,10 +250,10 @@ func verifyJwtSignature(key securitycontract.JwtKey, signingInput string, signat
         return false
     }
 
-    r := new(big.Int).SetBytes(signature[:es256CoordinateLength])
-    s := new(big.Int).SetBytes(signature[es256CoordinateLength:])
+    signatureR := new(big.Int).SetBytes(signature[:es256CoordinateLength])
+    signatureS := new(big.Int).SetBytes(signature[es256CoordinateLength:])
 
-    return ecdsa.Verify(publicKey.(*ecdsa.PublicKey), digest[:], r, s)
+    return ecdsa.Verify(publicKey.(*ecdsa.PublicKey), digest[:], signatureR, signatureS)
 }
 
 func signHmacSha256(signingInput string, secret []byte) []byte {

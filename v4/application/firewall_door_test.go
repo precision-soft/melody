@@ -19,7 +19,6 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/security"
-    securityconfig "github.com/precision-soft/melody/v4/security/config"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/precision-soft/melody/v4/session"
 )
@@ -118,29 +117,6 @@ func TestFirewallDoor_ARouteOnAnotherPathIsAdmitted(t *testing.T) {
 
 const firewallDoorBootChildVariable = "MELODY_TEST_FIREWALL_DOOR_BOOT_CHILD"
 
-type firewallDoorTestModule struct {
-    fakeModule
-    pattern string
-}
-
-func (instance *firewallDoorTestModule) RegisterSecurity(builder *securityconfig.Builder) {
-    builder.SetGlobal(securityconfig.GlobalConfig{AccessControl: openAccessControl()})
-    builder.AddFirewall(
-        "main",
-        security.NewPathPrefixMatcher("/"),
-        security.NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-            return security.NewAnonymousToken(), nil
-        }, security.ResolverTokenSourceConfig{}),
-        securityconfig.FirewallConfig{Login: securityconfig.LoginConfig{Path: "/login/check", Name: "door.login", Handler: &firewallDoorTestLoginHandler{}, LimiterDisabled: true}},
-    )
-}
-
-func (instance *firewallDoorTestModule) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel) {
-    if "" != instance.pattern {
-        kernelInstance.HttpRouter().Handle(instance.pattern, bootCollisionTestHandler(), http.RouteOptions{Name: "colliding", Methods: []string{nethttp.MethodGet}})
-    }
-}
-
 func TestBoot_PublishesADeclaredDoor(t *testing.T) {
     application := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
     application.RegisterModule(&firewallDoorTestModule{fakeModule: fakeModule{name: "door"}})
@@ -223,27 +199,6 @@ func TestFirewallDoor_ARouteOnTheCsrfTokenPathIsReported(t *testing.T) {
     if 1 != len(application.bootCollisions) || false == strings.Contains(application.bootCollisions[0].name, `"door.csrfToken"`) {
         t.Fatalf("expected the route on the token path reported against the token door, got %+v", application.bootCollisions)
     }
-}
-
-type csrfApplicationTestModule struct {
-    fakeModule
-    csrf security.CsrfConfig
-}
-
-func (instance *csrfApplicationTestModule) RegisterSecurity(builder *securityconfig.Builder) {
-    builder.SetGlobal(securityconfig.GlobalConfig{AccessControl: openAccessControl(), Csrf: instance.csrf})
-    builder.AddFirewall(
-        "main",
-        security.NewPathPrefixMatcher("/"),
-        security.NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-            return security.NewAnonymousToken(), nil
-        }, security.ResolverTokenSourceConfig{}),
-        securityconfig.FirewallConfig{},
-    )
-}
-
-func (instance *csrfApplicationTestModule) RegisterHttpRoutes(kernelInstance kernelcontract.Kernel) {
-    kernelInstance.HttpRouter().Handle("/account", bootCollisionTestHandler(), http.RouteOptions{Name: "account", Methods: []string{nethttp.MethodPost}})
 }
 
 func serveCsrfApplicationWrite(t *testing.T, csrf security.CsrfConfig, headers map[string]string) int {

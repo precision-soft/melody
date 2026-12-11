@@ -31,16 +31,35 @@ func dispatchCommitted(
     entityId string,
     cacheKeyList ...string,
 ) {
+    dispatchCommittedAcross(runtimeInstance, eventDispatcher, eventName, payload, entityId, committedCacheKeys{cache: cacheInstance, keys: cacheKeyList})
+}
+
+type committedCacheKeys struct {
+    cache melodycachecontract.Cache
+    keys  []string
+}
+
+/* each store drops its own keys, since a write may change entries in several caches */
+func dispatchCommittedAcross(
+    runtimeInstance melodycontainercontract.Runtime,
+    eventDispatcher melodyeventcontract.EventDispatcher,
+    eventName string,
+    payload any,
+    entityId string,
+    stores ...committedCacheKeys,
+) {
     _, dispatchErr := eventDispatcher.DispatchName(runtimeInstance, eventName, payload)
     if nil == dispatchErr {
         return
     }
 
     failureErr := dispatchErr
-    detachedCache := melodycache.For(detachedRuntime(runtimeInstance, runtimeInstance.Context()), cacheInstance)
-    for _, cacheKey := range cacheKeyList {
-        if deleteErr := detachedCache.Delete(cacheKey); nil != deleteErr {
-            failureErr = errors.Join(failureErr, deleteErr)
+    for _, store := range stores {
+        detachedCache := melodycache.For(detachedRuntime(runtimeInstance, runtimeInstance.Context()), store.cache)
+        for _, cacheKey := range store.keys {
+            if deleteErr := detachedCache.Delete(cacheKey); nil != deleteErr {
+                failureErr = errors.Join(failureErr, deleteErr)
+            }
         }
     }
 

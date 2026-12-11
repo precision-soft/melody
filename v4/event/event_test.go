@@ -1,44 +1,12 @@
 package event
 
 import (
-    "context"
     "testing"
     "time"
 
     "github.com/precision-soft/melody/v4/clock"
-    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
-    "github.com/precision-soft/melody/v4/container"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/internal/testhelper"
-    "github.com/precision-soft/melody/v4/logging"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
-
-func testNewEventDispatcher() (*EventDispatcher, clockcontract.Clock) {
-    clockInstance := clock.NewSystemClock()
-    dispatcher := NewEventDispatcher(EventDispatcherConfig{Clock: clockInstance})
-
-    return dispatcher, clockInstance
-}
-
-func newEventDispatcherAdapterTestRuntime(t *testing.T) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    scope := serviceContainer.NewScope()
-
-    err := serviceContainer.Register(
-        logging.ServiceLogger,
-        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
-            return logging.NewNopLogger(), nil
-        },
-        container.RegisterOptions{},
-    )
-    if nil != err {
-        t.Fatalf("unexpected error: %v", err)
-    }
-
-    return runtime.NewRun(context.Background(), scope)
-}
 
 func TestEvent_StopPropagation(t *testing.T) {
     eventInstance := NewEvent("e", nil, clock.NewSystemClock().Now())

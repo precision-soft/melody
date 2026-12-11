@@ -10,7 +10,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/security"
     "github.com/precision-soft/melody/v4/security/accesscontrol"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
@@ -110,27 +109,6 @@ func TestCompile_RefusesATypedNilOverrideDependency(t *testing.T) {
             }
         })
     }
-}
-
-type typedNilEntryPointProbe struct {
-}
-
-func (instance *typedNilEntryPointProbe) Start(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-) (httpcontract.Response, error) {
-    return nil, nil
-}
-
-type typedNilDeniedHandlerProbe struct {
-}
-
-func (instance *typedNilDeniedHandlerProbe) Handle(
-    runtimeInstance containercontract.Runtime,
-    request httpcontract.Request,
-    decisionErr error,
-) (httpcontract.Response, error) {
-    return nil, nil
 }
 
 func TestCompile_RefusesANilRule(t *testing.T) {
@@ -743,19 +721,6 @@ func TestCompile_TheFirewallsChallengeIsHandedToTheCompiledOneAndDefaulted(t *te
             t.Fatalf("expected %q, got %q", expected, actual)
         }
     }
-}
-
-type fixedVoteVoter struct {
-    attribute string
-    result    securitycontract.VoteResult
-}
-
-func (instance *fixedVoteVoter) Supports(attribute string, subject any) bool {
-    return instance.attribute == attribute
-}
-
-func (instance *fixedVoteVoter) Vote(runtimeInstance containercontract.Runtime, token securitycontract.Token, attribute string, subject any) (securitycontract.VoteResult, error) {
-    return instance.result, nil
 }
 
 func TestCompile_TheRoleHierarchyUpgradeKeepsTheManagersStrategyAndConfig(t *testing.T) {

@@ -98,18 +98,6 @@ func (instance *channelOpenGate) settle(connection *amqp091.Connection) {
     instance.forgetIdle(connection, slot)
 }
 
-func (instance *channelOpenGate) pendingOn(connection *amqp091.Connection) int {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    slot := instance.connections[connection]
-    if nil == slot {
-        return 0
-    }
-
-    return slot.pending
-}
-
 /* a replaced connection's slot goes once its last open settled, so the map holds no connection past its use */
 func (instance *channelOpenGate) forgetIdle(connection *amqp091.Connection, slot *channelOpenSlot) {
     if nil == slot.turn && 0 == slot.pending {
@@ -117,7 +105,7 @@ func (instance *channelOpenGate) forgetIdle(connection *amqp091.Connection, slot
     }
 }
 
-/* openWithin opens through the gate: one open per connection runs at a time, an abandoned one is closed within closeBound when it settles, and the gate refuses while it is pending */
+/* openWithin opens through the gate: one open per connection runs at a time, an abandoned one is closed within its budget when it settles, and the gate refuses while it is pending */
 func (instance *channelOpenGate) openWithin(
     ctx context.Context,
     budget time.Duration,
@@ -156,7 +144,7 @@ func (instance *channelOpenGate) openWithin(
         /* the caller left, the open did not: it keeps its turn until it answers or its budget ends, so a healthy open a cancelled caller left is not counted abandoned */
         go instance.finishLeftOpen(connection, budget, deadline, answered)
 
-        return nil, channelOpenAnswered, context.Cause(ctx)
+        return nil, channelOpenLeft, context.Cause(ctx)
     }
 }
 

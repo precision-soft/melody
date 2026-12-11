@@ -1128,14 +1128,6 @@ func TestRedisTokenStore_AWriteInFlightEndsAtTheRuntimesDeadline(t *testing.T) {
     }
 }
 
-type lapsedDeadlineContext struct {
-    context.Context
-}
-
-func (instance lapsedDeadlineContext) Deadline() (time.Time, bool) {
-    return time.Now().Add(-time.Second), true
-}
-
 func TestRedisTokenStore_ACallersPassedDeadlineIsNotTheCallTimeout(t *testing.T) {
     store := NewTokenStore(newTestConnection(newTokenStoreClient(t)), TokenStoreConfig{Prefix: "melody:token:test:lapsed"})
 

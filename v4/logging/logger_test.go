@@ -578,13 +578,6 @@ func TestLogError_AnErrorWhoseMessagePanicsStillProducesARecord(t *testing.T) {
     }
 }
 
-type panickingMessageError struct {
-}
-
-func (instance *panickingMessageError) Error() string {
-    panic("the error message dereferences a nil field")
-}
-
 func TestLogError_NilLogger_RendersACyclicExceptionContextWithTheCycleMarker(t *testing.T) {
     defer boundTextValueStack()()
 

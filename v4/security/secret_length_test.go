@@ -1,126 +1,16 @@
 package security
 
 import (
-    "context"
     "fmt"
     "strings"
-    "sync"
     "testing"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/container"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
 )
 
 const thirtyTwoByteSecret = "a-secret-of-exactly-32-bytes-ok!"
-
-type customHmacSecretProvider struct {
-    secret          []byte
-    keyId           string
-    application     string
-    currentKeyIdErr error
-    secretErr       error
-    applicationErr  error
-    mutex           sync.Mutex
-    seenRuntimes    []containercontract.Runtime
-}
-
-func (instance *customHmacSecretProvider) record(runtimeInstance containercontract.Runtime) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.seenRuntimes = append(instance.seenRuntimes, runtimeInstance)
-}
-
-func (instance *customHmacSecretProvider) runtimesSeen() []containercontract.Runtime {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    return append([]containercontract.Runtime{}, instance.seenRuntimes...)
-}
-
-func (instance *customHmacSecretProvider) currentKeyIdValue() string {
-    if "" == instance.keyId {
-        return "key-custom"
-    }
-
-    return instance.keyId
-}
-
-func (instance *customHmacSecretProvider) CurrentKeyId(runtimeInstance containercontract.Runtime) (string, error) {
-    instance.record(runtimeInstance)
-
-    if nil != instance.currentKeyIdErr {
-        return "", instance.currentKeyIdErr
-    }
-
-    return instance.currentKeyIdValue(), nil
-}
-
-func (instance *customHmacSecretProvider) Secret(runtimeInstance containercontract.Runtime, keyId string) ([]byte, bool, error) {
-    instance.record(runtimeInstance)
-
-    if nil != instance.secretErr {
-        return nil, false, instance.secretErr
-    }
-
-    if instance.currentKeyIdValue() != keyId {
-        return nil, false, nil
-    }
-
-    return append([]byte{}, instance.secret...), true, nil
-}
-
-func (instance *customHmacSecretProvider) ApplicationForKeyId(runtimeInstance containercontract.Runtime, keyId string) (string, bool, error) {
-    instance.record(runtimeInstance)
-
-    if nil != instance.applicationErr {
-        return "", false, instance.applicationErr
-    }
-
-    if instance.currentKeyIdValue() != keyId {
-        return "", false, nil
-    }
-
-    if "" != instance.application {
-        return instance.application, true, nil
-    }
-
-    return "wms-service", true, nil
-}
-
-func expectShortSecretRefusal(t *testing.T, key string, field string, secretLength int, minimumLength int, keyId string, callback func()) {
-    t.Helper()
-
-    defer func() {
-        t.Helper()
-
-        refusal, isRefusal := recover().(*exception.Error)
-        if false == isRefusal {
-            t.Fatalf("expected a refusal naming %s", field)
-        }
-
-        context := refusal.Context()
-        if field != context[key] || secretLength != context["secretLength"] || minimumLength != context["minimumLength"] {
-            t.Fatalf("expected %s refused at %d under %d, got %q %v", field, secretLength, minimumLength, refusal.Message(), context)
-        }
-
-        if "" != keyId && keyId != context["keyId"] {
-            t.Fatalf("expected the key id %q named, got %v", keyId, context)
-        }
-
-        for _, value := range context {
-            if rendered, isString := value.(string); true == isString && true == strings.Contains(rendered, "short") {
-                t.Fatalf("expected the secret never named, got %v", context)
-            }
-        }
-    }()
-
-    callback()
-}
 
 func TestNewStaticHmacSecretProvider_RefusesAShortSecretOfAnyKey(t *testing.T) {
     expectShortSecretRefusal(t, "field", "HmacKeyRing.Keys", 9, 32, "key-previous", func() {
@@ -232,6 +122,3 @@ func TestHmacEnvelopeSigner_RefusesToSignWithAShortSecret(t *testing.T) {
     })
 }
 
-func hmacTestRuntime() containercontract.Runtime {
-    return runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
-}

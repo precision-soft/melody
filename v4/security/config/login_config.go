@@ -1,9 +1,7 @@
 package config
 
 import (
-    stdpath "path"
     "strings"
-    "unicode"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -148,7 +146,7 @@ func validateFirewallDoor(firewallName string, door firewallDoorDeclaration) err
         return firewallDoorRefusal("a security firewall door declares a path", firewallName, field+"Path", "")
     }
 
-    if false == firewallDoorPathIsLiteral(door.path) {
+    if false == internal.DoorPathIsLiteral(door.path) {
         return firewallDoorRefusal(firewallDoorPathNotLiteralMessage, firewallName, field+"Path", door.path)
     }
 
@@ -204,30 +202,6 @@ func firewallDoorRefusal(message string, firewallName string, field string, valu
         },
         nil,
     )
-}
-
-func firewallDoorPathIsLiteral(path string) bool {
-    if false == strings.HasPrefix(path, "/") || true == strings.ContainsAny(path, "%?#\\") || true == strings.ContainsFunc(path, unicode.IsSpace) {
-        return false
-    }
-
-    if "/" == path {
-        return true
-    }
-
-    declaredPath := strings.TrimSuffix(path, "/")
-    if stdpath.Clean(declaredPath) != declaredPath {
-        return false
-    }
-
-    for _, segment := range strings.Split(declaredPath, "/") {
-        /* {name} too: the router refuses that foreign parameter syntax, so the door would never be served */
-        if true == strings.HasPrefix(segment, ":") || true == strings.HasPrefix(segment, "*") || (true == strings.HasPrefix(segment, "{") && true == strings.HasSuffix(segment, "}")) {
-            return false
-        }
-    }
-
-    return true
 }
 
 func firewallDoorName(declaredName string, path string, firewallName string, door string) string {

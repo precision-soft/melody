@@ -24,14 +24,6 @@ func TestFrameworkEnvironmentKeys_EachKeyFeedsOneKernelParameter(t *testing.T) {
     }
 }
 
-func frameworkParameter(key string) string {
-    if declared, isFrameworkKey := frameworkEnvironmentKeyIndex[key]; true == isFrameworkKey {
-        return declared.Parameter
-    }
-
-    return key
-}
-
 func TestFrameworkEnvironmentKeys_AKeyFeedsItsKernelParameter_AnUndeclaredLineIsNoParameter(t *testing.T) {
     configuration := mustConfigurationFromValues(t, map[string]string{EnvironmentNameKey: EnvironmentProduction, SecretKey: "0123456789abcdef0123456789abcdef", "APP_UNKNOWN_KEY": "x"})
 

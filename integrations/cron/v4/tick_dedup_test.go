@@ -35,10 +35,6 @@ func newTickDedupRunner(command clicontract.Command, entry EntryConfig, config R
     return NewRunnerCommand(NewConfiguration().Schedule(command.Name(), entry), config)
 }
 
-func newSharedInMemoryLocker(frozenClock *clock.FrozenClock) *lock.InMemoryLocker {
-    return lock.NewInMemoryLocker(lock.InMemoryLockerConfig{Clock: frozenClock})
-}
-
 func dispatchMinute(t *testing.T, runner *RunnerCommand, runtimeInstance containercontract.Runtime, at time.Time) (dueReport, error) {
     t.Helper()
 

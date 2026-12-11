@@ -23,21 +23,6 @@ import (
     "github.com/precision-soft/melody/v4/logging"
 )
 
-func newRateLimitListenerTestRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    scope := serviceContainer.NewScope()
-    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logging.NewNopLogger(), container.OverrideOptions{})
-
-    return runtime.NewRequest(context.Background(), scope)
-}
-
-func newRateLimitListenerTestRequestEvent(runtimeInstance containercontract.Runtime) *http.KernelRequestEvent {
-    request := httptest.NewRequest(nethttp.MethodPost, "/api/item", nil)
-    request.RemoteAddr = "203.0.113.7:4711"
-
-    return http.NewKernelRequestEvent(runtimeInstance, testhelper.NewHttpTestRequestFromHttpRequest(request))
-}
-
 func TestRegisterRateLimitRequestListener_AnswersTooManyRequestsOnceTheBudgetIsGone(t *testing.T) {
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
 

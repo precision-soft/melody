@@ -2,7 +2,7 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-REPOSITORY_ROOT_DIRECTORY_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+REPOSITORY_ROOT_DIRECTORY_STRING="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ "" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
     SCRIPT_DIRECTORY_STRING="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     DEV_DIRECTORY_STRING="$(cd -P "${SCRIPT_DIRECTORY_STRING}/.." && pwd)"
@@ -260,7 +260,7 @@ RACE_SUITE_SPECIFICATION_STRING_LIST=(
     ". ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/..."
     "v2 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/..."
     "v3 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./mailer/... ./lock/... ./messagebus/... ./validation/... ./openapi/... ./session/... ./security/... ./http/... ./internal/..."
-    "v4 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./mailer/... ./lock/... ./messagebus/... ./validation/... ./openapi/... ./session/... ./security/... ./http/... ./internal/..."
+    "v4 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./mailer/... ./lock/... ./messagebus/... ./validation/... ./openapi/... ./session/... ./security/... ./http/... ./internal/... ./storage/..."
     "integrations/cron ./..."
     "integrations/cron/v2 ./..."
     "integrations/cron/v3 ./..."
@@ -875,7 +875,7 @@ validation_cache_path_matches_embed() {
 }
 
 validation_cache_markdown_is_read_by_go() {
-    if git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" grep -q -I -E '\.md["`]' "${VALIDATION_START_TREE_HASH_STRING}" -- '*.go'; then
+    if git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" grep -q -I -E '[A-Za-z0-9_-]\.md["`]' "${VALIDATION_START_TREE_HASH_STRING}" -- '*.go' ':!.dev/validate/typecheck/'; then
         return 0
     fi
 
@@ -1189,7 +1189,7 @@ has_staged_change_in_component() {
     local COMPONENT_DIRECTORY_STRING="${1:?}"
 
     local STAGED_PATH_LIST_STRING
-    STAGED_PATH_LIST_STRING="$(git diff --cached --name-only 2>/dev/null || true)"
+    STAGED_PATH_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
     if [[ "" = "${STAGED_PATH_LIST_STRING}" ]]; then
         return 1
     fi
@@ -1405,7 +1405,7 @@ main() {
     # and the example paths its cache key names; the staged list is read whole, since grep -q leaving the pipe early
     # fails git with SIGPIPE, which pipefail turns into a skipped lane
     local HARNESS_STAGED_PATH_LIST_STRING
-    HARNESS_STAGED_PATH_LIST_STRING="$(git diff --cached --name-only 2>/dev/null || true)"
+    HARNESS_STAGED_PATH_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
     if has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/e2e" ||
         has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/validate/typecheck" ||
         grep -qE '^(\.github/workflows/ci\.yml|\.dev/validate/all\.sh|(v3/|v4/)?\.example/migration/.*|v4/\.example/(config|repository|handler/product)/.*)$' <<< "${HARNESS_STAGED_PATH_LIST_STRING}"; then
@@ -1442,7 +1442,7 @@ main() {
     # the network. The gate is on the one staged change class that can move the answer from the tree's
     # side — a go.mod or go.sum. The toolchain side moves with the image, and --all always asks.
     local STAGED_NAME_LIST_STRING
-    STAGED_NAME_LIST_STRING="$(git diff --cached --name-only 2>/dev/null || true)"
+    STAGED_NAME_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
 
     if grep -qE '(^|/)go\.(mod|sum)$|^\.dev/validate/(vulncheck|vulnmodule)\.(sh|baseline)$|^\.dev/validate/typecheck/vulnmodule/' <<<"${STAGED_NAME_LIST_STRING}"; then
         run_vulncheck_checks

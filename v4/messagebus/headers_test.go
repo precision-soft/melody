@@ -81,8 +81,9 @@ func TestValidateHeaders_TheZeroLimitsAreTheDefaults(t *testing.T) {
     }
 
     headers["one-more"] = ""
-    if false == errors.Is(ValidateHeaders(headers, HeaderLimits{}), ErrHeadersRefused) {
-        t.Fatalf("expected one header above the default count refused")
+    countErr := ValidateHeaders(headers, HeaderLimits{})
+    if false == errors.Is(countErr, ErrHeadersRefused) || "HeaderLimitsConfig.MaxCount" != exception.LogContext(countErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected one header above the default count refused naming the config field, got %v", countErr)
     }
 
     if false == errors.Is(ValidateHeaders(map[string]string{"big": strings.Repeat("v", DefaultHeaderMaxBytes)}, HeaderLimits{}), ErrHeadersRefused) {

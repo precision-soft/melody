@@ -1,25 +1,29 @@
 package pgsql
 
 import (
-    "reflect"
     "context"
     "database/sql"
     "database/sql/driver"
     "errors"
     "io"
+    "os"
+    "reflect"
     "strings"
     "sync"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/pgdialect"
-    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/uptrace/bun/driver/pgdriver"
 )
 
 func testRuntime() containercontract.Runtime {
@@ -256,4 +260,49 @@ func mustCreateLock(lock lockcontract.Lock, createErr error) lockcontract.Lock {
     }
 
     return lock
+}
+
+func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
+    t.Helper()
+
+    done := make(chan struct{})
+    go func() {
+        defer close(done)
+        callback()
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the call to return on an error chain that reaches itself")
+    }
+}
+
+func newCyclicChainError() *cyclicChainError {
+    first := &cyclicChainError{}
+    first.next = &cyclicChainError{next: first}
+
+    return first
+}
+
+func newLockRuntime() containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
+}
+
+func pgLockDatabase(t *testing.T) *bun.DB {
+    t.Helper()
+
+    dsn := os.Getenv("POSTGRES_DSN")
+    if "" == dsn {
+        t.Skip("POSTGRES_DSN not set; skipping pgsql lock integration test")
+    }
+
+    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
+    t.Cleanup(func() {
+        sqldb.Close()
+    })
+
+    return bun.NewDB(sqldb, pgdialect.New())
 }

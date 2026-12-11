@@ -1,85 +1,16 @@
 package application
 
 import (
-    "context"
     nethttp "net/http"
     "strings"
     "testing"
 
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
-    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/http"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
-
-type mapEnvironmentSource struct {
-    values map[string]string
-}
-
-func (instance *mapEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return instance.values, nil
-}
-
-func newCollisionTestConfiguration(t *testing.T) *config.Configuration {
-    t.Helper()
-
-    environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: map[string]string{}})
-    if nil != environmentErr {
-        t.Fatalf("unexpected environment error: %v", environmentErr)
-    }
-
-    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{})
-    if nil != configurationErr {
-        t.Fatalf("unexpected configuration error: %v", configurationErr)
-    }
-
-    return configuration
-}
-
-func newCollisionTestApplication(t *testing.T) *Application {
-    t.Helper()
-
-    return &Application{
-        ctx:                  context.Background(),
-        configuration:        newCollisionTestConfiguration(t),
-        kernel:               newTestKernel(),
-        cliCommands:          make([]clicontract.Command, 0),
-        moduleConfigurations: make(map[string]any),
-    }
-}
-
-type namedTestCommand struct {
-    name string
-}
-
-func (instance *namedTestCommand) Name() string {
-    return instance.name
-}
-
-func (instance *namedTestCommand) Description() string {
-    return "test command"
-}
-
-func (instance *namedTestCommand) Flags() []clicontract.Flag {
-    return nil
-}
-
-func (instance *namedTestCommand) Run(
-    runtimeInstance containercontract.Runtime,
-    commandContext *clicontract.CommandContext,
-) error {
-    return nil
-}
-
-func stringProvider(value string) func(resolver containercontract.Resolver) (string, error) {
-    return func(resolver containercontract.Resolver) (string, error) {
-        return value, nil
-    }
-}
 
 func TestBootCollision_DuplicateServiceIdIsRecordedAndFirstWins(t *testing.T) {
     application := newCollisionTestApplication(t)
@@ -352,12 +283,6 @@ func TestBootCollision_OriginNamesTheCallerNotTheFrameworkPlumbing(t *testing.T)
 
     if false == strings.Contains(application.bootCollisions[0].origin, "boot_collision_test.go") {
         t.Fatalf("expected the origin to name the registration call site, got %q", application.bootCollisions[0].origin)
-    }
-}
-
-func bootCollisionTestHandler() httpcontract.Handler {
-    return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        return nil, nil
     }
 }
 

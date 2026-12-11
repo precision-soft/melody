@@ -41,7 +41,7 @@ func TestLazyLocker_DefersResolutionToTheFirstLockMethodThenDelegates(t *testing
         t.Fatalf("expected no resolution before the lock's first method")
     }
 
-    acquired, acquireErr := lock.Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := lock.Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr {
         t.Fatalf("expected the delegated lock to acquire, got %v", acquireErr)
     }
@@ -56,7 +56,7 @@ func TestLazyLocker_DefersResolutionToTheFirstLockMethodThenDelegates(t *testing
 
     contender := mustCreateLock(inMemoryLocker.CreateLock("job", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
 
-    contended, contendErr := contender.Acquire(testRuntimeWithContext(context.Background()))
+    contended, contendErr := contender.Acquire(testRuntimeUnder(context.Background()))
     if nil != contendErr || true == contended {
         t.Fatalf("expected the deferred lock to hold the real lock of its name, got %v %v", contended, contendErr)
     }
@@ -88,7 +88,7 @@ func TestLazyLocker_ReportsResolutionFailureThroughTheLockContractAndRetries(t *
         t.Fatalf("expected a lock even while the locker cannot be resolved")
     }
 
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     acquired, acquireErr := lock.Acquire(runtimeInstance)
     if nil == acquireErr {
@@ -148,7 +148,7 @@ func TestLazyLocker_TheRunContextBoundsTheWaitOnALockerAnotherGoroutineBuilds(t 
     runContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    acquired, acquireErr := lock.Acquire(testRuntimeWithContext(runContext))
+    acquired, acquireErr := lock.Acquire(testRuntimeUnder(runContext))
     if false == errors.Is(acquireErr, context.Canceled) {
         t.Fatalf("expected the cancelled run to leave the wait with context.Canceled, got %v", acquireErr)
     }
@@ -163,7 +163,7 @@ func TestLazyLocker_TheRunContextBoundsTheWaitOnALockerAnotherGoroutineBuilds(t 
         t.Fatalf("expected the owner to finish its build, got %v", ownerErr)
     }
 
-    acquired, acquireErr = lock.Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr = lock.Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected the next Acquire to resolve the built locker, got %v %v", acquired, acquireErr)
     }
@@ -230,7 +230,7 @@ func TestLazyLocker_HandsTheOptionsToTheInnerLocker(t *testing.T) {
     )
 
     lock := mustCreateLock(NewLazyLocker(serviceContainer).CreateLock("job", lockcontract.CreateLockOptions{Ttl: bound.Of(7 * time.Second)}))
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     if _, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr {
         t.Fatalf("unexpected acquire error: %v", acquireErr)
@@ -269,7 +269,7 @@ func TestLazyLocker_ADeferredLockCreatesItsRealLockOnce(t *testing.T) {
     )
 
     lock := mustCreateLock(NewLazyLocker(serviceContainer).CreateLock("job", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     if _, acquireErr := lock.Acquire(runtimeInstance); nil != acquireErr {
         t.Fatalf("unexpected acquire error: %v", acquireErr)
@@ -340,7 +340,7 @@ func TestLazyLocker_TheInnerLockersRefusalIsTheErrorOfTheFirstAcquire(t *testing
         t.Fatalf("expected the lazy locker to answer its lock, got %v", createErr)
     }
 
-    acquired, acquireErr := lock.Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := lock.Acquire(testRuntimeUnder(context.Background()))
     if true == acquired || false == errors.Is(acquireErr, lockcontract.ErrUnlimitedTtlRefused) {
         t.Fatalf("expected the inner refusal as the first Acquire's error, got %v %v", acquired, acquireErr)
     }
@@ -362,7 +362,7 @@ func TestLazyLocker_AnInnerLockerAnsweringNoLockIsTheErrorOfEveryDoor(t *testing
         t.Fatalf("expected the lazy locker to answer its lock, got %v", createErr)
     }
 
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     for attempt := 0; attempt < 2; attempt++ {
         acquired, acquireErr := lock.Acquire(runtimeInstance)
@@ -399,7 +399,7 @@ func registeredLazyLocker(provide func() (lockcontract.Locker, error)) (lockcont
 }
 
 func TestLazyLocker_ForwardsTheSharedLeaseAnswerOfTheLockerItResolves(t *testing.T) {
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
 
     sharedLazyLocker, provided := registeredLazyLocker(func() (lockcontract.Locker, error) {
         return &sharedLeaseTestLocker{Locker: NewInMemoryLocker(InMemoryLockerConfig{})}, nil
@@ -436,7 +436,7 @@ func TestLazyLocker_AnswersTheResolutionFailureWhenAsked(t *testing.T) {
         return nil, providerErr
     })
 
-    shared, err := lockcontract.LeasesAcrossReplicas(testRuntimeWithContext(context.Background()), failingLazyLocker)
+    shared, err := lockcontract.LeasesAcrossReplicas(testRuntimeUnder(context.Background()), failingLazyLocker)
     if true == shared || false == errors.Is(err, providerErr) {
         t.Fatalf("expected the resolution failure when asked, got %v and %v", shared, err)
     }
@@ -451,14 +451,14 @@ func TestLazyLocker_AnswersTheResolutionFailureWhenAsked(t *testing.T) {
         return typedNilLocker, nil
     })
 
-    shared, err = lockcontract.LeasesAcrossReplicas(testRuntimeWithContext(context.Background()), nilLazyLocker)
+    shared, err = lockcontract.LeasesAcrossReplicas(testRuntimeUnder(context.Background()), nilLazyLocker)
     if true == shared || nil == err {
         t.Fatalf("expected a provider answering a typed nil locker to be an error when asked, got %v and %v", shared, err)
     }
 }
 
 func TestResolvedLocker_AnswersTheLockerTheLazyOneResolvesAndAnyOtherItself(t *testing.T) {
-    runtimeInstance := testRuntimeWithContext(context.Background())
+    runtimeInstance := testRuntimeUnder(context.Background())
     inMemoryLocker := NewInMemoryLocker(InMemoryLockerConfig{})
 
     inMemoryLazyLocker, provided := registeredLazyLocker(func() (lockcontract.Locker, error) {

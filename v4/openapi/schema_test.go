@@ -2702,15 +2702,6 @@ func TestBuildSchema_JsonNamedTimeEmbedStillPromotesItsCodec(t *testing.T) {
 
 var componentKeyGrammar = regexp.MustCompile(`^[a-zA-Z0-9.\-_]+$`)
 
-type genericPage[T any] struct {
-    Items []T `json:"items"`
-    Total int `json:"total"`
-}
-
-type genericPageUser struct {
-    Name string `json:"name"`
-}
-
 func componentKeyList(components map[string]*Schema) []string {
     keys := make([]string, 0, len(components))
     for key := range components {

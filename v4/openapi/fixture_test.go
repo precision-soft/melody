@@ -22,3 +22,21 @@ type productResponse struct {
 func testValidationRuntime() containercontract.Runtime {
     return runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
 }
+
+func containsString(values []string, target string) bool {
+    for _, value := range values {
+        if target == value {
+            return true
+        }
+    }
+    return false
+}
+
+type genericPage[T any] struct {
+    Items []T `json:"items"`
+    Total int `json:"total"`
+}
+
+type genericPageUser struct {
+    Name string `json:"name"`
+}

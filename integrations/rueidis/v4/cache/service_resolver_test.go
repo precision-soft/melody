@@ -1,17 +1,13 @@
 package cache
 
 import (
-    "reflect"
     "context"
     "errors"
     "testing"
     "time"
 
     melodybound "github.com/precision-soft/melody/v4/bound"
-    melodyconfig "github.com/precision-soft/melody/v4/config"
-    "github.com/redis/rueidis"
 
-    melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodycache "github.com/precision-soft/melody/v4/cache"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -35,35 +31,6 @@ func TestRegisterBackendServiceUsesCoreBackendName(t *testing.T) {
     if 0 == len(registrar.names) || melodycache.ServiceCacheBackend != registrar.names[0] {
         t.Fatalf("expected %q to be registered, got %v", melodycache.ServiceCacheBackend, registrar.names)
     }
-}
-
-type teardownSpyClient struct {
-    rueidis.Client
-    closed bool
-}
-
-func (instance *teardownSpyClient) Close() {
-    instance.closed = true
-}
-
-type containerRegistrar struct {
-    target containercontract.Container
-}
-
-func (instance *containerRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.target.MustRegister(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
-    return instance.target.Register(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.target.MustRegister(serviceName, provider, options)
 }
 
 func TestRegisterBackendService_ResolutionOrdersTheConnectionIntoTheTeardown(t *testing.T) {
@@ -203,16 +170,6 @@ func TestRegisterBackendService_RefusesAtTheCall(t *testing.T) {
     }
 }
 
-func registerConnectionOver(serviceContainer containercontract.Container, client rueidis.Client) {
-    serviceContainer.MustRegister(
-        melodyrueidis.ServiceConnection,
-        func(resolver containercontract.Resolver) (*melodyrueidis.Connection, error) {
-            return melodyrueidis.NewConnection(client, "melody"), nil
-        },
-        containercontract.RegisterOptions{},
-    )
-}
-
 func TestRegisterBackendService_AnApplicationWithNoConnectionIsRefusedAtTheResolve(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     registerBackendService(&containerRegistrar{target: serviceContainer}, BackendConfig{})
@@ -222,10 +179,3 @@ func TestRegisterBackendService_AnApplicationWithNoConnectionIsRefusedAtTheResol
     }
 }
 
-func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
-    return nil
-}
-
-func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
-    return nil
-}

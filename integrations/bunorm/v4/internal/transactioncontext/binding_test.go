@@ -2,7 +2,6 @@ package transactioncontext
 
 import (
     "context"
-    "database/sql"
     "database/sql/driver"
     "errors"
     "testing"
@@ -19,10 +18,6 @@ func (instance refusingConnector) Connect(context.Context) (driver.Conn, error) 
 
 func (instance refusingConnector) Driver() driver.Driver {
     return nil
-}
-
-func newPooledDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(refusingConnector{}), mysqldialect.New())
 }
 
 func TestTransactionOf_FindsTheDatabasesTransactionBehindAnotherDatabasesOne(t *testing.T) {

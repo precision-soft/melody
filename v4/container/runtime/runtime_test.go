@@ -185,11 +185,6 @@ func TestRuntime_ScopeCloseReturnsErrorOnGet(t *testing.T) {
     }, "scope is closed")
 }
 
-/* nilableScope embeds the interface so a nil pointer of this type is a typed nil that still satisfies containercontract.Scope */
-type nilableScope struct {
-    containercontract.Scope
-}
-
 type typedNilContext struct{}
 
 func (instance *typedNilContext) Deadline() (time.Time, bool) {

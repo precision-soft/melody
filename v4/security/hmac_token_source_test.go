@@ -26,53 +26,16 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/legacyv3"
-    "github.com/precision-soft/melody/v4/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
-
-func hmacTestSecrets() *StaticHmacSecretProvider {
-    return NewStaticHmacSecretProvider(HmacKeyRing{
-        CurrentKeyId: "key-current",
-        Keys: map[string]HmacKey{
-            "key-current":  {Application: "wms-service", Secret: []byte("current-shared-secret-value-0001")},
-            "key-previous": {Application: "wms-service", Secret: []byte("previous-shared-secret-value-002")},
-        },
-    })
-}
-
-func hmacTestApplications() *StaticHmacApplicationRegistry {
-    return NewStaticHmacApplicationRegistry(map[string][]string{
-        "wms-service": {"ROLE_SERVICE", "ROLE_WMS"},
-    })
-}
-
-func hmacTestSource(guard securitycontract.NonceGuard) *HmacTokenSource {
-    return NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard: guard,
-    })
-}
 
 func hmacStrictTestSource(guard securitycontract.NonceGuard) *HmacTokenSource {
     return NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
         NonceGuard: guard,
         Leeway:     strictLeeway,
     })
-}
-
-func hmacRequest(method string, path string, body []byte, headerName string, headerValue string) httpcontract.Request {
-    var reader io.Reader
-    if 0 < len(body) {
-        reader = bytes.NewReader(body)
-    }
-
-    request := httptest.NewRequest(method, path, reader)
-    if "" != headerValue {
-        request.Header.Set(headerName, headerValue)
-    }
-
-    return testhelper.NewHttpTestRequestFromHttpRequest(request)
 }
 
 func TestHmacTokenSource_ValidEnvelopeAuthenticatesAsServiceWithActor(t *testing.T) {
@@ -757,14 +720,6 @@ func TestHmacTokenSource_RejectsAnEnvelopeWithoutTheInternalAuthType(t *testing.
     if true == token.IsAuthenticated() {
         t.Fatal("a correctly signed envelope without the internal-auth typ authenticated: nothing separates the envelope from any other HS256 credential")
     }
-}
-
-type failingNonceGuard struct {
-    failure error
-}
-
-func (instance *failingNonceGuard) Remember(_ containercontract.Runtime, _ string, _ bound.Duration) (bool, error) {
-    return false, instance.failure
 }
 
 func TestHmacTokenSource_ANonceGuardThatCannotAnswerIsUnavailable(t *testing.T) {

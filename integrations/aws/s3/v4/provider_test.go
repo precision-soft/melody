@@ -17,7 +17,6 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
@@ -307,10 +306,6 @@ func TestEnsureBucket_TheConfiguredRegionReachesTheCreation(t *testing.T) {
     if false == strings.Contains(handler.body, "eu-west-1") {
         t.Fatalf("expected the creation to carry the configured region, got %q", handler.body)
     }
-}
-
-func bucketTestRuntime() containercontract.Runtime {
-    return runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
 }
 
 func TestEnsureBucket_RefusesANilRuntime(t *testing.T) {

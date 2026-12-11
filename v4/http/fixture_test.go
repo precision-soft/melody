@@ -17,6 +17,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bag"
+    bagcontract "github.com/precision-soft/melody/v4/bag/contract"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/config"
@@ -28,10 +29,16 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
+    kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/precision-soft/melody/v4/serializer"
+    serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
     "github.com/precision-soft/melody/v4/session"
+    "github.com/precision-soft/melody/v4/session/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
+    "github.com/precision-soft/melody/v4/validation"
 )
 
 func newTestRuntime() containercontract.Runtime {
@@ -822,4 +829,597 @@ func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance container
 
 func (instance *contextBlockingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
+}
+
+type afterFailureRecordingLogger struct {
+    errorContextRecordingLogger
+
+    warningMutex    sync.Mutex
+    warningMessages []string
+    warningContexts []loggingcontract.Context
+    infoMessages    []string
+}
+
+func (instance *afterFailureRecordingLogger) Warning(message string, context loggingcontract.Context) {
+    instance.warningMutex.Lock()
+    defer instance.warningMutex.Unlock()
+
+    instance.warningMessages = append(instance.warningMessages, message)
+    instance.warningContexts = append(instance.warningContexts, context)
+}
+
+func (instance *afterFailureRecordingLogger) Info(message string, context loggingcontract.Context) {
+    instance.warningMutex.Lock()
+    defer instance.warningMutex.Unlock()
+
+    instance.infoMessages = append(instance.infoMessages, message)
+}
+
+func (instance *afterFailureRecordingLogger) warnings() ([]string, []loggingcontract.Context) {
+    instance.warningMutex.Lock()
+    defer instance.warningMutex.Unlock()
+
+    return append([]string(nil), instance.warningMessages...), append([]loggingcontract.Context(nil), instance.warningContexts...)
+}
+
+func assertPanicWithExceptionMessage(t *testing.T, callback func(), expectedMessage string) {
+    t.Helper()
+
+    defer func() {
+        recoveredValue := recover()
+        if nil == recoveredValue {
+            t.Fatalf("expected panic")
+        }
+
+        panicErr, ok := recoveredValue.(*exception.Error)
+        if false == ok {
+            t.Fatalf("expected panic to be *exception.Error, got %T", recoveredValue)
+        }
+
+        if panicErr.Message() != expectedMessage {
+            t.Fatalf("expected panic message %q, got %q", expectedMessage, panicErr.Message())
+        }
+    }()
+
+    callback()
+}
+
+/* the wait gives up after two seconds, so a mutant that drops the bound fails instead of hanging the run */
+func awaitStorageContext(ctx context.Context) error {
+    select {
+    case <-ctx.Done():
+        return ctx.Err()
+    case <-time.After(2 * time.Second):
+        return errors.New("the storage call outlived the test's budget")
+    }
+}
+
+type closeTrackingReader struct {
+    closed atomic.Bool
+}
+
+func (instance *closeTrackingReader) Read(buffer []byte) (int, error) {
+    return 0, io.EOF
+}
+
+func (instance *closeTrackingReader) Close() error {
+    instance.closed.Store(true)
+    return nil
+}
+
+type countingSessionManager struct {
+    sessioncontract.Manager
+    sessionCalls    int64
+    newSessionCalls int64
+    sessionErr      error
+    newSessionErr   error
+    typedNil        bool
+}
+
+func (instance *countingSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
+    atomic.AddInt64(&instance.sessionCalls, 1)
+
+    if nil != instance.sessionErr {
+        return nil, instance.sessionErr
+    }
+
+    if true == instance.typedNil {
+        var typedNil *session.Session
+
+        return typedNil, nil
+    }
+
+    return instance.Manager.Session(runtimeInstance, sessionId)
+}
+
+func (instance *countingSessionManager) NewSession(runtimeInstance containercontract.Runtime) (sessioncontract.Session, error) {
+    atomic.AddInt64(&instance.newSessionCalls, 1)
+
+    if nil != instance.newSessionErr {
+        return nil, instance.newSessionErr
+    }
+
+    return instance.Manager.NewSession(runtimeInstance)
+}
+
+func csrfProtectionTestHandler(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+    return TextResponse(nethttp.StatusOK, "ok"), nil
+}
+
+type errorCountingLogger struct {
+    errorCount   int64
+    warningCount int64
+}
+
+func (instance *errorCountingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+}
+
+func (instance *errorCountingLogger) Debug(message string, context loggingcontract.Context) {}
+
+func (instance *errorCountingLogger) Info(message string, context loggingcontract.Context) {}
+
+func (instance *errorCountingLogger) Warning(message string, context loggingcontract.Context) {
+    atomic.AddInt64(&instance.warningCount, 1)
+}
+
+func (instance *errorCountingLogger) Error(message string, context loggingcontract.Context) {
+    atomic.AddInt64(&instance.errorCount, 1)
+}
+
+func (instance *errorCountingLogger) Emergency(message string, context loggingcontract.Context) {}
+
+func (instance *errorCountingLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *errorCountingLogger) CauseChainDepth() int {
+    return 8
+}
+
+type failingCloser struct {
+    io.Reader
+}
+
+func (instance *failingCloser) Close() error {
+    return errors.New("close failed")
+}
+
+func firstResponderRequest() *KernelRequestEvent {
+    return NewKernelRequestEvent(newTestRuntime(), testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/x", nil)))
+}
+
+type flushCountingResponseRecorder struct {
+    *httptest.ResponseRecorder
+    flushes int
+}
+
+func (instance *flushCountingResponseRecorder) Flush() {
+    instance.flushes++
+    instance.ResponseRecorder.Flush()
+}
+
+func handleJsonTestHandle(currentRuntime containercontract.Runtime, request httpcontract.Request, body jsonHandlerTestRequest) (httpcontract.Response, error) {
+    return TextResponse(nethttp.StatusOK, body.Name), nil
+}
+
+type hangingSessionManager struct {
+    stubSessionManager
+}
+
+func (instance *hangingSessionManager) SaveSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+    ctx := runtimeInstance.Context()
+    instance.saveCalled++
+    return awaitStorageContext(ctx)
+}
+
+func (instance *hangingSessionManager) DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error {
+    ctx := runtimeInstance.Context()
+    instance.deleteCalled++
+    return awaitStorageContext(ctx)
+}
+
+type hijackedHeadersWriter struct {
+    *httptest.ResponseRecorder
+}
+
+func (instance *hijackedHeadersWriter) HeadersWritten() bool {
+    return true
+}
+
+type intermediateResponseWriterWrapper struct {
+    nethttp.ResponseWriter
+}
+
+func (instance *intermediateResponseWriterWrapper) Unwrap() nethttp.ResponseWriter {
+    return instance.ResponseWriter
+}
+
+func newBoundedSessionManager(storageTimeout bound.Duration) *boundedSessionManager {
+    return &boundedSessionManager{
+        Manager:        session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
+        storageTimeout: storageTimeout,
+    }
+}
+
+func newCountingSessionManager() *countingSessionManager {
+    return &countingSessionManager{
+        Manager: session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
+    }
+}
+
+func newErrorRendererTextAndJsonRuntime() containercontract.Runtime {
+    return newErrorRendererTestRuntime(
+        logging.NewNopLogger(),
+        map[string]serializercontract.Serializer{
+            "application/json": serializer.NewJsonSerializer(),
+            "text/plain":       serializer.NewPlainTextSerializer(serializer.PlainTextSerializerConfig{}),
+        },
+    )
+}
+
+func newHttpTestContainerWithValidator() containercontract.Container {
+    serviceContainer := newHttpTestContainer()
+
+    serviceContainer.MustRegister(
+        validation.ServiceValidator,
+        func(resolver containercontract.Resolver) (*validation.Validator, error) {
+            return validation.NewValidator(validation.ValidatorConfig{}), nil
+        },
+        containercontract.RegisterOptions{},
+    )
+
+    return serviceContainer
+}
+
+func newJsonHandlerRuntime() containercontract.Runtime {
+    serviceContainer := newHttpTestContainer()
+
+    serviceContainer.MustRegister(
+        validation.ServiceValidator,
+        func(resolver containercontract.Resolver) (*validation.Validator, error) {
+            return validation.NewValidator(validation.ValidatorConfig{}), nil
+        },
+        containercontract.RegisterOptions{},
+    )
+
+    return runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+}
+
+func newJsonPostRequest(target string, body io.Reader) *nethttp.Request {
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, target, body)
+    httpRequest.Header.Set("Content-Type", "application/json")
+
+    return httpRequest
+}
+
+func newTouchCountingSessionManager(t *testing.T, touchErr error) (sessioncontract.Manager, *touchCountingSessionStorage) {
+    t.Helper()
+
+    storage := &touchCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{}), touchErr: touchErr}
+    if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
+        t.Fatalf("unexpected error seeding the session: %v", saveErr)
+    }
+
+    return session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute), SlidingExpiry: true, TouchInterval: bound.Of(time.Second)}), storage
+}
+
+type nilAttributesRequest struct {
+    requestContext httpcontract.RequestContext
+}
+
+func (instance *nilAttributesRequest) HttpRequest() *nethttp.Request { return nil }
+
+func (instance *nilAttributesRequest) Parameter(name string) (string, bool) { return "", false }
+
+func (instance *nilAttributesRequest) Parameters() map[string]string { return nil }
+
+func (instance *nilAttributesRequest) Query() bagcontract.ParameterBag { return nil }
+
+func (instance *nilAttributesRequest) Post() (bagcontract.ParameterBag, error) { return nil, nil }
+
+func (instance *nilAttributesRequest) MaxBodyBytes() int { return 0 }
+
+func (instance *nilAttributesRequest) Attributes() bagcontract.ParameterBag { return nil }
+
+func (instance *nilAttributesRequest) Header(name string) string { return "" }
+
+func (instance *nilAttributesRequest) RouteName() string { return "" }
+
+func (instance *nilAttributesRequest) RoutePattern() string { return "" }
+
+func (instance *nilAttributesRequest) RuntimeInstance() containercontract.Runtime { return nil }
+
+func (instance *nilAttributesRequest) RequestContext() httpcontract.RequestContext {
+    return instance.requestContext
+}
+
+type nullBodyProbe struct {
+    Name string `json:"name"`
+}
+
+func readResponseBody(t *testing.T, response httpcontract.Response) string {
+    t.Helper()
+
+    bodyReader := response.BodyReader()
+    if nil == bodyReader {
+        return ""
+    }
+
+    data, err := io.ReadAll(bodyReader)
+    if nil != err {
+        t.Fatalf("failed to read response body: %v", err)
+    }
+
+    return string(data)
+}
+
+func responseWithClosingBody(status int, text string) (httpcontract.Response, *closeRecordingBody) {
+    body := &closeRecordingBody{Reader: strings.NewReader(text)}
+    response := TextResponse(status, text)
+    response.SetBodyReader(body)
+
+    return response, body
+}
+
+func serveOverSessionManager(t *testing.T, sessionManager sessioncontract.Manager, path string, withCookie bool) sessionOutageServed {
+    t.Helper()
+
+    served := sessionOutageServed{}
+
+    router := NewRouter()
+    router.Handle(
+        "/page",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            served.handlerCalls = served.handlerCalls + 1
+
+            publishedSession, sessionReadErr := RequestSession(request)
+            if nil != sessionReadErr {
+                return nil, sessionReadErr
+            }
+
+            served.handlerSawSession = false == exception.IsNil(publishedSession)
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/quiet",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            served.handlerCalls = served.handlerCalls + 1
+
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    countingLogger := &errorCountingLogger{}
+
+    serviceContainer := newHttpTestContainerWithSessionManager(sessionManager)
+    serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, countingLogger, container.OverrideOptions{})
+
+    event.EventDispatcherMustFromResolver(t.Context(), serviceContainer).AddListener(
+        kernelcontract.EventKernelTerminate,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            served.terminateCalls = served.terminateCalls + 1
+
+            return nil
+        },
+        eventcontract.ListenerConfig{},
+    )
+
+    handler := NewKernel(router, KernelConfig{UnavailableRetryAfter: bound.Of(7 * time.Second)}).ServeHttp(serviceContainer)
+
+    request := httptest.NewRequest(nethttp.MethodGet, path, nil)
+    if true == withCookie {
+        request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionOutageTestCookieValue})
+    }
+
+    served.recorder = httptest.NewRecorder()
+
+    handler.ServeHTTP(served.recorder, request)
+
+    served.errorRecords = atomic.LoadInt64(&countingLogger.errorCount)
+
+    return served
+}
+
+type stubSession struct {
+    id         string
+    isModified bool
+    isCleared  bool
+}
+
+func (instance *stubSession) Id() string { return instance.id }
+
+func (instance *stubSession) Get(key string) any { return nil }
+
+func (instance *stubSession) String(key string) string { return "" }
+
+func (instance *stubSession) Set(key string, value any) {}
+
+func (instance *stubSession) Has(key string) bool { return false }
+
+func (instance *stubSession) Delete(key string) {}
+
+func (instance *stubSession) Clear() {}
+
+func (instance *stubSession) All() map[string]any { return map[string]any{} }
+
+func (instance *stubSession) IsModified() bool { return instance.isModified }
+
+func (instance *stubSession) IsCleared() bool { return instance.isCleared }
+
+func (instance *stubSession) Snapshot() (map[string]any, bool, bool) {
+    return instance.All(), instance.isModified, instance.isCleared
+}
+
+type stubSessionManager struct {
+    saveCalled         int
+    deleteCalled       int
+    saveErr            error
+    deleteErr          error
+    storageTimeout     bound.Duration
+    saveContext        context.Context
+    saveRuntime        containercontract.Runtime
+    deleteContext      context.Context
+    saveDeadline       time.Duration
+    savePanic          any
+    deletePanic        any
+    timeoutAsked       int
+}
+
+func (instance *stubSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (contract.Session, error) {
+    return nil, nil
+}
+
+func (instance *stubSessionManager) NewSession(runtimeInstance containercontract.Runtime) (contract.Session, error) {
+    return nil, nil
+}
+
+func (instance *stubSessionManager) RegenerateSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (contract.Session, error) {
+    return nil, nil
+}
+
+func (instance *stubSessionManager) SaveSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
+    ctx := runtimeInstance.Context()
+    instance.saveCalled++
+    instance.saveContext = ctx
+    instance.saveRuntime = runtimeInstance
+
+    if deadline, hasDeadline := ctx.Deadline(); true == hasDeadline {
+        instance.saveDeadline = time.Until(deadline)
+    }
+
+    if nil != instance.savePanic {
+        panic(instance.savePanic)
+    }
+
+    return instance.saveErr
+}
+
+func (instance *stubSessionManager) DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error {
+    ctx := runtimeInstance.Context()
+    instance.deleteCalled++
+    instance.deleteContext = ctx
+
+    if nil != instance.deletePanic {
+        panic(instance.deletePanic)
+    }
+
+    return instance.deleteErr
+}
+
+func (instance *stubSessionManager) StorageTimeout() bound.Duration {
+    instance.timeoutAsked++
+
+    return instance.storageTimeout
+}
+
+func (instance *stubSessionManager) CloseWithContext(closeContext context.Context) error { return nil }
+
+func TestIsRequestFromTrustedProxy_MatchesIpAndCidr(t *testing.T) {
+    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
+    netRequest.RemoteAddr = "10.1.2.3:4567"
+
+    if false == isRequestFromTrustedProxy(netRequest, []string{"10.0.0.0/8"}) {
+        t.Fatalf("expected cidr match")
+    }
+
+    if false == isRequestFromTrustedProxy(netRequest, []string{"10.1.2.3"}) {
+        t.Fatalf("expected ip match")
+    }
+
+    if true == isRequestFromTrustedProxy(netRequest, []string{"192.168.0.0/16"}) {
+        t.Fatalf("expected no match")
+    }
+}
+
+func (instance *stubSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (bool, error) {
+    return false, nil
+}
+
+func (instance *stubSessionManager) SetSessionTtl(sessionInstance contract.Session, ttl bound.Duration) error {
+    return nil
+}
+
+func (instance *stubSessionManager) SlidingExpiry() bool {
+    return false
+}
+
+func (instance *stubSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session, account string) error {
+    return nil
+}
+
+type testEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *testEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    copied := make(map[string]string, len(instance.values))
+    for key, value := range instance.values {
+        copied[key] = value
+    }
+
+    return copied, nil
+}
+
+type warningRecordingLogger struct {
+    mutex           sync.Mutex
+    warningMessages []string
+    warningContexts []loggingcontract.Context
+}
+
+func (instance *warningRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+}
+
+func (instance *warningRecordingLogger) Debug(message string, context loggingcontract.Context) {}
+
+func (instance *warningRecordingLogger) Info(message string, context loggingcontract.Context) {}
+
+func (instance *warningRecordingLogger) Warning(message string, context loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.warningMessages = append(instance.warningMessages, message)
+    instance.warningContexts = append(instance.warningContexts, context)
+}
+
+func (instance *warningRecordingLogger) Error(message string, context loggingcontract.Context) {}
+
+func (instance *warningRecordingLogger) Emergency(message string, context loggingcontract.Context) {
+}
+
+func (instance *warningRecordingLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *warningRecordingLogger) CauseChainDepth() int {
+    return 8
+}
+
+func (instance *warningRecordingLogger) hasWarning(message string) bool {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, loggedMessage := range instance.warningMessages {
+        if message == loggedMessage {
+            return true
+        }
+    }
+
+    return false
+}
+
+func (instance *warningRecordingLogger) warningContextFor(message string) (loggingcontract.Context, bool) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for index, loggedMessage := range instance.warningMessages {
+        if message == loggedMessage {
+            return instance.warningContexts[index], true
+        }
+    }
+
+    return nil, false
 }

@@ -3,23 +3,23 @@ package opentelemetry
 import (
     "bufio"
     "context"
+    "io"
     "net"
     nethttp "net/http"
     "net/http/httptest"
     "testing"
     "time"
 
-    sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-    "go.opentelemetry.io/otel/sdk/metric/metricdata"
-    sdktrace "go.opentelemetry.io/otel/sdk/trace"
-    "go.opentelemetry.io/otel/sdk/trace/tracetest"
-    "go.opentelemetry.io/otel/trace"
-
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+    "go.opentelemetry.io/otel/sdk/metric/metricdata"
+    sdktrace "go.opentelemetry.io/otel/sdk/trace"
+    "go.opentelemetry.io/otel/sdk/trace/tracetest"
+    "go.opentelemetry.io/otel/trace"
 )
 
 var conventionDurationBoundaries = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
@@ -139,4 +139,78 @@ func samplerTracer(sampler sdktrace.Sampler) (trace.Tracer, *tracetest.SpanRecor
     recorder := tracetest.NewSpanRecorder()
 
     return sdktrace.NewTracerProvider(sdktrace.WithSampler(sampler), sdktrace.WithSpanProcessor(recorder)).Tracer("melody-test"), recorder
+}
+
+func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
+    t.Helper()
+
+    done := make(chan struct{})
+    go func() {
+        defer close(done)
+        callback()
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the call to return on an error chain that reaches itself")
+    }
+}
+
+func newCyclicChainError() *cyclicChainError {
+    first := &cyclicChainError{}
+    first.next = &cyclicChainError{next: first}
+
+    return first
+}
+
+func newDecoratorTestTracer(t *testing.T) (trace.Tracer, *tracetest.SpanRecorder) {
+    t.Helper()
+
+    recorder := tracetest.NewSpanRecorder()
+    provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+
+    return provider.Tracer("melody-test"), recorder
+}
+
+type typedNilProneResponse struct {
+    statusCode int
+    headers    nethttp.Header
+    body       io.Reader
+}
+
+func (instance *typedNilProneResponse) StatusCode() int                   { return instance.statusCode }
+func (instance *typedNilProneResponse) SetStatusCode(statusCode int)      { instance.statusCode = statusCode }
+func (instance *typedNilProneResponse) Headers() nethttp.Header           { return instance.headers }
+func (instance *typedNilProneResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
+func (instance *typedNilProneResponse) BodyReader() io.Reader             { return instance.body }
+func (instance *typedNilProneResponse) SetBodyReader(reader io.Reader)    { instance.body = reader }
+
+func TestMetricsMiddleware_ATypedNilResponseIsReadAsAbsentInsteadOfPanicking(t *testing.T) {
+    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-typed-nil-test"})
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
+
+    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
+    }
+
+    typedNilHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        var response *typedNilProneResponse
+
+        return response, nil
+    }
+
+    request, runtimeInstance := testRequestAndRuntime()
+
+    if _, handlerErr := middleware(typedNilHandler)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+        t.Fatalf("handler: %v", handlerErr)
+    }
+
+    if false == gatheredStatusLabels(t, registry)["200"] {
+        t.Fatalf("expected the typed-nil response to be read as absent and the committed 200 recorded, got %v", gatheredStatusLabels(t, registry))
+    }
 }

@@ -28,11 +28,6 @@ import (
     amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
-type testMessage struct {
-    Id   int
-    Name string
-}
-
 type reconnectMessage struct {
     Id int
 }
@@ -79,73 +74,6 @@ func (instance *blockingDeserializer) ContentType() string {
 }
 
 var _ serializercontract.Serializer = (*blockingDeserializer)(nil)
-
-func newReconnectRuntime(ctx context.Context) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
-
-type logRecord struct {
-    level   loggingcontract.Level
-    message string
-    context loggingcontract.Context
-}
-
-type recordingLogger struct {
-    mutex   sync.Mutex
-    records []logRecord
-}
-
-func (instance *recordingLogger) Log(level loggingcontract.Level, message string, logContext loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.records = append(instance.records, logRecord{level: level, message: message, context: logContext})
-}
-
-func (instance *recordingLogger) Debug(message string, logContext loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelDebug, message, logContext)
-}
-
-func (instance *recordingLogger) Info(message string, logContext loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelInfo, message, logContext)
-}
-
-func (instance *recordingLogger) Warning(message string, logContext loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelWarning, message, logContext)
-}
-
-func (instance *recordingLogger) Error(message string, logContext loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelError, message, logContext)
-}
-
-func (instance *recordingLogger) Emergency(message string, logContext loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelEmergency, message, logContext)
-}
-
-func (instance *recordingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *recordingLogger) CauseChainDepth() int {
-    return 8
-}
-
-func (instance *recordingLogger) errorMessages() []string {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    messages := make([]string, 0, len(instance.records))
-    for _, record := range instance.records {
-        if loggingcontract.LevelError != record.level {
-            continue
-        }
-
-        messages = append(messages, record.message)
-    }
-
-    return messages
-}
 
 var _ loggingcontract.Logger = (*recordingLogger)(nil)
 
@@ -4516,16 +4444,6 @@ func TestNewTransport_DeadLetterIsOnUnlessItsDoorIsSet(t *testing.T) {
     }
 }
 
-func cancellableDialer(started chan<- struct{}, observed chan<- error) Dialer {
-    return func(dialContext context.Context) (*Connection, error) {
-        started <- struct{}{}
-        <-dialContext.Done()
-        observed <- dialContext.Err()
-
-        return nil, dialContext.Err()
-    }
-}
-
 func TestTransport_AClosedTransportCancelsADialInFlight(t *testing.T) {
     started := make(chan struct{}, 1)
     observed := make(chan error, 1)
@@ -5511,7 +5429,6 @@ func TestTransport_TheWriteIsStillBoundedByTheCallTimeoutWhenTheConfirmationTime
         t.Fatalf("expected the write bounded by the call timeout, got: %v", sendErr)
     }
 }
-
 
 func TestTransport_ASendWhoseChannelOpenIsNotAnsweredEndsWithinTheCallTimeout(t *testing.T) {
     dsn := amqpDsnOrSkip(t)

@@ -507,21 +507,6 @@ func TestLoad_EnvironmentNameWindowIsNamed(t *testing.T) {
     }
 }
 
-func writeDotEnvFiles(t *testing.T, files map[string]string) *EnvironmentSource {
-    t.Helper()
-
-    directory := t.TempDir()
-
-    for name, content := range files {
-        writeErr := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600)
-        if nil != writeErr {
-            t.Fatalf("write %s: %s", name, writeErr.Error())
-        }
-    }
-
-    return NewEnvironmentSource(os.DirFS(directory), EnvironmentSourceConfig{})
-}
-
 func TestEnvironmentSource_ResolvesReferenceAcrossFiles(t *testing.T) {
     source := writeDotEnvFiles(t, map[string]string{
         ".env":       "DB_USER=app\nDB_PASS=secret\n",
@@ -733,11 +718,6 @@ func TestEnvironmentSource_StillResolvesAnUpperCaseReference(t *testing.T) {
     if "app-1" != values["BRACED"] {
         t.Fatalf("expected the braced reference to resolve, got %q", values["BRACED"])
     }
-}
-
-type testEnvironmentSource struct {
-    values map[string]string
-    err    error
 }
 
 func (instance *testEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {

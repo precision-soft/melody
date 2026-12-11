@@ -16,18 +16,6 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
-type transportRegistrarAdapter struct {
-    serviceContainer containercontract.Container
-}
-
-func (instance transportRegistrarAdapter) RegisterService(
-    serviceName string,
-    provider any,
-    options containercontract.RegisterOptions,
-) {
-    instance.serviceContainer.MustRegister(serviceName, provider, options)
-}
-
 func TestConsumeBusFromResolver_PrefersDedicatedConsumeBus(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 

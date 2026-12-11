@@ -1202,10 +1202,12 @@ func TestNewServerSentEventBackplane_ATypedNilLoggerIsRefused(t *testing.T) {
 
 func TestServerSentEventBackplane_AnAbsentLoggerRecordsATerminalStopOnTheEmergencyLogger(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
-    defer backplane.CloseWithContext(context.Background())
 
+    /* built inside the capture, so its background dial cannot open the emergency logger on the real stderr first */
     written := captureStandardError(t, func() {
+        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+        defer backplane.CloseWithContext(context.Background())
+
         backplane.logError("amqp backplane receive stopped for good", errors.New("channel gone"))
         backplane.logError("amqp backplane publish failed", errors.New("broker away"))
     })

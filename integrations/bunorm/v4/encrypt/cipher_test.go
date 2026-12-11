@@ -321,28 +321,6 @@ func TestReencryptSkipAvoidsNonceRewrite(t *testing.T) {
     }
 }
 
-func truncateSealed(t *testing.T, sealed string, retainedPayloadCharacters int) string {
-    t.Helper()
-
-    if false == strings.HasPrefix(sealed, markerPrefix) {
-        t.Fatalf("expected a sealed value carrying the marker, got %q", sealed)
-    }
-
-    body := sealed[len(markerPrefix):]
-
-    separator := strings.IndexByte(body, ':')
-    if -1 == separator {
-        t.Fatalf("expected a key id separator in %q", sealed)
-    }
-
-    payload := body[separator+1:]
-    if len(payload) <= retainedPayloadCharacters {
-        t.Fatalf("expected the sealed payload to be longer than %d characters", retainedPayloadCharacters)
-    }
-
-    return sealed[:len(markerPrefix)+separator+1] + payload[:retainedPayloadCharacters]
-}
-
 func TestCipher_DecryptReportsATruncatedCiphertextInsteadOfPassingItThrough(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
     cipher := NewCipher(provider)
@@ -1023,17 +1001,6 @@ func TestEncryptedString_APlaintextThroughAWrappedCipherIsSealed(t *testing.T) {
     if "an ordinary iban" != string(loaded) || "an ordinary iban" == string(stored.([]byte)) {
         t.Fatalf("expected the value sealed and read back, stored %q, read %q", stored, string(loaded))
     }
-}
-
-type countingKeyProvider struct {
-    KeyProvider
-    calls int
-}
-
-func (instance *countingKeyProvider) Key(keyId string) ([]byte, error) {
-    instance.calls++
-
-    return instance.KeyProvider.Key(keyId)
 }
 
 func TestCipher_DecryptRefusesAKeyIdOutsideTheGrammarWithoutAskingTheProvider(t *testing.T) {

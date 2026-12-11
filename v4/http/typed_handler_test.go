@@ -26,20 +26,6 @@ type jsonHandlerTestRequest struct {
     Name string `json:"name" validate:"notBlank"`
 }
 
-func newJsonHandlerRuntime() containercontract.Runtime {
-    serviceContainer := newHttpTestContainer()
-
-    serviceContainer.MustRegister(
-        validation.ServiceValidator,
-        func(resolver containercontract.Resolver) (*validation.Validator, error) {
-            return validation.NewValidator(validation.ValidatorConfig{}), nil
-        },
-        containercontract.RegisterOptions{},
-    )
-
-    return runtime.NewRequest(context.Background(), serviceContainer.NewScope())
-}
-
 func newJsonHandlerRuntimeWithBodyLimit(maxRequestBodyBytes int) containercontract.Runtime {
     serviceContainer := newHttpTestContainerWithSessionStorageAndEnvironmentValues(
         session.NewInMemoryStorage(session.InMemoryStorageConfig{}),
@@ -325,10 +311,6 @@ func TestJsonHandler_RefusesANullBodyBoundToASlice(t *testing.T) {
     }
 }
 
-type nullBodyProbe struct {
-    Name string `json:"name"`
-}
-
 func jsonHandlerOutcome[T any](t *testing.T, body string) (bool, error) {
     t.Helper()
 
@@ -502,10 +484,6 @@ func TestJsonHandler_HandsTheResponderTheCauseItNeedsToRenderTheDetail(t *testin
     if nil == exception.AsHttpException(receivedCause) {
         t.Fatalf("expected the cause to carry the http exception, got %T", receivedCause)
     }
-}
-
-func handleJsonTestHandle(currentRuntime containercontract.Runtime, request httpcontract.Request, body jsonHandlerTestRequest) (httpcontract.Response, error) {
-    return TextResponse(nethttp.StatusOK, body.Name), nil
 }
 
 func TestHandleJson_DeclaresTheRequestTypeOnTheRoute(t *testing.T) {
@@ -733,6 +711,30 @@ func TestJsonHandler_HandsTheResponderTheStatusTheFrameworkWouldAnswerForAServer
         if (nethttp.StatusInternalServerError <= scenario.status) != filed {
             t.Fatalf("%s: expected a server failure, and only one, filed when the responder answers it, filed %v", name, filed)
         }
+    }
+}
+
+func TestJsonHandler_APanickingResponderOverAServerFailureLeavesTheRefusalToTheKernelsRecord(t *testing.T) {
+    recordingLogger := &errorContextRecordingLogger{}
+    runtimeInstance := newJsonHandlerRuntimeWithLogger(recordingLogger)
+
+    refusal := exception.NewError("the request body could not be validated", nil, errors.New("no context"))
+    config := JsonHandlerConfig{ErrorResponder: func(
+        currentRuntime containercontract.Runtime,
+        request httpcontract.Request,
+        refusal JsonHandlerRefusal,
+    ) (httpcontract.Response, error) {
+        panic("responder exploded")
+    }}
+
+    request := NewRequest(newJsonPostRequest("/x", strings.NewReader(`{}`)), runtimeInstance, RequestConfig{})
+
+    if _, handleErr := jsonHandlerError(config, runtimeInstance, request, refusal); false == errors.Is(handleErr, refusal) {
+        t.Fatalf("expected the refusal handed back for the kernel to file, got %v", handleErr)
+    }
+
+    if _, filed := recordingLogger.errorContextFor("json handler error responder answered a server failure"); true == filed {
+        t.Fatal("expected no second record of the refusal the kernel files")
     }
 }
 

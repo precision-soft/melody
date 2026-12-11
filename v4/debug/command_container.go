@@ -335,8 +335,8 @@ func newTeardownView(serviceContainer containercontract.Container) *teardownView
     for _, entry := range entries {
         item := &containerServiceTeardownItem{
             Wave:         entry.WaveIndex,
-            Node:         entry.NodeKey,
-            ClosedBefore: append([]string{}, entry.Dependencies...),
+            Node:         readableNodeKey(entry.NodeKey),
+            ClosedBefore: readableAliases(entry.Dependencies),
             ClosedAfter:  []string{},
             Group:        entry.SerialGroup,
         }
@@ -359,7 +359,7 @@ func newTeardownView(serviceContainer containercontract.Container) *teardownView
                 continue
             }
 
-            dependency.ClosedAfter = append(dependency.ClosedAfter, entry.NodeKey)
+            dependency.ClosedAfter = append(dependency.ClosedAfter, readableNodeKey(entry.NodeKey))
         }
     }
 
@@ -400,16 +400,20 @@ func readableAliases(aliases []string) []string {
     readable := make([]string, 0, len(aliases))
 
     for _, alias := range aliases {
-        if true == strings.HasPrefix(alias, teardownTypeNodeKeyPrefix) {
-            if separator := strings.LastIndex(alias, "\x00"); 0 <= separator {
-                alias = teardownTypeNodeKeyPrefix + alias[separator+1:]
-            }
-        }
-
-        readable = append(readable, alias)
+        readable = append(readable, readableNodeKey(alias))
     }
 
     return readable
+}
+
+func readableNodeKey(nodeKey string) string {
+    if true == strings.HasPrefix(nodeKey, teardownTypeNodeKeyPrefix) {
+        if separator := strings.LastIndex(nodeKey, "\x00"); 0 <= separator {
+            return teardownTypeNodeKeyPrefix + nodeKey[separator+1:]
+        }
+    }
+
+    return nodeKey
 }
 
 /* addBlock renders the plan for the nodes the listing shows: a name node when any of its names is in the window, a type-only node always. The wave index is the plan's, not the window's. The window holds the container services shown, never a scoped registration. */
@@ -427,9 +431,9 @@ func (instance *teardownView) addBlock(builder *output.TableBuilder, shownNames 
 
         item := instance.byNodeKey[entry.NodeKey]
 
-        node := entry.NodeKey
+        node := readableNodeKey(entry.NodeKey)
         if 0 < len(entry.Aliases) {
-            node = fmt.Sprintf("%s (also %s)", entry.NodeKey, strings.Join(readableAliases(entry.Aliases), ", "))
+            node = fmt.Sprintf("%s (also %s)", node, strings.Join(readableAliases(entry.Aliases), ", "))
         }
 
         /* a group is printed by its number, empty for a service in none: two rows sharing it close one after the other */
@@ -566,7 +570,10 @@ func resolveErrorContextJson(resolveErr error, options output.Options) string {
     }
 
     normalizedContext := (any)(nil)
-    normalizeUnmarshalErr := json.Unmarshal(normalizedContextBytes, &normalizedContext)
+    /* UseNumber keeps an integer past 2^53 exact, as the sibling decode does */
+    normalizeDecoder := json.NewDecoder(bytes.NewReader(normalizedContextBytes))
+    normalizeDecoder.UseNumber()
+    normalizeUnmarshalErr := normalizeDecoder.Decode(&normalizedContext)
     if nil != normalizeUnmarshalErr {
         fallbackString := internal.RedactUrlUserInfoInText(fmt.Sprintf("%s", normalizedContextBytes))
 

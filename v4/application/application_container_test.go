@@ -29,11 +29,8 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
-    "github.com/precision-soft/melody/v4/event"
-    eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal/kernelseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -51,63 +48,6 @@ import (
     "github.com/precision-soft/melody/v4/validation"
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
-
-type testKernel struct {
-    bootRuntime containercontract.Runtime
-    configuration    configcontract.Configuration
-    serviceContainer containercontract.Container
-    eventDispatcher  eventcontract.EventDispatcher
-    httpRouter       httpcontract.Router
-    clock            clockcontract.Clock
-}
-
-func newTestKernel() *testKernel {
-    httpRouter := http.NewRouter()
-
-    return &testKernel{
-        configuration:    nil,
-        serviceContainer: container.NewContainer(container.ContainerConfig{}),
-        eventDispatcher:  event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}),
-        httpRouter:       httpRouter,
-        clock:            clock.NewSystemClock(),
-    }
-}
-
-func (instance *testKernel) Environment() string {
-    return config.EnvironmentDevelopment
-}
-
-func (instance *testKernel) DebugMode() bool {
-    return true
-}
-
-func (instance *testKernel) ServiceContainer() containercontract.Container {
-    return instance.serviceContainer
-}
-
-func (instance *testKernel) EventDispatcher() eventcontract.EventDispatcher {
-    return instance.eventDispatcher
-}
-
-func (instance *testKernel) Config() configcontract.Configuration {
-    return instance.configuration
-}
-
-func (instance *testKernel) BootRuntime() containercontract.Runtime {
-    return instance.bootRuntime
-}
-
-func (instance *testKernel) InstallBootRuntime(token kernelseam.Token, bootRuntime containercontract.Runtime) {
-    instance.bootRuntime = bootRuntime
-}
-
-func (instance *testKernel) HttpRouter() httpcontract.Router {
-    return instance.httpRouter
-}
-
-func (instance *testKernel) Clock() clockcontract.Clock {
-    return instance.clock
-}
 
 var _ kernelcontract.Kernel = (*testKernel)(nil)
 
@@ -294,24 +234,6 @@ func (instance *ttlRecordingSessionStorage) CloseWithContext(closeContext contex
 }
 
 var _ sessioncontract.Storage = (*ttlRecordingSessionStorage)(nil)
-
-func registerSessionCollaborators(applicationInstance *Application) {
-    applicationInstance.RegisterService(
-        config.ServiceConfig,
-        func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
-            return applicationInstance.configuration, nil
-        },
-        container.RegisterOptions{},
-    )
-
-    applicationInstance.RegisterService(
-        clock.ServiceClock,
-        func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
-            return applicationInstance.kernel.Clock(), nil
-        },
-        container.RegisterOptions{},
-    )
-}
 
 func newSessionTtlTestApplication(t *testing.T, sessionTtl string) *Application {
     t.Helper()
@@ -800,23 +722,6 @@ func TestBootContainer_TheApplicationsOwnDefaultSerializerIsSubstitutedNotCollid
     }
 }
 
-type scopedRequestProbe struct {
-    value string
-}
-
-func newScopedServiceApplication(kernelInstance *testKernel) *Application {
-    return &Application{
-        ctx:                 context.Background(),
-        configuration:       nil,
-        runtimeFlags:        NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp}),
-        kernel:              kernelInstance,
-        embeddedPublicFiles: nil,
-        modules:             nil,
-        cliCommands:         nil,
-        httpRouteRegistrars: nil,
-        httpMiddlewares:     nil,
-    }
-}
 func TestApplication_RegisterScopedAfterBootPanics(t *testing.T) {
     applicationInstance := NewApplication(context.Background(), ApplicationConfig{EnvironmentFiles: testhelper.NewEmbeddedEnvironmentFs(), PublicFiles: testhelper.NewEmbeddedStaticFs()})
 
@@ -864,32 +769,6 @@ func TestApplication_AScopedNameCollidingWithAContainerServiceIsReportedAtBoot(t
     testhelper.AssertPanicsWithError(t, func() {
         applicationInstance.panicOnBootCollisions()
     }, "duplicate registrations detected at boot")
-}
-
-type recordingCloseTransport struct {
-    closed atomic.Bool
-}
-
-func (instance *recordingCloseTransport) Send(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
-    return nil
-}
-
-func (instance *recordingCloseTransport) Receive(runtimeInstance containercontract.Runtime) (messagebuscontract.Subscription, error) {
-    return nil, nil
-}
-
-func (instance *recordingCloseTransport) Ack(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
-    return nil
-}
-
-func (instance *recordingCloseTransport) Nack(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope, options messagebuscontract.NackOptions) error {
-    return nil
-}
-
-func (instance *recordingCloseTransport) CloseWithContext(closeContext context.Context) error {
-    instance.closed.Store(true)
-
-    return nil
 }
 
 func TestBoot_TheRegisteredTransportsAreClosedByAProcessThatNeverResolvesTheMap(t *testing.T) {
@@ -1019,12 +898,6 @@ func TestBootContainer_ARelativeLogPathIsAnchoredToTheProjectDirectoryUnderACrea
     if false == strings.Contains(string(content), "anchored") {
         t.Fatalf("expected the journal line under the project directory, got %q", string(content))
     }
-}
-
-type teardownOrderProbeBus struct{}
-
-func (instance *teardownOrderProbeBus) Dispatch(runtimeInstance containercontract.Runtime, message any, options messagebuscontract.DispatchOptions) (messagebuscontract.Envelope, error) {
-    return nil, nil
 }
 
 func TestBoot_TheRegisteredBusesCloseBeforeTheTransportsTheyRouteTo(t *testing.T) {
@@ -1294,14 +1167,6 @@ func TestBootContainer_TheFrameworkProvidersResolveTheirKernelValues(t *testing.
     }
 }
 
-func mustSession(sessionInstance sessioncontract.Session, sessionErr error) sessioncontract.Session {
-    if nil != sessionErr {
-        panic(sessionErr)
-    }
-
-    return sessionInstance
-}
-
 func TestApplication_WiresTheSessionStorageTimeoutFromTheEnvironment(t *testing.T) {
     for _, row := range []struct {
         name   string
@@ -1340,16 +1205,6 @@ func TestSessionStorageTimeoutDefaultsAgree(t *testing.T) {
     if config.DefaultSessionStorageTimeout != session.DefaultStorageTimeout {
         t.Fatalf("expected the configuration's and the manager's defaults to agree, got %s and %s", config.DefaultSessionStorageTimeout, session.DefaultStorageTimeout)
     }
-}
-
-func openBootRuntime(t *testing.T, applicationInstance *Application) {
-    t.Helper()
-
-    bootRuntime, finish := runtime.NewBoot(t.Context(), applicationInstance.kernel.ServiceContainer())
-    applicationInstance.kernel.(kernelseam.BootRuntimeInstaller).InstallBootRuntime(kernelseam.NewToken(), bootRuntime)
-    t.Cleanup(func() {
-        _ = finish()
-    })
 }
 
 type requestTypeUnknownRuleBody struct {

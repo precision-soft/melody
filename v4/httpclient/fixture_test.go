@@ -3,6 +3,7 @@ package httpclient
 import (
     "context"
     "errors"
+    "fmt"
     "net"
     "net/http"
     "net/http/httptest"
@@ -153,4 +154,10 @@ func assertRefusedIndex(t *testing.T, err error, index int) {
     if index != refusal.Context()["index"] {
         t.Fatalf("expected the refusal to name index %d, got %+v", index, refusal.Context())
     }
+}
+
+func renderErrorForLog(t *testing.T, err error) string {
+    t.Helper()
+
+    return fmt.Sprintf("%v %v", err.Error(), exception.LogContext(err, exception.LogContextOptions{}))
 }

@@ -145,3 +145,14 @@ func TestTokenNamespace_ClearForgetsTheRedisTokenStoresTokensAndStartsANewIncarn
         t.Fatalf("expected a new incarnation that revokes the generation stamped before the clear, got %+v after %+v err=%v", after, before, generationErr)
     }
 }
+
+func TestIsReplica_AMasterIsScanned(t *testing.T) {
+    client := tokenNamespaceRedisClient(t)
+
+    for address, node := range client.Nodes() {
+        replica, roleErr := isReplica(context.Background(), node)
+        if nil != roleErr || true == replica {
+            t.Fatalf("expected the master %s scanned, got replica=%t (%v)", address, replica, roleErr)
+        }
+    }
+}

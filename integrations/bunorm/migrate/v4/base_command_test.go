@@ -185,22 +185,6 @@ func TestResolveDatabase_RegistryDefaultWithoutPinOrFlag(t *testing.T) {
     }
 }
 
-type recordingMigrationUnlocker struct {
-    called            bool
-    errorAtCall       error
-    deadlineAtCall    time.Time
-    hasDeadlineAtCall bool
-    unlockError       error
-}
-
-func (instance *recordingMigrationUnlocker) Unlock(ctx context.Context) error {
-    instance.called = true
-    instance.errorAtCall = ctx.Err()
-    instance.deadlineAtCall, instance.hasDeadlineAtCall = ctx.Deadline()
-
-    return instance.unlockError
-}
-
 func TestUnlockMigrations_RunsOnACancelledCommandContext(t *testing.T) {
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()

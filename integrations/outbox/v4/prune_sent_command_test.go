@@ -7,27 +7,9 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/clock"
-    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
 )
-
-func pruneTestRuntime(ctx context.Context, now time.Time) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    container.MustRegister[clockcontract.Clock](
-        serviceContainer,
-        clock.ServiceClock,
-        func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
-            return clock.NewFrozenClock(now), nil
-        },
-        container.RegisterOptions{},
-    )
-
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
 
 func TestPruneSentCommand_RefusesARunWithoutOlderThan(t *testing.T) {
     repository := &maintenanceRepositoryDouble{}

@@ -6,18 +6,6 @@ import (
     "testing"
 )
 
-func assertPanics(t *testing.T, callback func()) {
-    t.Helper()
-
-    defer func() {
-        if recovered := recover(); nil == recovered {
-            t.Fatalf("expected a panic")
-        }
-    }()
-
-    callback()
-}
-
 func TestCipherByName_UnconfiguredNamesError(t *testing.T) {
     if _, cipherErr := cipherByName("missing"); nil == cipherErr || false == strings.Contains(cipherErr.Error(), "no cipher is installed under this name; register the encrypt module with a context of this name and its Cipher") {
         t.Fatalf("expected the named refusal to name the module context, got %v", cipherErr)

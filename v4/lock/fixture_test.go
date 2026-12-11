@@ -2,12 +2,16 @@ package lock
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
     "sync"
+    "sync/atomic"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -213,4 +217,153 @@ type nameRefusingLocker struct{}
 
 func (instance *nameRefusingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
     return nil, exception.NewError("lock name is too long", exceptioncontract.Context{"field": "LockerConfig.MaxNameBytes"}, nil)
+}
+
+type recordingCommand struct {
+    name   string
+    flags  []clicontract.Flag
+    calls  int
+    result error
+}
+
+func (instance *recordingCommand) Name() string {
+    return instance.name
+}
+
+func (instance *recordingCommand) Description() string {
+    return "records invocations"
+}
+
+func (instance *recordingCommand) Flags() []clicontract.Flag {
+    return instance.flags
+}
+
+func (instance *recordingCommand) Run(
+    runtimeInstance containercontract.Runtime,
+    commandContext *clicontract.CommandContext,
+) error {
+    instance.calls++
+    return instance.result
+}
+
+func testRuntime() containercontract.Runtime {
+    return testRuntimeUnder(context.Background())
+}
+
+func testRuntimeUnder(ctx context.Context) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    return runtime.NewRun(ctx, serviceContainer.NewScope())
+}
+
+type switchableRefreshLocker struct {
+    inner lockcontract.Locker
+    fail  atomic.Bool
+}
+
+func (instance *switchableRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &switchableRefreshLock{
+        locker: instance,
+        inner:  mustCreateLock(instance.inner.CreateLock(name, options)),
+    }, nil
+}
+
+type countingRefreshLocker struct {
+    inner lockcontract.Locker
+    count atomic.Int64
+}
+
+func (instance *countingRefreshLocker) refreshes() int64 {
+    return instance.count.Load()
+}
+
+func (instance *countingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &countingRefreshLock{
+        locker: instance,
+        inner:  mustCreateLock(instance.inner.CreateLock(name, options)),
+    }, nil
+}
+
+type hangingRefreshLocker struct {
+    inner lockcontract.Locker
+}
+
+func (instance *hangingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &hangingRefreshLock{inner: mustCreateLock(instance.inner.CreateLock(name, options))}, nil
+}
+
+type acquireFailingLocker struct {
+    releases         atomic.Int32
+    releasesDetached atomic.Int32
+}
+
+func (instance *acquireFailingLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &acquireFailingLock{locker: instance}, nil
+}
+
+type contextCancelledAcquireLocker struct{}
+
+func (instance *contextCancelledAcquireLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &contextCancelledAcquireLock{}, nil
+}
+
+type panickingRefreshLocker struct{}
+
+func (instance *panickingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &panickingRefreshLock{}, nil
+}
+
+type panickingRefreshLock struct{}
+
+func (instance *panickingRefreshLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    return true, nil
+}
+
+func (instance *panickingRefreshLock) Release(runtimeInstance containercontract.Runtime) error {
+    return nil
+}
+
+func (instance *panickingRefreshLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    panic(errPanickingRefreshBackend)
+}
+
+func chainContextValue(err error, fragment string, key string) string {
+    if nil == err {
+        return ""
+    }
+
+    if melodyErr, isMelodyErr := err.(*exception.Error); true == isMelodyErr && true == strings.Contains(melodyErr.Message(), fragment) {
+        value, _ := melodyErr.Context()[key].(string)
+
+        return value
+    }
+
+    if joined, isJoined := err.(interface{ Unwrap() []error }); true == isJoined {
+        for _, branch := range joined.Unwrap() {
+            if value := chainContextValue(branch, fragment, key); "" != value {
+                return value
+            }
+        }
+
+        return ""
+    }
+
+    return chainContextValue(errors.Unwrap(err), fragment, key)
+}
+
+type contextIgnoringRefreshLocker struct {
+    inner lockcontract.Locker
+    delay time.Duration
+}
+
+func (instance *contextIgnoringRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &contextIgnoringRefreshLock{inner: mustCreateLock(instance.inner.CreateLock(name, options)), delay: instance.delay}, nil
+}
+
+type releaseDeadlineLocker struct {
+    remaining  chan time.Duration
+    releaseErr chan error
+}
+
+func (instance *releaseDeadlineLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &releaseDeadlineLock{remaining: instance.remaining, releaseErr: instance.releaseErr}, nil
 }

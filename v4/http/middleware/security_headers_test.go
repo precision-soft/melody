@@ -9,22 +9,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
-
-func securityHeadersRequest(scheme string, protection *httpcontract.RouteProtectionConfig) httpcontract.Request {
-    request := testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/page", nil))
-
-    if "" != scheme {
-        request.Attributes().Set(http.RequestAttributeScheme, scheme)
-    }
-
-    if nil != protection {
-        request.Attributes().Set(http.RouteAttributeProtection, *protection)
-    }
-
-    return request
-}
 
 func appliedSecurityHeaders(config SecurityHeadersConfig, request httpcontract.Request) nethttp.Header {
     headers := nethttp.Header{}

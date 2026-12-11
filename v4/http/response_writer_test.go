@@ -347,24 +347,6 @@ func TestWriteToHttpResponseWriter_StillReplacesANonCookieHeaderTheResponseNames
     }
 }
 
-type intermediateResponseWriterWrapper struct {
-    nethttp.ResponseWriter
-}
-
-func (instance *intermediateResponseWriterWrapper) Unwrap() nethttp.ResponseWriter {
-    return instance.ResponseWriter
-}
-
-type flushCountingResponseRecorder struct {
-    *httptest.ResponseRecorder
-    flushes int
-}
-
-func (instance *flushCountingResponseRecorder) Flush() {
-    instance.flushes++
-    instance.ResponseRecorder.Flush()
-}
-
 func TestRecordingResponseWriter_FlushReachesTheConnectionThroughAnIntermediateWrapper(t *testing.T) {
     connection := &flushCountingResponseRecorder{ResponseRecorder: httptest.NewRecorder()}
     writer := newRecordingResponseWriter(&intermediateResponseWriterWrapper{ResponseWriter: connection})

@@ -103,7 +103,7 @@ type ManagerConfig struct {
     /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
     MaxSessionsPerAccount bound.Count
 
-    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out. */
+    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out; lowered, it counts from an entry's last save, a touch storing no instant. */
     MaxSessionTtl bound.Duration
 
     /* AbsoluteLifetime ends a session this long after its sign-in, whatever its ttl. */
@@ -895,6 +895,11 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         recoveredAdmitErr = instance.admitStored(runtimeInstance, sessionId, account)
         if nil == recoveredAdmitErr {
             concreteSession.settleAdmission()
+        }
+
+        /* an entry that lapsed since the load is stored again by this write, and the admission still owed runs after it */
+        if true == exception.ChainIs(recoveredAdmitErr, ErrAdmittedSessionNotStored) {
+            recoveredAdmitErr = nil
         }
     }
 

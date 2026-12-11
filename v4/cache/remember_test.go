@@ -2792,18 +2792,6 @@ func TestRemember_AnEntryOfAnotherTypeIsAMissThatHeals(t *testing.T) {
     }
 }
 
-type cacheTestStringer interface {
-    String() string
-}
-
-type cacheTestNamed struct {
-    Name string
-}
-
-func (instance cacheTestNamed) String() string {
-    return instance.Name
-}
-
 func TestRemember_AValueTheCacheCannotReadBackIsRefusedOnce(t *testing.T) {
     for _, config := range []RememberOptions{
         {Ttl: bound.Of(time.Minute)},
@@ -2858,15 +2846,6 @@ func TestRemember_ANilValueOfAPointerTypeIsRememberedAsAHit(t *testing.T) {
             t.Fatalf("expected the nil interface answered, got %#v (%v)", stringer, rememberErr)
         }
     })
-}
-
-func rememberErrContext(err error) map[string]any {
-    typedErr, isTyped := err.(*exception.Error)
-    if false == isTyped {
-        return nil
-    }
-
-    return typedErr.Context()
 }
 
 func TestRememberedValue_AFlightOfAnotherTypeIsRefusedNotAsserted(t *testing.T) {

@@ -4,14 +4,22 @@ import (
     "bytes"
     "context"
     "errors"
+    "fmt"
+    nethttp "net/http"
     "strings"
     "testing"
 
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    "github.com/precision-soft/melody/v4/clock"
+    "github.com/precision-soft/melody/v4/config"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/event"
+    eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
 )
@@ -177,4 +185,69 @@ func exceptionContextOf(t *testing.T, err error) exceptioncontract.Context {
     }
 
     return exceptionErr.Context()
+}
+
+func newEventTestRuntime(eventCount int) *testRuntime {
+    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
+
+    for index := 0; index < eventCount; index++ {
+        dispatcher.AddListener(
+            fmt.Sprintf("event.%02d", index),
+            func(
+                runtimeInstance containercontract.Runtime,
+                eventInstance eventcontract.Event,
+            ) error {
+                return nil
+            },
+            eventcontract.ListenerConfig{},
+        )
+    }
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    serviceContainer.MustRegister(
+        event.ServiceEventDispatcher,
+        func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
+            return dispatcher, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    return newTestRuntime(serviceContainer)
+}
+
+func newParameterTestRuntime(t *testing.T) *testRuntime {
+    t.Helper()
+
+    return newParameterTestRuntimeWith(t, map[string]string{}, config.ConfigurationConfig{})
+}
+
+func newRouterTestRuntime(routeCount int) *testRuntime {
+    router := http.NewRouter()
+
+    for index := 0; index < routeCount; index++ {
+        router.Handle(
+            fmt.Sprintf("/route/%02d", index),
+            func(
+                runtimeInstance containercontract.Runtime,
+                writer nethttp.ResponseWriter,
+                request httpcontract.Request,
+            ) (httpcontract.Response, error) {
+                return nil, nil
+            },
+            http.RouteOptions{Name: fmt.Sprintf("route.%02d", index), Methods: []string{nethttp.MethodGet}},
+        )
+    }
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    serviceContainer.MustRegister(
+        http.ServiceRouter,
+        func(resolver containercontract.Resolver) (httpcontract.Router, error) {
+            return router, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    return newTestRuntime(serviceContainer)
 }

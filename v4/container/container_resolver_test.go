@@ -867,36 +867,7 @@ func TestCreationGuard_OverrideInstalledDuringCreationWins(t *testing.T) {
     }
 }
 
-type waitingResolverProbe struct {
-    value string
-}
-
 const creationWaiterBudget = 10 * time.Second
-
-func awaitCreationWaiter(t *testing.T, serviceContainer *container, serviceName string, waiterCount int) {
-    t.Helper()
-
-    deadline := time.Now().Add(creationWaiterBudget)
-    for {
-        serviceContainer.mutex.RLock()
-        state, exists := serviceContainer.creatingByName[serviceName]
-        registered := 0
-        if true == exists && nil != state {
-            registered = len(state.waiterContextIds)
-        }
-        serviceContainer.mutex.RUnlock()
-
-        if waiterCount <= registered {
-            return
-        }
-
-        if true == time.Now().After(deadline) {
-            t.Fatalf("expected %d waiters on the creation of %q within %s", waiterCount, serviceName, creationWaiterBudget)
-        }
-
-        time.Sleep(time.Millisecond)
-    }
-}
 
 func TestCreationGuard_AWaiterInheritsTheOwnersCreationFailure(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{}).(*container)
@@ -1299,31 +1270,6 @@ func TestCreationGuard_AWaiterCoalescedBehindAScopedCreationWhoseScopeClosesIsRe
 
     if 0 == refusals {
         t.Fatalf("expected the scope to close under some waiter, so the refusal was observed at all")
-    }
-}
-
-func awaitScopedCreationWaiter(t *testing.T, serviceContainer *container, scopeInstance *scope, serviceName string, waiterCount int) {
-    t.Helper()
-
-    deadline := time.Now().Add(creationWaiterBudget)
-    for {
-        serviceContainer.mutex.RLock()
-        state, exists := scopeInstance.creatingByName[serviceName]
-        registered := 0
-        if true == exists && nil != state {
-            registered = len(state.waiterContextIds)
-        }
-        serviceContainer.mutex.RUnlock()
-
-        if waiterCount <= registered {
-            return
-        }
-
-        if true == time.Now().After(deadline) {
-            t.Fatalf("expected %d waiters on the scoped creation of %q within %s", waiterCount, serviceName, creationWaiterBudget)
-        }
-
-        time.Sleep(time.Millisecond)
     }
 }
 

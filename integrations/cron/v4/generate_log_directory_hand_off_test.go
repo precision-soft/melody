@@ -12,27 +12,6 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
 )
 
-func withLogDirectoryOwnership(t *testing.T, effectiveUserId int, lookup func(string) (*user.User, error)) *[]string {
-    t.Helper()
-
-    chowned := make([]string, 0)
-
-    previousEffectiveUserId, previousLookup, previousChown := logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown
-    t.Cleanup(func() {
-        logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown = previousEffectiveUserId, previousLookup, previousChown
-    })
-
-    logDirectoryEffectiveUserId = func() int { return effectiveUserId }
-    logDirectoryLookupUser = lookup
-    logDirectoryChown = func(name string, descriptor int, userId int, groupId int) error {
-        chowned = append(chowned, fmt.Sprintf("%s %d:%d", name, userId, groupId))
-
-        return nil
-    }
-
-    return &chowned
-}
-
 func TestResolveEntryLogPath_TheSubdirectoriesCreatedForAnEntryAreHandedToItsUserWhenRunningAsRoot(t *testing.T) {
     logsDirectory := t.TempDir()
     chowned := withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
@@ -175,18 +154,6 @@ func TestResolveEntryLogPath_AFailedHandOverIsAnsweredNamingTheDirectory(t *test
     if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "could not hand the log directory") || false == errors.Is(resolveErr, refused) {
         t.Fatalf("expected the failed hand-over answered with its cause, got %v", resolveErr)
     }
-}
-
-func knownAccount(name string) (*user.User, error) {
-    if "nobody-here" == name {
-        return nil, user.UnknownUserError(name)
-    }
-
-    if "toor" == name {
-        return &user.User{Username: name, Uid: "0", Gid: "0"}, nil
-    }
-
-    return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
 }
 
 func TestExpandEntriesForCommand_AnotherUsersEntryInADirectoryHandedToTheFirstIsRefused(t *testing.T) {

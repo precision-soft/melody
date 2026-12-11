@@ -69,10 +69,6 @@ func containsName(names []string, want string) bool {
     return false
 }
 
-func newModuleTestRelay() *Relay {
-    return NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{})
-}
-
 func TestModule_NameAndDescription(t *testing.T) {
     module := NewModule(ModuleConfig{})
 

@@ -14,27 +14,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-type noopLoginHandler struct{}
-
-func (instance *noopLoginHandler) Login(
-    _ containercontract.Runtime,
-    _ httpcontract.Request,
-    _ securitycontract.LoginInput,
-) (*securitycontract.LoginResult, error) {
-    return &securitycontract.LoginResult{Token: security.NewAnonymousToken(), Response: nil}, nil
-}
-
 var _ securitycontract.LoginHandler = (*noopLoginHandler)(nil)
-
-type noopLogoutHandler struct{}
-
-func (instance *noopLogoutHandler) Logout(
-    _ containercontract.Runtime,
-    _ httpcontract.Request,
-    _ securitycontract.LogoutInput,
-) (*securitycontract.LogoutResult, error) {
-    return &securitycontract.LogoutResult{Response: nil}, nil
-}
 
 var _ securitycontract.LogoutHandler = (*noopLogoutHandler)(nil)
 

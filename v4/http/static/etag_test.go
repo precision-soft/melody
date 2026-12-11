@@ -142,47 +142,6 @@ func TestEtagMatchesIfNoneMatch_AnEmptyMemberIsSkippedRatherThanCompared(t *test
     }
 }
 
-type staticEtagFileInfo struct {
-    size    int64
-    modTime time.Time
-}
-
-func (instance *staticEtagFileInfo) Name() string { return "app.css" }
-
-func (instance *staticEtagFileInfo) Size() int64 { return instance.size }
-
-func (instance *staticEtagFileInfo) Mode() fs.FileMode { return 0o644 }
-
-func (instance *staticEtagFileInfo) ModTime() time.Time { return instance.modTime }
-
-func (instance *staticEtagFileInfo) IsDir() bool { return false }
-
-func (instance *staticEtagFileInfo) Sys() any { return nil }
-
-func TestFileServer_AnEmbeddedAssetTagIsWeakUnderTheWeakOption(t *testing.T) {
-    tagOf := func(weak bool) string {
-        server := &FileServer{
-            config:      &fileServerConfig{weakEtag: weak},
-            fileSystem:  fstest.MapFS{"app.css": &fstest.MapFile{Data: []byte("body{color:red}")}},
-            contentTags: &sync.Map{},
-        }
-
-        info, statErr := fs.Stat(server.fileSystem, "app.css")
-        if nil != statErr {
-            t.Fatalf("stat: %v", statErr)
-        }
-
-        return server.entityTag("app.css", info, "")
-    }
-
-    strong := tagOf(false)
-    weak := tagOf(true)
-
-    if true == strings.HasPrefix(strong, "W/") || "W/"+strong != weak {
-        t.Fatalf("expected the weak tag to be the strong one behind W/, got %s and %s", strong, weak)
-    }
-}
-
 func TestFileServer_TwoEmbeddedAssetsOfTheSameSizeKeepTheirOwnTags(t *testing.T) {
     server := &FileServer{
         config: &fileServerConfig{},

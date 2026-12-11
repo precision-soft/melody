@@ -302,7 +302,16 @@ func (instance *ProductService) DeleteById(
         return false, nil
     }
 
-    dispatchCommitted(runtimeInstance, instance.eventDispatcher, instance.cache, event.EventProductDeleted, event.NewProductDeletedEvent(productId), productId, CacheKeyProductList, CacheKeyProductById(productId), CacheKeyProductViews(productId), CacheKeyProductDailyViews(productId))
+    /* the view counters live in the product view store, apart from the catalogue's cache */
+    dispatchCommittedAcross(
+        runtimeInstance,
+        instance.eventDispatcher,
+        event.EventProductDeleted,
+        event.NewProductDeletedEvent(productId),
+        productId,
+        committedCacheKeys{cache: instance.cache, keys: []string{CacheKeyProductList, CacheKeyProductById(productId)}},
+        committedCacheKeys{cache: instance.viewCache, keys: []string{CacheKeyProductViews(productId), CacheKeyProductDailyViews(productId)}},
+    )
 
     if "" != pictureKey {
         deleteProductPictureFrom(runtimeInstance, pictureStorageSource, productId, pictureKey)

@@ -390,7 +390,7 @@ func (instance *container) settlePendingHeldTargetLocked(valueKey pointerIdentit
         collaboratorLabel := instance.teardownNodeLabelLocked(nodeKey)
         lateHeldCollaborator := instance.lateHeldCollaborator
 
-        for _, holderLabel := range instance.holderLabelsLocked(target.holderNodeKeys) {
+        for _, holderLabel := range instance.unorderedClosingHolderLabelsLocked(target.holderNodeKeys, nodeKey) {
             /* the hook runs on its own goroutine, never under the container's lock, and a panic in it ends no resolution */
             go func() {
                 defer func() { _ = recover() }()
@@ -428,6 +428,39 @@ func (instance *container) holderLabelsLocked(holderNodeKeys map[string]struct{}
     return labels
 }
 
+/* only a holder the teardown closes, and that no edge already orders after the collaborator, can close after what it holds */
+func (instance *container) unorderedClosingHolderLabelsLocked(holderNodeKeys map[string]struct{}, collaboratorNodeKey string) []string {
+    var foldedEdges map[string]map[string]struct{}
+    closingHolders := make(map[string]struct{}, len(holderNodeKeys))
+
+    for holderNodeKey := range holderNodeKeys {
+        if false == strings.HasPrefix(holderNodeKey, containerNameNodeKeyPrefix) {
+            continue
+        }
+
+        holderValue, built := instance.instances[strings.TrimPrefix(holderNodeKey, containerNameNodeKeyPrefix)]
+        if false == built {
+            continue
+        }
+
+        if _, closes := closeDoorWithCloser(holderValue, instance.closerOfNodeGroupLocked(holderNodeKey, nil, holderValue)); false == closes {
+            continue
+        }
+
+        if nil == foldedEdges {
+            foldedEdges = instance.foldedDependencyGraphLocked(nil, nil)
+        }
+
+        if true == dependencyReaches(foldedEdges, holderNodeKey, instance.ringNodeKeyLocked(collaboratorNodeKey, nil)) {
+            continue
+        }
+
+        closingHolders[holderNodeKey] = struct{}{}
+    }
+
+    return instance.holderLabelsLocked(closingHolders)
+}
+
 func (instance *container) teardownNodeLabelLocked(nodeKey string) string {
     if true == strings.HasPrefix(nodeKey, containerNameNodeKeyPrefix) {
         return strings.TrimPrefix(nodeKey, containerNameNodeKeyPrefix)
@@ -452,6 +485,8 @@ func (instance *container) SealBootTeardownIdentities(onLateCollaborator func(ho
 }
 
 func (instance *container) keepPendingTargetsOfUnbuiltTypesLocked() {
+    defer instance.prunePendingHoldsLocked()
+
     if 0 == len(instance.pendingHeldTargets) {
         return
     }
@@ -467,6 +502,31 @@ func (instance *container) keepPendingTargetsOfUnbuiltTypesLocked() {
     for pendingIdentity := range instance.pendingHeldTargets {
         if false == pendingTypeMayBeFiled(pendingIdentity.valueType, unbuiltTypes) {
             delete(instance.pendingHeldTargets, pendingIdentity)
+        }
+    }
+}
+
+/* the holders' wait lists keep only the targets still kept, so what the seal let go leaves no identity behind */
+func (instance *container) prunePendingHoldsLocked() {
+    letGo := func(pendingIdentity pointerIdentity) bool {
+        _, pending := instance.pendingHeldTargets[pendingIdentity]
+
+        return false == pending
+    }
+
+    for valueKey, pendingIdentities := range instance.pendingHeldByValue {
+        if kept := slices.DeleteFunc(slices.Clone(pendingIdentities), letGo); 0 < len(kept) {
+            instance.pendingHeldByValue[valueKey] = kept
+        } else {
+            delete(instance.pendingHeldByValue, valueKey)
+        }
+    }
+
+    for nodeKey, pendingIdentities := range instance.pendingHeldByNodeKey {
+        if kept := slices.DeleteFunc(slices.Clone(pendingIdentities), letGo); 0 < len(kept) {
+            instance.pendingHeldByNodeKey[nodeKey] = kept
+        } else {
+            delete(instance.pendingHeldByNodeKey, nodeKey)
         }
     }
 }

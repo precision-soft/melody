@@ -5,6 +5,7 @@ import (
     "errors"
     "io"
     "reflect"
+    "runtime"
     "strings"
     "sync"
     "testing"
@@ -12,6 +13,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/internal/runtimeseam"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -459,8 +461,8 @@ func walkHeldPointers(root any, opaqueIdentities map[pointerIdentity]any, opaque
 func heldIdentitiesOf(held []heldPointer) []pointerIdentity {
     identities := make([]pointerIdentity, 0, len(held))
 
-    for _, heldPointer := range held {
-        identities = append(identities, heldPointer.identity)
+    for _, reached := range held {
+        identities = append(identities, reached.identity)
     }
 
     return identities
@@ -714,4 +716,172 @@ func (instance *typedNilResolver) Get(ctx context.Context, serviceName string) (
 
 func (instance *typedNilResolver) GetByType(ctx context.Context, targetType reflect.Type) (any, error) {
     return instance.value, nil
+}
+
+func awaitCreationWaiter(t *testing.T, serviceContainer *container, serviceName string, waiterCount int) {
+    t.Helper()
+
+    deadline := time.Now().Add(creationWaiterBudget)
+    for {
+        serviceContainer.mutex.RLock()
+        state, exists := serviceContainer.creatingByName[serviceName]
+        registered := 0
+        if true == exists && nil != state {
+            registered = len(state.waiterContextIds)
+        }
+        serviceContainer.mutex.RUnlock()
+
+        if waiterCount <= registered {
+            return
+        }
+
+        if true == time.Now().After(deadline) {
+            t.Fatalf("expected %d waiters on the creation of %q within %s", waiterCount, serviceName, creationWaiterBudget)
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+}
+
+func awaitScopedCreationWaiter(t *testing.T, serviceContainer *container, scopeInstance *scope, serviceName string, waiterCount int) {
+    t.Helper()
+
+    deadline := time.Now().Add(creationWaiterBudget)
+    for {
+        serviceContainer.mutex.RLock()
+        state, exists := scopeInstance.creatingByName[serviceName]
+        registered := 0
+        if true == exists && nil != state {
+            registered = len(state.waiterContextIds)
+        }
+        serviceContainer.mutex.RUnlock()
+
+        if waiterCount <= registered {
+            return
+        }
+
+        if true == time.Now().After(deadline) {
+            t.Fatalf("expected %d waiters on the scoped creation of %q within %s", waiterCount, serviceName, creationWaiterBudget)
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+}
+
+type blockingCloser struct {
+    release  chan struct{}
+    observed chan struct{}
+}
+
+func (instance *blockingCloser) CloseWithContext(closeContext context.Context) error {
+    instance.observed <- struct{}{}
+    <-instance.release
+
+    return errBlockingCloserFailed
+}
+
+func boundScope(t *testing.T, serviceContainer containercontract.Container, kind containercontract.Kind) containercontract.Scope {
+    t.Helper()
+
+    scopeInstance := serviceContainer.NewScope()
+    t.Cleanup(func() {
+        _ = scopeInstance.CloseWithContext(context.Background())
+    })
+
+    if bindErr := scopeInstance.(runtimeseam.KindBinder).BindRuntimeKind(runtimeseam.Token{}, kind); nil != bindErr {
+        t.Fatalf("unexpected bind error: %v", bindErr)
+    }
+
+    return scopeInstance
+}
+
+type chainFirstRoot struct {
+    chain  *chainLink
+    direct *chainLink
+}
+
+type chainLink struct {
+    next *chainLink
+    held *closeOrderServiceB
+}
+
+func chainOfLinks(length int, tail *chainLink) *chainLink {
+    head := tail
+
+    for count := 0; count < length; count = count + 1 {
+        head = &chainLink{next: head}
+    }
+
+    return head
+}
+
+type contextDoorOnlyService struct {
+    closes      int
+    hadDeadline bool
+}
+
+func (instance *contextDoorOnlyService) CloseWithContext(closeContext context.Context) error {
+    instance.closes = instance.closes + 1
+    _, instance.hadDeadline = closeContext.Deadline()
+
+    return nil
+}
+
+type scopedContextDoorOnlyService struct {
+    closes      int
+    hadDeadline bool
+}
+
+func (instance *scopedContextDoorOnlyService) CloseWithContext(closeContext context.Context) error {
+    instance.closes = instance.closes + 1
+    _, instance.hadDeadline = closeContext.Deadline()
+
+    return nil
+}
+
+func teardownDependenciesOf(t *testing.T, serviceContainer containercontract.Container, nodeKey string) []string {
+    t.Helper()
+
+    for _, entry := range serviceContainer.(teardownPlanner).TeardownPlan() {
+        if nodeKey == entry.NodeKey {
+            return entry.Dependencies
+        }
+    }
+
+    t.Fatalf("expected %s in the teardown plan", nodeKey)
+
+    return nil
+}
+
+type typedNodeProbeService struct {
+    label string
+}
+
+func (instance *typedNodeProbeService) CloseWithContext(closeContext context.Context) error {
+    return nil
+}
+
+type waitingResolverProbe struct {
+    value string
+}
+
+func waitUntilParkedOnALock(t *testing.T, frame string) {
+    t.Helper()
+
+    buffer := make([]byte, 1<<20)
+    deadline := time.Now().Add(5 * time.Second)
+    for time.Now().Before(deadline) {
+        written := runtime.Stack(buffer, true)
+        for _, goroutineStack := range strings.Split(string(buffer[:written]), "\n\n") {
+            header, _, _ := strings.Cut(goroutineStack, "\n")
+            parked := strings.Contains(header, "[sync.Mutex.Lock") || strings.Contains(header, "[sync.RWMutex.Lock") || strings.Contains(header, "[sync.RWMutex.RLock")
+            if true == parked && true == strings.Contains(goroutineStack, frame) {
+                return
+            }
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+
+    t.Fatalf("expected a goroutine in %s parked on a lock", frame)
 }

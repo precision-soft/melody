@@ -1,7 +1,6 @@
 package amqp
 
 import (
-    "reflect"
     "context"
     "errors"
     "fmt"
@@ -9,7 +8,6 @@ import (
     "testing"
     "time"
 
-    melodyconfig "github.com/precision-soft/melody/v4/config"
     amqp091 "github.com/rabbitmq/amqp091-go"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -72,34 +70,6 @@ func TestRegisterConnectionAndTransportService_AreNotWalkedAndTheTransportCloses
     if 1 != len(registrar.options[1].OptionalTeardownDependencyNames) || ServiceConnection != registrar.options[1].OptionalTeardownDependencyNames[0] {
         t.Fatalf("expected the transport ordered before the connection, got %v", registrar.options[1].OptionalTeardownDependencyNames)
     }
-}
-
-type containerRegistrar struct {
-    serviceContainer containercontract.Container
-}
-
-func (instance *containerRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.serviceContainer.MustRegister(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
-    return instance.serviceContainer.Register(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.serviceContainer.MustRegister(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
-    return instance.serviceContainer.ReservePhaseService(serviceName, kind)
-}
-
-func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
-    return nil
 }
 
 func TestRegisterConnectionService_TheContainerClosesTheConnectionUnderItsDeadlineWhileTheClientShutdownIsStalled(t *testing.T) {

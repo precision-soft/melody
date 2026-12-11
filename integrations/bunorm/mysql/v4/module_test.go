@@ -3,7 +3,6 @@ package mysql
 import (
     "reflect"
     "context"
-    "database/sql"
     "database/sql/driver"
     "errors"
     "testing"
@@ -15,7 +14,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     melodylock "github.com/precision-soft/melody/v4/lock"
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
 type fakeConnector struct{}
@@ -32,10 +30,6 @@ type fakeDriver struct{}
 
 func (instance fakeDriver) Open(string) (driver.Conn, error) {
     return nil, errors.New("fake driver never opens")
-}
-
-func newMysqlDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
 }
 
 type spyServiceRegistrar struct {

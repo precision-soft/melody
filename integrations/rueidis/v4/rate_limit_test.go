@@ -4,7 +4,6 @@ import (
     "context"
     "errors"
     "fmt"
-    "os"
     "strings"
     "testing"
     "time"
@@ -20,24 +19,6 @@ import (
 
 const rateLimiterTestPrefix = "melody:test:rate_limit:"
 
-func rateLimiterTestClient(t *testing.T) rueidis.Client {
-    t.Helper()
-
-    address := os.Getenv("REDIS_ADDRESS")
-    if "" == address {
-        t.Skip("REDIS_ADDRESS not set; skipping redis rate limiter integration test")
-    }
-
-    client, clientErr := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{address}})
-    if nil != clientErr {
-        t.Fatalf("could not connect to redis: %v", clientErr)
-    }
-
-    t.Cleanup(client.Close)
-
-    return client
-}
-
 func rateLimiterTestRuntime() containercontract.Runtime {
     return rateLimiterTestRuntimeWith(context.Background())
 }
@@ -46,24 +27,6 @@ func rateLimiterTestRuntimeWith(ctx context.Context) containercontract.Runtime {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
     return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
-
-func closedTestClient(t *testing.T) rueidis.Client {
-    t.Helper()
-
-    address := os.Getenv("REDIS_ADDRESS")
-    if "" == address {
-        t.Skip("REDIS_ADDRESS not set; skipping redis rate limiter integration test")
-    }
-
-    client, clientErr := rueidis.NewClient(rueidis.ClientOption{InitAddress: []string{address}})
-    if nil != clientErr {
-        t.Fatalf("could not connect to redis: %v", clientErr)
-    }
-
-    client.Close()
-
-    return client
 }
 
 func windowOf(t *testing.T, limiter *RateLimiter, key string) httpcontract.RefundOptions {
@@ -671,18 +634,6 @@ func TestRateLimiter_FailureReturnsOnACyclicChainAsAStoreFailure(t *testing.T) {
     case <-time.After(5 * time.Second):
         t.Fatal("expected the call to return on an error chain that reaches itself")
     }
-}
-
-type rateLimiterCyclicError struct {
-    next error
-}
-
-func (instance *rateLimiterCyclicError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *rateLimiterCyclicError) Unwrap() error {
-    return instance.next
 }
 
 func TestRateLimiter_TheCallersOwnEndIsNotMarked(t *testing.T) {

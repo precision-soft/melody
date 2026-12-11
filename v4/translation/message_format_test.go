@@ -2,6 +2,7 @@ package translation
 
 import (
     "encoding/json"
+    "math"
     "math/rand"
     "strings"
     "testing"
@@ -53,6 +54,39 @@ func TestEvaluatePlural_PoundPreservesLargeIntegerPrecision(t *testing.T) {
                 t.Fatalf("count=%v (%T): expected %q, got %q (the `#` substitution must render the exact integer, not the float64-rounded value)", testCase.value, testCase.value, testCase.expected, result)
             }
         })
+    }
+}
+
+func TestEvaluatePlural_PastTwoToTheFiftyThirdKeepsItsDigitsAndItsCategory(t *testing.T) {
+    pattern := "{count, plural, one {# item} few {# items few} other {# items}}"
+
+    for _, scenario := range []struct {
+        locale   string
+        value    any
+        expected string
+    }{
+        {"en", "9007199254740993", "9007199254740993 items"},
+        {"ru", int64(9007199254741001), "9007199254741001 item"},
+        {"ru", "9007199254741001", "9007199254741001 item"},
+        {"ro", math.NaN(), "NaN items"},
+        {"ro", float32(math.Inf(1)), "+Inf items"},
+        {"ro", json.Number("NaN"), "NaN items"},
+        {"en", "+9007199254740993", "9007199254740993 items"},
+        {"ru", "009007199254741001", "9007199254741001 item"},
+    } {
+        if result := formatMessage(pattern, map[string]any{"count": scenario.value}, scenario.locale); scenario.expected != result {
+            t.Fatalf("%s %v (%T): expected %q, got %q", scenario.locale, scenario.value, scenario.value, scenario.expected, result)
+        }
+    }
+}
+
+func TestEvaluatePlural_AnExactSelectorMatchesASignedOrZeroPaddedIntegerPastTwoToTheFiftyThird(t *testing.T) {
+    pattern := "{count, plural, =9007199254740993 {exactly} other {# items}}"
+
+    for _, value := range []string{"9007199254740993", "+9007199254740993", "009007199254740993"} {
+        if result := formatMessage(pattern, map[string]any{"count": value}, "en"); "exactly" != result {
+            t.Fatalf("%q: expected the exact selector, got %q", value, result)
+        }
     }
 }
 
@@ -132,6 +166,8 @@ func TestValidatePattern_RefusesASelectOrPluralThatIsNotKeywordAndBlockPairs(t *
         {name: "a trailing keyword without a block", pattern: "{n, plural, one {# item} other}", offset: 25, reason: patternDefectKeywordWithoutBlock},
         {name: "a block without a keyword", pattern: "{g, select, {x} other {y}}", offset: 12, reason: patternDefectBlockWithoutKeyword},
         {name: "a select without other", pattern: "{g, select, male {he}}", offset: 0, reason: patternDefectWithoutOther},
+        {name: "a plural repeating a keyword", pattern: "{n, plural, one {a} one {b} other {c}}", offset: 20, reason: patternDefectRepeatedKeyword},
+        {name: "a select with two other blocks", pattern: "{g, select, other {a} other {b}}", offset: 22, reason: patternDefectRepeatedKeyword},
         {name: "a plural without other", pattern: "You have {n, plural, one {# item}}", offset: 9, reason: patternDefectWithoutOther},
         {name: "a nested select inside a plural", pattern: "{n, plural, other {{g, select, male {he}}}}", offset: 19, reason: patternDefectWithoutOther},
         {name: "a keyword without a block in a nested block", pattern: "{n, plural, other {{g, select, male other {x}}}}", offset: 31, reason: patternDefectKeywordWithoutBlock},
@@ -225,19 +261,6 @@ func TestTranslate_ACustomCatalogsMalformedPatternIsAnError(t *testing.T) {
             t.Fatalf("expected the error to name the message, the locale, the domain, the offset and the reason, got %v", context)
         }
     }
-}
-
-type unvalidatedCatalog struct {
-    locale  string
-    message string
-}
-
-func (instance unvalidatedCatalog) Locale() string {
-    return instance.locale
-}
-
-func (instance unvalidatedCatalog) Get(messageId string, domain string) (string, bool) {
-    return instance.message, true
 }
 
 func TestValidatePattern_AgreesWithTheRenderersParseOfTheStyle(t *testing.T) {

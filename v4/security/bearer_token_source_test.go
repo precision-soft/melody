@@ -159,17 +159,6 @@ func TestBearerTokenSource_EnrichmentFailureFallsBackToAnonymous(t *testing.T) {
     }
 }
 
-type failingTokenStore struct {
-    failure error
-}
-
-func (instance *failingTokenStore) Lookup(
-    _ containercontract.Runtime,
-    _ string,
-) (securitycontract.Claims, bool, error) {
-    return securitycontract.Claims{}, false, instance.failure
-}
-
 func TestBearerTokenSource_AStoreThatCannotAnswerIsUnavailable(t *testing.T) {
     storeErr := errors.New("redis is down")
     source := NewBearerTokenSource(NewOpaqueTokenValidator(&failingTokenStore{failure: storeErr}), BearerTokenSourceConfig{})

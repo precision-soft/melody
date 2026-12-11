@@ -5,7 +5,6 @@ import (
     "encoding/json"
     "errors"
     "fmt"
-    "io"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -21,7 +20,6 @@ import (
     "github.com/precision-soft/melody/v4/event"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -317,22 +315,6 @@ func TestExceptionListener_HttpExceptionStatusCode(t *testing.T) {
     if 403 != response.StatusCode() {
         t.Fatalf("expected status 403, got: %d", response.StatusCode())
     }
-}
-
-func readResponseBody(t *testing.T, response httpcontract.Response) string {
-    t.Helper()
-
-    bodyReader := response.BodyReader()
-    if nil == bodyReader {
-        return ""
-    }
-
-    data, err := io.ReadAll(bodyReader)
-    if nil != err {
-        t.Fatalf("failed to read response body: %v", err)
-    }
-
-    return string(data)
 }
 
 func TestExceptionListener_ValidationErrorsContextReachesTheJsonBody(t *testing.T) {

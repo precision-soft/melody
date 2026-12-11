@@ -119,7 +119,7 @@ run_validated_push() {
         fi
 
         info "no validation stamp for the commit's tree — running the full gate before the push"
-        if ! bash "${ROOT_DIR}/.dev/validate/all.sh" --all; then
+        if ! (cd "${ROOT_DIR}" && bash .dev/validate/all.sh --all); then
             fail "the full gate failed — nothing was pushed"
         fi
         if [[ "${HEAD_TREE_HASH_STRING}" != "$(stamped_tree_hash)" ]]; then

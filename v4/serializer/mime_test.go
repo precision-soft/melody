@@ -84,3 +84,20 @@ func TestAcceptQualityFor_AnswersTheHighestQualityAmongRangesOfEqualSpecificity(
         t.Fatalf("expected the quality of the higher range, 0.5, got %v", quality)
     }
 }
+
+func TestNormalizeMime_IsIdempotent(t *testing.T) {
+    for _, rawMime := range []string{
+        "Application/JSON; charset=utf-8",
+        "  TEXT/plain ",
+        "application/json",
+        "*/*",
+        "text/*",
+    } {
+        once := normalizeMime(rawMime)
+        twice := normalizeMime(once)
+
+        if once != twice {
+            t.Fatalf("expected normalizeMime to be idempotent on %q, got %q then %q", rawMime, once, twice)
+        }
+    }
+}

@@ -5,11 +5,13 @@ import (
     "crypto/tls"
     "net"
     "os"
+    "reflect"
     "sync"
     "testing"
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -247,4 +249,51 @@ func backendClient(t *testing.T, backend *Backend) rueidis.Client {
     }
 
     return client
+}
+
+type containerRegistrar struct {
+    target containercontract.Container
+}
+
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
+func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.target.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
+    return instance.target.Register(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.target.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return nil
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    return nil
+}
+
+func registerConnectionOver(serviceContainer containercontract.Container, client rueidis.Client) {
+    serviceContainer.MustRegister(
+        melodyrueidis.ServiceConnection,
+        func(resolver containercontract.Resolver) (*melodyrueidis.Connection, error) {
+            return melodyrueidis.NewConnection(client, "melody"), nil
+        },
+        containercontract.RegisterOptions{},
+    )
+}
+
+type teardownSpyClient struct {
+    rueidis.Client
+    closed bool
+}
+
+func (instance *teardownSpyClient) Close() {
+    instance.closed = true
 }

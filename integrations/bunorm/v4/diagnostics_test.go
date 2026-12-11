@@ -170,26 +170,6 @@ func TestResetDiagnosticsRoutedTo_LeavesAnotherLoggersChannelAlone(t *testing.T)
     }
 }
 
-type sliceCarryingLogger struct {
-    records []string
-}
-
-func (instance sliceCarryingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-func (instance sliceCarryingLogger) Debug(message string, context loggingcontract.Context)     {}
-func (instance sliceCarryingLogger) Info(message string, context loggingcontract.Context)      {}
-func (instance sliceCarryingLogger) Warning(message string, context loggingcontract.Context)   {}
-func (instance sliceCarryingLogger) Error(message string, context loggingcontract.Context)     {}
-func (instance sliceCarryingLogger) Emergency(message string, context loggingcontract.Context) {}
-
-func (instance sliceCarryingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance sliceCarryingLogger) CauseChainDepth() int {
-    return 8
-}
-
 func TestRouteDiagnostics_ALoggerWhoseTypeIsNotComparableRoutesTwiceAndHandsBackThroughTheDestinationItRouted(t *testing.T) {
     t.Cleanup(ResetDiagnostics)
 

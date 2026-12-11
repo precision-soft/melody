@@ -157,18 +157,24 @@ func TestChannelOpenGate_AHealthyOpenACancelledCallerLeftKeepsItsTurnAndRefusesN
 
     callerContext, cancelCaller := context.WithCancel(context.Background())
     leftDone := make(chan error, 1)
+    leftVerdict := make(chan channelOpenVerdict, 1)
     go func() {
-        _, _, leftErr := gate.openWithin(callerContext, time.Minute, connection, func() (*amqp091.Channel, error) {
+        _, verdict, leftErr := gate.openWithin(callerContext, time.Minute, connection, func() (*amqp091.Channel, error) {
             close(started)
             <-release
 
             return nil, errors.New("answered after its caller left")
         })
+        leftVerdict <- verdict
         leftDone <- leftErr
     }()
 
     <-started
     cancelCaller()
+
+    if verdict := <-leftVerdict; channelOpenLeft != verdict {
+        t.Fatalf("expected the cancelled caller to leave with the left verdict, which its owner maps without comparing errors, got %v", verdict)
+    }
 
     if leftErr := <-leftDone; false == errors.Is(leftErr, context.Canceled) {
         t.Fatalf("expected the cancelled caller to leave with its context's cause, got %v", leftErr)

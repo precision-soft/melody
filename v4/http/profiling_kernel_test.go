@@ -1,7 +1,6 @@
 package http
 
 import (
-    nethttp "net/http"
     "testing"
     "time"
 
@@ -55,36 +54,6 @@ func TestKernelHttpProfilerListener_EmitsProfileWhenAttributesAreNil(t *testing.
     if "request-123" != capturedProfile.RequestId() {
         t.Fatalf("expected request id request-123, got %q", capturedProfile.RequestId())
     }
-}
-
-type nilAttributesRequest struct {
-    requestContext httpcontract.RequestContext
-}
-
-func (instance *nilAttributesRequest) HttpRequest() *nethttp.Request { return nil }
-
-func (instance *nilAttributesRequest) Parameter(name string) (string, bool) { return "", false }
-
-func (instance *nilAttributesRequest) Parameters() map[string]string { return nil }
-
-func (instance *nilAttributesRequest) Query() bagcontract.ParameterBag { return nil }
-
-func (instance *nilAttributesRequest) Post() (bagcontract.ParameterBag, error) { return nil, nil }
-
-func (instance *nilAttributesRequest) MaxBodyBytes() int { return 0 }
-
-func (instance *nilAttributesRequest) Attributes() bagcontract.ParameterBag { return nil }
-
-func (instance *nilAttributesRequest) Header(name string) string { return "" }
-
-func (instance *nilAttributesRequest) RouteName() string { return "" }
-
-func (instance *nilAttributesRequest) RoutePattern() string { return "" }
-
-func (instance *nilAttributesRequest) RuntimeInstance() containercontract.Runtime { return nil }
-
-func (instance *nilAttributesRequest) RequestContext() httpcontract.RequestContext {
-    return instance.requestContext
 }
 
 type staticRequestContext struct {

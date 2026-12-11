@@ -62,6 +62,19 @@ type Registry struct {
 func (instance *Registry) Describe(routeName string, descriptor Descriptor) *Registry {
     instance.refuseDescriptionWhileServing(routeName)
 
+    /* the document keys a response by its status, so one outside 100-599 would write a key no OpenAPI reader accepts */
+    for _, response := range descriptor.Responses {
+        if 100 > response.Status || 599 < response.Status {
+            exception.Panic(
+                exception.NewError(
+                    "an openapi response status is outside 100-599",
+                    map[string]any{"routeName": routeName, "status": response.Status},
+                    nil,
+                ),
+            )
+        }
+    }
+
     instance.descriptorsByRoute[routeName] = copyDescriptor(descriptor)
     return instance
 }

@@ -15,9 +15,11 @@ import (
     "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
@@ -462,4 +464,67 @@ func (instance *capturingCommand) Run(
     instance.capturedErr = instance.Command.Run(instance.runtimeInstance, commandContext)
 
     return nil
+}
+
+type failingOnWriter struct {
+    marker string
+    buffer bytes.Buffer
+}
+
+func (instance *failingOnWriter) Write(payload []byte) (int, error) {
+    if true == strings.Contains(string(payload), instance.marker) {
+        return 0, errors.New("write: broken pipe")
+    }
+
+    return instance.buffer.Write(payload)
+}
+
+type journalRecorder struct {
+    loggingcontract.Logger
+    warnings []string
+    paths    []string
+}
+
+func (instance *journalRecorder) Warning(message string, context loggingcontract.Context) {
+    instance.warnings = append(instance.warnings, message)
+
+    path, _ := context["path"].(string)
+    instance.paths = append(instance.paths, path)
+}
+
+func lockRefusalContextOf(t *testing.T, refusal error) exceptioncontract.Context {
+    t.Helper()
+
+    contextual, isContextual := refusal.(interface {
+        Context() exceptioncontract.Context
+    })
+    if false == isContextual {
+        t.Fatalf("the lock refusal carries no context: %v", refusal)
+    }
+
+    return contextual.Context()
+}
+
+func newBufferedOutput(noColor bool) (*commandOutput, *bytes.Buffer) {
+    buffer := &bytes.Buffer{}
+    option := output.Options{}
+    option.NoColor = noColor
+
+    return newCommandOutput(buffer, nil, option), buffer
+}
+
+type recordingMigrationUnlocker struct {
+    called            bool
+    errorAtCall       error
+    deadlineAtCall    time.Time
+    hasDeadlineAtCall bool
+    unlockError       error
+}
+
+func (instance *recordingMigrationUnlocker) Unlock(ctx context.Context) error {
+    instance.called = true
+    instance.errorAtCall = ctx.Err()
+    instance.deadlineAtCall, instance.hasDeadlineAtCall = ctx.Deadline()
+
+    return instance.unlockError
 }

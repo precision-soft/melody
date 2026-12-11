@@ -20,19 +20,6 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-type resolutionListenerTestTokenSource struct {
-    resolveToken securitycontract.Token
-    resolveErr   error
-}
-
-func (instance *resolutionListenerTestTokenSource) Name() string { return "test" }
-
-func (instance *resolutionListenerTestTokenSource) Stateless() bool { return false }
-
-func (instance *resolutionListenerTestTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-    return instance.resolveToken, instance.resolveErr
-}
-
 type resolutionListenerTestPanickingTokenSource struct{}
 
 func (instance *resolutionListenerTestPanickingTokenSource) Name() string { return "panicking" }
@@ -41,27 +28,6 @@ func (instance *resolutionListenerTestPanickingTokenSource) Stateless() bool { r
 
 func (instance *resolutionListenerTestPanickingTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
     panic("database connection failed")
-}
-
-type resolutionListenerTestMatcher struct {
-    matches bool
-}
-
-func (instance *resolutionListenerTestMatcher) Matches(request httpcontract.Request) bool {
-    return instance.matches
-}
-
-type resolutionListenerTestRule struct {
-    err      error
-    runtimes []containercontract.Runtime
-}
-
-func (instance *resolutionListenerTestRule) Applies(request httpcontract.Request) bool { return true }
-
-func (instance *resolutionListenerTestRule) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
-    instance.runtimes = append(instance.runtimes, runtimeInstance)
-
-    return instance.err
 }
 
 func TestSecurityResolutionListener_SetsSecurityContextOnRuntime_OnSuccess(t *testing.T) {

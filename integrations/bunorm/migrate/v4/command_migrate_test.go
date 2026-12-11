@@ -562,19 +562,6 @@ func TestMigrateCommand_HandsItsPostureToTheMigrationsThroughTheContext(t *testi
     }
 }
 
-type failingOnWriter struct {
-    marker string
-    buffer bytes.Buffer
-}
-
-func (instance *failingOnWriter) Write(payload []byte) (int, error) {
-    if true == strings.Contains(string(payload), instance.marker) {
-        return 0, errors.New("write: broken pipe")
-    }
-
-    return instance.buffer.Write(payload)
-}
-
 func TestMigrationCommands_AReportCutShortAfterTheChangeIsJournaledNotFailed(t *testing.T) {
     journal := &journalRecorder{Logger: logging.NewNopLogger()}
 
@@ -800,19 +787,6 @@ func TestLockRefusal_ACancelledContextSaysCancelled(t *testing.T) {
     if 0 <= recorder.firstIndexMatching(func(query string) bool { return true == strings.Contains(query, "bun_migration_locks") }) {
         t.Fatalf("expected the locks table not asked under a cancelled context: %v", recorder.recordedQueries())
     }
-}
-
-func lockRefusalContextOf(t *testing.T, refusal error) exceptioncontract.Context {
-    t.Helper()
-
-    contextual, isContextual := refusal.(interface {
-        Context() exceptioncontract.Context
-    })
-    if false == isContextual {
-        t.Fatalf("the lock refusal carries no context: %v", refusal)
-    }
-
-    return contextual.Context()
 }
 
 func TestMigrateCommand_AnEmptyMigrationIsWarnedInTheJsonDocument(t *testing.T) {

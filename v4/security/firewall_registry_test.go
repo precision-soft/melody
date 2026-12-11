@@ -4,17 +4,8 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/http"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
-
-type registryTestMatcher struct {
-    matches bool
-}
-
-func (instance *registryTestMatcher) Matches(request httpcontract.Request) bool {
-    return instance.matches
-}
 
 var _ securitycontract.Matcher = (*registryTestMatcher)(nil)
 

@@ -15,26 +15,6 @@ import (
     "github.com/precision-soft/melody/v4/session"
 )
 
-func newConfigurationFromValues(values map[string]string) (*Configuration, error) {
-    environment, err := NewEnvironment(context.Background(), &testEnvironmentSource{values: values})
-    if nil != err {
-        return nil, err
-    }
-
-    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{})
-}
-
-func mustConfigurationFromValues(t *testing.T, values map[string]string) *Configuration {
-    t.Helper()
-
-    configuration, err := newConfigurationFromValues(values)
-    if nil != err {
-        t.Fatalf("new configuration error: %v", err)
-    }
-
-    return configuration
-}
-
 func TestConfigurationHttpLimitsTakeTheirDefaultsWhenLeftOut(t *testing.T) {
     httpConfiguration := mustConfigurationFromValues(t, map[string]string{}).Http()
 
@@ -211,34 +191,6 @@ func TestConfigurationApplicationLimitsAreAbsentUnlessSet(t *testing.T) {
 
     if "3s" != mustConfigurationFromValues(t, map[string]string{HttpReadTimeoutKey: "3s"}).MustGet(KernelHttpReadTimeout).MustString() {
         t.Fatalf("expected the kernel alias to carry the read timeout")
-    }
-}
-
-func assertLimitRefusal(t *testing.T, err error, environmentKey string, field string) {
-    t.Helper()
-
-    if nil == err {
-        t.Fatalf("%s: expected a refusal", environmentKey)
-    }
-
-    foundKey, foundField := false, "" == field
-    for current := err; nil != current; current = errors.Unwrap(current) {
-        refusal, isRefusal := current.(*exception.Error)
-        if false == isRefusal {
-            continue
-        }
-
-        if environmentKey == refusal.Context()["environmentKey"] {
-            foundKey = true
-        }
-
-        if "" != field && field == refusal.Context()["field"] {
-            foundField = true
-        }
-    }
-
-    if false == foundKey || false == foundField {
-        t.Fatalf("%s: expected the refusal to name the key and the field %q, got %v", environmentKey, field, err)
     }
 }
 

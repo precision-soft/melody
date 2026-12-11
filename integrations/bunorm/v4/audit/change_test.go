@@ -33,12 +33,6 @@ func TestAuditFieldName_SkipsManyToManyRelationField(t *testing.T) {
 
 const redactedValueLiteral = "<redacted>"
 
-type product struct {
-    Id    int64  `bun:"id,pk"`
-    Name  string `bun:"name"`
-    Price int    `bun:"price"`
-}
-
 func findChange(changes []Change, field string) (Change, bool) {
     for _, change := range changes {
         if field == change.Field {
@@ -111,14 +105,6 @@ func TestChangeSet_DeleteHasOldOnly(t *testing.T) {
     if false == found || "gone" != nameChange.Old || nil != nameChange.New {
         t.Fatalf("unexpected delete change: %+v", nameChange)
     }
-}
-
-type account struct {
-    Id          int64                                `bun:"id,pk"`
-    Email       string                               `bun:"email"`
-    ApiKey      string                               `bun:"api_key" audit:"redact"`
-    Password    encrypt.EncryptedString              `bun:"password"`
-    LookupEmail encrypt.EncryptedDeterministicString `bun:"lookup_email"`
 }
 
 type nullableSecretAccount struct {

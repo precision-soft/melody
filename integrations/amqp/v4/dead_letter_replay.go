@@ -170,6 +170,19 @@ func callWithinContext[T any](ctx context.Context, budget time.Duration, call fu
     })
 }
 
+/* callContextEndedError marks the answer of a call its context ended, so a caller tells it from the call's own failure without comparing a cause whose type may not be comparable */
+type callContextEndedError struct {
+    cause error
+}
+
+func (instance *callContextEndedError) Error() string {
+    return instance.cause.Error()
+}
+
+func (instance *callContextEndedError) Unwrap() error {
+    return instance.cause
+}
+
 /* past the budget or the context the call is left to settle on its own goroutine, settle receiving its answer whenever it comes */
 func callWithinContextSettling[T any](ctx context.Context, budget time.Duration, call func() (T, error), settle func(T, error)) (T, bool, error) {
     answered := make(chan replayCallResult[T], 1)
@@ -191,7 +204,7 @@ func callWithinContextSettling[T any](ctx context.Context, budget time.Duration,
     case <-timer.C:
         timedOut = true
     case <-ctx.Done():
-        contextErr = context.Cause(ctx)
+        contextErr = &callContextEndedError{cause: context.Cause(ctx)}
     }
 
     go func() {
@@ -417,11 +430,21 @@ func (instance *deadLetterReplay) releaseHeld() error {
     return nil
 }
 
+const (
+    senderSelectedDistributionCc  = "CC"
+    senderSelectedDistributionBcc = "BCC"
+)
+
 /* the broker checks a user id against the publishing connection's user, so the replay leaves it out; a dead-lettered message carries no expiration */
 func replayedPublishing(delivery amqp091.Delivery) amqp091.Publishing {
     headers := amqp091.Table{}
     for name, value := range delivery.Headers {
         if HeaderDeath == name || true == strings.HasPrefix(name, HeaderFirstDeathPrefix) || true == strings.HasPrefix(name, HeaderLastDeathPrefix) {
+            continue
+        }
+
+        /* rabbitmq's sender-selected distribution routes a copy to every queue these name, through the default exchange too, so a replay keeping them would reach queues besides this transport's */
+        if senderSelectedDistributionCc == name || senderSelectedDistributionBcc == name {
             continue
         }
 

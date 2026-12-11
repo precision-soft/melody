@@ -11,6 +11,7 @@ import (
     "strings"
     "sync"
     "testing"
+    "time"
 
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/integrations/outbox/v4"
@@ -46,6 +47,15 @@ type recordingResetConnector struct {
     mutex          sync.Mutex
     statements     []string
     pictureKeyList []string
+    refusal        func(query string) error
+}
+
+func (instance *recordingResetConnector) refused(query string) error {
+    if nil == instance.refusal {
+        return nil
+    }
+
+    return instance.refusal(query)
 }
 
 func (instance *recordingResetConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -111,6 +121,10 @@ func (instance *recordingResetConnection) ExecContext(ctx context.Context, query
 
     instance.recorder.record(query)
 
+    if refusalErr := instance.recorder.refused(query); nil != refusalErr {
+        return nil, refusalErr
+    }
+
     return &recordingResetResult{}, nil
 }
 
@@ -120,6 +134,10 @@ func (instance *recordingResetConnection) QueryContext(ctx context.Context, quer
     }
 
     instance.recorder.record(query)
+
+    if refusalErr := instance.recorder.refused(query); nil != refusalErr {
+        return nil, refusalErr
+    }
 
     if true == strings.Contains(strings.ToLower(query), "count(") {
         return &recordingResetRows{columns: []string{"count"}, rows: [][]driver.Value{{int64(0)}}}, nil
@@ -242,7 +260,7 @@ func TestDatabaseResetCommandWithForceReachesTheDatabase(t *testing.T) {
         t.Fatalf("expected --force to reach the undialed database and fail")
     }
 
-    if false == strings.Contains(runErr.Error(), "database reset: deleting the products' pictures from the object store did not complete on the catalogue database at mysql:3306/melody_example_v4") {
+    if false == strings.Contains(runErr.Error(), "database reset: dropping and recreating the schema did not complete on the catalogue database at mysql:3306/melody_example_v4") {
         t.Fatalf("expected the failure to be the first step's on the catalogue, got %v", runErr)
     }
 
@@ -451,6 +469,11 @@ func TestDatabaseResetCommandEmptiesTheWelcomeEmailAndProductViewStores(t *testi
         t.Fatalf("prime the counter: %v", incrementErr)
     }
 
+    welcomeEmail := melodycontainer.MustFromResolver[examplecache.WelcomeEmailCache](runtimeInstance.Context(), runtimeInstance.Scope(), examplecache.ServiceWelcomeEmailCache)
+    if setErr := welcomeEmail.Set(runtimeInstance, "delivery:1", "sent", bound.Of(time.Hour), melodycachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("prime the welcome email store: %v", setErr)
+    }
+
     buffer := &bytes.Buffer{}
     if runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, buffer)); nil != runErr {
         t.Fatalf("expected the reset over the recording handle to complete, got %v", runErr)
@@ -459,6 +482,10 @@ func TestDatabaseResetCommandEmptiesTheWelcomeEmailAndProductViewStores(t *testi
     /* the reseeded prod-1 starts from no views, not from the count of the product the reset removed */
     if _, exists, readErr := viewCache.GetCounter(service.CacheKeyProductViews("prod-1")); nil != readErr || true == exists {
         t.Fatalf("expected the product view store emptied, got exists=%t (%v)", exists, readErr)
+    }
+
+    if held, hasErr := welcomeEmail.Has(runtimeInstance, "delivery:1"); nil != hasErr || true == held {
+        t.Fatalf("expected the welcome email store emptied, got held=%t (%v)", held, hasErr)
     }
 
     if false == strings.Contains(buffer.String(), "store cleared: welcome_email") || false == strings.Contains(buffer.String(), "store cleared: product_view") {
@@ -529,7 +556,7 @@ func TestDatabaseResetCommandClearsTheCacheWhenAStepFailsAfterTheResetBegan(t *t
     )
 
     runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
-    if nil == runErr || false == strings.Contains(runErr.Error(), "deleting the products' pictures from the object store did not complete") {
+    if nil == runErr || false == strings.Contains(runErr.Error(), "dropping and recreating the schema did not complete") {
         t.Fatalf("expected the first step's failure, got %v", runErr)
     }
 
@@ -548,7 +575,7 @@ func TestDatabaseResetCommandJoinsAFailedClearToTheStepThatFailed(t *testing.T) 
     cacheInstance.refusal = cacheRefusal
 
     runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
-    if nil == runErr || false == strings.HasPrefix(runErr.Error(), "database reset: deleting the products' pictures from the object store did not complete") || false == errors.Is(runErr, cacheRefusal) {
+    if nil == runErr || false == strings.HasPrefix(runErr.Error(), "database reset: dropping and recreating the schema did not complete") || false == errors.Is(runErr, cacheRefusal) {
         t.Fatalf("expected the first step's failure first with the failed clear joined, got %v", runErr)
     }
 }
@@ -668,7 +695,7 @@ func TestDatabaseResetCommandWithForceEmptiesTheOutboxBeforeTheReseed(t *testing
     }
 }
 
-func TestDatabaseResetCommandWithForceDeletesThePicturesTheProductsNameBeforeTheDrop(t *testing.T) {
+func TestDatabaseResetCommandWithForceDeletesThePicturesTheProductsNameUnderTheLockBeforeTheDrop(t *testing.T) {
     storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
     recorder.pictureKeyList = []string{"product/first/0001", "product/second/0002", "product/gone/0003"}
     runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
@@ -691,8 +718,12 @@ func TestDatabaseResetCommandWithForceDeletesThePicturesTheProductsNameBeforeThe
         }
     }
 
-    pictureRead, firstDrop := -1, -1
+    lockTaken, pictureRead, firstDrop := -1, -1, -1
     for index, statement := range recorder.recorded() {
+        if -1 == lockTaken && true == strings.HasPrefix(strings.ToUpper(statement), "INSERT INTO") && true == strings.Contains(statement, "bun_migration_locks") {
+            lockTaken = index
+        }
+
         if -1 == pictureRead && true == strings.HasPrefix(statement, "SELECT `picture_key`") {
             pictureRead = index
         }
@@ -702,8 +733,35 @@ func TestDatabaseResetCommandWithForceDeletesThePicturesTheProductsNameBeforeThe
         }
     }
 
-    if -1 == pictureRead || false == (pictureRead < firstDrop) || false == strings.Contains(output.String(), "3 product pictures were deleted") {
-        t.Fatalf("expected the pictures read before the first drop and counted, got read %d, drop %d, %q", pictureRead, firstDrop, output.String())
+    if -1 == lockTaken || -1 == pictureRead || false == (lockTaken < pictureRead && pictureRead < firstDrop) || false == strings.Contains(output.String(), "3 product pictures were deleted") {
+        t.Fatalf("expected the pictures read under the migration lock, before the first drop, and counted, got lock %d, read %d, drop %d, %q", lockTaken, pictureRead, firstDrop, output.String())
+    }
+}
+
+func TestDatabaseResetCommandAPictureFailureKeepsTheFailedLockReleaseBesideIt(t *testing.T) {
+    storage, recorder := newRecordingResetStorage("mysql:3306/melody_example_v4")
+    pictureRefusal := errors.New("the picture listing was refused")
+    unlockRefusal := errors.New("the lock release was refused")
+    recorder.refusal = func(query string) error {
+        if true == strings.HasPrefix(query, "SELECT `picture_key`") {
+            return pictureRefusal
+        }
+
+        if true == strings.HasPrefix(strings.ToUpper(query), "DELETE") && true == strings.Contains(query, "bun_migration_locks") {
+            return unlockRefusal
+        }
+
+        return nil
+    }
+    runtimeInstance, _ := newResetRuntimeWithArchive(t, storage, persistence.NewArchiveStorage(nil))
+
+    runErr := NewDatabaseResetCommand(melodyconfig.EnvironmentDevelopment).Run(runtimeInstance, newBoolFlagContext(DatabaseResetFlagForce, true, &bytes.Buffer{}))
+    if nil == runErr || false == strings.Contains(runErr.Error(), "deleting the products' pictures from the object store did not complete") {
+        t.Fatalf("expected the picture step's failure, got %v", runErr)
+    }
+
+    if false == errors.Is(runErr, pictureRefusal) || false == errors.Is(runErr, unlockRefusal) {
+        t.Fatalf("expected the picture failure and the failed lock release both carried, got %v", runErr)
     }
 }
 
@@ -752,7 +810,7 @@ func TestDatabaseResetCommand_OutsideDevelopmentAForcedResetNamingTheEnvironment
             StringValues: map[string]string{DatabaseResetFlagConfirmEnvironment: melodyconfig.EnvironmentProduction},
         }.parse(),
     )
-    if nil == runErr || false == strings.Contains(runErr.Error(), "deleting the products' pictures from the object store did not complete") {
+    if nil == runErr || false == strings.Contains(runErr.Error(), "dropping and recreating the schema did not complete") {
         t.Fatalf("expected the confirmed reset to reach the undialed database, got %v", runErr)
     }
 }

@@ -45,3 +45,17 @@ func assertRefusedOptionField(t *testing.T, err error, field string) {
         t.Fatalf("expected the refusal to name %q, got %+v", field, refusal.Context())
     }
 }
+
+type shortTableWriter struct {
+    dropped int
+}
+
+func (instance *shortTableWriter) Write(payload []byte) (int, error) {
+    if 0 == len(payload) {
+        return 0, nil
+    }
+
+    instance.dropped = instance.dropped + 1
+
+    return len(payload) - 1, nil
+}

@@ -26,7 +26,6 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 func TestDefaultClientIp_UsesRemoteAddr(t *testing.T) {
@@ -585,29 +584,6 @@ func TestLimiters_AResetKeyFreesItsSlot(t *testing.T) {
     }
 }
 
-type fakeRuntimeRateLimiter struct {
-    allowCalls   int
-    allowed      bool
-    retryAfter   time.Duration
-    err          error
-    seenRuntime  containercontract.Runtime
-}
-
-func (instance *fakeRuntimeRateLimiter) Allow(runtimeInstance containercontract.Runtime, key string, _ httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {
-    instance.allowCalls++
-    instance.seenRuntime = runtimeInstance
-
-    return httpcontract.RateLimitDecision{Allowed: instance.allowed, RetryAfter: instance.retryAfter, Limit: 1}, instance.err
-}
-
-func (instance *fakeRuntimeRateLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
-    return nil
-}
-
-func (instance *fakeRuntimeRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
-    return nil
-}
-
 func TestRateLimitMiddleware_HandsTheRequestRuntimeToTheLimiter(t *testing.T) {
     limiter := &fakeRuntimeRateLimiter{allowed: true}
 
@@ -778,6 +754,27 @@ func TestLimiters_ARefundLeavesTheUnitAConcurrentCallSpent(t *testing.T) {
 
         if true == allowedBy(subject.limiter, "key") && true == allowedBy(subject.limiter, "key") {
             t.Fatalf("%s: expected the budget of three spent by three counted units", subject.name)
+        }
+    }
+}
+
+func TestLimiters_TwoRefundsLandingInCallOrderGiveBothUnitsBack(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    for _, subject := range boundedLimiters(3, time.Hour, LimiterConfig{Clock: frozenClock}) {
+        earlier := windowOf(subject.limiter, "key")
+        frozenClock.Advance(time.Second)
+        later := windowOf(subject.limiter, "key")
+
+        for _, refund := range []httpcontract.RefundOptions{earlier, later} {
+            if refundErr := subject.limiter.Refund(rateLimitTestRuntime(), "key", 1, refund); nil != refundErr {
+                t.Fatalf("%s: expected the refund answered, got %v", subject.name, refundErr)
+            }
+        }
+
+        decision, _ := subject.limiter.Allow(rateLimitTestRuntime(), "key", httpcontract.AllowOptions{})
+        if false == decision.Allowed || 2 != decision.Remaining {
+            t.Fatalf("%s: expected both refunded units back, got %+v", subject.name, decision)
         }
     }
 }
@@ -1463,36 +1460,6 @@ func TestRateLimitMiddleware_ACancelledLimiterCallIsRecordedAtWarning(t *testing
     if _, hasKey := capture.lastContext["key"]; true == hasKey || nil == capture.lastContext["keyDigest"] || nil == capture.lastContext["keyBytes"] {
         t.Fatalf("expected the limiter key recorded as a digest and a length, never raw, got %v", capture.lastContext)
     }
-}
-
-type cancellingRuntimeLimiter struct{}
-
-func (instance *cancellingRuntimeLimiter) Allow(runtimeInstance containercontract.Runtime, key string, _ httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {
-    return httpcontract.RateLimitDecision{Allowed: true}, context.Canceled
-}
-
-func (instance *cancellingRuntimeLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
-    return nil
-}
-
-func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
-    return nil
-}
-
-type rateLimitCaptureLogger struct {
-    loggingcontract.Logger
-    warningCalls int
-    errorCalls   int
-    lastContext  loggingcontract.Context
-}
-
-func (instance *rateLimitCaptureLogger) Warning(message string, context loggingcontract.Context) {
-    instance.warningCalls++
-    instance.lastContext = context
-}
-
-func (instance *rateLimitCaptureLogger) Error(message string, context loggingcontract.Context) {
-    instance.errorCalls++
 }
 
 type alreadyReportingRuntimeLimiter struct {

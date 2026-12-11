@@ -42,9 +42,24 @@ func TestEmergencyLogger_CloseResetsSingletonAndRecreatesOnNextCall(t *testing.T
     }
 }
 
-func TestEmergencyLogger_CloseWhenNotInitializedIsNoop(t *testing.T) {
-    CloseEmergencyLogger(context.Background())
-    CloseEmergencyLogger(context.Background())
+func TestEmergencyLogger_CloseWhenNotInitializedAnswersNilAndBuildsNothing(t *testing.T) {
+    if closeErr := CloseEmergencyLogger(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    for range 2 {
+        if closeErr := CloseEmergencyLogger(context.Background()); nil != closeErr {
+            t.Fatalf("expected a close of no emergency logger to answer nil, got %v", closeErr)
+        }
+    }
+
+    emergencyLoggerMutex.Lock()
+    built := nil != emergencyLoggerInstance
+    emergencyLoggerMutex.Unlock()
+
+    if true == built {
+        t.Fatal("expected a close of no emergency logger to build none")
+    }
 }
 
 func TestEmergencyLogger_ConcurrentAccessIsSafe(t *testing.T) {

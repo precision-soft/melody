@@ -35,10 +35,6 @@ func (instance fakeDriver) Open(string) (driver.Conn, error) {
     return nil, errors.New("fake driver never opens")
 }
 
-func newTestDatabase() *bun.DB {
-    return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
-}
-
 func TestBeforeImageModel_HoldsThePrimaryKeyAndNothingElseOfTheModel(t *testing.T) {
     type entity struct {
         bun.BaseModel `bun:"table:before_image_entity"`
@@ -138,29 +134,6 @@ type auditedAccount struct {
 }
 
 var auditedAccountColumnList = []string{"id", "name", "email", "balance"}
-
-type scriptedDatabase struct {
-    row        *auditedAccount
-    rowColumns []string
-    rowValues  []driver.Value
-    statements []string
-    commitErr  error
-    execErr    func(query string) error
-    begins     int
-    commits    int
-}
-
-type scriptedConnector struct {
-    database *scriptedDatabase
-}
-
-func (instance *scriptedConnector) Connect(context.Context) (driver.Conn, error) {
-    return &scriptedConnection{database: instance.database}, nil
-}
-
-func (instance *scriptedConnector) Driver() driver.Driver {
-    return scriptedDriver{}
-}
 
 type scriptedDriver struct{}
 
@@ -762,16 +735,3 @@ func TestAuditTracker_OverATwinInsideAUnitBuildsItsStatementsThroughTheTwin(t *t
     }
 }
 
-type countingInsertQueryHook struct {
-    queries int
-}
-
-func (instance *countingInsertQueryHook) BeforeQuery(ctx context.Context, _ *bun.QueryEvent) context.Context {
-    return ctx
-}
-
-func (instance *countingInsertQueryHook) AfterQuery(_ context.Context, event *bun.QueryEvent) {
-    if true == strings.HasPrefix(event.Query, "INSERT") {
-        instance.queries++
-    }
-}

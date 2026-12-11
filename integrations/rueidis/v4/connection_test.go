@@ -240,15 +240,6 @@ func TestComponent_ANilConnectionIsRefusedNamingTheArgument(t *testing.T) {
     }
 }
 
-type closeCountingClient struct {
-    rueidis.Client
-    closed atomic.Int64
-}
-
-func (instance *closeCountingClient) Close() {
-    instance.closed.Add(1)
-}
-
 func waitUntil(t *testing.T, budget time.Duration, condition func() bool) {
     t.Helper()
 

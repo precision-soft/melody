@@ -17,14 +17,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-func newStaticTestRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    scope := serviceContainer.NewScope()
-    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logging.NewNopLogger(), container.OverrideOptions{})
-
-    return runtime.NewRequest(context.Background(), scope)
-}
-
 func TestStaticMiddleware_DoesNotDuplicateContentType(t *testing.T) {
     directory := t.TempDir()
 

@@ -9,15 +9,16 @@ import (
     "strings"
     "sync"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
-    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
 func testRuntime() containercontract.Runtime {
@@ -213,4 +214,35 @@ func mustCreateLock(lock lockcontract.Lock, createErr error) lockcontract.Lock {
     }
 
     return lock
+}
+
+func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
+    t.Helper()
+
+    done := make(chan struct{})
+    go func() {
+        defer close(done)
+        callback()
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the call to return on an error chain that reaches itself")
+    }
+}
+
+func newCyclicChainError() *cyclicChainError {
+    first := &cyclicChainError{}
+    first.next = &cyclicChainError{next: first}
+
+    return first
+}
+
+func newLockRuntime() containercontract.Runtime {
+    return newLockRuntimeWithContext(context.Background())
+}
+
+func newMysqlDatabase() *bun.DB {
+    return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
 }

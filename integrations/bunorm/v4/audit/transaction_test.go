@@ -4,6 +4,7 @@ import (
     "context"
     "database/sql"
     "reflect"
+    "slices"
     "strings"
     "testing"
 
@@ -153,4 +154,28 @@ func TestNewRegistry_RefusesATransactionTableThatIsNotAnIdentifierNamingTheField
     }()
 
     NewRegistry(RegistryConfig{TransactionTable: "audit; DROP TABLE users"})
+}
+
+func TestMysqlTransactionSchema_CarriesEveryColumnOfTransaction(t *testing.T) {
+    transactionType := reflect.TypeOf(Transaction{})
+    schemaType := reflect.TypeOf(mysqlTransactionSchema{})
+
+    var schemaTags []string
+    for index := 0; index < schemaType.NumField(); index++ {
+        schemaTags = append(schemaTags, schemaType.Field(index).Name+" "+schemaType.Field(index).Tag.Get("bun"))
+    }
+
+    var transactionTags []string
+    for index := 0; index < transactionType.NumField(); index++ {
+        field := transactionType.Field(index)
+        tag := field.Tag.Get("bun")
+        if "Extras" == field.Name {
+            tag = strings.Replace(tag, "type:text", "type:longtext", 1)
+        }
+        transactionTags = append(transactionTags, field.Name+" "+tag)
+    }
+
+    if false == slices.Equal(transactionTags, schemaTags) {
+        t.Fatalf("expected the mysql schema to carry Transaction's columns with extras a longtext:\n%q\n%q", transactionTags, schemaTags)
+    }
 }

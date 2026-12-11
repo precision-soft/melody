@@ -93,6 +93,15 @@ func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcon
             )
         }
 
+        var nullErr *nullCatalogMessageError
+        if true == errors.As(unmarshalErr, &nullErr) {
+            return nil, exception.NewError(
+                "translation file holds a null message",
+                map[string]any{"file": name, "directory": instance.directory, "messageId": nullErr.messageId},
+                nil,
+            )
+        }
+
         if nil != unmarshalErr {
             return nil, exception.NewError(
                 "could not parse the translation file",
@@ -199,6 +208,14 @@ func (instance *repeatedCatalogMessageIdError) Error() string {
     return "the translation file repeats a message id"
 }
 
+type nullCatalogMessageError struct {
+    messageId string
+}
+
+func (instance *nullCatalogMessageError) Error() string {
+    return "the translation file holds a null message"
+}
+
 func decodeCatalogMessages(payload []byte) (map[string]string, error) {
     decoder := json.NewDecoder(bytes.NewReader(payload))
 
@@ -220,16 +237,21 @@ func decodeCatalogMessages(payload []byte) (map[string]string, error) {
 
         messageId, _ := keyToken.(string)
 
-        var message string
+        /* decoded through a pointer, since a json null leaves a string as it was and would register an empty message */
+        var message *string
         if decodeErr := decoder.Decode(&message); nil != decodeErr {
             return nil, decodeErr
+        }
+
+        if nil == message {
+            return nil, &nullCatalogMessageError{messageId: messageId}
         }
 
         if _, repeated := messages[messageId]; true == repeated {
             return nil, &repeatedCatalogMessageIdError{messageId: messageId}
         }
 
-        messages[messageId] = message
+        messages[messageId] = *message
     }
 
     if _, closeErr := decoder.Token(); nil != closeErr {

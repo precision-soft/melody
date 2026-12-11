@@ -1532,15 +1532,6 @@ func readColumnValue(t *testing.T, stored string, deterministic bool) string {
     return string(loaded)
 }
 
-func newRotationCipher(t *testing.T) Cipher {
-    t.Helper()
-
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
-    installCipher(t, defaultCipherName, cipherInstance)
-
-    return cipherInstance
-}
-
 func TestReencryptTransform_RotatesASealStoredAsDataInARandomColumnAsData(t *testing.T) {
     cipherInstance := newRotationCipher(t)
     transform := (&Migrator{cipher: cipherInstance}).reencryptTransform(TableSpecification{Deterministic: false}, "v2")
@@ -2126,23 +2117,6 @@ func TestClassifyRunError_ReturnsOnACyclicChain(t *testing.T) {
             t.Error("expected the failure")
         }
     })
-}
-
-func assertBoundSeal(t *testing.T, cipherInstance Cipher, written string, plaintext string, keyId string, deterministic bool) {
-    t.Helper()
-
-    if false == strings.HasPrefix(written, boundMarkerPrefix) {
-        t.Fatalf("expected a gcm2 seal, got %q", written)
-    }
-
-    opened, openErr := cipherInstance.(*aes256Cipher).openStored(written, accountsNotesSealBinding)
-    if nil != openErr {
-        t.Fatalf("expected the seal to open under accounts.notes: %v", openErr)
-    }
-
-    if plaintext != opened.plaintext || keyId != opened.keyId || deterministic != opened.deterministic {
-        t.Fatalf("expected %q under %s deterministic=%v, got %q under %s deterministic=%v", plaintext, keyId, deterministic, opened.plaintext, opened.keyId, opened.deterministic)
-    }
 }
 
 func assertNoUpdate(t *testing.T, stub *scriptedSqlDriver) {
@@ -2909,63 +2883,6 @@ func (instance cancellingCipher) Encrypt(plaintext string, options EncryptOption
 
 func (instance cancellingCipher) Unwrap() Cipher {
     return instance.Cipher
-}
-
-func liveMySqlProbeTable(t *testing.T, table string, createSql string, plaintexts []string) *bun.DB {
-    t.Helper()
-
-    dsn := os.Getenv("MYSQL_DSN")
-    if "" == dsn {
-        t.Skip("MYSQL_DSN not set; skipping bunorm encrypt migrate integration test")
-    }
-
-    sqlDb, openErr := sql.Open("mysql", dsn)
-    if nil != openErr {
-        t.Fatalf("open: %v", openErr)
-    }
-
-    database := bun.NewDB(sqlDb, mysqldialect.New())
-    drop := "DROP TABLE IF EXISTS " + table
-    t.Cleanup(func() {
-        _, _ = database.ExecContext(context.Background(), drop)
-        _ = sqlDb.Close()
-    })
-
-    for _, statement := range []string{drop, createSql} {
-        if _, execErr := database.ExecContext(context.Background(), statement); nil != execErr {
-            t.Fatalf("%s: %v", statement, execErr)
-        }
-    }
-
-    for index, plaintext := range plaintexts {
-        if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", index+1, plaintext); nil != insertErr {
-            t.Fatalf("insert %d: %v", index+1, insertErr)
-        }
-    }
-
-    return database
-}
-
-func liveMySqlProbeValues(t *testing.T, database *bun.DB, table string) []string {
-    t.Helper()
-
-    rows, queryErr := database.DB.QueryContext(context.Background(), "SELECT secret FROM "+table+" ORDER BY id")
-    if nil != queryErr {
-        t.Fatalf("read %s: %v", table, queryErr)
-    }
-    defer rows.Close()
-
-    var values []string
-    for rows.Next() {
-        var value string
-        if scanErr := rows.Scan(&value); nil != scanErr {
-            t.Fatalf("scan: %v", scanErr)
-        }
-
-        values = append(values, value)
-    }
-
-    return values
 }
 
 func errorChainText(err error) string {

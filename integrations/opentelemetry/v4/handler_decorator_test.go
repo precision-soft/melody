@@ -14,19 +14,9 @@ import (
     "go.opentelemetry.io/otel/attribute"
     sdkmetric "go.opentelemetry.io/otel/sdk/metric"
     sdktrace "go.opentelemetry.io/otel/sdk/trace"
-    "go.opentelemetry.io/otel/sdk/trace/tracetest"
     "go.opentelemetry.io/otel/trace"
     tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
-
-func newDecoratorTestTracer(t *testing.T) (trace.Tracer, *tracetest.SpanRecorder) {
-    t.Helper()
-
-    recorder := tracetest.NewSpanRecorder()
-    provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-
-    return provider.Tracer("melody-test"), recorder
-}
 
 func TestHandlerDecorator_TracesShortCircuitedRequest(t *testing.T) {
     tracer, recorder := newDecoratorTestTracer(t)

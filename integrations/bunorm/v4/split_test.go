@@ -496,29 +496,6 @@ func (instance *cyclicChainError) Unwrap() error {
     return instance.next
 }
 
-func newCyclicChainError() *cyclicChainError {
-    first := &cyclicChainError{}
-    first.next = &cyclicChainError{next: first}
-
-    return first
-}
-
-func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
-    t.Helper()
-
-    done := make(chan struct{})
-    go func() {
-        defer close(done)
-        callback()
-    }()
-
-    select {
-    case <-done:
-    case <-time.After(5 * time.Second):
-        t.Fatal("expected the call to return on an error chain that reaches itself")
-    }
-}
-
 type cyclicSplitProvider struct{}
 
 func (instance *cyclicSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {

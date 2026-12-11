@@ -184,7 +184,7 @@ func isDeferrableDeclarationError(err error) bool {
     return true == errors.Is(err, errUndefinedParameterReference) || true == errors.Is(err, errUndefinedEnvironmentKey)
 }
 
-/* a refusal leaves the tables as they were */
+/* a refusal takes the declaration and its parameter out; a secret mark it put on the key or carried to readers stays, which only redacts more, and the refused boot ends anyway */
 func (instance *Configuration) refuseEnvironmentKeyDeclarationLocked(key configcontract.EnvironmentKey, context exceptioncontract.Context, cause error) error {
     instance.forgetEnvironmentKeyDeclarationLocked(key)
     delete(instance.parameters, key.Parameter)

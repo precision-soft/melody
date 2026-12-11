@@ -235,8 +235,8 @@ func (instance *jsonLogger) Log(level loggingcontract.Level, message string, con
         }
 
         if 0 < len(encoded) {
-            /* the encoder leaves the C1 block raw, so it is escaped before the write: a reader splitting on Unicode line boundaries or a terminal tailing the file then sees no control sequence */
-            _, writeErr = instance.output.Write(append(internal.EscapeJsonC1Block(encoded), '\n'))
+            /* the encoder leaves the C1 block and the bidi and zero-width runes raw, so they are escaped before the write: a reader splitting on Unicode line boundaries or a terminal tailing the file then sees no control sequence and no reordered value */
+            _, writeErr = instance.output.Write(append(internal.EscapeJsonDiagnosticText(encoded), '\n'))
         }
 
         return writeErr

@@ -17,10 +17,6 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
 )
 
-func newTestTransportConfig() TransportConfig {
-    return TransportConfig{}
-}
-
 func TestNewTransport_DefaultReconnectAndBuffer(t *testing.T) {
     instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig())
 

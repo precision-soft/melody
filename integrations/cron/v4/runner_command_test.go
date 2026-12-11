@@ -9,7 +9,6 @@ import (
     "io"
     "math"
     "strings"
-    "sync"
     "sync/atomic"
     "testing"
     "time"
@@ -37,10 +36,6 @@ type recordingCommand struct {
     resolveName string
 }
 
-func newRecordingCommand(name string) *recordingCommand {
-    return &recordingCommand{commandName: name}
-}
-
 func (instance *recordingCommand) Name() string {
     return instance.commandName
 }
@@ -61,12 +56,6 @@ func (instance *recordingCommand) Run(runtimeInstance containercontract.Runtime,
     }
 
     return instance.runErr
-}
-
-func newRunnerTestRuntime(ctx context.Context) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
 }
 
 type panickingCommand struct {
@@ -1263,35 +1252,6 @@ func TestRunnerCommand_LoopAnchorsAndArmsFromOneClockRead(t *testing.T) {
     }
 }
 
-type countingCommand struct {
-    commandName string
-    runCount    atomic.Int32
-    ran         chan struct{}
-}
-
-func (instance *countingCommand) Name() string {
-    return instance.commandName
-}
-
-func (instance *countingCommand) Description() string {
-    return "counting command"
-}
-
-func (instance *countingCommand) Flags() []clicontract.Flag {
-    return nil
-}
-
-func (instance *countingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-    instance.runCount.Add(1)
-
-    select {
-    case instance.ran <- struct{}{}:
-    default:
-    }
-
-    return nil
-}
-
 func TestRunnerCommand_LoopDoesNotRedispatchTheMinuteItJustDispatched(t *testing.T) {
     ran := make(chan struct{}, 8)
     job := &countingCommand{commandName: "job:every-minute", ran: ran}
@@ -1448,10 +1408,6 @@ func TestRunnerCommand_LoopStopsOnContextCancellation(t *testing.T) {
 type contextWatchingCommand struct {
     commandName string
     started     chan struct{}
-}
-
-func newContextWatchingCommand(name string) *contextWatchingCommand {
-    return &contextWatchingCommand{commandName: name, started: make(chan struct{}, 1)}
 }
 
 func (instance *contextWatchingCommand) Name() string {
@@ -1990,78 +1946,9 @@ func TestRunnerCommand_InvokeNormalizesATypedNilCommandError(t *testing.T) {
     }
 }
 
-type capturingRunnerLogger struct {
-    mutex   sync.Mutex
-    entries []capturedRunnerRecord
-}
-
 type capturedRunnerRecord struct {
     message string
     context map[string]any
-}
-
-func (instance *capturingRunnerLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-    instance.entries = append(instance.entries, capturedRunnerRecord{message: message, context: context})
-}
-
-func (instance *capturingRunnerLogger) Debug(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelDebug, message, context)
-}
-
-func (instance *capturingRunnerLogger) Info(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelInfo, message, context)
-}
-
-func (instance *capturingRunnerLogger) Warning(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelWarning, message, context)
-}
-
-func (instance *capturingRunnerLogger) Error(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelError, message, context)
-}
-
-func (instance *capturingRunnerLogger) Emergency(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelEmergency, message, context)
-}
-
-func (instance *capturingRunnerLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *capturingRunnerLogger) CauseChainDepth() int {
-    return 8
-}
-
-func (instance *capturingRunnerLogger) recordByMessageProbe(message string) (capturedRunnerRecord, bool) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    for _, entry := range instance.entries {
-        if message == entry.message {
-            return entry, true
-        }
-    }
-
-    return capturedRunnerRecord{}, false
-}
-
-func (instance *capturingRunnerLogger) recordByContextValue(key string, value string) (capturedRunnerRecord, bool) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    for _, entry := range instance.entries {
-        if "cron runner command failed" != entry.message {
-            continue
-        }
-
-        if value == entry.context[key] {
-            return entry, true
-        }
-    }
-
-    return capturedRunnerRecord{}, false
 }
 
 func TestRunnerCommand_DispatchFailureRecordCarriesTheExceptionContext(t *testing.T) {
@@ -2432,54 +2319,6 @@ func (instance *idiomaticPanickingCommand) Flags() []clicontract.Flag {
 
 func (instance *idiomaticPanickingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
     panic(instance.panicValue)
-}
-
-func (instance *capturingRunnerLogger) outputRecordFor(commandName string) (capturedRunnerRecord, bool) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    for _, entry := range instance.entries {
-        if "cron: scheduled command output" != entry.message {
-            continue
-        }
-
-        if commandName == entry.context["commandName"] {
-            return entry, true
-        }
-    }
-
-    return capturedRunnerRecord{}, false
-}
-
-type outputWritingProbeCommand struct {
-    commandName    string
-    observedFormat string
-    output         string
-}
-
-func (instance *outputWritingProbeCommand) Name() string {
-    return instance.commandName
-}
-
-func (instance *outputWritingProbeCommand) Description() string {
-    return "a job that writes its own report and reads its own posture"
-}
-
-func (instance *outputWritingProbeCommand) Flags() []clicontract.Flag {
-    return output.StandardFlags()
-}
-
-func (instance *outputWritingProbeCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-    option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
-    if nil != normalizeOptionErr {
-        return normalizeOptionErr
-    }
-
-    instance.observedFormat = string(option.Format)
-
-    _, writeErr := io.WriteString(commandContext.Writer, instance.output)
-
-    return writeErr
 }
 
 func TestRunnerCommand_ScheduledJobOutputIsCapturedIntoTheJournal(t *testing.T) {
@@ -3964,40 +3803,6 @@ func (instance *panicOnceLogger) CauseChainDepth() int {
     return 8
 }
 
-type panickingLogger struct{}
-
-func (instance *panickingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-    panic("the application's logger panicked on " + message)
-}
-
-func (instance *panickingLogger) Debug(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelDebug, message, context)
-}
-
-func (instance *panickingLogger) Info(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelInfo, message, context)
-}
-
-func (instance *panickingLogger) Warning(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelWarning, message, context)
-}
-
-func (instance *panickingLogger) Error(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelError, message, context)
-}
-
-func (instance *panickingLogger) Emergency(message string, context loggingcontract.Context) {
-    instance.Log(loggingcontract.LevelEmergency, message, context)
-}
-
-func (instance *panickingLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *panickingLogger) CauseChainDepth() int {
-    return 8
-}
-
 type errorWithPanickingText struct{}
 
 func (instance errorWithPanickingText) Error() string {
@@ -4378,29 +4183,6 @@ func (instance *cyclicChainError) Error() string {
 
 func (instance *cyclicChainError) Unwrap() error {
     return instance.next
-}
-
-func newCyclicChainError() *cyclicChainError {
-    first := &cyclicChainError{}
-    first.next = &cyclicChainError{next: first}
-
-    return first
-}
-
-func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
-    t.Helper()
-
-    done := make(chan struct{})
-    go func() {
-        defer close(done)
-        callback()
-    }()
-
-    select {
-    case <-done:
-    case <-time.After(5 * time.Second):
-        t.Fatal("expected the call to return on an error chain that reaches itself")
-    }
 }
 
 func TestRunnerFailureDoors_ReturnOnACyclicChain(t *testing.T) {

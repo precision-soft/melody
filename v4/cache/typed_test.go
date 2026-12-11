@@ -14,12 +14,6 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
-type cacheTestUser struct {
-    Name string
-    Tags []string
-    Meta map[string]int
-}
-
 type cacheTestCountingBackend struct {
     cachecontract.Backend
     getCalls  atomic.Int64
@@ -53,17 +47,6 @@ func (instance *cacheTestCountingBackend) Many(runtimeInstance containercontract
     }
 
     return instance.Backend.Many(runtimeInstance, keys)
-}
-
-func newCacheTestManager(t *testing.T) (*Manager, *cacheTestCountingBackend) {
-    t.Helper()
-
-    inner := NewInMemoryBackend(InMemoryBackendConfig{MaxItems: bound.Of(100), CleanupInterval: bound.Of(time.Hour), Clock: clock.NewSystemClock()})
-    t.Cleanup(func() { _ = inner.CloseWithContext(context.Background()) })
-
-    backend := &cacheTestCountingBackend{Backend: inner}
-
-    return NewManager(backend, NewJsonSerializer(), ManagerConfig{}), backend
 }
 
 func TestGet_AnswersTheTypeAsked(t *testing.T) {

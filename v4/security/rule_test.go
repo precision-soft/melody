@@ -6,7 +6,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -30,12 +29,6 @@ func TestNewApiKeyHeaderRule_TypedNilMatcherPanics(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         _ = NewApiKeyHeaderRule(typedNilMatcher, testApiKey, ApiKeyHeaderRuleConfig{HeaderName: "X-Api-Key"})
     }, "api key header rule matcher is nil")
-}
-
-type alwaysApplyingMatcher struct{}
-
-func (instance *alwaysApplyingMatcher) Matches(request httpcontract.Request) bool {
-    return true
 }
 
 var _ securitycontract.Matcher = (*alwaysApplyingMatcher)(nil)

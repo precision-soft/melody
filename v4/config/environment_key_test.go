@@ -16,60 +16,6 @@ import (
 
 var countKeyRule = bound.Rule[int]{Name: "ignored", Default: 3, Minimum: 1}
 
-func countKey() configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       "MELODY_X_COUNT",
-        Parameter: "melody.x.count",
-        Field:     "x.ModuleConfig.Count",
-        Rule:      LimitKeyRule(countKeyRule),
-    }
-}
-
-func textKey(defaultText string) configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       "MELODY_X_TEXT",
-        Parameter: "melody.x.text",
-        Field:     "x.ModuleConfig.Text",
-        Default:   defaultText,
-    }
-}
-
-func secretKey() configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       "MELODY_X_PASSWORD",
-        Parameter: "melody.x.password",
-        Field:     "x.ModuleConfig.Password",
-        Secret:    true,
-    }
-}
-
-func mustDeclare(t *testing.T, configuration *Configuration, owner string, key configcontract.EnvironmentKey) {
-    t.Helper()
-
-    if declareErr := configuration.DeclareEnvironmentKey(owner, key); nil != declareErr {
-        t.Fatalf("unexpected declaration error: %v", declareErr)
-    }
-}
-
-func declarationRefusal(t *testing.T, err error, message string) *exception.Error {
-    t.Helper()
-
-    refusal, isRefusal := err.(*exception.Error)
-    if false == isRefusal || message != refusal.Message() {
-        t.Fatalf("expected %q, got %v", message, err)
-    }
-
-    return refusal
-}
-
-func mustResolve(t *testing.T, configuration *Configuration) {
-    t.Helper()
-
-    if resolveErr := configuration.Resolve(); nil != resolveErr {
-        t.Fatalf("unexpected resolve error: %v", resolveErr)
-    }
-}
-
 func TestDeclareEnvironmentKey_AnAbsentKeyTakesTheDefault(t *testing.T) {
     configuration := mustConfigurationFromValues(t, map[string]string{})
     mustDeclare(t, configuration, "x", textKey("fallback"))
@@ -120,16 +66,6 @@ func TestDeclareEnvironmentKey_ATemplatedDefaultResolvesAtTheDeclaration_AForwar
     if "later/x" != forward.Get("melody.x.text").MustString() {
         t.Fatalf("expected the boot pass to settle the forward reference, got %q", forward.Get("melody.x.text").MustString())
     }
-}
-
-func refusalOfRead(read func()) (refusal *exception.Error) {
-    defer func() {
-        refusal, _ = recover().(*exception.Error)
-    }()
-
-    read()
-
-    return nil
 }
 
 func TestDeclareEnvironmentKey_AReferenceByKeyOrByParameterResolvesWithoutTheLine(t *testing.T) {
@@ -642,24 +578,6 @@ func TestDeclareEnvironmentKey_AnUnresolvableTextRefusesAndLeavesTheTables(t *te
 
     if _, isDeclared := configuration.declaredEnvironmentKeys["MELODY_X_SWITCH"]; true == isDeclared {
         t.Fatalf("expected the declaration taken back")
-    }
-}
-
-func newConfigurationWithApplicationKeys(values map[string]string, keys []configcontract.EnvironmentKey) (*Configuration, error) {
-    environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: values})
-    if nil != environmentErr {
-        return nil, environmentErr
-    }
-
-    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys, SecretNamePatterns: []string{}})
-}
-
-func applicationKey(key string, parameter string, defaultText string) configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       key,
-        Parameter: parameter,
-        Field:     "ApplicationConfig.EnvironmentKeys",
-        Default:   defaultText,
     }
 }
 

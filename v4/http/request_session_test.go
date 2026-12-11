@@ -19,47 +19,6 @@ import (
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
-type countingSessionManager struct {
-    sessioncontract.Manager
-    sessionCalls    int64
-    newSessionCalls int64
-    sessionErr      error
-    newSessionErr   error
-    typedNil        bool
-}
-
-func (instance *countingSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (sessioncontract.Session, error) {
-    atomic.AddInt64(&instance.sessionCalls, 1)
-
-    if nil != instance.sessionErr {
-        return nil, instance.sessionErr
-    }
-
-    if true == instance.typedNil {
-        var typedNil *session.Session
-
-        return typedNil, nil
-    }
-
-    return instance.Manager.Session(runtimeInstance, sessionId)
-}
-
-func (instance *countingSessionManager) NewSession(runtimeInstance containercontract.Runtime) (sessioncontract.Session, error) {
-    atomic.AddInt64(&instance.newSessionCalls, 1)
-
-    if nil != instance.newSessionErr {
-        return nil, instance.newSessionErr
-    }
-
-    return instance.Manager.NewSession(runtimeInstance)
-}
-
-func newCountingSessionManager() *countingSessionManager {
-    return &countingSessionManager{
-        Manager: session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
-    }
-}
-
 func requestOverHandle(manager sessioncontract.Manager, logger *errorCountingLogger, cookieValue string, cookiePresent bool) *Request {
     return requestOverHandleWithPolicy(manager, logger, cookieValue, cookiePresent, httpcontract.SessionPolicy{})
 }
@@ -544,13 +503,6 @@ func (instance *boundedSessionManager) StorageTimeout() bound.Duration {
     return instance.storageTimeout
 }
 
-func newBoundedSessionManager(storageTimeout bound.Duration) *boundedSessionManager {
-    return &boundedSessionManager{
-        Manager:        session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
-        storageTimeout: storageTimeout,
-    }
-}
-
 type messageContextRecordingLogger struct {
     levelRecordingLogger
     contextList []loggingcontract.Context
@@ -695,16 +647,6 @@ func TestRequestSession_ARefusedStorageTimeoutFailsTheLoadUnmarked(t *testing.T)
     _, sessionErr := RequestSession(boundedLoadRequest(context.Background(), manager, &errorCountingLogger{}, true, httpcontract.SessionPolicy{}))
     if nil == sessionErr || true == exception.AnswersUnavailable(sessionErr) || 0 != len(manager.recorded()) {
         t.Fatalf("expected the refused bound to fail the load unmarked before the storage, got %v", sessionErr)
-    }
-}
-
-/* the wait gives up after two seconds, so a mutant that drops the bound fails instead of hanging the run */
-func awaitStorageContext(ctx context.Context) error {
-    select {
-    case <-ctx.Done():
-        return ctx.Err()
-    case <-time.After(2 * time.Second):
-        return errors.New("the storage call outlived the test's budget")
     }
 }
 

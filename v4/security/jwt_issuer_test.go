@@ -4,10 +4,7 @@ import (
     "crypto/ecdsa"
     "crypto/elliptic"
     "crypto/rsa"
-    "encoding/base64"
-    "encoding/json"
     "errors"
-    "strings"
     "testing"
     "time"
 
@@ -24,43 +21,6 @@ type failingJwtSigningKeySource struct {
 
 func (instance *failingJwtSigningKeySource) SigningKey(runtimeInstance containercontract.Runtime) (securitycontract.JwtKey, error) {
     return securitycontract.JwtKey{}, instance.err
-}
-
-type staticJwtSigningKeySource struct {
-    key securitycontract.JwtKey
-}
-
-func (instance *staticJwtSigningKeySource) SigningKey(runtimeInstance containercontract.Runtime) (securitycontract.JwtKey, error) {
-    return instance.key, nil
-}
-
-func decodeJwtSegment(t *testing.T, tokenString string, index int) map[string]any {
-    t.Helper()
-
-    segment, decodeErr := base64.RawURLEncoding.DecodeString(strings.Split(tokenString, ".")[index])
-    if nil != decodeErr {
-        t.Fatalf("decode: %v", decodeErr)
-    }
-
-    decoded := map[string]any{}
-    if unmarshalErr := json.Unmarshal(segment, &decoded); nil != unmarshalErr {
-        t.Fatalf("unmarshal: %v", unmarshalErr)
-    }
-
-    return decoded
-}
-
-func jwtIssuerTestRing(t *testing.T) *JwtKeyRing {
-    t.Helper()
-
-    return NewJwtKeyRing(JwtKeyRingConfig{
-        Keys: []securitycontract.JwtKey{
-            {KeyId: "hmac-1", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret)},
-            {KeyId: "rsa-1", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0)},
-            {KeyId: "ec-1", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestEcdsaKey(t, elliptic.P256())},
-        },
-        CurrentKeyId: "hmac-1",
-    })
 }
 
 func TestJwtIssuer_ATokenItIssuesValidatesUnderTheFrameworksValidator(t *testing.T) {

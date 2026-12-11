@@ -1,7 +1,6 @@
 package security
 
 import (
-    "context"
     "errors"
     "fmt"
     nethttp "net/http"
@@ -10,57 +9,15 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/clock"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
-    "github.com/precision-soft/melody/v4/event"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
-    "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
-
-func newTokenSourceTestRuntime(t *testing.T) (containercontract.Runtime, eventcontract.EventDispatcher) {
-    t.Helper()
-
-    return newTokenSourceTestRuntimeLogging(t, logging.NewNopLogger())
-}
-
-func newTokenSourceTestRuntimeLogging(t *testing.T, logger loggingcontract.Logger) (containercontract.Runtime, eventcontract.EventDispatcher) {
-    t.Helper()
-
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-
-    registerErr := serviceContainer.Register(
-        event.ServiceEventDispatcher,
-        func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
-            return dispatcher, nil
-        },
-        container.RegisterOptions{},
-    )
-    if nil != registerErr {
-        t.Fatalf("unexpected error: %v", registerErr)
-    }
-
-    loggerRegisterErr := serviceContainer.Register(
-        logging.ServiceLogger,
-        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
-            return logger, nil
-        },
-        container.RegisterOptions{},
-    )
-    if nil != loggerRegisterErr {
-        t.Fatalf("unexpected error: %v", loggerRegisterErr)
-    }
-
-    return runtime.NewRequest(context.Background(), serviceContainer.NewScope()), dispatcher
-}
 
 func TestNewResolverTokenSource_NilResolverPanics(t *testing.T) {
     testhelper.AssertPanicsWithError(
@@ -446,31 +403,6 @@ func TestAuthenticatorTokenSource_ARejectedSecondFactorIsAnnouncedAsAFailure(t *
     }
 }
 
-func recordSecurityLoginEvents(dispatcher eventcontract.EventDispatcher) *[]string {
-    dispatchedNameList := make([]string, 0)
-
-    eventNameList := []string{
-        securitycontract.EventSecurityLoginSuccess,
-        securitycontract.EventSecurityLoginFailure,
-    }
-
-    for _, eventName := range eventNameList {
-        recordedName := eventName
-
-        dispatcher.AddListener(
-            eventName,
-            func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-                dispatchedNameList = append(dispatchedNameList, recordedName)
-
-                return nil
-            },
-            eventcontract.ListenerConfig{},
-        )
-    }
-
-    return &dispatchedNameList
-}
-
 func TestResolverTokenSource_ResolveReadsATypedNilTokenAsAbsent(t *testing.T) {
     tokenSource := NewResolverTokenSource(
         func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
@@ -694,16 +626,6 @@ func TestAuthenticatorTokenSource_AnAuthenticatorThatCouldNotCheckTheCredentialI
     }
 }
 
-type unavailableAuthenticatedToken struct {
-    AuthenticatedToken
-}
-
-func (instance *unavailableAuthenticatedToken) IsAuthenticated() bool { return true }
-
-func (instance *unavailableAuthenticatedToken) AuthenticationUnavailableCause() error {
-    return exception.MarkInfrastructureFailure(errors.New("redis is down"))
-}
-
 func TestKernel_AnAuthenticatorOutageServesAPublicRouteAndRefusesAProtectedOneWith503(t *testing.T) {
     for name, tokenSource := range map[string]func() securitycontract.TokenSource{
         "a marked error": func() securitycontract.TokenSource {
@@ -891,7 +813,6 @@ func TestResolverTokenSource_ATypedNilResolverErrorIsNoError(t *testing.T) {
         t.Fatalf("expected the token answered beside a typed nil error, got %v, %v", token, err)
     }
 }
-
 
 func TestAuthenticatorTokenSource_ResolveHandsItsRuntimeToTheAuthenticator(t *testing.T) {
     authenticator := &runtimeRecordingAuthenticator{}

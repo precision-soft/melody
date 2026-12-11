@@ -23,6 +23,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -1452,6 +1453,36 @@ func TestFileServer_ServeReader_LogsTheRefusedResolution(t *testing.T) {
         }
     }
 }
+func TestFileServer_ServeReader_CutsTheRequestPathInTheRefusedResolutionRecords(t *testing.T) {
+    server := NewFileServer(
+        newTestSource(
+            newTestConfig(ModeEmbedded, "", "index.html", "", false, 0, false),
+            "",
+            fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("index")}},
+        ),
+    )
+
+    longSegment := strings.Repeat("a", 4*internal.DiagnosticTextMaxLength)
+    for _, requestPath := range []string{
+        "http://example.com/open/../" + longSegment,
+        "http://example.com/.env" + longSegment,
+    } {
+        output := &bytes.Buffer{}
+
+        _, _, bodyReader, served := server.ServeReader(
+            testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
+            ServeOptions{Logger: logging.NewJsonLogger(output, logging.JsonLoggerConfig{MinLevel: loggingcontract.LevelDebug})},
+        )
+        if true == served && nil != bodyReader {
+            _ = bodyReader.Close()
+        }
+
+        if true == strings.Contains(output.String(), longSegment) {
+            t.Fatalf("expected the request path cut in every record for %q, got: %s", requestPath[:40], output.String()[:200])
+        }
+    }
+}
+
 func TestFileServer_ADirectoryUrlTheRouterServesIsAMissLoggedAtDebug(t *testing.T) {
     fileSystem := fstest.MapFS{
         "index.html": &fstest.MapFile{
@@ -1832,12 +1863,14 @@ func (instance *refusingFileSystem) Open(name string) (fs.File, error) {
 type levelRecordingLogger struct {
     loggingcontract.Logger
     warningMessages []string
+    warningContexts []exceptioncontract.Context
     debugMessages   []string
     infoMessages    []string
 }
 
 func (instance *levelRecordingLogger) Warning(message string, context exceptioncontract.Context) {
     instance.warningMessages = append(instance.warningMessages, message)
+    instance.warningContexts = append(instance.warningContexts, context)
 }
 
 func (instance *levelRecordingLogger) Debug(message string, context exceptioncontract.Context) {
@@ -1858,6 +1891,30 @@ func newRefusingFileServer(openErr error) *FileServer {
             ),
         ),
         fileSystem: &refusingFileSystem{openErr: openErr},
+    }
+}
+
+func TestFileServer_ARefusalRecordBoundsTheRequestPath(t *testing.T) {
+    logger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
+
+    server := newRefusingFileServer(fs.ErrPermission)
+    longName := strings.Repeat("a", 8000)
+
+    _, _, _, _, _ = server.serveForStreaming(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/"+longName+".css"),
+        logger,
+    )
+
+    if 0 == len(logger.warningContexts) {
+        t.Fatal("expected the refusal recorded")
+    }
+
+    for _, context := range logger.warningContexts {
+        for _, field := range []string{"path", "relativePath"} {
+            if value, present := context[field].(string); true == present && 1024 < len(value) {
+                t.Fatalf("expected %s bounded, got %d bytes", field, len(value))
+            }
+        }
     }
 }
 

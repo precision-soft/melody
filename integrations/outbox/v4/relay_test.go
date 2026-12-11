@@ -103,12 +103,6 @@ func (instance *recordingLogger) errorMessages() []string {
 
 var _ loggingcontract.Logger = (*recordingLogger)(nil)
 
-func relayTestRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
-}
-
 type repoCall struct {
     kind        string
     id          int64
@@ -117,172 +111,12 @@ type repoCall struct {
     availableAt time.Time
 }
 
-type fakeRepository struct {
-    due           []Pending
-    calls         []repoCall
-    claimLimits   []int
-    claimOptions  []ClaimOptions
-    claimDelay    time.Duration
-    markDeadErr   error
-    rescheduleErr error
-    releasedTokens []string
-    releases       []releaseCall
-    releaseErr     error
-}
-
 type releaseCall struct {
     ids             []int64
     runtimeInstance containercontract.Runtime
     contextErr      error
     deadline        time.Time
     hasDeadline     bool
-}
-
-func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, limit int, _ time.Duration, options ClaimOptions) ([]Pending, error) {
-    instance.claimLimits = append(instance.claimLimits, limit)
-    instance.claimOptions = append(instance.claimOptions, options)
-
-    if 0 < instance.claimDelay {
-        time.Sleep(instance.claimDelay)
-    }
-
-    return instance.due, nil
-}
-
-func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string) (int, bool, error) {
-    for index := range instance.due {
-        if id == instance.due[index].Id {
-            instance.due[index].DeliveryAttempts++
-
-            return instance.due[index].DeliveryAttempts, true, nil
-        }
-    }
-
-    return 0, false, nil
-}
-
-func (instance *fakeRepository) MarkSent(_ containercontract.Runtime, id int64, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "sent", id: id})
-
-    return nil
-}
-
-func (instance *fakeRepository) Reschedule(_ containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "reschedule", id: id, attempts: attempts, lastError: lastError, availableAt: availableAt})
-
-    return instance.rescheduleErr
-}
-
-func (instance *fakeRepository) RescheduleUncharged(_ containercontract.Runtime, id int64, availableAt time.Time, lastError string, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "uncharged", id: id, lastError: lastError, availableAt: availableAt})
-
-    for index := range instance.due {
-        if id == instance.due[index].Id {
-            instance.due[index].DeliveryAttempts--
-        }
-    }
-
-    return instance.rescheduleErr
-}
-
-func (instance *fakeRepository) MarkDead(_ containercontract.Runtime, id int64, attempts int, lastError string, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "dead", id: id, attempts: attempts, lastError: lastError})
-
-    return instance.markDeadErr
-}
-
-func (instance *fakeRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
-    instance.releasedTokens = append(instance.releasedTokens, claimToken)
-
-    deadline, hasDeadline := runtimeInstance.Context().Deadline()
-    instance.releases = append(instance.releases, releaseCall{
-        ids:             append([]int64(nil), ids...),
-        runtimeInstance: runtimeInstance,
-        contextErr:      runtimeInstance.Context().Err(),
-        deadline:        deadline,
-        hasDeadline:     hasDeadline,
-    })
-
-    return 0, instance.releaseErr
-}
-
-func (instance *fakeRepository) RequeueDead(_ containercontract.Runtime, _ RequeueDeadOptions) (int, error) {
-    return 0, nil
-}
-
-func (instance *fakeRepository) PruneSent(_ containercontract.Runtime, _ PruneSentOptions) (int, error) {
-    return 0, nil
-}
-
-type fakeTransport struct {
-    sent        []any
-    envelopes   []messagebuscontract.Envelope
-    fail        bool
-    unavailable bool
-    unavailableFor map[any]bool
-    failFor        map[any]bool
-    panicMarked    bool
-    panicFor       map[any]bool
-    closingFor     map[any]bool
-}
-
-func (instance *fakeTransport) Send(_ containercontract.Runtime, envelope messagebuscontract.Envelope) error {
-    if true == instance.panicMarked {
-        panic(exception.MarkInfrastructureFailure(errors.New("send panicked")))
-    }
-
-    if true == instance.panicFor[envelope.Message()] {
-        panic("send panicked unmarked")
-    }
-
-    if true == instance.closingFor[envelope.Message()] {
-        return fmt.Errorf("the fake transport is closing: %w", messagebus.ErrTransportClosing)
-    }
-
-    if true == instance.unavailable || true == instance.unavailableFor[envelope.Message()] {
-        return exception.MarkInfrastructureFailure(errors.New("broker unreachable"))
-    }
-
-    if true == instance.fail || true == instance.failFor[envelope.Message()] {
-        return errors.New("send failed")
-    }
-
-    instance.sent = append(instance.sent, envelope.Message())
-    instance.envelopes = append(instance.envelopes, envelope)
-
-    return nil
-}
-
-func (instance *fakeTransport) Receive(_ containercontract.Runtime) (messagebuscontract.Subscription, error) {
-    return nil, nil
-}
-
-func (instance *fakeTransport) Ack(_ containercontract.Runtime, _ messagebuscontract.Envelope) error {
-    return nil
-}
-
-func (instance *fakeTransport) Nack(_ containercontract.Runtime, _ messagebuscontract.Envelope, _ messagebuscontract.NackOptions) error {
-    return nil
-}
-
-func (instance *fakeTransport) CloseWithContext(closeContext context.Context) error {
-    return nil
-}
-
-type stringCodec struct {
-    failDecode bool
-}
-
-func (instance *stringCodec) Encode(message any) (string, []byte, error) {
-    return "string", []byte(message.(string)), nil
-}
-
-func (instance *stringCodec) Decode(_ string, payload []byte) (any, error) {
-    if true == instance.failDecode {
-        return nil, errors.New("undecodable")
-    }
-
-    return string(payload), nil
 }
 
 type fakeLocker struct {
@@ -2113,6 +1947,55 @@ func TestRelay_AFailedOutageResolutionReleasesOnlyTheRowsAfterTheProbe(t *testin
     if 1 != len(repository.releases) || false == reflect.DeepEqual([]int64{3}, repository.releases[0].ids) {
         t.Fatalf("expected one release of row 3, got %+v", repository.releases)
     }
+
+    /* the probe is written for even though the first row's write failed, so no row is left in flight */
+    probeHandedBack := false
+    for _, call := range repository.calls {
+        if "uncharged" == call.kind && int64(2) == call.id {
+            probeHandedBack = true
+        }
+    }
+
+    if false == probeHandedBack {
+        t.Fatalf("expected the probe row handed back uncharged, got %+v", repository.calls)
+    }
+}
+
+func TestRelay_AnOutageResolutionWhoseClaimWasLostIsNoFailureAndTheBatchContinues(t *testing.T) {
+    repository := &fakeRepository{
+        due: []Pending{
+            {Id: 1, TypeName: "string", Payload: []byte("a"), ClaimToken: "batch-token"},
+            {Id: 2, TypeName: "string", Payload: []byte("b"), ClaimToken: "batch-token"},
+            {Id: 3, TypeName: "string", Payload: []byte("c"), ClaimToken: "batch-token"},
+        },
+        rescheduleErr: exception.NewError(ErrClaimLost.Error(), nil, ErrClaimLost),
+    }
+
+    published, runErr := NewRelay(repository, &fakeTransport{unavailableFor: map[any]bool{"a": true}}, &stringCodec{}, RelayConfig{}).RunOnce(relayTestRuntime())
+    if nil != runErr || 2 != published {
+        t.Fatalf("expected the lost claim no failure and the probe and the next row published, got %d published, %v", published, runErr)
+    }
+}
+
+func TestRelay_AClaimLostOutageResolutionBehindAProbeRefusedOnAVerdictHoldsTheRowsAfterTheProbe(t *testing.T) {
+    repository := &fakeRepository{
+        due: []Pending{
+            {Id: 1, TypeName: "string", Payload: []byte("a"), ClaimToken: "batch-token"},
+            {Id: 2, TypeName: "string", Payload: []byte("b"), ClaimToken: "batch-token"},
+            {Id: 3, TypeName: "string", Payload: []byte("c"), ClaimToken: "batch-token"},
+        },
+        rescheduleErrFor: map[int64]error{1: exception.NewError(ErrClaimLost.Error(), nil, ErrClaimLost)},
+    }
+    transport := &fakeTransport{unavailableFor: map[any]bool{"a": true}, failFor: map[any]bool{"b": true}}
+
+    published, runErr := NewRelay(repository, transport, &stringCodec{}, RelayConfig{}).RunOnce(relayTestRuntime())
+    if nil != runErr || 0 != published {
+        t.Fatalf("expected nothing published and no failure, got %d published, %v", published, runErr)
+    }
+
+    if 0 != len(transport.sent) {
+        t.Fatalf("expected the row after the refused probe held, not sent, got %v", transport.sent)
+    }
 }
 
 func TestRelay_ARunCancelledDuringTheHoldReleasesUnderADetachedBoundedRuntime(t *testing.T) {
@@ -2655,10 +2538,19 @@ func TestRelay_AMarkedFailureWhoseProbeAnswersNoVerdictStaysAnOutage(t *testing.
         relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
         _, _ = relay.RunOnce(relayTestRuntimeWithLogger(&recordingLogger{}))
 
+        handedBackUncharged := false
         for _, call := range repository.calls {
             if 7 == call.id && "reschedule" == call.kind && 0 != call.attempts {
                 t.Fatalf("%s: expected the marked first row handed back uncharged, got %+v", name, repository.calls)
             }
+
+            if 7 == call.id && "uncharged" == call.kind {
+                handedBackUncharged = true
+            }
+        }
+
+        if false == handedBackUncharged {
+            t.Fatalf("%s: expected the marked first row handed back uncharged, got %+v", name, repository.calls)
         }
     }
 }

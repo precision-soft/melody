@@ -82,6 +82,11 @@ func ValidateHeaders(headers map[string]string, limits HeaderLimits) error {
         limits.maxNameLength = DefaultHeaderMaxNameLength
     }
 
+    /* the zero value carries no owner, so its refusals name the config type the defaults stand for */
+    if "" == limits.field {
+        limits.field = "HeaderLimitsConfig"
+    }
+
     if limits.maxCount < len(headers) {
         return exception.NewError(
             "the message carries more headers than its limit",

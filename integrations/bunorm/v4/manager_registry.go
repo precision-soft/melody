@@ -893,15 +893,28 @@ func (instance *ManagerRegistry) CloseWithContext(closeContext context.Context) 
 
     /* teardown diagnostics must name every pool that failed to close, not the first alone: the caller gets one error, so the other failures would otherwise leave no trace anywhere */
     if 1 < len(failedNames) {
+        failureContext := map[string]any{"names": failedNames}
+        if 0 < abandonedOpens {
+            failureContext["abandonedOpens"] = abandonedOpens
+        }
+
         return exception.NewError(
             "bunorm manager registry close failed for multiple databases",
-            map[string]any{"names": failedNames},
+            failureContext,
             closeErr,
         )
     }
 
-    /* reported even when every pool closed: a dial still outstanding leaves a server-side session to be reaped by a timeout */
-    if nil == closeErr && 0 < abandonedOpens {
+    /* reported whether or not every pool closed: a dial still outstanding leaves a server-side session to be reaped by a timeout */
+    if 0 < abandonedOpens {
+        if nil != closeErr {
+            return exception.NewError(
+                "bunorm manager registry close failed and stopped waiting for opens still in flight when its close deadline passed; they end on their own and leave their sessions to be reaped",
+                map[string]any{"abandonedOpens": abandonedOpens},
+                closeErr,
+            )
+        }
+
         return exception.NewError(
             "bunorm manager registry stopped waiting for opens still in flight when its close deadline passed; they end on their own and leave their sessions to be reaped",
             map[string]any{"abandonedOpens": abandonedOpens},

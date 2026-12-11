@@ -348,19 +348,6 @@ func TestCreateCommand_RefusesANilRegistryAsNil(t *testing.T) {
     }
 }
 
-type journalRecorder struct {
-    loggingcontract.Logger
-    warnings []string
-    paths    []string
-}
-
-func (instance *journalRecorder) Warning(message string, context loggingcontract.Context) {
-    instance.warnings = append(instance.warnings, message)
-
-    path, _ := context["path"].(string)
-    instance.paths = append(instance.paths, path)
-}
-
 func TestCreateCommand_ALostReportWriteIsAWarningInTheJournalNotAFailure(t *testing.T) {
     journal := &journalRecorder{Logger: logging.NewNopLogger()}
 

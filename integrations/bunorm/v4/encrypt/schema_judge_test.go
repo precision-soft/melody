@@ -44,28 +44,6 @@ func readTheTable(stub *scriptedSqlDriver) bool {
     return false
 }
 
-func refusalContext(t *testing.T, err error) map[string]any {
-    t.Helper()
-
-    for current := err; nil != current; {
-        if melodyErr, isMelodyErr := current.(*exception.Error); true == isMelodyErr {
-            if _, hasTable := melodyErr.Context()["table"]; true == hasTable && nil == melodyErr.Unwrap() {
-                return melodyErr.Context()
-            }
-
-            current = melodyErr.Unwrap()
-
-            continue
-        }
-
-        break
-    }
-
-    t.Fatalf("expected a melody refusal, got %v", err)
-
-    return nil
-}
-
 func TestMigrate_ResolvesAColumnToTheSpellingTheTableStores(t *testing.T) {
     migrator, stub := newScriptedMigrator(t, judgeTable([][]driver.Value{{"id", "NO"}, {"email", "YES"}}, accountsPrimary, [][]driver.Value{{"email", "latin1"}}, ""))
     stub.responses[len(stub.responses)-1] = scriptedSqlResponse{fragment: "ORDER BY", columns: []string{"id", "email"}, rows: [][]driver.Value{}}

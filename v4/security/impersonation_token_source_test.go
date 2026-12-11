@@ -37,22 +37,6 @@ func (instance *fixedTokenSource) Resolve(
     return instance.token, nil
 }
 
-type mapUserResolver struct {
-    usersById map[string]securitycontract.Token
-}
-
-func (instance *mapUserResolver) ResolveImpersonatedUser(
-    _ containercontract.Runtime,
-    identifier string,
-) (securitycontract.Token, error) {
-    token, exists := instance.usersById[identifier]
-    if false == exists {
-        return nil, exception.NewError("user not found", map[string]any{"identifier": identifier}, nil)
-    }
-
-    return token, nil
-}
-
 func switchRequest(target string) httpcontract.Request {
     request := httptest.NewRequest("GET", "/admin/orders", nil)
     if "" != target {

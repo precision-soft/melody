@@ -53,6 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- `go.mod`: `golang.org/x/net` is raised from `v0.62.0` to `v0.64.0`, the version that fixes GO-2026-7051 and GO-2026-7052, with `golang.org/x/crypto` `v0.60.0`, which it requires.
 - `go.mod`: `golang.org/x/crypto` v0.52.0, `golang.org/x/net` v0.55.0 and `github.com/klauspost/compress` v1.18.7, past the versions the advisories name. None of them reached code this module calls.
 - `go.mod`: `golang.org/x/text` v0.41.0, the first release no Go vulnerability advisory names, which `minio-go` reaches through `golang.org/x/net/idna`.
 - `go.mod`: `github.com/klauspost/compress` is raised from `v1.18.7` to `v1.20.2`, the version that fixes GO-2026-6865, `golang.org/x/net` from `v0.55.0` to `v0.62.0`, the one that fixes GO-2026-5026, GO-2026-5942, GO-2026-6603, GO-2026-6610, GO-2026-6611, GO-2026-6612, GO-2026-6617, GO-2026-6860 and GO-2026-6866, and `golang.org/x/crypto` from `v0.52.0` to `v0.59.0`, the first tagged one that fixes GO-2026-6303, GO-2026-5932, GO-2026-6354 and GO-2026-6355; the x/net and x/crypto versions require go 1.26, which the module now declares, and `golang.org/x/sys` and `golang.org/x/text` follow to `v0.50.0` and `v0.44.0`, the versions they require. The module-level vulnerability baseline holds no row of this module.

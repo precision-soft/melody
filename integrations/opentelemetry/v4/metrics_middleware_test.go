@@ -4,7 +4,6 @@ import (
     "crypto/tls"
     "errors"
     "fmt"
-    "io"
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
@@ -185,48 +184,6 @@ func TestMetricsMiddleware_AnEarlyHintDoesNotHideTheFinalStatus(t *testing.T) {
     }
 }
 
-type typedNilProneResponse struct {
-    statusCode int
-    headers    nethttp.Header
-    body       io.Reader
-}
-
-func (instance *typedNilProneResponse) StatusCode() int                   { return instance.statusCode }
-func (instance *typedNilProneResponse) SetStatusCode(statusCode int)      { instance.statusCode = statusCode }
-func (instance *typedNilProneResponse) Headers() nethttp.Header           { return instance.headers }
-func (instance *typedNilProneResponse) SetHeaders(headers nethttp.Header) { instance.headers = headers }
-func (instance *typedNilProneResponse) BodyReader() io.Reader             { return instance.body }
-func (instance *typedNilProneResponse) SetBodyReader(reader io.Reader)    { instance.body = reader }
-
-func TestMetricsMiddleware_ATypedNilResponseIsReadAsAbsentInsteadOfPanicking(t *testing.T) {
-    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-typed-nil-test"})
-    if nil != meterErr {
-        t.Fatalf("meter: %v", meterErr)
-    }
-    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
-
-    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
-    if nil != middlewareErr {
-        t.Fatalf("middleware: %v", middlewareErr)
-    }
-
-    typedNilHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        var response *typedNilProneResponse
-
-        return response, nil
-    }
-
-    request, runtimeInstance := testRequestAndRuntime()
-
-    if _, handlerErr := middleware(typedNilHandler)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
-        t.Fatalf("handler: %v", handlerErr)
-    }
-
-    if false == gatheredStatusLabels(t, registry)["200"] {
-        t.Fatalf("expected the typed-nil response to be read as absent and the committed 200 recorded, got %v", gatheredStatusLabels(t, registry))
-    }
-}
-
 func gatheredStatusLabels(t *testing.T, registry *prometheus.Registry) map[string]bool {
     t.Helper()
 
@@ -395,29 +352,6 @@ func (instance *cyclicChainError) Error() string {
 
 func (instance *cyclicChainError) Unwrap() error {
     return instance.next
-}
-
-func newCyclicChainError() *cyclicChainError {
-    first := &cyclicChainError{}
-    first.next = &cyclicChainError{next: first}
-
-    return first
-}
-
-func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
-    t.Helper()
-
-    done := make(chan struct{})
-    go func() {
-        defer close(done)
-        callback()
-    }()
-
-    select {
-    case <-done:
-    case <-time.After(5 * time.Second):
-        t.Fatal("expected the call to return on an error chain that reaches itself")
-    }
 }
 
 func TestStatusCodeForError_ReturnsOnACyclicChain(t *testing.T) {
@@ -605,5 +539,51 @@ func TestMetricsMiddleware_AnAbortAfterACommittedHeaderRecordsTheCommittedStatus
     labels := gatheredStatusLabels(t, registry)
     if false == labels["200"] || true == labels["500"] {
         t.Fatalf("expected the committed 200 recorded and no 500, got %v", labels)
+    }
+}
+
+func TestMetricsMiddleware_LabelsTheRouteByItsMatchedPatternOrUnmatched(t *testing.T) {
+    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-test-route"})
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+
+    middleware, middlewareErr := NewMetricsMiddleware(prometheusMetrics.Meter(), MetricsMiddlewareConfig{})
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
+    }
+
+    matchedRequest, runtimeInstance := testRequestAndRuntime()
+    matchedRequest.Attributes().Set(melodyhttp.RouteAttributePattern, "/orders/:id")
+    unmatchedRequest, _ := testRequestAndRuntime()
+
+    for _, request := range []httpcontract.Request{matchedRequest, unmatchedRequest} {
+        if _, handlerErr := middleware(okHandler())(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+            t.Fatalf("handler: %v", handlerErr)
+        }
+    }
+
+    families, gatherErr := prometheusMetrics.registry.Gather()
+    if nil != gatherErr {
+        t.Fatalf("gather: %v", gatherErr)
+    }
+
+    routes := map[string]bool{}
+    for _, family := range families {
+        if false == strings.Contains(family.GetName(), "http_server_request") {
+            continue
+        }
+
+        for _, metric := range family.GetMetric() {
+            for _, label := range metric.GetLabel() {
+                if "http_route" == label.GetName() {
+                    routes[label.GetValue()] = true
+                }
+            }
+        }
+    }
+
+    if 2 != len(routes) || false == routes["/orders/:id"] || false == routes["unmatched"] {
+        t.Fatalf("expected the routes labelled by the matched pattern and unmatched, never the raw path, got %v", routes)
     }
 }

@@ -146,3 +146,23 @@ func (instance *queueSubscription) Envelopes() <-chan messagebuscontract.Envelop
 func (instance *queueSubscription) Err() error {
     return instance.err
 }
+
+type consumeTestMessage struct {
+    Value int
+}
+
+type locatorInterfaceMessage interface {
+    Name() string
+}
+
+type transportRegistrarAdapter struct {
+    serviceContainer containercontract.Container
+}
+
+func (instance transportRegistrarAdapter) RegisterService(
+    serviceName string,
+    provider any,
+    options containercontract.RegisterOptions,
+) {
+    instance.serviceContainer.MustRegister(serviceName, provider, options)
+}

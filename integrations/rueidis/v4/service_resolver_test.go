@@ -1,7 +1,6 @@
 package rueidis
 
 import (
-    "reflect"
     "context"
     "errors"
     "fmt"
@@ -16,7 +15,6 @@ import (
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
-    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -24,11 +22,8 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     melodylock "github.com/precision-soft/melody/v4/lock"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
-    "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
-    "github.com/precision-soft/melody/v4/session"
-    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 type recordingRegistrar struct {
@@ -86,26 +81,6 @@ type closeSpyClient struct {
 
 func (instance *closeSpyClient) Close() {
     instance.closed = true
-}
-
-type containerRegistrar struct {
-    target containercontract.Container
-}
-
-func (instance *containerRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.target.MustRegister(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
-    return instance.target.Register(serviceName, provider, options)
-}
-
-func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.target.MustRegister(serviceName, provider, options)
 }
 
 func TestRegisterConnectionService_TeardownClosesTheClientOnceTheClientWasResolved(t *testing.T) {
@@ -225,14 +200,6 @@ func TestRegisterTokenStoreService_HandsTheConfigToTheStore(t *testing.T) {
             t.Fatalf("%s: expected the config on the registered store, got prefix %q, scan %d, timeout %s, skew %s", name, store.prefix, store.scanCount, store.callTimeout, store.maximumClockSkew)
         }
     }
-}
-
-func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
-    return nil
-}
-
-func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
-    return nil
 }
 
 func TestRegisterServices_TheRegisteredLockerAndTokenStoreDeriveTheirNamesFromTheConnection(t *testing.T) {
@@ -378,34 +345,6 @@ func TestConnectionMustFromResolver_AnswersTheRegisteredConnection(t *testing.T)
     if connection != ConnectionMustFromRuntime(runtime.NewRun(t.Context(), serviceContainer.NewScope())) {
         t.Fatal("expected the registered connection through the runtime's scope")
     }
-}
-
-func resolveSessionRoleStorage(t *testing.T, values map[string]string, sessionConfig SessionStorageConfig) (*SessionStorage, *capturingLogger) {
-    t.Helper()
-
-    logger := &capturingLogger{}
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
-        return logger, nil
-    }, container.RegisterOptions{})
-
-    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &plaintextAddressEnvironmentSource{values: values})
-    if nil != environmentErr {
-        t.Fatalf("environment: %v", environmentErr)
-    }
-
-    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
-    if nil != configurationErr {
-        t.Fatalf("configuration: %v", configurationErr)
-    }
-
-    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
-        return configuration, nil
-    }, container.RegisterOptions{})
-
-    NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Session: &sessionConfig}).RegisterServices(&containerRegistrar{target: serviceContainer})
-
-    return container.MustFromResolver[sessioncontract.Storage](t.Context(), serviceContainer, session.ServiceSessionStorage).(*SessionStorage), logger
 }
 
 func TestRegisterSessionStorageService_TheContainerLoggerFillsOnlyAnAbsentConfigLogger(t *testing.T) {

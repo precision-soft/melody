@@ -620,10 +620,6 @@ func (instance *ServerSentEventBackplane) openChannelWithin(ctx context.Context,
         return nil, exception.NewError("amqp sse backplane channel open was left by its context", map[string]any{"exchange": instance.exchange}, openErr)
     }
 
-    if nil == channel && nil != openErr && nil != ctx.Err() && openErr == context.Cause(ctx) {
-        return nil, exception.NewError("amqp sse backplane channel open was left by its context", map[string]any{"exchange": instance.exchange}, openErr)
-    }
-
     return channel, openErr
 }
 

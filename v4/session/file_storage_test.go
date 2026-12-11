@@ -996,27 +996,6 @@ func TestNewFileStorage_AcceptsAReadWriteHandleAndSaves(t *testing.T) {
     }
 }
 
-func openSeededSessionFile(t *testing.T, flag int) *os.File {
-    t.Helper()
-
-    path := filepath.Join(t.TempDir(), "session.json")
-
-    if writeErr := os.WriteFile(path, []byte("{}"), 0644); nil != writeErr {
-        t.Fatalf("unexpected error seeding the storage file: %s", writeErr.Error())
-    }
-
-    fileInstance, openErr := os.OpenFile(path, flag, 0644)
-    if nil != openErr {
-        t.Fatalf("unexpected open error: %s", openErr.Error())
-    }
-
-    t.Cleanup(func() {
-        _ = fileInstance.Close()
-    })
-
-    return fileInstance
-}
-
 func newFileStorageOverAReadOnlyHandle(t *testing.T, path string) *FileStorage {
     t.Helper()
 

@@ -471,12 +471,16 @@ func newResetRuntimeWithArchive(
         melodycontainer.RegisterOptions{},
     )
 
-    welcomeEmail, welcomeEmailErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.StoreWelcomeEmail)
+    /* the stores sit on a backend of their own, so a clear of the application's cache cannot empty them in the command's place */
+    storeBackend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: melodyclock.NewSystemClock()})
+    t.Cleanup(func() { _ = storeBackend.CloseWithContext(context.Background()) })
+
+    welcomeEmail, welcomeEmailErr := examplecache.NewNamespacedCache(storeBackend, melodycache.NewJsonSerializer(), examplecache.StoreWelcomeEmail)
     if nil != welcomeEmailErr {
         t.Fatalf("welcome email store: %v", welcomeEmailErr)
     }
 
-    productView, productViewErr := examplecache.NewNamespacedCache(backend, melodycache.NewJsonSerializer(), examplecache.StoreProductView)
+    productView, productViewErr := examplecache.NewNamespacedCache(storeBackend, melodycache.NewJsonSerializer(), examplecache.StoreProductView)
     if nil != productViewErr {
         t.Fatalf("product view store: %v", productViewErr)
     }

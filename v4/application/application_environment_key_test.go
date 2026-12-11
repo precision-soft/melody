@@ -1,7 +1,6 @@
 package application
 
 import (
-    "context"
     "errors"
     "fmt"
     "os"
@@ -13,7 +12,6 @@ import (
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -31,41 +29,6 @@ func environmentKeyCount(defaultText string) configcontract.EnvironmentKey {
     }
 }
 
-func environmentKeyText() configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       "MELODY_X_TEXT",
-        Parameter: "melody.x.text",
-        Field:     "x.ModuleConfig.Text",
-        Default:   "declared",
-    }
-}
-
-type environmentKeyTestModule struct {
-    name string
-    keys []configcontract.EnvironmentKey
-    read func(registrar applicationcontract.ServiceRegistrar)
-}
-
-func (instance *environmentKeyTestModule) Name() string {
-    return instance.name
-}
-
-func (instance *environmentKeyTestModule) Description() string {
-    return "declares environment keys"
-}
-
-func (instance *environmentKeyTestModule) RegisterEnvironmentKeys(registrar applicationcontract.EnvironmentKeyRegistrar) {
-    for _, key := range instance.keys {
-        registrar.DeclareEnvironmentKey(key)
-    }
-}
-
-func (instance *environmentKeyTestModule) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
-    if nil != instance.read {
-        instance.read(registrar)
-    }
-}
-
 var _ applicationcontract.EnvironmentKeyModule = (*environmentKeyTestModule)(nil)
 var _ applicationcontract.ServiceModule = (*environmentKeyTestModule)(nil)
 
@@ -78,50 +41,10 @@ func (instance *handParameterModule) RegisterParameters(registrar applicationcon
     registrar.RegisterParameter(instance.parameterName, "hand")
 }
 
-func newEnvironmentKeyBootApplication(t *testing.T, values map[string]string) *Application {
-    t.Helper()
-
-    return newEnvironmentKeyBootApplicationIn(t, values, t.TempDir())
-}
-
-func newEnvironmentKeyBootApplicationIn(t *testing.T, values map[string]string, projectDirectory string) *Application {
-    t.Helper()
-
-    return newEnvironmentKeyBootApplicationWithKeysIn(t, values, nil, projectDirectory)
-}
-
 func newEnvironmentKeyBootApplicationWithKeysIn(t *testing.T, values map[string]string, applicationKeys []configcontract.EnvironmentKey, projectDirectory string) *Application {
     t.Helper()
 
     return newEnvironmentKeyBootApplicationWithOverridesIn(t, values, applicationKeys, nil, projectDirectory)
-}
-
-func newEnvironmentKeyBootApplicationWithOverridesIn(t *testing.T, values map[string]string, applicationKeys []configcontract.EnvironmentKey, overrides map[string]string, projectDirectory string) *Application {
-    t.Helper()
-
-    bootValues := map[string]string{config.EnvironmentNameKey: config.EnvironmentDevelopment}
-    for key, value := range values {
-        bootValues[key] = value
-    }
-
-    environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: bootValues})
-    if nil != environmentErr {
-        t.Fatalf("unexpected environment error: %v", environmentErr)
-    }
-
-    configuration, configurationErr := config.NewConfiguration(environment, projectDirectory, config.ConfigurationConfig{EnvironmentKeys: applicationKeys, ParameterOverrides: overrides})
-    if nil != configurationErr {
-        t.Fatalf("unexpected configuration error: %v", configurationErr)
-    }
-
-    return &Application{
-        ctx:                  context.Background(),
-        configuration:        configuration,
-        runtimeFlags:         NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeCli}),
-        kernel:               newTestKernel(),
-        cliCommands:          make([]clicontract.Command, 0),
-        moduleConfigurations: make(map[string]any),
-    }
 }
 
 func errorChainHolds(err error, message string) *exception.Error {

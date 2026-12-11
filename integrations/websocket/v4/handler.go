@@ -297,7 +297,7 @@ func newStreamHandler(hubProvider func(runtimeInstance containercontract.Runtime
 
         stream := newStreamConnection(connection, connectionContext, connectionWriteTimeout, liveness)
 
-        /* the handler waits on readLoopDone before returning so a still-running OnMessage callback cannot outlive the request scope the kernel closes on return */
+        /* the handler waits on readLoopDone before returning, up to the close handshake grace, after which a still-running OnMessage callback is abandoned as the README says */
         readLoopDone := make(chan struct{})
         go func() {
             defer close(readLoopDone)
@@ -677,6 +677,13 @@ func (instance connectionLogger) error(message string, err error, context except
 func refuseHandshakeBeforeTheHub(writer nethttp.ResponseWriter, request *nethttp.Request, originPatterns []string) bool {
     if false == request.ProtoAtLeast(1, 1) {
         nethttp.Error(writer, fmt.Sprintf("WebSocket protocol violation: handshake request must be at least HTTP/1.1: %q", request.Proto), nethttp.StatusUpgradeRequired)
+
+        return true
+    }
+
+    /* the kernel's HEAD fallback routes a HEAD upgrade to this GET handler */
+    if nethttp.MethodGet != request.Method {
+        nethttp.Error(writer, fmt.Sprintf("WebSocket protocol violation: handshake request method is not GET but %q", request.Method), nethttp.StatusMethodNotAllowed)
 
         return true
     }

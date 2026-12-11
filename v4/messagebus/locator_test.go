@@ -43,10 +43,6 @@ func TestHandlerLocator_ConcurrentRegisterAndLookup(t *testing.T) {
     }
 }
 
-type locatorInterfaceMessage interface {
-    Name() string
-}
-
 func TestRegisterHandler_RefusesAnInterfaceMessageTypeTheLookupNeverReads(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         RegisterHandler(NewHandlerLocator(), func(runtimeInstance containercontract.Runtime, message locatorInterfaceMessage, envelope messagebuscontract.Envelope) error {

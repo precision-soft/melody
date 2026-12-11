@@ -34,9 +34,17 @@ func (instance *Configuration) registerFrameworkEnvironmentKey(key configcontrac
 
     _, isSet := instance.environment.Get(key.Key)
 
-    instance.parameters[key.Parameter] = newParameter(key.Key, environmentPlaceholder(key.Key), nil, false == isSet)
+    parameter := newParameter(key.Key, environmentPlaceholder(key.Key), nil, false == isSet)
+    instance.parameters[key.Parameter] = parameter
 
     instance.recordEnvironmentKeyDeclarationLocked(frameworkEnvironmentKeyOwner, key)
+
+    /* the table's flag marks the key whatever the name patterns, which an application may replace or empty */
+    if true == key.Secret {
+        instance.recordExplicitSecretEnvironmentKeyLocked(key.Key)
+        instance.recordExplicitSecretParameterLocked(key.Parameter)
+        parameter.isSecret.Store(true)
+    }
 }
 
 func (instance *Configuration) refuseDuplicateDefault(name string, environmentKey string) {

@@ -6,13 +6,18 @@ import (
     "database/sql"
     "database/sql/driver"
     "errors"
+    "fmt"
     "io"
+    "os"
     "strings"
     "sync"
     "testing"
+    "time"
 
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -20,9 +25,12 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/precision-soft/melody/v4/messagebus"
+    messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
     bun "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/dialect/pgdialect"
+    "github.com/uptrace/bun/driver/pgdriver"
     "github.com/uptrace/bun/schema"
 )
 
@@ -287,3 +295,272 @@ func runMaintenanceCommand(t *testing.T, runtimeInstance containercontract.Runti
     return output.String(), dispatchErr
 }
 
+type capturingCommand struct {
+    clicontract.Command
+    runtimeInstance containercontract.Runtime
+    capturedErr     error
+}
+
+func (instance *capturingCommand) Run(
+    dispatchedRuntime containercontract.Runtime,
+    commandContext *clicontract.CommandContext,
+) error {
+    instance.capturedErr = instance.Command.Run(instance.runtimeInstance, commandContext)
+
+    return nil
+}
+
+func enqueueOutboxRows(t *testing.T, store *Store, count int) {
+    t.Helper()
+
+    ctx := context.Background()
+    for index := 0; index < count; index++ {
+        if enqueueErr := store.Enqueue(ctx, store.database, "payload", EnqueueOptions{}); nil != enqueueErr {
+            t.Fatalf("enqueue: %v", enqueueErr)
+        }
+    }
+}
+
+type fakeRepository struct {
+    due           []Pending
+    calls         []repoCall
+    claimLimits   []int
+    claimOptions  []ClaimOptions
+    claimDelay    time.Duration
+    markDeadErr   error
+    rescheduleErr error
+    rescheduleErrFor map[int64]error
+    releasedTokens []string
+    releases       []releaseCall
+    releaseErr     error
+}
+
+func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, limit int, _ time.Duration, options ClaimOptions) ([]Pending, error) {
+    instance.claimLimits = append(instance.claimLimits, limit)
+    instance.claimOptions = append(instance.claimOptions, options)
+
+    if 0 < instance.claimDelay {
+        time.Sleep(instance.claimDelay)
+    }
+
+    return instance.due, nil
+}
+
+func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string) (int, bool, error) {
+    for index := range instance.due {
+        if id == instance.due[index].Id {
+            instance.due[index].DeliveryAttempts++
+
+            return instance.due[index].DeliveryAttempts, true, nil
+        }
+    }
+
+    return 0, false, nil
+}
+
+func (instance *fakeRepository) MarkSent(_ containercontract.Runtime, id int64, _ string) error {
+    instance.calls = append(instance.calls, repoCall{kind: "sent", id: id})
+
+    return nil
+}
+
+func (instance *fakeRepository) Reschedule(_ containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, _ string) error {
+    instance.calls = append(instance.calls, repoCall{kind: "reschedule", id: id, attempts: attempts, lastError: lastError, availableAt: availableAt})
+
+    if rowErr, found := instance.rescheduleErrFor[id]; true == found {
+        return rowErr
+    }
+
+    return instance.rescheduleErr
+}
+
+func (instance *fakeRepository) RescheduleUncharged(_ containercontract.Runtime, id int64, availableAt time.Time, lastError string, _ string) error {
+    instance.calls = append(instance.calls, repoCall{kind: "uncharged", id: id, lastError: lastError, availableAt: availableAt})
+
+    for index := range instance.due {
+        if id == instance.due[index].Id {
+            instance.due[index].DeliveryAttempts--
+        }
+    }
+
+    return instance.rescheduleErr
+}
+
+func (instance *fakeRepository) MarkDead(_ containercontract.Runtime, id int64, attempts int, lastError string, _ string) error {
+    instance.calls = append(instance.calls, repoCall{kind: "dead", id: id, attempts: attempts, lastError: lastError})
+
+    return instance.markDeadErr
+}
+
+func (instance *fakeRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
+    instance.releasedTokens = append(instance.releasedTokens, claimToken)
+
+    deadline, hasDeadline := runtimeInstance.Context().Deadline()
+    instance.releases = append(instance.releases, releaseCall{
+        ids:             append([]int64(nil), ids...),
+        runtimeInstance: runtimeInstance,
+        contextErr:      runtimeInstance.Context().Err(),
+        deadline:        deadline,
+        hasDeadline:     hasDeadline,
+    })
+
+    return 0, instance.releaseErr
+}
+
+func (instance *fakeRepository) RequeueDead(_ containercontract.Runtime, _ RequeueDeadOptions) (int, error) {
+    return 0, nil
+}
+
+func (instance *fakeRepository) PruneSent(_ containercontract.Runtime, _ PruneSentOptions) (int, error) {
+    return 0, nil
+}
+
+type fakeTransport struct {
+    sent        []any
+    envelopes   []messagebuscontract.Envelope
+    fail        bool
+    unavailable bool
+    unavailableFor map[any]bool
+    failFor        map[any]bool
+    panicMarked    bool
+    panicFor       map[any]bool
+    closingFor     map[any]bool
+}
+
+func (instance *fakeTransport) Send(_ containercontract.Runtime, envelope messagebuscontract.Envelope) error {
+    if true == instance.panicMarked {
+        panic(exception.MarkInfrastructureFailure(errors.New("send panicked")))
+    }
+
+    if true == instance.panicFor[envelope.Message()] {
+        panic("send panicked unmarked")
+    }
+
+    if true == instance.closingFor[envelope.Message()] {
+        return fmt.Errorf("the fake transport is closing: %w", messagebus.ErrTransportClosing)
+    }
+
+    if true == instance.unavailable || true == instance.unavailableFor[envelope.Message()] {
+        return exception.MarkInfrastructureFailure(errors.New("broker unreachable"))
+    }
+
+    if true == instance.fail || true == instance.failFor[envelope.Message()] {
+        return errors.New("send failed")
+    }
+
+    instance.sent = append(instance.sent, envelope.Message())
+    instance.envelopes = append(instance.envelopes, envelope)
+
+    return nil
+}
+
+func (instance *fakeTransport) Receive(_ containercontract.Runtime) (messagebuscontract.Subscription, error) {
+    return nil, nil
+}
+
+func (instance *fakeTransport) Ack(_ containercontract.Runtime, _ messagebuscontract.Envelope) error {
+    return nil
+}
+
+func (instance *fakeTransport) Nack(_ containercontract.Runtime, _ messagebuscontract.Envelope, _ messagebuscontract.NackOptions) error {
+    return nil
+}
+
+func (instance *fakeTransport) CloseWithContext(closeContext context.Context) error {
+    return nil
+}
+
+func liveSchemaDialects() []liveSchemaDialect {
+    return []liveSchemaDialect{
+        {
+            name: "mysql",
+            database: func(t *testing.T) *bun.DB {
+                dsn := os.Getenv("MYSQL_DSN")
+                if "" == dsn {
+                    t.Skip("MYSQL_DSN not set; skipping the live mysql schema test")
+                }
+
+                sqldb, openErr := sql.Open("mysql", dsn)
+                if nil != openErr {
+                    t.Fatalf("open mysql: %v", openErr)
+                }
+
+                t.Cleanup(func() {
+                    sqldb.Close()
+                })
+
+                return bun.NewDB(sqldb, mysqldialect.New())
+            },
+            columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? ORDER BY ordinal_position",
+            indexQuery:    "SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index SEPARATOR ', ') FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?",
+            expectedIndex: "transport, status, id, available_at",
+            dropStatement: "DROP TABLE IF EXISTS `%s`",
+        },
+        {
+            name: "pgsql",
+            database: func(t *testing.T) *bun.DB {
+                dsn := os.Getenv("POSTGRES_DSN")
+                if "" == dsn {
+                    t.Skip("POSTGRES_DSN not set; skipping the live postgresql schema test")
+                }
+
+                sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
+                t.Cleanup(func() {
+                    sqldb.Close()
+                })
+
+                return bun.NewDB(sqldb, pgdialect.New())
+            },
+            columnsQuery:  "SELECT column_name, data_type, is_nullable, COALESCE(character_maximum_length, 0) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position",
+            indexQuery:    "SELECT substring(indexdef from '\\((.*)\\)') FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 AND indexname = $2",
+            expectedIndex: "transport, status, id, available_at",
+            dropStatement: "DROP TABLE IF EXISTS \"%s\"",
+        },
+    }
+}
+
+func newModuleTestRelay() *Relay {
+    return NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{})
+}
+
+func outboxTestStore(t *testing.T) *Store {
+    t.Helper()
+
+    return outboxTestStoreWith(t, StoreConfig{})
+}
+
+func pruneTestRuntime(ctx context.Context, now time.Time) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[clockcontract.Clock](
+        serviceContainer,
+        clock.ServiceClock,
+        func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
+            return clock.NewFrozenClock(now), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    return runtime.NewRun(ctx, serviceContainer.NewScope())
+}
+
+func relayTestRuntime() containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
+}
+
+type stringCodec struct {
+    failDecode bool
+}
+
+func (instance *stringCodec) Encode(message any) (string, []byte, error) {
+    return "string", []byte(message.(string)), nil
+}
+
+func (instance *stringCodec) Decode(_ string, payload []byte) (any, error) {
+    if true == instance.failDecode {
+        return nil, errors.New("undecodable")
+    }
+
+    return string(payload), nil
+}

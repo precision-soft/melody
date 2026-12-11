@@ -3,6 +3,8 @@ package session
 import (
     "context"
     "os"
+    "path/filepath"
+    "strings"
     "sync"
     "syscall"
     "testing"
@@ -11,9 +13,9 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
-    container "github.com/precision-soft/melody/v4/container"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    runtime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     sessioncontract "github.com/precision-soft/melody/v4/session/contract"
@@ -473,4 +475,61 @@ func (instance *recordingJournalLogger) CauseChainDepth() int {
 func abandonFileStorage(storage *FileStorage) {
     releaseSessionFileStorageLock(storage.lockFile)
     storage.lockFile = nil
+}
+
+func journalRecordCount(t *testing.T, path string) int {
+    t.Helper()
+
+    return strings.Count(mustReadJournal(t, path), "\n") - 1
+}
+
+func journalSize(t *testing.T, path string) int64 {
+    t.Helper()
+
+    stat, statErr := os.Stat(sessionJournalPath(path))
+    if nil != statErr {
+        t.Fatalf("unexpected journal stat error: %v", statErr)
+    }
+
+    return stat.Size()
+}
+
+func mustSave(t *testing.T, storage *FileStorage, sessionId string, data map[string]any) {
+    t.Helper()
+
+    if saveErr := storage.Save(sessionRuntime(), sessionId, data, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
+    }
+}
+
+func newJournalStorage(t *testing.T, path string, config FileStorageConfig) *FileStorage {
+    t.Helper()
+
+    storage, storageErr := NewFileStorage(path, config)
+    if nil != storageErr {
+        t.Fatalf("unexpected storage error: %v", storageErr)
+    }
+
+    return storage
+}
+
+func openSeededSessionFile(t *testing.T, flag int) *os.File {
+    t.Helper()
+
+    path := filepath.Join(t.TempDir(), "session.json")
+
+    if writeErr := os.WriteFile(path, []byte("{}"), 0644); nil != writeErr {
+        t.Fatalf("unexpected error seeding the storage file: %s", writeErr.Error())
+    }
+
+    fileInstance, openErr := os.OpenFile(path, flag, 0644)
+    if nil != openErr {
+        t.Fatalf("unexpected open error: %s", openErr.Error())
+    }
+
+    t.Cleanup(func() {
+        _ = fileInstance.Close()
+    })
+
+    return fileInstance
 }

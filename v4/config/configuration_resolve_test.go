@@ -147,29 +147,6 @@ func TestResolveTemplate_AnUndefinedReferenceInsideAnEnvironmentValueIsLocatedNo
     }
 }
 
-func contextOfError(t *testing.T, err error) map[string]any {
-    t.Helper()
-
-    exceptionError, ok := err.(*exception.Error)
-    if false == ok {
-        t.Fatalf("expected an *exception.Error, got %T", err)
-    }
-
-    return exceptionError.Context()
-}
-
-func assertContextOmitsSecret(t *testing.T, context map[string]any, secret string) {
-    t.Helper()
-
-    if _, present := context["value"]; true == present {
-        t.Fatalf("error context must not embed the raw parameter value")
-    }
-
-    if true == strings.Contains(fmt.Sprintf("%v", context), secret) {
-        t.Fatalf("error context leaked the inline credential: %v", context)
-    }
-}
-
 func TestResolveTemplate_MalformedEnvPlaceholderIsReported(t *testing.T) {
     configuration := &Configuration{
         environment: &Environment{
@@ -471,15 +448,6 @@ func TestResolveTemplate_SelfReferenceIsACircularReference(t *testing.T) {
     if false == strings.Contains(resolveErr.Error()+causeChain(resolveErr), "circular parameter reference") {
         t.Fatalf("unexpected error: %v", resolveErr)
     }
-}
-
-func causeChain(err error) string {
-    messages := ""
-    for cause := err; nil != cause; cause = errors.Unwrap(cause) {
-        messages = messages + cause.Error() + "\n"
-    }
-
-    return messages
 }
 
 func TestResolveTemplate_SplicedLiteralsAndAdjacentReferencesResolve(t *testing.T) {
@@ -1071,16 +1039,6 @@ func TestResolveTemplate_AnUndefinedEnvironmentKeyNamesTheReadingParameter(t *te
     refusalContext := contextOfError(t, resolveErr)
     if "app.inner" != refusalContext["parameterName"] || "MISSING_KEY_FOR_THE_PIN" != refusalContext["environmentKey"] {
         t.Fatalf("expected the reading parameter beside the environment key, got %v", refusalContext)
-    }
-}
-
-func switchKey(defaultText string) configcontract.EnvironmentKey {
-    return configcontract.EnvironmentKey{
-        Key:       "MELODY_X_SWITCH",
-        Parameter: "melody.x.switch",
-        Field:     "x.ModuleConfig.Switch",
-        Default:   defaultText,
-        Rule:      SwitchKeyRule(),
     }
 }
 

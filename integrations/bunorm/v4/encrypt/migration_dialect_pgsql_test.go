@@ -8,26 +8,9 @@ import (
     "strings"
     "testing"
 
-    "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
-    "github.com/uptrace/bun/dialect/mysqldialect"
-    "github.com/uptrace/bun/schema"
-
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
 )
-
-type pgSqlNamedDialect struct {
-    schema.Dialect
-}
-
-func (instance pgSqlNamedDialect) Name() dialect.Name {
-    return dialect.PG
-}
-
-func onPgSql(migrator *Migrator) {
-    migrator.database = bun.NewDB(migrator.database.DB, pgSqlNamedDialect{Dialect: mysqldialect.New()})
-}
 
 func pgSqlTableResponses(sealed string, standardConformingStrings string, notesType string) []scriptedSqlResponse {
     return []scriptedSqlResponse{
@@ -41,10 +24,6 @@ func pgSqlTableResponses(sealed string, standardConformingStrings string, notesT
         {fragment: " > ", columns: []string{"id", "notes", "email"}},
         {fragment: "ORDER BY", columns: []string{"id", "notes", "email"}, rows: [][]driver.Value{{int64(1), "alpha", "alpha@example.com"}, {int64(2), sealed, nil}}},
     }
-}
-
-func pgSqlGoldenResponses(sealed string) []scriptedSqlResponse {
-    return pgSqlTableResponses(sealed, "on", "bytea")
 }
 
 const pgSqlIndexPartsStatement = `SELECT index_class.relname, attribute.attname, index_entry.indisunique AND index_entry.indpred IS NULL AND index_entry.indisvalid, index_entry.indisprimary FROM pg_catalog.pg_index index_entry JOIN pg_catalog.pg_class index_class ON index_class.oid = index_entry.indexrelid CROSS JOIN LATERAL unnest(index_entry.indkey::int2[]) WITH ORDINALITY AS index_key(attribute_number, position) LEFT JOIN pg_catalog.pg_attribute attribute ON attribute.attrelid = index_entry.indrelid AND attribute.attnum = index_key.attribute_number AND 0 < index_key.attribute_number WHERE index_entry.indrelid = to_regclass($1) AND index_key.position <= index_entry.indnkeyatts ORDER BY index_class.relname, index_key.position ["public"."accounts"]`
@@ -372,18 +351,6 @@ func TestPgSqlMigrationDialect_WithholdsTheMessageOfAServerRefusalAndKeepsItsSql
     if passed, isWithheld := (pgSqlMigrationDialect{}).withholdQuotedValue(networkErr); true == isWithheld || networkErr != passed {
         t.Fatalf("expected a non-server error passed as it is")
     }
-}
-
-type fieldedServerError struct {
-    fields map[byte]string
-}
-
-func (instance fieldedServerError) Field(field byte) string {
-    return instance.fields[field]
-}
-
-func (instance fieldedServerError) Error() string {
-    return instance.fields['M']
 }
 
 type stateServerError struct {

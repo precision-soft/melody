@@ -13,7 +13,6 @@ import (
 
     "github.com/minio/minio-go/v7"
 
-    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
@@ -44,23 +43,6 @@ func (instance *spyServiceRegistrar) Register(serviceName string, provider any, 
 
 func (instance *spyServiceRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
     instance.RegisterService(serviceName, provider, options)
-}
-
-type spyBootWarningRegistrar struct {
-    declared map[string]struct{}
-    warnings []applicationcontract.BootWarning
-}
-
-func (instance *spyBootWarningRegistrar) DeclareBootWarning(name string, config applicationcontract.BootWarningConfig) {
-    if nil == instance.declared {
-        instance.declared = make(map[string]struct{})
-    }
-
-    instance.declared[name] = struct{}{}
-}
-
-func (instance *spyBootWarningRegistrar) AddBootWarning(warning applicationcontract.BootWarning) {
-    instance.warnings = append(instance.warnings, warning)
 }
 
 func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAPlaintextEndpointOffThisMachine(t *testing.T) {

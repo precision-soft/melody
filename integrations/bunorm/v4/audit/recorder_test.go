@@ -7,7 +7,6 @@ import (
     "fmt"
     "os"
     "strings"
-    "sync"
     "testing"
 
     _ "github.com/go-sql-driver/mysql"
@@ -22,55 +21,6 @@ import (
 type capturedSave struct {
     table   string
     entries []Entry
-}
-
-type fakeStorage struct {
-    saves    []capturedSave
-    failWith error
-}
-
-func (instance *fakeStorage) Save(ctx context.Context, table string, entries []Entry) error {
-    if nil != instance.failWith {
-        return instance.failWith
-    }
-
-    instance.saves = append(instance.saves, capturedSave{table: table, entries: entries})
-
-    return nil
-}
-
-type fakeLogger struct {
-    mutex         sync.Mutex
-    errorMessages []string
-    errorContexts []loggingcontract.Context
-}
-
-func (instance *fakeLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
-}
-func (instance *fakeLogger) Debug(message string, context loggingcontract.Context)   {}
-func (instance *fakeLogger) Info(message string, context loggingcontract.Context)    {}
-func (instance *fakeLogger) Warning(message string, context loggingcontract.Context) {}
-func (instance *fakeLogger) Error(message string, context loggingcontract.Context) {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
-
-    instance.errorMessages = append(instance.errorMessages, message)
-    instance.errorContexts = append(instance.errorContexts, context)
-}
-func (instance *fakeLogger) Emergency(message string, context loggingcontract.Context) {}
-
-func (instance *fakeLogger) Enabled(level loggingcontract.Level) bool {
-    return true
-}
-
-func (instance *fakeLogger) CauseChainDepth() int {
-    return 8
-}
-
-type parityAccount struct {
-    Id     int64  `bun:"id,pk"`
-    Email  string `bun:"email"`
-    Secret string `bun:"secret"`
 }
 
 func TestRecorder_RoutesPerEntityTableAndHonorsIgnoredFields(t *testing.T) {
@@ -352,12 +302,6 @@ func (instance *closableStorage) CloseWithContext(closeContext context.Context) 
     instance.closed = true
 
     return nil
-}
-
-type widget struct {
-    Id       int64  `bun:"id,pk"`
-    Name     string `bun:"name"`
-    Quantity int    `bun:"quantity"`
 }
 
 func TestBunormAudit_RecordsFieldLevelChangeSet(t *testing.T) {

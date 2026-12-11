@@ -4,11 +4,10 @@ import (
     "slices"
 
     "github.com/precision-soft/melody/v4/exception"
+    httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/eventseam"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
-
-    httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 const (

@@ -2,6 +2,7 @@ package event
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "fmt"
     "reflect"
@@ -18,6 +19,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal/eventseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -74,14 +76,6 @@ func TestEventDispatcherStableOrderingForEqualPriorities(t *testing.T) {
     if "c" != invoked[2] {
         t.Fatalf("expected third listener to be 'c', got: %s", invoked[2])
     }
-}
-
-type testSubscriber struct {
-    events map[string][]eventcontract.SubscribedEvent
-}
-
-func (instance *testSubscriber) SubscribedEvents() map[string][]eventcontract.SubscribedEvent {
-    return instance.events
 }
 
 func TestEventDispatcher_AddListener_SortsByPriorityDescending(t *testing.T) {
@@ -837,16 +831,6 @@ func (instance *secondZeroSizeSubscriber) SubscribedEvents() map[string][]eventc
             ),
         },
     }
-}
-
-func testHasRegisteredEventWithListeners(registeredEvents []eventcontract.RegisteredEvent, eventName string) bool {
-    for _, registeredEvent := range registeredEvents {
-        if eventName == registeredEvent.EventName && 0 < len(registeredEvent.Listeners) {
-            return true
-        }
-    }
-
-    return false
 }
 
 func TestEventDispatcher_RemoveSubscriber_DistinctZeroSizeSubscribersKeepTheirOwnListeners(t *testing.T) {
@@ -1674,30 +1658,6 @@ func TestEventDispatcher_RemoveListener_RefusesAnUnusableRegistration(t *testing
     )
 }
 
-type testTwoEventSubscriber struct {
-}
-
-func (instance *testTwoEventSubscriber) SubscribedEvents() map[string][]eventcontract.SubscribedEvent {
-    return map[string][]eventcontract.SubscribedEvent{
-        "first": {
-            NewSubscribedEvent(
-                func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-                    return nil
-                },
-                eventcontract.ListenerConfig{},
-            ),
-        },
-        "second": {
-            NewSubscribedEvent(
-                func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-                    return nil
-                },
-                eventcontract.ListenerConfig{},
-            ),
-        },
-    }
-}
-
 func TestEventDispatcher_RemoveListener_ScrubsOnlyTheRemovedEntryFromTheSubscriberRecord(t *testing.T) {
     dispatcher, _ := testNewEventDispatcher()
 
@@ -1753,22 +1713,6 @@ func TestEventDispatcher_RemoveListener_ScrubsOnlyTheRemovedEntryFromTheSubscrib
     }
 
     dispatcher.AddSubscriber(subscriber)
-}
-
-type testValueSubscriber struct {
-}
-
-func (instance testValueSubscriber) SubscribedEvents() map[string][]eventcontract.SubscribedEvent {
-    return map[string][]eventcontract.SubscribedEvent{
-        "e": {
-            NewSubscribedEvent(
-                func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-                    return nil
-                },
-                eventcontract.ListenerConfig{},
-            ),
-        },
-    }
 }
 
 func TestEventDispatcher_AddSubscriber_ASubscriberThatIsNotAPointerInstalls(t *testing.T) {
@@ -2532,10 +2476,6 @@ func TestEventDispatcher_ATypedNilPayloadDoesNotStopTheDispatch(t *testing.T) {
     }
 }
 
-func testNoopEventListener(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-    return nil
-}
-
 func TestEventDispatcher_AListenerAtOrBelowAFloorIsRefusedByName(t *testing.T) {
     for _, priority := range []int{-100, -101} {
         dispatcher, _ := testNewEventDispatcher()
@@ -2940,13 +2880,6 @@ type tagsTestRecorder struct {
     priorFailures map[string]error
 }
 
-func newTagsTestRecorder() *tagsTestRecorder {
-    return &tagsTestRecorder{
-        ran:           make([]string, 0),
-        priorFailures: make(map[string]error),
-    }
-}
-
 func (instance *tagsTestRecorder) listener(name string, answer error) eventcontract.EventListener {
     return func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
         instance.ran = append(instance.ran, name)
@@ -2958,25 +2891,6 @@ func (instance *tagsTestRecorder) listener(name string, answer error) eventcontr
 
 func (instance *tagsTestRecorder) ranList() string {
     return strings.Join(instance.ran, ",")
-}
-
-func requireTagsTestPanic(t *testing.T, call func()) *exception.Error {
-    t.Helper()
-
-    var recovered any
-    func() {
-        defer func() { recovered = recover() }()
-
-        call()
-    }()
-
-    var melodyError *exception.Error
-    recoveredErr, isError := recovered.(error)
-    if false == isError || false == errors.As(recoveredErr, &melodyError) {
-        t.Fatalf("expected a melody error, got %v", recovered)
-    }
-
-    return melodyError
 }
 
 func TestEventDispatcher_ATaggedListenerBehindTheFailureRunsWhenTheEventDeclaresItsTag(t *testing.T) {
@@ -3480,5 +3394,236 @@ func TestEventDispatcher_AnEventDispatchedAlreadyStoppedNamesTheStopBeforeTheDis
 
     if StoppedBeforeDispatch != exceptionErr.Context()["stoppedByListener"] {
         t.Fatalf("expected the stop named as before the dispatch, got %#v", exceptionErr.Context()["stoppedByListener"])
+    }
+}
+
+type guardRecordingPayload struct {
+    steps []string
+}
+
+func (instance *guardRecordingPayload) EnterAfterFailureListener(token eventseam.Token, listener eventseam.AfterFailureListener) func() {
+    door := "closed"
+    if true == listener.ReplacesResponse {
+        door = "open"
+    }
+
+    instance.steps = append(instance.steps, "enter "+listener.EventName+" "+listener.ListenerName+" "+door)
+
+    return func() {
+        instance.steps = append(instance.steps, "leave "+listener.ListenerName)
+    }
+}
+
+func recordingListener(payload *guardRecordingPayload, name string, err error) eventcontract.EventListener {
+    return func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        payload.steps = append(payload.steps, "run "+name)
+
+        return err
+    }
+}
+
+func TestDispatch_AnnouncesEachAfterFailureListenerToAGuardingPayload(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    payload := &guardRecordingPayload{}
+
+    dispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"t"}})
+    dispatcher.AddListener("e", recordingListener(payload, "ahead", nil), eventcontract.ListenerConfig{Priority: 50, Name: "ahead", Tags: []string{"t"}})
+    dispatcher.AddListener("e", recordingListener(payload, "failing", errors.New("failure")), eventcontract.ListenerConfig{Priority: 40, Name: "failing"})
+    dispatcher.AddListener("e", recordingListener(payload, "A", nil), eventcontract.ListenerConfig{Priority: 30, Name: "A", Tags: []string{"t"}, Failure: eventcontract.ListenerFailureConfig{ReplacesResponseAfterFailure: true}})
+    dispatcher.AddListener("e", recordingListener(payload, "untagged", nil), eventcontract.ListenerConfig{Priority: 20, Name: "untagged"})
+    dispatcher.AddListener("e", recordingListener(payload, "B", nil), eventcontract.ListenerConfig{Priority: 10, Name: "B", Tags: []string{"t"}})
+
+    _, _ = dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", payload, clockInstance.Now()))
+
+    expected := "run ahead|run failing|enter e A open|run A|leave A|enter e B closed|run B|leave B"
+    if expected != strings.Join(payload.steps, "|") {
+        t.Fatalf("expected %q, got %q", expected, strings.Join(payload.steps, "|"))
+    }
+
+    clean := &guardRecordingPayload{}
+    cleanDispatcher, _ := testNewEventDispatcher()
+    cleanDispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"t"}})
+    cleanDispatcher.AddListener("e", recordingListener(clean, "A", nil), eventcontract.ListenerConfig{Name: "A", Tags: []string{"t"}, Failure: eventcontract.ListenerFailureConfig{ReplacesResponseAfterFailure: true}})
+
+    _, _ = cleanDispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", clean, clockInstance.Now()))
+
+    if "run A" != strings.Join(clean.steps, "|") {
+        t.Fatalf("expected no announcement in a clean dispatch, got %q", strings.Join(clean.steps, "|"))
+    }
+}
+
+func TestDispatch_LeavesTheGuardWhenAnAfterFailureListenerPanicsOrExits(t *testing.T) {
+    dispatcher, clockInstance := testNewEventDispatcher()
+    payload := &guardRecordingPayload{}
+
+    dispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"t"}})
+    dispatcher.AddListener("e", recordingListener(payload, "failing", errors.New("failure")), eventcontract.ListenerConfig{Priority: 20, Name: "failing"})
+    dispatcher.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        panic("the tagged listener panicked")
+    }, eventcontract.ListenerConfig{Priority: 10, Name: "panicking", Tags: []string{"t"}})
+
+    _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", payload, clockInstance.Now()))
+
+    if nil == err || "run failing|enter e panicking closed|leave panicking" != strings.Join(payload.steps, "|") {
+        t.Fatalf("expected the panicking listener left and its failure joined, got %q and %v", strings.Join(payload.steps, "|"), err)
+    }
+
+    exiting := &guardRecordingPayload{}
+    exitingDispatcher, _ := testNewEventDispatcher()
+    exitingDispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"t"}})
+    exitingDispatcher.AddListener("e", recordingListener(exiting, "failing", errors.New("failure")), eventcontract.ListenerConfig{Priority: 20, Name: "failing"})
+    exitingDispatcher.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        exception.Exit(exception.NewExitError(3, exception.NewError("the command is done", nil, nil)))
+
+        return nil
+    }, eventcontract.ListenerConfig{Priority: 10, Name: "exiting", Tags: []string{"t"}})
+
+    func() {
+        defer func() {
+            recoveredValue := recover()
+            if _, isExit := recoveredValue.(*exception.ExitError); false == isExit {
+                t.Fatalf("expected the exit to pass through, got %v", recoveredValue)
+            }
+        }()
+
+        _, _ = exitingDispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", exiting, clockInstance.Now()))
+    }()
+
+    if "run failing|enter e exiting closed|leave exiting" != strings.Join(exiting.steps, "|") {
+        t.Fatalf("expected the exiting listener left, got %q", strings.Join(exiting.steps, "|"))
+    }
+}
+
+func TestDispatch_APayloadThatGuardsNothingIsDispatchedUnchanged(t *testing.T) {
+    for name, payload := range map[string]any{"plain": "payload", "nil": nil, "typed nil guard": (*guardRecordingPayload)(nil)} {
+        dispatcher, clockInstance := testNewEventDispatcher()
+        dispatcher.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"t"}})
+        dispatcher.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            return errors.New("failure")
+        }, eventcontract.ListenerConfig{Priority: 20})
+
+        ran := false
+        dispatcher.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            ran = true
+
+            return nil
+        }, eventcontract.ListenerConfig{Priority: 10, Tags: []string{"t"}, Failure: eventcontract.ListenerFailureConfig{ReplacesResponseAfterFailure: true}})
+
+        if _, err := dispatcher.Dispatch(newEventDispatcherAdapterTestRuntime(t), NewEvent("e", payload, clockInstance.Now())); nil == err || false == ran {
+            t.Fatalf("%s: expected the tagged listener to run and the failure answered, got ran %v and %v", name, ran, err)
+        }
+    }
+}
+
+func TestRegisteredEvents_ReportsReplacesResponseAfterFailure(t *testing.T) {
+    for _, door := range []bool{true, false} {
+        dispatcher, _ := testNewEventDispatcher()
+        adapter := NewEventDispatcherAdapter(dispatcher)
+
+        adapter.AddListener("e", func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            return nil
+        }, eventcontract.ListenerConfig{Tags: []string{"t"}, Failure: eventcontract.ListenerFailureConfig{ReplacesResponseAfterFailure: door}})
+
+        for name, registeredEvents := range map[string][]eventcontract.RegisteredEvent{"dispatcher": dispatcher.RegisteredEvents(), "adapter": adapter.RegisteredEvents()} {
+            if 1 != len(registeredEvents) || 1 != len(registeredEvents[0].Listeners) || door != registeredEvents[0].Listeners[0].Config.Failure.ReplacesResponseAfterFailure {
+                t.Fatalf("%s: expected the door reported as %v, got %+v", name, door, registeredEvents)
+            }
+        }
+    }
+}
+
+func fullListenerConfig(priority int, name string) eventcontract.ListenerConfig {
+    return eventcontract.ListenerConfig{
+        Priority: priority,
+        Name:     name,
+        Tags:     []string{"cache"},
+        Failure: eventcontract.ListenerFailureConfig{
+            Required:                     true,
+            MaySkipRequiredListeners:     true,
+            ReplacesResponseAfterFailure: true,
+        },
+    }
+}
+
+func registeredListenersOf(registeredEvents []eventcontract.RegisteredEvent, eventName string) []eventcontract.RegisteredListener {
+    for _, registeredEvent := range registeredEvents {
+        if eventName == registeredEvent.EventName {
+            return registeredEvent.Listeners
+        }
+    }
+
+    return nil
+}
+
+func TestRegisteredEvents_CarryTheConfigEachRegistrationDeclared(t *testing.T) {
+    for _, adapted := range []bool{false, true} {
+        dispatcher, _ := testNewEventDispatcher()
+        var target eventcontract.EventDispatcher = dispatcher
+        if true == adapted {
+            target = NewEventDispatcherAdapter(dispatcher)
+        }
+
+        target.AddListener("added", testNoopEventListener, fullListenerConfig(7, "named"))
+        target.InstallFloorListener("floored", testNoopEventListener, fullListenerConfig(-100, ""))
+        target.AddSubscriber(&testSubscriber{events: map[string][]eventcontract.SubscribedEvent{
+            "subscribed": {NewSubscribedEvent(testNoopEventListener, fullListenerConfig(3, ""))},
+        }})
+
+        registeredEvents := target.RegisteredEvents()
+        for eventName, expected := range map[string]eventcontract.ListenerConfig{
+            "added":      fullListenerConfig(7, "named"),
+            "floored":    fullListenerConfig(-100, ""),
+            "subscribed": fullListenerConfig(3, ""),
+        } {
+            listeners := registeredListenersOf(registeredEvents, eventName)
+            if 1 != len(listeners) {
+                t.Fatalf("adapted %v %s: expected one listener, got %+v", adapted, eventName, listeners)
+            }
+
+            reported := listeners[0].Config
+            if expected.Priority != reported.Priority || expected.Name != reported.Name || "cache" != strings.Join(reported.Tags, ",") || expected.Failure != reported.Failure {
+                t.Fatalf("adapted %v %s: expected %+v, got %+v", adapted, eventName, expected, reported)
+            }
+
+            if "" == listeners[0].ListenerName || ("" == expected.Name && "named" == listeners[0].ListenerName) {
+                t.Fatalf("adapted %v %s: expected the resolved name beside the declared one, got %q", adapted, eventName, listeners[0].ListenerName)
+            }
+        }
+    }
+}
+
+func TestRegisteredEvents_TheReportedConfigIsACopy(t *testing.T) {
+    for _, adapted := range []bool{false, true} {
+        dispatcher, _ := testNewEventDispatcher()
+        var target eventcontract.EventDispatcher = dispatcher
+        if true == adapted {
+            target = NewEventDispatcherAdapter(dispatcher)
+        }
+
+        target.AddListener("e", testNoopEventListener, eventcontract.ListenerConfig{Tags: []string{"cache"}})
+        target.DeclareEvent("e", eventcontract.EventConfig{TagsToRunAfterFailure: []string{"cache"}})
+
+        first := target.RegisteredEvents()
+        first[0].Listeners[0].Config.Tags[0] = "changed"
+        first[0].Config.TagsToRunAfterFailure[0] = "changed"
+
+        second := target.RegisteredEvents()
+        if "cache" != second[0].Listeners[0].Config.Tags[0] || "cache" != second[0].Config.TagsToRunAfterFailure[0] || false == second[0].Listeners[0].RunsAfterFailure {
+            t.Fatalf("adapted %v: expected a write to a report to reach no later report, got %+v", adapted, second)
+        }
+    }
+}
+
+func TestRegisteredEvents_AnUndeclaredEventReportsEmptyTagLists(t *testing.T) {
+    dispatcher, _ := testNewEventDispatcher()
+    dispatcher.AddListener("e", testNoopEventListener, eventcontract.ListenerConfig{})
+
+    encoded, encodeErr := json.Marshal(dispatcher.RegisteredEvents())
+    if nil != encodeErr {
+        t.Fatalf("unexpected encode error: %v", encodeErr)
+    }
+
+    if false == strings.Contains(string(encoded), `"config":{"tagsToRunAfterFailure":[]}`) || false == strings.Contains(string(encoded), `"tags":[]`) {
+        t.Fatalf("expected empty lists, not null, got %s", encoded)
     }
 }

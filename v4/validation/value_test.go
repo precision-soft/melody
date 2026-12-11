@@ -4,8 +4,6 @@ import (
     "testing"
 )
 
-type namedString string
-
 func TestDereferenceValue_NamedStringNormalizesToPlainString(t *testing.T) {
     resolved, ok := dereferenceValue(namedString("user@example.com"))
     if false == ok {

@@ -2,9 +2,14 @@ package security
 
 import (
     "context"
+    "errors"
+    "fmt"
+    "sort"
+    "strings"
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
+    "github.com/redis/rueidis"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
 )
@@ -36,23 +41,82 @@ func TokenNamespaceFromResolver(ctx context.Context, resolver melodycontainercon
     return namespace
 }
 
-/* Clear deletes every key of the namespace and answers how many it deleted, walking it by SCAN so a large store is never asked for in one reply */
+/* Clear scans every master, since a keyless SCAN on a cluster lands on one arbitrary node; a node that fails is reported after the others were cleared */
 func (instance *TokenNamespace) Clear(runtimeInstance melodycontainercontract.Runtime) (int, error) {
     client, clientErr := instance.connection.ClientWithRuntime(runtimeInstance)
     if nil != clientErr {
         return 0, clientErr
     }
 
-    ctx := runtimeInstance.Context()
+    addresses := make([]string, 0)
+    nodes := client.Nodes()
+    for address := range nodes {
+        addresses = append(addresses, address)
+    }
+    sort.Strings(addresses)
+
+    removed := 0
+    var clearErr error
+    for _, address := range addresses {
+        replica, roleErr := isReplica(runtimeInstance.Context(), nodes[address])
+        if nil != roleErr {
+            clearErr = errors.Join(clearErr, fmt.Errorf("token namespace clear could not ask %s its role: %w", address, roleErr))
+
+            continue
+        }
+
+        if true == replica {
+            continue
+        }
+
+        nodeRemoved, nodeErr := instance.clearNode(runtimeInstance.Context(), client, nodes[address])
+        removed = removed + nodeRemoved
+        if nil != nodeErr {
+            clearErr = errors.Join(clearErr, fmt.Errorf("token namespace clear failed on %s: %w", address, nodeErr))
+        }
+    }
+
+    return removed, clearErr
+}
+
+/* isReplica asks a node ROLE; a node that answers ROLE with a server error (an ACL without @admin, a proxy) is scanned, as a master would be */
+func isReplica(ctx context.Context, node rueidis.Client) (bool, error) {
+    roleContext, roleCancel := context.WithTimeout(ctx, tokenNamespaceCallTimeout)
+    defer roleCancel()
+
+    response := node.Do(roleContext, node.B().Role().Build())
+    if responseErr := response.Error(); nil != responseErr {
+        if _, isRedisErr := rueidis.IsRedisErr(responseErr); true == isRedisErr {
+            return false, nil
+        }
+
+        return false, responseErr
+    }
+
+    array, arrayErr := response.ToArray()
+    if nil != arrayErr || 0 == len(array) {
+        return false, nil
+    }
+
+    name, nameErr := array[0].ToString()
+    if nil != nameErr {
+        return false, nil
+    }
+
+    return "slave" == strings.ToLower(name) || "replica" == strings.ToLower(name), nil
+}
+
+/* clearNode scans one master and deletes each page through the client in one DEL, since every key carries the {prefix} hash tag and so sits in one slot */
+func (instance *TokenNamespace) clearNode(ctx context.Context, client rueidis.Client, node rueidis.Client) (int, error) {
     pattern := "{" + instance.prefix + "}:*"
     cursor := uint64(0)
     removed := 0
 
     for {
         scanContext, scanCancel := context.WithTimeout(ctx, tokenNamespaceCallTimeout)
-        scan, scanErr := client.Do(
+        scan, scanErr := node.Do(
             scanContext,
-            client.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build(),
+            node.B().Scan().Cursor(cursor).Match(pattern).Count(500).Build(),
         ).AsScanEntry()
         scanCancel()
         if nil != scanErr {
@@ -61,10 +125,7 @@ func (instance *TokenNamespace) Clear(runtimeInstance melodycontainercontract.Ru
 
         if 0 < len(scan.Elements) {
             deleteContext, deleteCancel := context.WithTimeout(ctx, tokenNamespaceCallTimeout)
-            deleted, deleteErr := client.Do(
-                deleteContext,
-                client.B().Del().Key(scan.Elements...).Build(),
-            ).AsInt64()
+            deleted, deleteErr := client.Do(deleteContext, client.B().Del().Key(scan.Elements...).Build()).AsInt64()
             deleteCancel()
             if nil != deleteErr {
                 return removed, deleteErr

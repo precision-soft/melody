@@ -29,117 +29,6 @@ import (
     "github.com/precision-soft/melody/v4/session/contract"
 )
 
-type stubSessionManager struct {
-    saveCalled         int
-    deleteCalled       int
-    saveErr            error
-    deleteErr          error
-    storageTimeout     bound.Duration
-    saveContext        context.Context
-    saveRuntime        containercontract.Runtime
-    deleteContext      context.Context
-    saveDeadline       time.Duration
-    savePanic          any
-    deletePanic        any
-    timeoutAsked       int
-}
-
-func (instance *stubSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (contract.Session, error) {
-    return nil, nil
-}
-
-func (instance *stubSessionManager) NewSession(runtimeInstance containercontract.Runtime) (contract.Session, error) {
-    return nil, nil
-}
-
-func (instance *stubSessionManager) RegenerateSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (contract.Session, error) {
-    return nil, nil
-}
-
-func (instance *stubSessionManager) SaveSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
-    ctx := runtimeInstance.Context()
-    instance.saveCalled++
-    instance.saveContext = ctx
-    instance.saveRuntime = runtimeInstance
-
-    if deadline, hasDeadline := ctx.Deadline(); true == hasDeadline {
-        instance.saveDeadline = time.Until(deadline)
-    }
-
-    if nil != instance.savePanic {
-        panic(instance.savePanic)
-    }
-
-    return instance.saveErr
-}
-
-func (instance *stubSessionManager) DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error {
-    ctx := runtimeInstance.Context()
-    instance.deleteCalled++
-    instance.deleteContext = ctx
-
-    if nil != instance.deletePanic {
-        panic(instance.deletePanic)
-    }
-
-    return instance.deleteErr
-}
-
-func (instance *stubSessionManager) StorageTimeout() bound.Duration {
-    instance.timeoutAsked++
-
-    return instance.storageTimeout
-}
-
-func (instance *stubSessionManager) CloseWithContext(closeContext context.Context) error { return nil }
-
-type stubSession struct {
-    id         string
-    isModified bool
-    isCleared  bool
-}
-
-func (instance *stubSession) Id() string { return instance.id }
-
-func (instance *stubSession) Get(key string) any { return nil }
-
-func (instance *stubSession) String(key string) string { return "" }
-
-func (instance *stubSession) Set(key string, value any) {}
-
-func (instance *stubSession) Has(key string) bool { return false }
-
-func (instance *stubSession) Delete(key string) {}
-
-func (instance *stubSession) Clear() {}
-
-func (instance *stubSession) All() map[string]any { return map[string]any{} }
-
-func (instance *stubSession) IsModified() bool { return instance.isModified }
-
-func (instance *stubSession) IsCleared() bool { return instance.isCleared }
-
-func (instance *stubSession) Snapshot() (map[string]any, bool, bool) {
-    return instance.All(), instance.isModified, instance.isCleared
-}
-
-func TestIsRequestFromTrustedProxy_MatchesIpAndCidr(t *testing.T) {
-    netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
-    netRequest.RemoteAddr = "10.1.2.3:4567"
-
-    if false == isRequestFromTrustedProxy(netRequest, []string{"10.0.0.0/8"}) {
-        t.Fatalf("expected cidr match")
-    }
-
-    if false == isRequestFromTrustedProxy(netRequest, []string{"10.1.2.3"}) {
-        t.Fatalf("expected ip match")
-    }
-
-    if true == isRequestFromTrustedProxy(netRequest, []string{"192.168.0.0/16"}) {
-        t.Fatalf("expected no match")
-    }
-}
-
 func TestIsRequestFromTrustedProxy_UnmapsIpv4MappedIpv6Peer(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodGet, "http://example.com/", nil)
     netRequest.RemoteAddr = "[::ffff:172.18.0.2]:5555"
@@ -711,28 +600,6 @@ func (instance *testRuntime) Scope() containercontract.Scope { return instance.s
 func (instance *testRuntime) Kind() containercontract.Kind { return containercontract.KindRequest }
 
 var _ containercontract.Runtime = (*testRuntime)(nil)
-
-func assertPanicWithExceptionMessage(t *testing.T, callback func(), expectedMessage string) {
-    t.Helper()
-
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            t.Fatalf("expected panic")
-        }
-
-        panicErr, ok := recoveredValue.(*exception.Error)
-        if false == ok {
-            t.Fatalf("expected panic to be *exception.Error, got %T", recoveredValue)
-        }
-
-        if panicErr.Message() != expectedMessage {
-            t.Fatalf("expected panic message %q, got %q", expectedMessage, panicErr.Message())
-        }
-    }()
-
-    callback()
-}
 
 func TestControllerHandler_ResolvesTheControllersArgumentsFromTheContainer(t *testing.T) {
     dependencyInstance := &dependencyA{Value: "ok"}
@@ -1569,7 +1436,6 @@ func TestCloseDiscardedResponseBody_ATypedNilLoggerClosesTheBodyThenPanicsNaming
         t.Fatalf("expected the body closed before the refusal, got %d closes", body.closed)
     }
 }
-
 
 func TestWriteResponse_ReadsATypedNilResponseAsTheEmptyDefault(t *testing.T) {
     var unassignedResponse *Response
@@ -3064,22 +2930,6 @@ func TestWriteResponse_ASaveOutageAnswersTheKernelsRetryAfter(t *testing.T) {
     }
 }
 
-type hangingSessionManager struct {
-    stubSessionManager
-}
-
-func (instance *hangingSessionManager) SaveSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) error {
-    ctx := runtimeInstance.Context()
-    instance.saveCalled++
-    return awaitStorageContext(ctx)
-}
-
-func (instance *hangingSessionManager) DeleteSession(runtimeInstance containercontract.Runtime, sessionId string) error {
-    ctx := runtimeInstance.Context()
-    instance.deleteCalled++
-    return awaitStorageContext(ctx)
-}
-
 func writeResponseRecorded(
     t *testing.T,
     sessionManager contract.Manager,
@@ -3277,14 +3127,6 @@ func TestWriteResponse_ADeleteOutageOnACommittedResponseKeepsItsStatus(t *testin
     }
 }
 
-type hijackedHeadersWriter struct {
-    *httptest.ResponseRecorder
-}
-
-func (instance *hijackedHeadersWriter) HeadersWritten() bool {
-    return true
-}
-
 func TestWriteResponse_ADeleteOutageOnAHijackedConnectionKeepsTheHandlersResponse(t *testing.T) {
     response, _ := writeResponseRecorded(t, &stubSessionManager{deleteErr: exception.MarkInfrastructureFailure(errors.New("connection refused"))}, &stubSession{id: "session-1", isCleared: true}, &hijackedHeadersWriter{ResponseRecorder: httptest.NewRecorder()})
 
@@ -3369,22 +3211,6 @@ func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containerc
 
 func (instance *deleteCountingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options contract.AdmitOptions) (contract.AdmitResult, error) {
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
-}
-
-func (instance *stubSessionManager) TouchSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session) (bool, error) {
-    return false, nil
-}
-
-func (instance *stubSessionManager) SetSessionTtl(sessionInstance contract.Session, ttl bound.Duration) error {
-    return nil
-}
-
-func (instance *stubSessionManager) SlidingExpiry() bool {
-    return false
-}
-
-func (instance *stubSessionManager) AdmitSession(runtimeInstance containercontract.Runtime, sessionInstance contract.Session, account string) error {
-    return nil
 }
 
 type touchCallCountingSessionManager struct {

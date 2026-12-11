@@ -5,9 +5,9 @@ import (
     "context"
     "database/sql"
     "database/sql/driver"
+    "encoding/json"
     "errors"
     "fmt"
-    "encoding/json"
     "io"
     "os"
     "reflect"
@@ -18,10 +18,8 @@ import (
     "testing"
 
     "github.com/go-sql-driver/mysql"
-    "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect/mysqldialect"
-
     "github.com/precision-soft/melody/v4/bound"
+    melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -29,6 +27,10 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
+    "github.com/uptrace/bun/dialect/mysqldialect"
+    "github.com/uptrace/bun/schema"
 )
 
 func installCipher(t *testing.T, name string, cipherInstance Cipher) {
@@ -979,4 +981,283 @@ func (instance *contextBlindScriptedSqlConnection) QueryContext(ctx context.Cont
     }
 
     return statement.Query(values)
+}
+
+func assertBoundSeal(t *testing.T, cipherInstance Cipher, written string, plaintext string, keyId string, deterministic bool) {
+    t.Helper()
+
+    if false == strings.HasPrefix(written, boundMarkerPrefix) {
+        t.Fatalf("expected a gcm2 seal, got %q", written)
+    }
+
+    opened, openErr := cipherInstance.(*aes256Cipher).openStored(written, accountsNotesSealBinding)
+    if nil != openErr {
+        t.Fatalf("expected the seal to open under accounts.notes: %v", openErr)
+    }
+
+    if plaintext != opened.plaintext || keyId != opened.keyId || deterministic != opened.deterministic {
+        t.Fatalf("expected %q under %s deterministic=%v, got %q under %s deterministic=%v", plaintext, keyId, deterministic, opened.plaintext, opened.keyId, opened.deterministic)
+    }
+}
+
+func assertPanics(t *testing.T, callback func()) {
+    t.Helper()
+
+    defer func() {
+        if recovered := recover(); nil == recovered {
+            t.Fatalf("expected a panic")
+        }
+    }()
+
+    callback()
+}
+
+func assertPanicsWithMessage(t *testing.T, expected string, callback func()) {
+    t.Helper()
+
+    defer func() {
+        recovered := recover()
+        if nil == recovered {
+            t.Fatalf("expected a panic containing %q", expected)
+        }
+
+        if false == strings.Contains(fmt.Sprintf("%v", recovered), expected) {
+            t.Fatalf("expected the panic to mention %q, got %v", expected, recovered)
+        }
+    }()
+
+    callback()
+}
+
+type billingCipherReference struct{}
+
+func (instance billingCipherReference) CipherName() string {
+    return "test:billing"
+}
+
+type countingKeyProvider struct {
+    KeyProvider
+    calls int
+}
+
+func (instance *countingKeyProvider) Key(keyId string) ([]byte, error) {
+    instance.calls++
+
+    return instance.KeyProvider.Key(keyId)
+}
+
+type crmCipherReference struct{}
+
+func (instance crmCipherReference) CipherName() string {
+    return "test:crm"
+}
+
+type fakeDriver struct{}
+
+func (instance fakeDriver) Open(string) (driver.Conn, error) {
+    return nil, errors.New("fake driver never opens")
+}
+
+type fieldedServerError struct {
+    fields map[byte]string
+}
+
+func (instance fieldedServerError) Field(field byte) string {
+    return instance.fields[field]
+}
+
+func (instance fieldedServerError) Error() string {
+    return instance.fields['M']
+}
+
+func liveMySqlProbeTable(t *testing.T, table string, createSql string, plaintexts []string) *bun.DB {
+    t.Helper()
+
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping bunorm encrypt migrate integration test")
+    }
+
+    sqlDb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+
+    database := bun.NewDB(sqlDb, mysqldialect.New())
+    drop := "DROP TABLE IF EXISTS " + table
+    t.Cleanup(func() {
+        _, _ = database.ExecContext(context.Background(), drop)
+        _ = sqlDb.Close()
+    })
+
+    for _, statement := range []string{drop, createSql} {
+        if _, execErr := database.ExecContext(context.Background(), statement); nil != execErr {
+            t.Fatalf("%s: %v", statement, execErr)
+        }
+    }
+
+    for index, plaintext := range plaintexts {
+        if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", index+1, plaintext); nil != insertErr {
+            t.Fatalf("insert %d: %v", index+1, insertErr)
+        }
+    }
+
+    return database
+}
+
+func liveMySqlProbeValues(t *testing.T, database *bun.DB, table string) []string {
+    t.Helper()
+
+    rows, queryErr := database.DB.QueryContext(context.Background(), "SELECT secret FROM "+table+" ORDER BY id")
+    if nil != queryErr {
+        t.Fatalf("read %s: %v", table, queryErr)
+    }
+    defer rows.Close()
+
+    var values []string
+    for rows.Next() {
+        var value string
+        if scanErr := rows.Scan(&value); nil != scanErr {
+            t.Fatalf("scan: %v", scanErr)
+        }
+
+        values = append(values, value)
+    }
+
+    return values
+}
+
+func newForeignDatabase() *bun.DB {
+    return bun.NewDB(sql.OpenDB(fakeConnector{}), foreignDialect{Dialect: mysqldialect.New()})
+}
+
+func newModuleRegistrar() moduleRegistrar {
+    return moduleRegistrar{Container: container.NewContainer(container.ContainerConfig{})}
+}
+
+func newMysqlDatabase() *bun.DB {
+    return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
+}
+
+func newPgSqlDatabase() *bun.DB {
+    return bun.NewDB(sql.OpenDB(fakeConnector{}), pgSqlNamedDialect{Dialect: mysqldialect.New()})
+}
+
+func newRotationCipher(t *testing.T) Cipher {
+    t.Helper()
+
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    installCipher(t, defaultCipherName, cipherInstance)
+
+    return cipherInstance
+}
+
+func onPgSql(migrator *Migrator) {
+    migrator.database = bun.NewDB(migrator.database.DB, pgSqlNamedDialect{Dialect: mysqldialect.New()})
+}
+
+func pgSqlGoldenResponses(sealed string) []scriptedSqlResponse {
+    return pgSqlTableResponses(sealed, "on", "bytea")
+}
+
+type pgSqlNamedDialect struct {
+    schema.Dialect
+}
+
+func (instance pgSqlNamedDialect) Name() dialect.Name {
+    return dialect.PG
+}
+
+type pointerBinding struct{}
+
+func (instance *pointerBinding) CipherName() string {
+    return "test:crm"
+}
+
+func (instance *pointerBinding) SealBinding() string {
+    return "customer.pointer"
+}
+
+type pointerDefaultBinding struct {
+    *DefaultCipherReference
+}
+
+func (instance pointerDefaultBinding) SealBinding() string {
+    return "users.pointer_default"
+}
+
+func refusalContext(t *testing.T, err error) map[string]any {
+    t.Helper()
+
+    for current := err; nil != current; {
+        if melodyErr, isMelodyErr := current.(*exception.Error); true == isMelodyErr {
+            if _, hasTable := melodyErr.Context()["table"]; true == hasTable && nil == melodyErr.Unwrap() {
+                return melodyErr.Context()
+            }
+
+            current = melodyErr.Unwrap()
+
+            continue
+        }
+
+        break
+    }
+
+    t.Fatalf("expected a melody refusal, got %v", err)
+
+    return nil
+}
+
+func runEncryptCommand(t *testing.T, command clicontract.Command, arguments []string) error {
+    t.Helper()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    capturing := &capturingCommand{Command: command, runtimeInstance: runtimeInstance}
+
+    if executeErr := melodycli.DispatchCommand(
+        context.Background(),
+        capturing,
+        runtimeInstance,
+        arguments,
+        io.Discard,
+        melodycli.DispatchOptions{},
+    ); nil != executeErr {
+        t.Fatalf("cli command execution failed: %v", executeErr)
+    }
+
+    return capturing.capturedErr
+}
+
+func truncateSealed(t *testing.T, sealed string, retainedPayloadCharacters int) string {
+    t.Helper()
+
+    if false == strings.HasPrefix(sealed, markerPrefix) {
+        t.Fatalf("expected a sealed value carrying the marker, got %q", sealed)
+    }
+
+    body := sealed[len(markerPrefix):]
+
+    separator := strings.IndexByte(body, ':')
+    if -1 == separator {
+        t.Fatalf("expected a key id separator in %q", sealed)
+    }
+
+    payload := body[separator+1:]
+    if len(payload) <= retainedPayloadCharacters {
+        t.Fatalf("expected the sealed payload to be longer than %d characters", retainedPayloadCharacters)
+    }
+
+    return sealed[:len(markerPrefix)+separator+1] + payload[:retainedPayloadCharacters]
+}
+
+func useCompartmentCiphers(t *testing.T) {
+    t.Helper()
+
+    crmProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})
+    billingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": newKey(23)}})
+
+    installCipher(t, "test:crm", NewCipher(crmProvider))
+    installCipher(t, "test:billing", NewCipher(billingProvider))
 }

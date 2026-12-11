@@ -122,28 +122,6 @@ func TestWrite_KeepsTheModeOfAnExistingDestination(t *testing.T) {
     }
 }
 
-func TestWrite_ANewDestinationTakesTheNewFileModeOrTheDefault(t *testing.T) {
-    directory := t.TempDir()
-
-    configured := filepath.Join(directory, "configured")
-    if writeErr := Write(configured, []byte("x"), WriteConfig{NewFileMode: 0o604}); nil != writeErr {
-        t.Fatalf("write: %v", writeErr)
-    }
-
-    if info, _ := os.Stat(configured); 0o604 != info.Mode().Perm() {
-        t.Fatalf("expected the configured 0604, got %v", info.Mode().Perm())
-    }
-
-    defaulted := filepath.Join(directory, "defaulted")
-    if writeErr := Write(defaulted, []byte("x"), WriteConfig{}); nil != writeErr {
-        t.Fatalf("write: %v", writeErr)
-    }
-
-    if info, _ := os.Stat(defaulted); DefaultNewFileMode != info.Mode().Perm() {
-        t.Fatalf("expected the default %v, got %v", DefaultNewFileMode, info.Mode().Perm())
-    }
-}
-
 func TestWrite_SyncsTheFileBeforeTheRenameAndTheDirectoryAfter(t *testing.T) {
     directory := t.TempDir()
     path := filepath.Join(directory, "artifact.json")

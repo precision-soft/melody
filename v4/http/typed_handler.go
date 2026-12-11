@@ -129,8 +129,8 @@ func jsonHandlerError(
         return nil, refusalErr
     }
 
-    /* the responder's answer or its own error keeps the failure from the kernel's journal, so a server failure is filed here */
-    if nethttp.StatusInternalServerError <= status {
+    /* the responder's answer or its own error keeps the failure from the kernel's journal, so a server failure is filed here; a panicking responder hands the refusal itself back, which the kernel files */
+    if nethttp.StatusInternalServerError <= status && responderErr != refusalErr {
         if loggerInstance := logging.LoggerFromRuntime(runtimeInstance); nil != loggerInstance {
             loggerInstance.Error(
                 "json handler error responder answered a server failure",

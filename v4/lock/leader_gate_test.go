@@ -19,18 +19,6 @@ import (
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
 
-type switchableRefreshLocker struct {
-    inner lockcontract.Locker
-    fail  atomic.Bool
-}
-
-func (instance *switchableRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &switchableRefreshLock{
-        locker: instance,
-        inner:  mustCreateLock(instance.inner.CreateLock(name, options)),
-    }, nil
-}
-
 type switchableRefreshLock struct {
     locker *switchableRefreshLocker
     inner  lockcontract.Lock
@@ -90,11 +78,11 @@ func TestLeaderGate_ExactlyOneLeader(t *testing.T) {
     waitGroup.Add(2)
     go func() {
         defer waitGroup.Done()
-        _ = first.Run(testRuntimeWithContext(firstContext))
+        _ = first.Run(testRuntimeUnder(firstContext))
     }()
     go func() {
         defer waitGroup.Done()
-        _ = second.Run(testRuntimeWithContext(secondContext))
+        _ = second.Run(testRuntimeUnder(secondContext))
     }()
 
     waitUntil(t, 2*time.Second, func() bool {
@@ -123,14 +111,14 @@ func TestLeaderGate_FailoverOnLeaderShutdown(t *testing.T) {
 
     firstDone := make(chan error, 1)
     go func() {
-        firstDone <- first.Run(testRuntimeWithContext(firstContext))
+        firstDone <- first.Run(testRuntimeUnder(firstContext))
     }()
 
     waitUntil(t, 2*time.Second, first.IsLeader, "expected the first gate to lead")
 
     secondDone := make(chan error, 1)
     go func() {
-        secondDone <- second.Run(testRuntimeWithContext(secondContext))
+        secondDone <- second.Run(testRuntimeUnder(secondContext))
     }()
 
     time.Sleep(20 * time.Millisecond)
@@ -178,7 +166,7 @@ func TestLeaderGate_DemotesAndReelectsOnRefreshFailure(t *testing.T) {
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     <-elected
@@ -214,7 +202,7 @@ func TestLeaderGate_ReleasesOnShutdown(t *testing.T) {
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     waitUntil(t, 2*time.Second, gate.IsLeader, "expected the gate to lead")
@@ -239,7 +227,7 @@ func TestLeaderGate_CampaignErrorsReachTheHook(t *testing.T) {
     runContext, cancel := context.WithCancel(context.Background())
     defer cancel()
 
-    runtimeInstance := testRuntimeWithContext(runContext)
+    runtimeInstance := testRuntimeUnder(runContext)
 
     observed := make(chan error, 1)
 
@@ -280,7 +268,7 @@ func TestLeaderGate_CampaignErrorsReachTheHook(t *testing.T) {
 
 func TestLeaderGate_ShutdownDoesNotReportACampaignError(t *testing.T) {
     runContext, cancel := context.WithCancel(context.Background())
-    runtimeInstance := testRuntimeWithContext(runContext)
+    runtimeInstance := testRuntimeUnder(runContext)
 
     reported := make(chan error, 4)
 
@@ -401,7 +389,7 @@ func TestLeaderGate_RenewsTheLeaseWhileTheElectedHookRuns(t *testing.T) {
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     <-hookEntered
@@ -440,7 +428,7 @@ func TestLeaderGate_ElectedHookIsCancelledWhenTheLeaseIsLost(t *testing.T) {
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     select {
@@ -451,22 +439,6 @@ func TestLeaderGate_ElectedHookIsCancelledWhenTheLeaseIsLost(t *testing.T) {
 
     cancel()
     <-done
-}
-
-type countingRefreshLocker struct {
-    inner lockcontract.Locker
-    count atomic.Int64
-}
-
-func (instance *countingRefreshLocker) refreshes() int64 {
-    return instance.count.Load()
-}
-
-func (instance *countingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &countingRefreshLock{
-        locker: instance,
-        inner:  mustCreateLock(instance.inner.CreateLock(name, options)),
-    }, nil
 }
 
 type countingRefreshLock struct {
@@ -519,14 +491,6 @@ func (instance *contextSensitiveAcquireLock) Refresh(runtimeInstance containerco
     return nil
 }
 
-type hangingRefreshLocker struct {
-    inner lockcontract.Locker
-}
-
-func (instance *hangingRefreshLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
-    return &hangingRefreshLock{inner: mustCreateLock(instance.inner.CreateLock(name, options))}, nil
-}
-
 type hangingRefreshLock struct {
     inner lockcontract.Lock
 }
@@ -567,11 +531,11 @@ func TestLeaderGate_ARenewalThatNeverAnswersNeverYieldsTwoLeaders(t *testing.T) 
     waitGroup.Add(2)
     go func() {
         defer waitGroup.Done()
-        _ = first.Run(testRuntimeWithContext(firstContext))
+        _ = first.Run(testRuntimeUnder(firstContext))
     }()
     go func() {
         defer waitGroup.Done()
-        _ = second.Run(testRuntimeWithContext(secondContext))
+        _ = second.Run(testRuntimeUnder(secondContext))
     }()
 
     /* long enough for the lease to lapse several times over under the renewal that never answers */
@@ -616,7 +580,7 @@ func TestLeaderGate_LeadershipDropsWhileTheElectedHookIsStillRunning(t *testing.
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     <-hookEntered
@@ -716,7 +680,7 @@ func TestLeaderGate_ASingleFailedRenewalDoesNotCostTheTerm(t *testing.T) {
 
     done := make(chan struct{})
     go func() {
-        _ = gate.Run(testRuntimeWithContext(runContext))
+        _ = gate.Run(testRuntimeUnder(runContext))
         close(done)
     }()
 
@@ -766,7 +730,7 @@ func TestLeaderGate_ThresholdConsecutiveFailuresEndTheTermWhileTheLeaseIsStillVa
 
     done := make(chan struct{})
     go func() {
-        _ = gate.Run(testRuntimeWithContext(runContext))
+        _ = gate.Run(testRuntimeUnder(runContext))
         close(done)
     }()
 
@@ -880,7 +844,7 @@ func TestLeaderGate_ScatteredFailuresNeverAccumulateIntoADemotion(t *testing.T) 
 
     done := make(chan struct{})
     go func() {
-        _ = gate.Run(testRuntimeWithContext(runContext))
+        _ = gate.Run(testRuntimeUnder(runContext))
         close(done)
     }()
 
@@ -925,7 +889,7 @@ func TestLeaderGate_SessionModeToleratesTransientProbeFailures(t *testing.T) {
         },
     })
 
-    go gate.Run(testRuntimeWithContext(runContext))
+    go gate.Run(testRuntimeUnder(runContext))
 
     select {
     case <-elected:
@@ -962,7 +926,7 @@ func TestLeaderGate_SessionModePersistentProbeFailuresEndTheTerm(t *testing.T) {
         },
     })
 
-    go gate.Run(testRuntimeWithContext(runContext))
+    go gate.Run(testRuntimeUnder(runContext))
 
     select {
     case <-lost:
@@ -1005,7 +969,7 @@ func TestLeaderGate_PanickingOnElectedHookIsShieldedAndLogged(t *testing.T) {
         t.Fatalf("the gate did not shut down cleanly after the recovered panic")
     }
 
-    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:hook-panics", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:hook-panics", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected the lock to be released on shutdown, got acquired=%v err=%v", acquired, acquireErr)
     }
@@ -1070,7 +1034,7 @@ func TestLeaderGate_PanickingRefreshDemotesInsteadOfKillingTheProcess(t *testing
         },
     })
 
-    go gate.Run(testRuntimeWithContext(runContext))
+    go gate.Run(testRuntimeUnder(runContext))
 
     select {
     case cause := <-lost:
@@ -1106,7 +1070,7 @@ func TestLeaderGate_IsLeaderAnswersFromTheAcquireLeaseBeforeAnyRenewal(t *testin
         },
     })
 
-    go gate.Run(testRuntimeWithContext(runContext))
+    go gate.Run(testRuntimeUnder(runContext))
 
     select {
     case isLeader := <-leaderAtElection:
@@ -1164,7 +1128,7 @@ func TestLeaderGate_APanickingOnElectedEndsTheTermAndReleasesTheLock(t *testing.
         t.Fatalf("expected the gate to have left its term")
     }
 
-    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:hook-panics-term", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:hook-panics-term", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected the lock to be released with the ended term, got acquired=%v err=%v", acquired, acquireErr)
     }
@@ -1247,7 +1211,7 @@ func TestLeaderGateRun_RefusesATypedNilScopeBeforeCampaigning(t *testing.T) {
         _ = gate.Run(&typedNilScopeRuntime{ctx: context.Background()})
     }, "leader gate runtime scope is nil")
 
-    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:typed-nil-scope", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeWithContext(context.Background()))
+    acquired, acquireErr := mustCreateLock(locker.CreateLock("worker:typed-nil-scope", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).Acquire(testRuntimeUnder(context.Background()))
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected no lock to be held by the refused run, got acquired=%v err=%v", acquired, acquireErr)
     }
@@ -1296,7 +1260,7 @@ func handoverMarginUnder(t *testing.T, innerLocker lockcontract.Locker, firstLoc
     waitGroup.Add(1)
     go func() {
         defer waitGroup.Done()
-        _ = first.Run(testRuntimeWithContext(firstContext))
+        _ = first.Run(testRuntimeUnder(firstContext))
     }()
 
     <-firstElected
@@ -1304,7 +1268,7 @@ func handoverMarginUnder(t *testing.T, innerLocker lockcontract.Locker, firstLoc
     waitGroup.Add(1)
     go func() {
         defer waitGroup.Done()
-        _ = second.Run(testRuntimeWithContext(secondContext))
+        _ = second.Run(testRuntimeUnder(secondContext))
     }()
 
     stoppedAt := <-firstStopped
@@ -1394,7 +1358,7 @@ func TestLeaderGate_LeavesTheTermBeforeTheReleaseReachesTheStore(t *testing.T) {
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     <-elected
@@ -1435,7 +1399,7 @@ func TestLeaderGate_ARenewalIgnoringItsContextStopsTheElectedHookAtTheDemotionIn
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     stopped := <-stoppedAfter
@@ -1813,7 +1777,7 @@ func TestLeaderGate_RenewsTheLeaseWhileOnElectedWindsDownAfterAStop(t *testing.T
         time.Sleep(120 * time.Millisecond)
     }
 
-    if runErr := NewLeaderGate(locker, "worker:wind-down", config).Run(testRuntimeWithContext(runContext)); nil != runErr {
+    if runErr := NewLeaderGate(locker, "worker:wind-down", config).Run(testRuntimeUnder(runContext)); nil != runErr {
         t.Fatalf("expected a clean shutdown, got %v", runErr)
     }
 
@@ -1843,7 +1807,7 @@ func TestLeaderGate_StopsRenewingPastTheStopRenewalLimit(t *testing.T) {
         lostCause.Store(cause)
     }
 
-    NewLeaderGate(locker, "worker:past-limit", config).Run(testRuntimeWithContext(runContext))
+    NewLeaderGate(locker, "worker:past-limit", config).Run(testRuntimeUnder(runContext))
 
     if locker.refreshes() != pastLimit.Load() {
         t.Fatalf("expected no renewal past the limit, got %d after it", locker.refreshes()-pastLimit.Load())
@@ -1879,7 +1843,7 @@ func TestLeaderGate_ACleanWindDownUnderRenewalCallsNoOnLost(t *testing.T) {
         lost.Store(true)
     }
 
-    NewLeaderGate(NewInMemoryLocker(InMemoryLockerConfig{}), "worker:clean-wind-down", config).Run(testRuntimeWithContext(runContext))
+    NewLeaderGate(NewInMemoryLocker(InMemoryLockerConfig{}), "worker:clean-wind-down", config).Run(testRuntimeUnder(runContext))
 
     if true == lost.Load() {
         t.Fatal("expected a clean wind-down to call no OnLost")
@@ -1903,7 +1867,7 @@ func TestLeaderGate_ALeaseLostDuringTheWindDownReachesOnLost(t *testing.T) {
         lostCause.Store(cause)
     }
 
-    NewLeaderGate(locker, "worker:lost-in-wind-down", config).Run(testRuntimeWithContext(runContext))
+    NewLeaderGate(locker, "worker:lost-in-wind-down", config).Run(testRuntimeUnder(runContext))
 
     if cause, _ := lostCause.Load().(error); nil == cause {
         t.Fatal("expected a lease lost while OnElected wound down to reach OnLost")
@@ -1924,7 +1888,7 @@ func TestLeaderGate_AHookPanickingOnItsStoppedContextCallsNoOnLost(t *testing.T)
         lost.Store(true)
     }
 
-    NewLeaderGate(NewInMemoryLocker(InMemoryLockerConfig{}), "worker:panic-on-stop", config).Run(testRuntimeWithContext(runContext))
+    NewLeaderGate(NewInMemoryLocker(InMemoryLockerConfig{}), "worker:panic-on-stop", config).Run(testRuntimeUnder(runContext))
 
     if true == lost.Load() {
         t.Fatal("expected a hook panicking on its stopped context to call no OnLost")
@@ -1939,7 +1903,7 @@ func TestLeaderGate_ReleasesItsTermOnAContextDetachedFromTheRunWithNoDeadlineOfI
 
     done := make(chan error, 1)
     go func() {
-        done <- gate.Run(testRuntimeWithContext(runContext))
+        done <- gate.Run(testRuntimeUnder(runContext))
     }()
 
     waitUntil(t, 2*time.Second, gate.IsLeader, "expected the gate to lead")
@@ -2050,7 +2014,7 @@ func TestLeaderGate_AStopArrivingDuringASuccessfulAcquireOpensNoTermAndReleases(
     }
 
     gate := NewLeaderGate(&stoppingAcquireLocker{inner: inner, stop: stop}, "worker:stopped", config)
-    if runErr := gate.Run(testRuntimeWithContext(runContext)); nil != runErr {
+    if runErr := gate.Run(testRuntimeUnder(runContext)); nil != runErr {
         t.Fatalf("expected a clean stop, got %v", runErr)
     }
 

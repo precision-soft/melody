@@ -34,6 +34,62 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Storage: a local `Delete` of nothing writes no lock file, and a full disk still frees space
+
+**What changed.** [`LocalStorage.Delete`](../storage/local.go) of a key that names neither an object nor its metadata answers `nil` without creating a lock file. When the lock file cannot be created because the disk or quota is full (`ENOSPC`, `EDQUOT`), the `Delete` still removes the object, serialized only within the process, because removing it frees the space. A `Put` in that state is still refused.
+
+**Symptom.** A delete on a full disk succeeds where it used to fail and remove nothing. A delete of a missing key leaves no `.lock` file behind.
+
+**Remedy.** Nothing to change. An application that counted on a full-disk delete failing should read the object back to decide.
+
+### Internal: diagnostics escape the bidirectional and zero-width runes
+
+**What changed.** The journals, the boot and exit banners, the cause chains, the stderr lines and the console `[error]` lines write the bidirectional controls U+202A–202E and U+2066–2069, and the zero-width U+200B–200F, as `\uNNNN` ([`control_character.go`](../internal/control_character.go)). A text/plain body and the console table output keep those runes as written. A `Challenge` refuses the same set.
+
+**Symptom.** A journal line that carried one of those runes shows `\u202e` and similar escapes in its place. A firewall, `JsonEntryPointConfig` or `HttpErrorConfig` `Challenge` holding one is refused at boot.
+
+**Remedy.** A log parser that matched the raw rune matches the escape. Remove the rune from a `Challenge`.
+
+### Container: the teardown walk keeps reached pointers only until the end of the boot
+
+**What changed.** The application calls [`SealBootTeardownIdentities`](../container/teardown_reflection.go) at the end of its boot. From then on, the teardown walk keeps only what names a value already filed, so a singleton that swaps out a structure it holds no longer keeps the old one alive. A collaborator filed after the boot, captured by a holder, writes no teardown edge and raises the boot warning `container.teardownCollaboratorFiledAfterBoot`, which names the holder and the collaborator.
+
+**Symptom.** The warning appears once for a service resolved lazily after the boot and captured by an earlier singleton. Without a declared dependency, the two may close in either order.
+
+**Remedy.** Declare the collaborator in the holder's `TeardownDependencyNames`, or silence the warning through `MELODY_BOOT_WARNINGS_IGNORED` when the order does not matter.
+
+### Config: the build records of `NewConfiguration` go out at debug
+
+**What changed.** The seven records [`NewConfiguration`](../config/configuration.go) writes while it builds, from `configuration defaults applied` to `configuration validated`, are written at debug, under the emergency logger's info floor.
+
+**Symptom.** A normal start, a cli command and a cron entry write nothing to stderr before the configured logger exists.
+
+**Remedy.** A tool that waited for those lines waits on the boot banner instead. A failure is still returned as the error.
+
+### Config: `MELODY_DEFAULT_LOCALE` admits every tag the translator canonicalises
+
+**What changed.** The key admits a two- or three-letter language with subtags of one to eight letters or digits, under either separator and in any case (`ro_RO`, `zh-Hant`, `fil`, `es-419`). It used to admit only `xx` and `xx-YY`.
+
+**Symptom.** A value the boot used to refuse now starts.
+
+**Remedy.** Nothing to change.
+
+### Security: `SecurityContextSetOnRuntime` refuses a boot or detached runtime
+
+**What changed.** [`SecurityContextSetOnRuntime`](../security/service_resolver.go) refuses a runtime that belongs neither to a request nor to a run, including the boot runtime and a detached one.
+
+**Symptom.** A call made from a boot hook or a detached goroutine answers an error where it used to set a context nothing read.
+
+**Remedy.** Set the security context on the request's or the run's runtime.
+
+### Storage: a local `Put` on a filesystem that refuses a directory fsync succeeds
+
+**What changed.** When the directory flush fails after the renames of a local storage [`Put`](../storage/local.go), on a filesystem that refuses a directory fsync (SMB/CIFS, some FUSE mounts), the `Put` answers `nil`. It journals a warning naming the key and the cause, and it still sweeps the stale temporary objects.
+
+**Symptom.** A `Put` on such a mount succeeds and writes a warning, where it failed with the object already stored.
+
+**Remedy.** Nothing to change. A deployment that needs crash durability keeps the storage on a filesystem that honours a directory fsync.
+
 ### Logging: `CloseEmergencyLogger` takes a context
 
 **What changed.** [`CloseEmergencyLogger`](../logging/emergency_logger.go) is `CloseEmergencyLogger(closeContext context.Context) error`: it waits for a write still in flight at most as long as the context and answers `ErrJsonLoggerCloseWaitExpired` when it ends first.
@@ -290,13 +346,13 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 **Remedy.** Rows written by an earlier build in a process that was not on UTC hold local wall clocks and are shifted by the offset once; correct each such `DATETIME` column once, before the new build writes: `UPDATE melody_audit SET created_at = CONVERT_TZ(created_at, '<zone>', '+00:00')`, the same for every audit table `EntityOptions.Table` names, for the audit transaction table and for the application's own columns, `<zone>` the process's zone, `Europe/Bucharest` or `+02:00`, a named zone needing the server's time zone tables. A `TIMESTAMP` column is converted by the server and needs no correction.
 
-### Bunorm audit: the MySQL audit table's `changes` column is a LONGTEXT
+### Bunorm audit: the MySQL audit table's `changes` and the transaction table's `extras` columns are LONGTEXT
 
-**What changed.** On MySQL [`Registry.EnsureSchema`](../../integrations/bunorm/v4/audit/config.go) creates an audit table's `changes` column as `LONGTEXT`, where it was a `TEXT` of 65,535 bytes.
+**What changed.** On MySQL [`Registry.EnsureSchema`](../../integrations/bunorm/v4/audit/config.go) creates an audit table's `changes` column and the transaction table's `extras` column as `LONGTEXT`, where each was a `TEXT` of 65,535 bytes.
 
 **Symptom.** None for a table it creates; a table that already exists is left as it is and keeps refusing, under a strict server, an entry past 65,535 bytes together with the audited write.
 
-**Remedy.** Widen an existing MySQL audit table once: `ALTER TABLE melody_audit MODIFY changes LONGTEXT`, and the same for every table `EntityOptions.Table` names.
+**Remedy.** Widen an existing MySQL audit table once: `ALTER TABLE melody_audit MODIFY changes LONGTEXT`, and the same for every table `EntityOptions.Table` names; and the transaction table: `ALTER TABLE melody_audit_transaction MODIFY extras LONGTEXT`, under the name `RegistryConfig.TransactionTable` gives.
 
 ### Bunorm audit: a before and an after of different types are refused
 
@@ -460,7 +516,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Bunorm migrate: `NewCreateGoCommand` is renamed `NewCreateCommand`
 
-**What changed.** The constructor of the `melody:migrate:create` command, `migrate.NewCreateGoCommand`, is renamed [`NewCreateCommand`](../../integrations/bunorm/migrate/v4/command_create.go), after the `*CreateCommand` it returns, as every other constructor of the family is named after its type.
+**What changed.** The constructor of the `<CommandPrefix>:create` command (`db:create` by default), `migrate.NewCreateGoCommand`, is renamed [`NewCreateCommand`](../../integrations/bunorm/migrate/v4/command_create.go), after the `*CreateCommand` it returns, as every other constructor of the family is named after its type.
 
 **Symptom.** `undefined: migrate.NewCreateGoCommand`.
 
@@ -513,6 +569,14 @@ The fourth major takes the forms the third major kept compatible: a section that
 **Symptom.** A route guarded by several attributes, one of whose voters answers an invalid vote result, answers `500` with the voter's defect where it answered `403`.
 
 **Remedy.** Repair the voter so it answers `VoteGranted`, `VoteDenied` or `VoteAbstain`.
+
+### Security: a role decision that fails on a defect answers `500`, not the access denied handler's `403`
+
+**What changed.** The [access control listener](../security/access_control_listener.go) refuses the request with the error of a role decision that carries no http status: a voter's out-of-range vote result, an error of its own, or an undecidable decision manager, a custom one answering a plain error included. The refusal is a `500`, carried by `security.authorization.denied`, and the access denied handler no longer serves it.
+
+**Symptom.** A route whose decision fails on such a defect answers `500` where it answered the access denied handler's `403`, and a custom access denied handler is no longer called for it.
+
+**Remedy.** Repair the voter or the decision manager. A custom decision manager that means a denial answers an error carrying `403`, or answers denied without an error.
 
 ### Session: `AdmitSession` refuses a session the handler cleared
 
@@ -5943,7 +6007,9 @@ websocket.NewModule(websocket.ModuleConfig{
 - **`cron` shutdown of a running job.** The runner's shutdown gives a running command the entry's `ShutdownTimeout` (the runner default is five minutes) to unwind after cancelling its context, then abandons it with its scope closed and reports it at warning ([`runner_command.go`](../../integrations/cron/v4/runner_command.go)); it used to wait for it without a bound when the entry set no `Timeout`. *Symptom:* a job that ignores its cancelled context no longer holds `melody:cron:run` or `--once` open past that window. *Remedy:* have the command return when its context is cancelled, or set a `GracefulTimeout` sized for its unwinding.
 - **`rueidis` call timeout.** Every round trip of the [`Locker`](../../integrations/rueidis/v4/lock.go), the [`NonceGuard`](../../integrations/rueidis/v4/nonce_guard.go), the [`RedisTokenStore`](../../integrations/rueidis/v4/token_store.go) and the server-sent event backplane is bounded by a call timeout of one second by default, capping the caller's context; reads used to run unbounded and writes until the connection's write timeout. *Symptom:* a call a slow store used to answer in more than a second is refused with the deadline in the error's chain; the token store names `TokenStoreConfig.CallTimeout` on it. *Remedy:* size the bound with `LockerConfig.CallTimeout`, `NonceGuardConfig.CallTimeout`, `TokenStoreConfig.CallTimeout` or `ServerSentEventBackplaneConfig.CallTimeout`.
 - **`amqp` backplane call timeout.** Each stretch of a server-sent event `Publish` over amqp, the wait for its turn and the write, is bounded by [`ServerSentEventBackplaneConfig.CallTimeout`](../../integrations/amqp/v4/server_sent_event_backplane.go), one second by default. *Symptom:* a broadcast a slow broker used to take in more than a second fails, and a write that outlives the timeout cuts an owned connection, which is redialed on the next publish. *Remedy:* set `CallTimeout` to the budget a broadcast may take, a `bound.Duration` in the fourth major (see the Amqp section under Unreleased).
-- **`amqp` delay buckets.** The transport refuses at construction a delay bucket below one millisecond or beyond the 32-bit millisecond wire limit ([`transport.go`](../../integrations/amqp/v4/transport.go)), as it already refused a descending pair. *Symptom:* a boot declaring such a bucket panics with `amqp transport delay buckets must be between 1ms and the 32-bit millisecond wire limit`. *Remedy:* keep every bucket inside that range; a longer delay is not one the broker can hold.
+- **`amqp` delay buckets.** The transport refuses at construction a delay bucket below one millisecond or beyond the 32-bit millisecond wire limit ([`transport.go`](../../integrations/amqp/v4/transport.go)), as it already refused a descending pair. *Symptom:* a boot declaring such a bucket panics with `amqp transport delay buckets must be between 1ms and the 32-bit millisecond wire limit`. A bucket that is not a whole number of milliseconds (`1200µs`) is refused at construction too, where it shared a `1ms` queue with its neighbours. *Remedy:* keep every bucket inside that range, in whole milliseconds; a longer delay is not one the broker can hold.
+- **`websocket` plain requests.** A request to the stream route without `Connection: Upgrade` and `Upgrade: websocket` is answered `426 Upgrade Required` by the [`handler`](../../integrations/websocket/v4/handler.go) before the hub runs, takes no slot and writes no journal line. A handshake the library would refuse (`426`, `400` or `403`) is answered the same way. *Symptom:* a plain GET answers 426 where it took a slot, wrote a `websocket upgrade refused` warning and could answer 429 at a full hub. *Remedy:* nothing to change; a monitor that counted those warnings counts the 426 answers instead.
+- **`bunorm` encrypt on MySQL.** An encrypt run whose paging key is a character or binary column refuses before writing any row when the session's `character_set_client` and `character_set_connection` differ ([`migration_dialect_mysql.go`](../../integrations/bunorm/v4/encrypt/migration_dialect_mysql.go)). *Symptom:* the run fails at its first page, naming the key, both values and the fix. *Remedy:* set both to the same character set on the connection, for example through the dsn's `charset` parameter.
 - **`opentelemetry` nil middleware.** [`module.go`](../../integrations/opentelemetry/v4/module.go) refuses at boot a nil entry in `ModuleConfig.Middlewares` or `ModuleConfig.HandlerDecorators`, which it used to skip. *Symptom:* the boot panics with `opentelemetry module received a nil middleware` or `… a nil handler decorator`, typically over a constructor whose error was discarded. *Remedy:* check the constructor's error and pass only what it built.
 - **`awss3` empty credential.** [`NewClient`](../../integrations/aws/s3/v4/provider.go) refuses an empty access key or secret key, which minio read as a request for anonymous access. *Symptom:* a boot whose credential variable is unset fails with `object storage credentials are incomplete`, where it used to start anonymously, serve reads off a public bucket and fail every write. *Remedy:* set both credentials; an application that means anonymous access builds the minio client itself.
 - **`websocket` module configuration.** The [`websocket`](../../integrations/websocket/v4/module.go) module refuses, when it registers its route at boot, an empty `Path`, and `NewStreamHandler` refuses a nil `Hub` at the same moment; both used to register no route. *Symptom:* the boot panics naming the missing value, where it used to start with the stream endpoint answering 404. *Remedy:* configure the hub and the path, or do not register the module.

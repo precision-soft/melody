@@ -529,3 +529,42 @@ func TestDeadLetterReplay_TheMessageTypeFilterReadsAByteArrayHeaderAsConsumeDoes
         }
     }
 }
+
+type uncomparableCause []string
+
+func (instance uncomparableCause) Error() string {
+    return "cause " + strings.Join(instance, ",")
+}
+
+func TestCallWithinContext_MarksAnAnswerItsContextEndedWithoutComparingTheCause(t *testing.T) {
+    ctx, cancel := context.WithCancelCause(context.Background())
+    release := make(chan struct{})
+    defer close(release)
+
+    go func() {
+        time.Sleep(20 * time.Millisecond)
+        cancel(uncomparableCause{"first", "second"})
+    }()
+
+    _, timedOut, callErr := callWithinContext(ctx, time.Minute, func() (int, error) {
+        <-release
+        return 0, nil
+    }, nil)
+
+    var contextEnded *callContextEndedError
+    if true == timedOut || false == errors.As(callErr, &contextEnded) || "cause first,second" != callErr.Error() {
+        t.Fatalf("expected the answer marked as its context's end carrying the cause, got %v (timed out %v)", callErr, timedOut)
+    }
+}
+
+func TestReplayedPublishing_DropsTheSenderSelectedDistributionHeaders(t *testing.T) {
+    publishing := replayedPublishing(amqp091.Delivery{Headers: amqp091.Table{"CC": []any{"other-queue"}, "BCC": []any{"hidden-queue"}, "x-trace": "kept"}})
+
+    if _, hasCc := publishing.Headers["CC"]; true == hasCc {
+        t.Fatalf("expected the CC header dropped, got %v", publishing.Headers)
+    }
+
+    if _, hasBcc := publishing.Headers["BCC"]; true == hasBcc || "kept" != publishing.Headers["x-trace"] {
+        t.Fatalf("expected the BCC header dropped and the others kept, got %v", publishing.Headers)
+    }
+}

@@ -5,7 +5,9 @@ import (
     "errors"
     "io"
     nethttp "net/http"
+    "net/http/httptest"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/config"
@@ -18,6 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/session"
@@ -202,3 +205,110 @@ func (instance *copyingHeadersResponse) SetHeaders(headers nethttp.Header) { ins
 func (instance *copyingHeadersResponse) BodyReader() io.Reader { return instance.body }
 
 func (instance *copyingHeadersResponse) SetBodyReader(reader io.Reader) { instance.body = reader }
+
+type cancellingRuntimeLimiter struct{}
+
+func (instance *cancellingRuntimeLimiter) Allow(runtimeInstance containercontract.Runtime, key string, _ httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {
+    return httpcontract.RateLimitDecision{Allowed: true}, context.Canceled
+}
+
+func (instance *cancellingRuntimeLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
+    return nil
+}
+
+type fakeRuntimeRateLimiter struct {
+    allowCalls   int
+    allowed      bool
+    retryAfter   time.Duration
+    err          error
+    seenRuntime  containercontract.Runtime
+}
+
+func (instance *fakeRuntimeRateLimiter) Allow(runtimeInstance containercontract.Runtime, key string, _ httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {
+    instance.allowCalls++
+    instance.seenRuntime = runtimeInstance
+
+    return httpcontract.RateLimitDecision{Allowed: instance.allowed, RetryAfter: instance.retryAfter, Limit: 1}, instance.err
+}
+
+func (instance *fakeRuntimeRateLimiter) Reset(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
+
+func (instance *fakeRuntimeRateLimiter) Refund(runtimeInstance containercontract.Runtime, key string, units int, options httpcontract.RefundOptions) error {
+    return nil
+}
+
+func forwardedRequest(remoteAddr string, forwardedFor string) httpcontract.Request {
+    request := httptest.NewRequest(nethttp.MethodGet, "/test", nil)
+    request.RemoteAddr = remoteAddr
+    if "" != forwardedFor {
+        request.Header.Set("X-Forwarded-For", forwardedFor)
+    }
+
+    return testhelper.NewHttpTestRequestFromHttpRequest(request)
+}
+
+func newRateLimitListenerTestRequestEvent(runtimeInstance containercontract.Runtime) *http.KernelRequestEvent {
+    request := httptest.NewRequest(nethttp.MethodPost, "/api/item", nil)
+    request.RemoteAddr = "203.0.113.7:4711"
+
+    return http.NewKernelRequestEvent(runtimeInstance, testhelper.NewHttpTestRequestFromHttpRequest(request))
+}
+
+func newRateLimitListenerTestRuntime() containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    scope := serviceContainer.NewScope()
+    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logging.NewNopLogger(), container.OverrideOptions{})
+
+    return runtime.NewRequest(context.Background(), scope)
+}
+
+func newStaticTestRuntime() containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    scope := serviceContainer.NewScope()
+    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logging.NewNopLogger(), container.OverrideOptions{})
+
+    return runtime.NewRequest(context.Background(), scope)
+}
+
+type rateLimitCaptureLogger struct {
+    loggingcontract.Logger
+    warningCalls int
+    errorCalls   int
+    lastContext  loggingcontract.Context
+}
+
+func (instance *rateLimitCaptureLogger) Warning(message string, context loggingcontract.Context) {
+    instance.warningCalls++
+    instance.lastContext = context
+}
+
+func (instance *rateLimitCaptureLogger) Error(message string, context loggingcontract.Context) {
+    instance.errorCalls++
+}
+
+func securityHeadersRequest(scheme string, protection *httpcontract.RouteProtectionConfig) httpcontract.Request {
+    request := testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/page", nil))
+
+    if "" != scheme {
+        request.Attributes().Set(http.RequestAttributeScheme, scheme)
+    }
+
+    if nil != protection {
+        request.Attributes().Set(http.RouteAttributeProtection, *protection)
+    }
+
+    return request
+}
+
+func trustingPolicy(trustedProxies ...string) httpcontract.ForwardedHeadersPolicy {
+    return httpcontract.ForwardedHeadersPolicy{
+        TrustForwardedHeaders: true,
+        TrustedProxyList:      trustedProxies,
+    }
+}

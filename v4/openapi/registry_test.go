@@ -39,7 +39,7 @@ func TestRegistry_GetAnswersFalseForARouteNobodyDescribed(t *testing.T) {
         t.Fatalf("expected an undescribed route to be absent, got %+v", descriptor)
     }
 
-    if (reflect.DeepEqual(Descriptor{}, descriptor)) == false {
+    if false == reflect.DeepEqual(Descriptor{}, descriptor) {
         t.Fatalf("expected the zero descriptor when absent, got %+v", descriptor)
     }
 }
@@ -274,4 +274,22 @@ func TestRegistry_DescribeCopiesTheSecurityRequirements(t *testing.T) {
     if "read" != descriptor.Security[0]["bearer"][0] {
         t.Fatalf("expected the stored requirement detached from the caller's, got %v", descriptor.Security)
     }
+}
+
+func TestRegistry_Describe_PanicsOnAResponseStatusOutsideTheHttpRange(t *testing.T) {
+    for _, status := range []int{0, 99, 600, 1000} {
+        func() {
+            defer func() {
+                recovered := recover()
+                recoveredErr, isError := recovered.(error)
+                if false == isError || false == strings.Contains(recoveredErr.Error(), "an openapi response status is outside 100-599") {
+                    t.Fatalf("status %d: expected the describe refused, got %v", status, recovered)
+                }
+            }()
+
+            NewRegistry().Describe("products.create", Descriptor{Responses: []ResponseDescription{{Status: status}}})
+        }()
+    }
+
+    NewRegistry().Describe("products.create", Descriptor{Responses: []ResponseDescription{{Status: 100}, {Status: 599}}})
 }

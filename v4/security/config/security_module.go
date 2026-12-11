@@ -7,6 +7,7 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/security"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -256,7 +257,7 @@ func validateFirewallCsrf(declaration firewallDeclaration) error {
         return nil
     }
 
-    if false == firewallDoorPathIsLiteral(csrf.TokenPath) {
+    if false == internal.DoorPathIsLiteral(csrf.TokenPath) {
         return firewallDoorRefusal(firewallDoorPathNotLiteralMessage, declaration.name, "FirewallConfig.Csrf.TokenPath", csrf.TokenPath)
     }
 

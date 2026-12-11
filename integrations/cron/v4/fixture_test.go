@@ -7,7 +7,9 @@ import (
     "fmt"
     "io"
     "os"
+    "os/user"
     "sort"
+    "strings"
     "sync"
     "sync/atomic"
     "testing"
@@ -16,6 +18,8 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    "github.com/precision-soft/melody/v4/cli/output"
+    "github.com/precision-soft/melody/v4/clock"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -776,4 +780,313 @@ func (instance *RunnerCommand) runDue(runtimeInstance containercontract.Runtime,
     _, runErr := instance.dispatchDue(runtimeInstance, at, at.Location(), true, true)()
 
     return runErr
+}
+
+func assertReturnsOnACyclicChain(t *testing.T, callback func()) {
+    t.Helper()
+
+    done := make(chan struct{})
+    go func() {
+        defer close(done)
+        callback()
+    }()
+
+    select {
+    case <-done:
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the call to return on an error chain that reaches itself")
+    }
+}
+
+type capturingRunnerLogger struct {
+    mutex   sync.Mutex
+    entries []capturedRunnerRecord
+}
+
+func (instance *capturingRunnerLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+    instance.entries = append(instance.entries, capturedRunnerRecord{message: message, context: context})
+}
+
+func (instance *capturingRunnerLogger) Debug(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelDebug, message, context)
+}
+
+func (instance *capturingRunnerLogger) Info(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelInfo, message, context)
+}
+
+func (instance *capturingRunnerLogger) Warning(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelWarning, message, context)
+}
+
+func (instance *capturingRunnerLogger) Error(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelError, message, context)
+}
+
+func (instance *capturingRunnerLogger) Emergency(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelEmergency, message, context)
+}
+
+func (instance *capturingRunnerLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *capturingRunnerLogger) CauseChainDepth() int {
+    return 8
+}
+
+func (instance *capturingRunnerLogger) recordByMessageProbe(message string) (capturedRunnerRecord, bool) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, entry := range instance.entries {
+        if message == entry.message {
+            return entry, true
+        }
+    }
+
+    return capturedRunnerRecord{}, false
+}
+
+func (instance *capturingRunnerLogger) recordByContextValue(key string, value string) (capturedRunnerRecord, bool) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, entry := range instance.entries {
+        if "cron runner command failed" != entry.message {
+            continue
+        }
+
+        if value == entry.context[key] {
+            return entry, true
+        }
+    }
+
+    return capturedRunnerRecord{}, false
+}
+
+func (instance *capturingRunnerLogger) outputRecordFor(commandName string) (capturedRunnerRecord, bool) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, entry := range instance.entries {
+        if "cron: scheduled command output" != entry.message {
+            continue
+        }
+
+        if commandName == entry.context["commandName"] {
+            return entry, true
+        }
+    }
+
+    return capturedRunnerRecord{}, false
+}
+
+func containsExactLeadingLine(content string, line string) bool {
+    lines := strings.SplitN(content, "\n", ownershipMarkerLineLimit+1)
+    if ownershipMarkerLineLimit < len(lines) {
+        lines = lines[:ownershipMarkerLineLimit]
+    }
+
+    for _, candidate := range lines {
+        if line == strings.TrimSpace(candidate) {
+            return true
+        }
+    }
+
+    return false
+}
+
+type countingCommand struct {
+    commandName string
+    runCount    atomic.Int32
+    ran         chan struct{}
+}
+
+func (instance *countingCommand) Name() string {
+    return instance.commandName
+}
+
+func (instance *countingCommand) Description() string {
+    return "counting command"
+}
+
+func (instance *countingCommand) Flags() []clicontract.Flag {
+    return nil
+}
+
+func (instance *countingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+    instance.runCount.Add(1)
+
+    select {
+    case instance.ran <- struct{}{}:
+    default:
+    }
+
+    return nil
+}
+
+type fakeTemplate struct {
+    name    string
+    content string
+    called  *int
+}
+
+func (instance *fakeTemplate) Name() string {
+    return instance.name
+}
+
+func (instance *fakeTemplate) Render(entries []Entry, options RenderOptions) (string, error) {
+    if nil != instance.called {
+        *instance.called++
+    }
+    return instance.content, nil
+}
+
+func (instance *fakeTemplate) OwnershipMarker(applicationName string) string {
+    return ""
+}
+
+func (instance *fakeTemplate) RendersUserColumn() bool {
+    return true
+}
+
+func knownAccount(name string) (*user.User, error) {
+    if "nobody-here" == name {
+        return nil, user.UnknownUserError(name)
+    }
+
+    if "toor" == name {
+        return &user.User{Username: name, Uid: "0", Gid: "0"}, nil
+    }
+
+    return &user.User{Username: name, Uid: "1234", Gid: "5678"}, nil
+}
+
+func newContextWatchingCommand(name string) *contextWatchingCommand {
+    return &contextWatchingCommand{commandName: name, started: make(chan struct{}, 1)}
+}
+
+func newCyclicChainError() *cyclicChainError {
+    first := &cyclicChainError{}
+    first.next = &cyclicChainError{next: first}
+
+    return first
+}
+
+func newRecordingCommand(name string) *recordingCommand {
+    return &recordingCommand{commandName: name}
+}
+
+func newRunnerTestRuntime(ctx context.Context) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    return runtime.NewRun(ctx, serviceContainer.NewScope())
+}
+
+func newSharedInMemoryLocker(frozenClock *clock.FrozenClock) *lock.InMemoryLocker {
+    return lock.NewInMemoryLocker(lock.InMemoryLockerConfig{Clock: frozenClock})
+}
+
+type outputWritingProbeCommand struct {
+    commandName    string
+    observedFormat string
+    output         string
+}
+
+func (instance *outputWritingProbeCommand) Name() string {
+    return instance.commandName
+}
+
+func (instance *outputWritingProbeCommand) Description() string {
+    return "a job that writes its own report and reads its own posture"
+}
+
+func (instance *outputWritingProbeCommand) Flags() []clicontract.Flag {
+    return output.StandardFlags()
+}
+
+func (instance *outputWritingProbeCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+    option, normalizeOptionErr := output.NormalizeOptions(output.ParseOptionsFromCommand(commandContext))
+    if nil != normalizeOptionErr {
+        return normalizeOptionErr
+    }
+
+    instance.observedFormat = string(option.Format)
+
+    _, writeErr := io.WriteString(commandContext.Writer, instance.output)
+
+    return writeErr
+}
+
+type panickingLogger struct{}
+
+func (instance *panickingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+    panic("the application's logger panicked on " + message)
+}
+
+func (instance *panickingLogger) Debug(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelDebug, message, context)
+}
+
+func (instance *panickingLogger) Info(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelInfo, message, context)
+}
+
+func (instance *panickingLogger) Warning(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelWarning, message, context)
+}
+
+func (instance *panickingLogger) Error(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelError, message, context)
+}
+
+func (instance *panickingLogger) Emergency(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelEmergency, message, context)
+}
+
+func (instance *panickingLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *panickingLogger) CauseChainDepth() int {
+    return 8
+}
+
+func resolveEntryLogPath(
+    commandName string,
+    config *EntryConfig,
+    logsDirectory string,
+    instances int,
+    index int,
+    requiresLogPath bool,
+    logDirectoryOwner string,
+    directoryMode os.FileMode,
+) (logPath string, unownedDirectory string, err error) {
+    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+
+    return logPath, unownedDirectory, err
+}
+
+func withLogDirectoryOwnership(t *testing.T, effectiveUserId int, lookup func(string) (*user.User, error)) *[]string {
+    t.Helper()
+
+    chowned := make([]string, 0)
+
+    previousEffectiveUserId, previousLookup, previousChown := logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown
+    t.Cleanup(func() {
+        logDirectoryEffectiveUserId, logDirectoryLookupUser, logDirectoryChown = previousEffectiveUserId, previousLookup, previousChown
+    })
+
+    logDirectoryEffectiveUserId = func() int { return effectiveUserId }
+    logDirectoryLookupUser = lookup
+    logDirectoryChown = func(name string, descriptor int, userId int, groupId int) error {
+        chowned = append(chowned, fmt.Sprintf("%s %d:%d", name, userId, groupId))
+
+        return nil
+    }
+
+    return &chowned
 }

@@ -23,18 +23,6 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-type fakeModule struct {
-    name string
-}
-
-func (instance fakeModule) Name() string {
-    return instance.name
-}
-
-func (instance fakeModule) Description() string {
-    return instance.name
-}
-
 type payloadCarryingModule struct {
     fakeModule
     payload any
@@ -634,16 +622,6 @@ func TestRegisterModule_AValueModuleCarryingAnUnhashableFieldIsRegisteredInstead
 
     assertModuleNames(t, instance.modules, []string{"carrier"})
     assertModuleCollisions(t, instance, []string{})
-}
-
-type unclaimedDoorMatcher struct{}
-
-func (instance unclaimedDoorMatcher) Matches(request httpcontract.Request) bool { return true }
-
-type answeringLoginHandler struct{}
-
-func (instance answeringLoginHandler) Login(runtimeInstance containercontract.Runtime, request httpcontract.Request, input securitycontract.LoginInput) (*securitycontract.LoginResult, error) {
-    return &securitycontract.LoginResult{Token: input.Token}, nil
 }
 
 type doorReachUnknownModule struct {

@@ -1,7 +1,6 @@
 package storage
 
 import (
-    "context"
     "crypto/sha256"
     "encoding/hex"
     "errors"
@@ -20,18 +19,10 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/container"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/http/static"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
-
-func testRuntime() containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(context.Background(), serviceContainer.NewScope())
-}
 
 func TestLocalStorage_PutGetExistsDelete(t *testing.T) {
     local := NewLocalStorage(t.TempDir(), LocalStorageConfig{})

@@ -11,15 +11,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-func newOverriddenConfiguration(values map[string]string, keys []configcontract.EnvironmentKey, overrides map[string]string) (*Configuration, error) {
-    environment, environmentErr := NewEnvironment(context.Background(), &testEnvironmentSource{values: values})
-    if nil != environmentErr {
-        return nil, environmentErr
-    }
-
-    return NewConfiguration(environment, "/tmp/melody", ConfigurationConfig{EnvironmentKeys: keys, ParameterOverrides: overrides, SecretNamePatterns: []string{}})
-}
-
 func mustOverriddenConfiguration(t *testing.T, values map[string]string, keys []configcontract.EnvironmentKey, overrides map[string]string) *Configuration {
     t.Helper()
 

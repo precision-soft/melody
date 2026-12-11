@@ -6,12 +6,10 @@ import (
     "errors"
     "fmt"
     "io"
-    "net"
     nethttp "net/http"
     "net/http/httptest"
     "os"
     "strings"
-    "sync/atomic"
     "testing"
     "time"
     "unicode/utf8"
@@ -385,35 +383,6 @@ func TestProvider_OpenReturnsOnACyclicChainFromATlsVerifier(t *testing.T) {
     if true == provider.isTransientError(first) {
         t.Fatal("expected a chain with no transient text not to read as transient")
     }
-}
-
-func countingListener(t *testing.T) (string, *atomic.Int64) {
-    t.Helper()
-
-    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
-    if nil != listenErr {
-        t.Fatalf("listen: %v", listenErr)
-    }
-
-    t.Cleanup(func() {
-        listener.Close()
-    })
-
-    accepted := &atomic.Int64{}
-
-    go func() {
-        for {
-            connection, acceptErr := listener.Accept()
-            if nil != acceptErr {
-                return
-            }
-
-            accepted.Add(1)
-            connection.Close()
-        }
-    }()
-
-    return listener.Addr().String(), accepted
 }
 
 type doneContextCause struct{}

@@ -10,21 +10,10 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/clock"
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
 )
-
-func testRuntime() containercontract.Runtime {
-    return testRuntimeUnder(context.Background())
-}
-
-func testRuntimeUnder(ctx context.Context) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
 
 func TestInMemoryLocker_MutualExclusionAndRelease(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{})

@@ -173,7 +173,7 @@ The example application registers a registry (`config/openapi.go`) and the comma
 - [`(*Registry).Describe(routeName string, descriptor Descriptor) *Registry`](../../openapi/registry.go)
 - [`(*Registry).DescribeSecurityScheme(schemeName string, scheme SecurityScheme) *Registry`](../../openapi/registry.go) — publishes a scheme under `components.securitySchemes`, refused under an empty name and once the registry serves; [`(*Registry).SecurityScheme(schemeName string) (SecurityScheme, bool)`](../../openapi/registry.go) reads it back
 - [`TypeOf[T any]() reflect.Type`](../../openapi/registry.go)
-- [`Response[T any](status int) ResponseDescription`](../../openapi/registry.go) — builds one entry of `Descriptor.Responses`, a status repeating another replacing it
+- [`Response[T any](status int) ResponseDescription`](../../openapi/registry.go) — builds one entry of `Descriptor.Responses`, a status repeating another replacing it; `Describe` panics with `an openapi response status is outside 100-599`, naming the route and the status, for a status below 100 or above 599, the zero of a `ResponseDescription` written without one included
 - [`Generate(info Info, routeDefinitions []httpcontract.RouteDefinition, registry *Registry) *Document`](../../openapi/generator.go)
 - [`NewGenerateCommand() *GenerateCommand`](../../openapi/generate_command.go) — resolves the `Info` and the `Registry` from the run's scope at run time; the framework registers it when the registry is registered
 - [`const GenerateCommandName`](../../openapi/generate_command.go) (`melody:openapi:generate`) — the name the generate command registers under

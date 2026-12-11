@@ -26,35 +26,6 @@ type eventCommandTestEnvelope struct {
     } `json:"data"`
 }
 
-func newEventTestRuntime(eventCount int) *testRuntime {
-    dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-
-    for index := 0; index < eventCount; index++ {
-        dispatcher.AddListener(
-            fmt.Sprintf("event.%02d", index),
-            func(
-                runtimeInstance containercontract.Runtime,
-                eventInstance eventcontract.Event,
-            ) error {
-                return nil
-            },
-            eventcontract.ListenerConfig{},
-        )
-    }
-
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-
-    serviceContainer.MustRegister(
-        event.ServiceEventDispatcher,
-        func(resolver containercontract.Resolver) (eventcontract.EventDispatcher, error) {
-            return dispatcher, nil
-        },
-        container.RegisterOptions{},
-    )
-
-    return newTestRuntime(serviceContainer)
-}
-
 func decodeEventCommandEnvelope(t *testing.T, rendered string) eventCommandTestEnvelope {
     t.Helper()
 
@@ -731,7 +702,6 @@ func TestEventCommand_DescendingOrderReachesTheListenerDetail(t *testing.T) {
         t.Fatalf("expected the dispatch rank to stay ascending inside an event, got %d", decoded.Data.Listeners[0].Order)
     }
 }
-
 
 func newEventTagsTestRuntime() containercontract.Runtime {
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})

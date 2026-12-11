@@ -13,7 +13,7 @@ import (
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
-func TestAuditSchema_OnMysqlAChangeSetPastSixtyFourKibibytesIsStoredWhole(t *testing.T) {
+func TestAuditSchema_OnMysqlAChangeSetAndTransactionExtrasPastSixtyFourKibibytesAreStoredWhole(t *testing.T) {
     dsn := os.Getenv("MYSQL_DSN")
     if "" == dsn {
         t.Skip("MYSQL_DSN not set; skipping the mysql audit schema test")
@@ -48,5 +48,16 @@ func TestAuditSchema_OnMysqlAChangeSetPastSixtyFourKibibytesIsStoredWhole(t *tes
     var stored string
     if selectErr := database.NewRaw("SELECT changes FROM mysql_audit_wide_probe WHERE id = ?", entry.Id).Scan(ctx, &stored); nil != selectErr || changes != stored {
         t.Fatalf("expected the change-set stored whole, got %d bytes %v", len(stored), selectErr)
+    }
+
+    extras := `{"note":"` + strings.Repeat("e", 70000) + `"}`
+    transaction := &melodyaudit.Transaction{Actor: "ada", Extras: extras, CreatedAt: time.Now()}
+    if _, insertErr := database.NewInsert().Model(transaction).ModelTableExpr("mysql_audit_wide_probe_transaction").Exec(ctx); nil != insertErr {
+        t.Fatalf("expected 70 KB of transaction extras stored, got %v", insertErr)
+    }
+
+    var storedExtras string
+    if selectErr := database.NewRaw("SELECT extras FROM mysql_audit_wide_probe_transaction WHERE id = ?", transaction.Id).Scan(ctx, &storedExtras); nil != selectErr || extras != storedExtras {
+        t.Fatalf("expected the extras stored whole, got %d bytes %v", len(storedExtras), selectErr)
     }
 }

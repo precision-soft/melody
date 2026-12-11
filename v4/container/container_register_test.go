@@ -1,7 +1,6 @@
 package container
 
 import (
-    "context"
     "errors"
     "reflect"
     "strings"
@@ -180,14 +179,6 @@ func TestContainer_Register_RefusesATypeDeclarationOnTheTypeTheRegistrationFiles
 }
 
 type registerProbeService struct{}
-
-type typedNodeProbeService struct {
-    label string
-}
-
-func (instance *typedNodeProbeService) CloseWithContext(closeContext context.Context) error {
-    return nil
-}
 
 func TestRegisterGeneric_AnyServiceTypeIsRefusedAtTheDoorUnderEveryOption(t *testing.T) {
     serviceContainer := NewContainer(ContainerConfig{})

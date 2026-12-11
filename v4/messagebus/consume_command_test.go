@@ -48,10 +48,6 @@ func (instance *closedQueueTransport) CloseWithContext(closeContext context.Cont
     return nil
 }
 
-type consumeTestMessage struct {
-    Value int
-}
-
 func TestConsumeFrom_StopsAtLimitAndHandlesMessages(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())

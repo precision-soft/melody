@@ -1386,7 +1386,8 @@ func (instance *Transport) subscribe(ctx context.Context) (*amqp091.Channel, uin
     deliveries, timedOut, consumeErr := callWithinContext(ctx, instance.callTimeout, func() (<-chan amqp091.Delivery, error) {
         return start(channel, instance.queue, consumerTag)
     }, nil)
-    if true == timedOut || (nil != consumeErr && nil != ctx.Err() && consumeErr == context.Cause(ctx)) {
+    var contextEnded *callContextEndedError
+    if true == timedOut || true == errors.As(consumeErr, &contextEnded) {
         instance.resetConsumeChannel(channel)
 
         if true == timedOut {
@@ -2334,10 +2335,6 @@ func (instance *Transport) openChannelWithin(ctx context.Context, connection *am
     case channelOpenTimedOut:
         return nil, exception.NewError("amqp channel open was not answered within the call timeout", map[string]any{"queue": instance.queue, "callTimeout": instance.callTimeout.String()}, errChannelOpenTimedOut)
     case channelOpenLeft:
-        return nil, exception.NewError("amqp channel open was left by the caller's context", map[string]any{"queue": instance.queue}, openErr)
-    }
-
-    if nil == channel && nil != openErr && nil != ctx.Err() && openErr == context.Cause(ctx) {
         return nil, exception.NewError("amqp channel open was left by the caller's context", map[string]any{"queue": instance.queue}, openErr)
     }
 

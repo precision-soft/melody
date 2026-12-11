@@ -5,24 +5,10 @@ import (
     nethttp "net/http"
     "testing"
 
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
-
-type testAuthenticator struct {
-    supportsCallback     func(request httpcontract.Request) bool
-    authenticateCallback func(request httpcontract.Request) (securitycontract.Token, error)
-}
-
-func (instance *testAuthenticator) Supports(request httpcontract.Request) bool {
-    return instance.supportsCallback(request)
-}
-
-func (instance *testAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-    return instance.authenticateCallback(request)
-}
 
 func TestAuthenticatorManager_ReturnsAnonymousWhenNoAuthenticatorSupports(t *testing.T) {
     manager := NewAuthenticatorManager([]securitycontract.Authenticator{
@@ -171,20 +157,6 @@ func TestAuthenticatorManager_ANilRuntimeIsRefusedBeforeAnyAuthenticator(t *test
             }
         })
     }
-}
-
-type runtimeRecordingAuthenticator struct {
-    runtimes []containercontract.Runtime
-}
-
-func (instance *runtimeRecordingAuthenticator) Supports(request httpcontract.Request) bool {
-    return true
-}
-
-func (instance *runtimeRecordingAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
-    instance.runtimes = append(instance.runtimes, runtimeInstance)
-
-    return NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), nil
 }
 
 func TestAuthenticatorManager_HandsItsRuntimeToTheAuthenticator(t *testing.T) {

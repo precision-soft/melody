@@ -9,7 +9,7 @@ import (
     "net"
     "os"
     "reflect"
-    "runtime"
+    goruntime "runtime"
     "strings"
     "sync"
     "sync/atomic"
@@ -17,9 +17,14 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
     melodyserializer "github.com/precision-soft/melody/v4/serializer"
@@ -358,10 +363,10 @@ func awaitNoPublishGoroutine(t *testing.T, frame string, within time.Duration) {
 
     for {
         /* a dump that fills the buffer is cut short and could hide the frame, so the buffer grows until the dump fits */
-        written := runtime.Stack(stack, true)
+        written := goruntime.Stack(stack, true)
         for written == len(stack) {
             stack = make([]byte, 2*len(stack))
-            written = runtime.Stack(stack, true)
+            written = goruntime.Stack(stack, true)
         }
 
         dumped := stack[:written]
@@ -855,4 +860,130 @@ func expectARawDeliveryRequeuesCounted(t *testing.T, queueName string, rawHeader
     }
 
     return logger
+}
+
+func (instance *channelOpenGate) pendingOn(connection *amqp091.Connection) int {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    slot := instance.connections[connection]
+    if nil == slot {
+        return 0
+    }
+
+    return slot.pending
+}
+
+func cancellableDialer(started chan<- struct{}, observed chan<- error) Dialer {
+    return func(dialContext context.Context) (*Connection, error) {
+        started <- struct{}{}
+        <-dialContext.Done()
+        observed <- dialContext.Err()
+
+        return nil, dialContext.Err()
+    }
+}
+
+type containerRegistrar struct {
+    serviceContainer containercontract.Container
+}
+
+func (instance *containerRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
+func (instance *containerRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.serviceContainer.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) Register(serviceName string, provider any, options containercontract.RegisterOptions) error {
+    return instance.serviceContainer.Register(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) MustRegister(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.serviceContainer.MustRegister(serviceName, provider, options)
+}
+
+func (instance *containerRegistrar) ReservePhaseService(serviceName string, kind containercontract.Kind) error {
+    return instance.serviceContainer.ReservePhaseService(serviceName, kind)
+}
+
+func (instance *containerRegistrar) ReservePhaseServiceType(serviceName string, serviceType reflect.Type) error {
+    return nil
+}
+
+type logRecord struct {
+    level   loggingcontract.Level
+    message string
+    context loggingcontract.Context
+}
+
+func newReconnectRuntime(ctx context.Context) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    return runtime.NewRun(ctx, serviceContainer.NewScope())
+}
+
+func newTestTransportConfig() TransportConfig {
+    return TransportConfig{}
+}
+
+type recordingLogger struct {
+    mutex   sync.Mutex
+    records []logRecord
+}
+
+func (instance *recordingLogger) Log(level loggingcontract.Level, message string, logContext loggingcontract.Context) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    instance.records = append(instance.records, logRecord{level: level, message: message, context: logContext})
+}
+
+func (instance *recordingLogger) Debug(message string, logContext loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelDebug, message, logContext)
+}
+
+func (instance *recordingLogger) Info(message string, logContext loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelInfo, message, logContext)
+}
+
+func (instance *recordingLogger) Warning(message string, logContext loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelWarning, message, logContext)
+}
+
+func (instance *recordingLogger) Error(message string, logContext loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelError, message, logContext)
+}
+
+func (instance *recordingLogger) Emergency(message string, logContext loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelEmergency, message, logContext)
+}
+
+func (instance *recordingLogger) Enabled(level loggingcontract.Level) bool {
+    return true
+}
+
+func (instance *recordingLogger) CauseChainDepth() int {
+    return 8
+}
+
+func (instance *recordingLogger) errorMessages() []string {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    messages := make([]string, 0, len(instance.records))
+    for _, record := range instance.records {
+        if loggingcontract.LevelError != record.level {
+            continue
+        }
+
+        messages = append(messages, record.message)
+    }
+
+    return messages
+}
+
+type testMessage struct {
+    Id   int
+    Name string
 }

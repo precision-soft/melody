@@ -2,18 +2,8 @@ package logging
 
 import (
     "fmt"
-    "runtime/debug"
     "testing"
 )
-
-/* the stack is bounded so a recursion regression ends the binary in milliseconds instead of growing a gigabyte */
-func boundTextValueStack() func() {
-    previous := debug.SetMaxStack(64 << 20)
-
-    return func() {
-        debug.SetMaxStack(previous)
-    }
-}
 
 type textValueHolder struct {
     Children map[string]any
