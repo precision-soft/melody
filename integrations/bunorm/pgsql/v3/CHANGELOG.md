@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.3.3] - 2026-12-10 - Failed Acquire Unlocks Only a Held Lock
+
+### Fixed
+
+- lock: an `Acquire` whose `pg_try_advisory_lock` fails unlocks the advisory lock only when its session holds it, so the server no longer logs `you don't own a lock` for a lock the session never took; a session that answers goes back to the pool, and only one that cannot run the statement is ended.
+
 ## [v3.3.2] - 2026-11-07 - Dependency Advisories
 
 ### Security
@@ -134,7 +140,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Code duplicated into `integrations/bunorm/pgsql/v3/`; v2 and v3 implementations maintained in parallel
 - Dependencies pinned to `bunorm/v3` and `melody/v3`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/pgsql/v3.3.2...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/pgsql/v3.3.3...HEAD
+
+[v3.3.3]: https://github.com/precision-soft/melody/compare/integrations/bunorm/pgsql/v3.3.2...integrations/bunorm/pgsql/v3.3.3
 
 [v3.3.2]: https://github.com/precision-soft/melody/compare/integrations/bunorm/pgsql/v3.3.1...integrations/bunorm/pgsql/v3.3.2
 
