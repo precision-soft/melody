@@ -2170,7 +2170,8 @@ func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndThe
 
     gated.HoldReplies()
 
-    if publishErr := publish(); false == exception.ChainIs(publishErr, errChannelOpenTimedOut) {
+    /* the publish's own call timeout and the open's budget are one length, so either may end the open first */
+    if publishErr := publish(); false == exception.ChainIs(publishErr, errChannelOpenTimedOut) && false == exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut) {
         t.Fatalf("expected the first publish ended by the call timeout at its channel open, got %v", publishErr)
     }
 
