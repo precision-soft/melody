@@ -243,6 +243,11 @@ func (instance *sizeCheckedReader) guardLastByte() error {
         return peekErr
     }
 
+    /* the last byte is withheld rather than handed out ahead of the fault: the put path reads through an io.LimitReader, which never asks for the end of the body */
+    if nil != peekErr && false == exception.ChainIs(peekErr, io.EOF) {
+        return peekErr
+    }
+
     return nil
 }
 

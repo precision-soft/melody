@@ -37,6 +37,14 @@ release the application is built with. A chain that never leaves the origin keep
 
 **Remedy.** Build with go 1.26 or later, or keep the integration at `v3.2.3` and its advisories with it.
 
+### Awss3: the integration builds with go 1.26
+
+**What changed.** [`integrations/awss3/v3`](../../integrations/awss3/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: `golang.org/x/net` at v0.64.0, past GO-2026-7051 and GO-2026-7052, declares that floor. The framework and the other v3 integrations except opentelemetry keep `go 1.25.0`. Shipped in `integrations/awss3/v3` `v3.1.4`.
+
+**Symptom.** As for opentelemetry above: a go 1.25 toolchain with `GOTOOLCHAIN=local` stops at "requires go >= 1.26.0"; with `GOTOOLCHAIN=auto` the go command builds with a downloaded 1.26 toolchain and raises the application's `go` line to `1.26.0`.
+
+**Remedy.** Build with go 1.26 or later, or keep the integration at `v3.1.3` and its advisories with it.
+
 ### Http: a static file on a protected path is answered private
 
 **What changed.** The [file server](../http/static/file_server.go) writes `Cache-Control: private` with its max age, where it wrote `public`, for a request the security listeners marked through the new [`http.MarkResponsePrivate`](../http/response_private_mark.go): one a rule of the firewall's own rules admitted, one whose path an access rule whose attributes are not `PUBLIC_ACCESS` claims, or one a firewall covers with no access rule claiming it; with `MELODY_STATIC_ENABLE_CACHE=false` such a file carries a bare `private`, where it carried no `Cache-Control`. A shared cache in front of the application kept a file one admitted client fetched and handed it to the next, signed in or not. A `PUBLIC_ACCESS` path no firewall rule gates and a path outside every firewall that no rule claims stay `public`. See [Cache-Control on protected paths](package/HTTP.md#cache-control-on-protected-paths). Shipped in `v3.14.7`.

@@ -202,7 +202,7 @@ func hasUnappliedMigration(ctx context.Context, migrator *migrate.Migrator) (boo
     return 0 < len(status.Unapplied()), nil
 }
 
-/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process. The unlock failure becomes the verdict only when the migration itself succeeded; a failed migration keeps its own error. */
+/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process. An unlock failure is reported beside a failed migration too, so the next boot's wait is not the first to name the lock left behind. */
 func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockCommand string) (migrateErr error) {
     defer func() {
         unlockContext, cancelUnlock := context.WithTimeout(
@@ -211,16 +211,15 @@ func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockC
         )
         defer cancelUnlock()
 
-        unlockErr := migrator.Unlock(unlockContext)
-        if nil == migrateErr && nil != unlockErr {
-            migrateErr = melodyexception.NewError(
+        if unlockErr := migrator.Unlock(unlockContext); nil != unlockErr {
+            migrateErr = errors.Join(migrateErr, melodyexception.NewError(
                 "migration: the migration lock could not be released",
                 melodyexceptioncontract.Context{
                     "locksTable":    migrationLocksTable,
                     "unlockCommand": unlockCommand,
                 },
                 unlockErr,
-            )
+            ))
         }
     }()
 

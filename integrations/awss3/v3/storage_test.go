@@ -1023,10 +1023,10 @@ func TestSizeCheckedReader_SurfacesAProbeFailureAtTheBoundaryInsteadOfFabricatin
     fault := errors.New("transport broke at the boundary")
     reader := newSizeCheckedReader(context.Background(), "key", &faultAfterPayloadReader{payload: []byte("abcd"), fault: fault}, 4)
 
-    payload, readErr := io.ReadAll(reader)
+    payload, readErr := io.ReadAll(boundedPutReader(reader, 4))
 
-    if "abcd" != string(payload) {
-        t.Fatalf("expected the declared bytes through, got %q", payload)
+    if "abc" != string(payload) {
+        t.Fatalf("expected the last declared byte withheld behind the probe failure, got %q", payload)
     }
 
     if nil == readErr || false == errors.Is(readErr, fault) {
@@ -1122,6 +1122,37 @@ func TestSizeCheckedReader_ReturnsOnACyclicChainFromTheBody(t *testing.T) {
             t.Error("expected the body's failure")
         }
     })
+}
+
+/* lastByteBesideFaultReader hands the whole payload with a fault in one read, as a body cut by its transport after the declared bytes */
+type lastByteBesideFaultReader struct {
+    payload []byte
+    fault   error
+    served  bool
+}
+
+func (instance *lastByteBesideFaultReader) Read(buffer []byte) (int, error) {
+    if true == instance.served {
+        return 0, io.EOF
+    }
+
+    instance.served = true
+
+    return copy(buffer, instance.payload), instance.fault
+}
+
+func TestSizeCheckedReader_SurfacesAFaultArrivingBesideTheLastDeclaredByte(t *testing.T) {
+    fault := errors.New("http: request body too large")
+    reader := newSizeCheckedReader(context.Background(), "invoices/2026-07.pdf", &lastByteBesideFaultReader{payload: []byte("abcd"), fault: fault}, 4)
+
+    read, readErr := io.ReadAll(boundedPutReader(reader, 4))
+    if nil == readErr || false == errors.Is(readErr, fault) {
+        t.Fatalf("expected the fault beside the last declared byte to surface through the put body rather than read as an exact match, got %v", readErr)
+    }
+
+    if "abc" != string(read) {
+        t.Fatalf("expected the last declared byte withheld behind the fault, got %q", read)
+    }
 }
 
 func TestPutObjectOptions_NamesThePartSizeOfABodyOfUnknownSize(t *testing.T) {

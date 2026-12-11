@@ -269,7 +269,7 @@ func hasUnappliedMigration(ctx context.Context, migrator *migrate.Migrator) (boo
     return 0 < len(status.Unapplied()), nil
 }
 
-/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process. The unlock failure becomes the verdict only when the migration itself succeeded; a failed migration keeps its own error. */
+/* migrateWhileLocked releases the lock whatever the migration answered: a lock row that survives refuses every later migration on every process. An unlock failure is reported beside a failed migration too, so the next boot's wait is not the first to name the lock left behind. */
 func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockCommand string) (migrateErr error) {
     defer func() {
         unlockContext, cancelUnlock := context.WithTimeout(
@@ -278,16 +278,8 @@ func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockC
         )
         defer cancelUnlock()
 
-        unlockErr := migrator.Unlock(unlockContext)
-        if nil == migrateErr && nil != unlockErr {
-            migrateErr = exception.NewError(
-                "migration: the migration lock could not be released",
-                exceptioncontract.Context{
-                    "locksTable":    migrationLocksTable,
-                    "unlockCommand": unlockCommand,
-                },
-                unlockErr,
-            )
+        if unlockErr := migrator.Unlock(unlockContext); nil != unlockErr {
+            migrateErr = errors.Join(migrateErr, migrationUnlockFailure(unlockCommand, unlockErr))
         }
     }()
 
@@ -296,17 +288,28 @@ func migrateWhileLocked(ctx context.Context, migrator *migrate.Migrator, unlockC
     return migrateErr
 }
 
-/* Reset brings the database back to the schema this application declares, whatever shape it is in: the tables the set owns are dropped, the bookkeeping is dropped and recreated, the single migration is applied again, and this package's memo for the handle is cleared before the first of them, so a reset that fails half way leaves the handle to be migrated again rather than answered as migrated. Dropping the bookkeeping is what brings a volume migrated by an older set to the present one, since its rows name steps this schema does not have. No migration lock is taken, because the reset drops the table the lock lives in; it is a deliberate operator command, and the caller serializes it. */
+func migrationUnlockFailure(unlockCommand string, unlockErr error) error {
+    return exception.NewError(
+        "migration: the migration lock could not be released",
+        exceptioncontract.Context{
+            "locksTable":    migrationLocksTable,
+            "unlockCommand": unlockCommand,
+        },
+        unlockErr,
+    )
+}
+
+/* Reset brings the database back to the schema this application declares, whatever shape it is in: under the migration lock a boot migration takes, the tables the set owns are dropped, the bookkeeping is emptied, the single migration is applied again, and this package's memo for the handle is cleared before the first of them, so a reset that fails half way leaves the handle to be migrated again rather than answered as migrated. Emptying the bookkeeping is what brings a volume migrated by an older set to the present one, since its rows name steps this schema does not have. A lock held past the retry window refuses the reset, naming the unlock command that clears a lock a crashed process left behind. */
 func Reset(ctx context.Context, database *bun.DB) error {
-    return resetSet(ctx, database, Migrations)
+    return resetSet(ctx, database, Migrations, catalogMigrationSetName, migrationUnlockCommand, melodymysql.IsDuplicateKey)
 }
 
 /* ResetArchive is the same door for the archive set on its own database: the reset command drives both, and a set whose database this environment never wired is left alone rather than failing over a connection nobody asked for. */
 func ResetArchive(ctx context.Context, database *bun.DB) error {
-    return resetSet(ctx, database, ArchiveMigrations)
+    return resetSet(ctx, database, ArchiveMigrations, archiveMigrationSetName, archiveMigrationUnlockCommand, melodypgsql.IsDuplicateKey)
 }
 
-func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migrations) error {
+func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migrations, setName string, unlockCommand string, lockHeld func(error) bool) error {
     if nil == database {
         return exception.NewError("migration: bun database is nil", nil, nil)
     }
@@ -328,6 +331,54 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
         return initErr
     }
 
+    if lockErr := acquireResetLock(ctx, migrator, setName, unlockCommand, lockHeld); nil != lockErr {
+        return lockErr
+    }
+
+    return resetWhileLocked(ctx, migrator, migrationSet, unlockCommand)
+}
+
+/* acquireResetLock waits for the migration lock over the window a boot migration waits; unlike that wait, a set with nothing left to apply does not end it, because the reset is about to take the schema away */
+func acquireResetLock(ctx context.Context, migrator *migrate.Migrator, setName string, unlockCommand string, lockHeld func(error) bool) error {
+    startedAt := time.Now()
+
+    for {
+        lockErr := migrator.Lock(ctx)
+        if nil == lockErr {
+            return nil
+        }
+
+        if contextErr := ctx.Err(); nil != contextErr {
+            return contextErr
+        }
+
+        if false == lockHeld(lockErr) && false == isTransientLockRefusal(lockErr) {
+            return migrationStepFailure(setName, "taking the migration lock for the reset", unlockCommand, lockErr)
+        }
+
+        if migrationLockRetryWindow <= time.Since(startedAt) {
+            return migrationStepFailure(setName, "taking the migration lock for the reset through the retry window", unlockCommand, lockErr)
+        }
+
+        select {
+        case <-ctx.Done():
+            return ctx.Err()
+        case <-time.After(migrationLockRetryInterval):
+        }
+    }
+}
+
+/* resetWhileLocked empties the bookkeeping rather than running bun's Reset, which would drop the lock table and the lock with it */
+func resetWhileLocked(ctx context.Context, migrator *migrate.Migrator, migrationSet *migrate.Migrations, unlockCommand string) (resetErr error) {
+    defer func() {
+        unlockContext, cancelUnlock := context.WithTimeout(context.WithoutCancel(ctx), migrationUnlockTimeout)
+        defer cancelUnlock()
+
+        if unlockErr := migrator.Unlock(unlockContext); nil != unlockErr {
+            resetErr = errors.Join(resetErr, migrationUnlockFailure(unlockCommand, unlockErr))
+        }
+    }()
+
     /* the down of the set is run before the bookkeeping goes, rather than through the migrator's rollback: a rollback reverts the last group, so a volume whose rows name steps this schema does not have would keep its tables. The set is one migration, so its down is the whole schema. */
     for _, migrationInstance := range migrationSet.Sorted() {
         if nil == migrationInstance.Down {
@@ -339,15 +390,13 @@ func resetSet(ctx context.Context, database *bun.DB, migrationSet *migrate.Migra
         }
     }
 
-    if resetErr := migrator.Reset(ctx); nil != resetErr {
-        return resetErr
+    if truncateErr := migrator.TruncateTable(ctx); nil != truncateErr {
+        return truncateErr
     }
 
-    if _, migrateErr := migrator.Migrate(ctx); nil != migrateErr {
-        return migrateErr
-    }
+    _, migrateErr := migrator.Migrate(ctx)
 
-    return nil
+    return migrateErr
 }
 
 /* migrationBookkeepingInitAttempts bounds the retries of a bookkeeping init that lost a race to another process creating the same tables */

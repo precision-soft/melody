@@ -71,6 +71,11 @@ type trustedProxyResolver struct {
     /* closed stops new retries off the request path once the http server shuts down */
     closed bool
     now    func() time.Time
+    /* firstResolved is closed when the first resolution ends, releasing the requests that waited for it */
+    firstResolved     chan struct{}
+    firstResolvedOnce sync.Once
+    /* firstResolutionWait bounds that wait: the lookup timeout once per name of the list */
+    firstResolutionWait time.Duration
 }
 
 /* Close starts no retry off the request path from here on and waits for the one running, bounded by the lookup's own timeout; the request paths keep the list in hand */
@@ -103,7 +108,19 @@ func newTrustedProxyResolver(rawList string, now func() time.Time) *trustedProxy
         entryList = append(entryList, entry)
     }
 
-    return &trustedProxyResolver{entryList: entryList, now: now}
+    names := 0
+    for _, entry := range entryList {
+        if false == isPrefixOrAddress(entry) {
+            names++
+        }
+    }
+
+    return &trustedProxyResolver{
+        entryList:           entryList,
+        now:                 now,
+        firstResolved:       make(chan struct{}),
+        firstResolutionWait: time.Duration(max(1, names)) * trustedProxyLookupTimeout,
+    }
 }
 
 func isPrefixOrAddress(entry string) bool {
@@ -129,6 +146,7 @@ func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request
 
     /* the logger is resolved by the one request that re-resolves the list, so an entry that names nothing reaches the application's journal rather than standard error without costing every request a resolution */
     clientIp := instance.current(
+        request.RuntimeInstance(),
         func() melodyloggingcontract.Logger {
             return examplejournal.LoggerOr(request.RuntimeInstance(), trustedProxyWarningLogger())
         },
@@ -144,8 +162,8 @@ func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request
     return clientIp
 }
 
-/* current hands back the resolver over the list last resolved, resolving it when there is none or when its interval has passed: the refresh interval for a list whose names all resolved, the retry interval for one where a name did not. The resolution runs outside the lock on the one request that found the list missing or stale; every other request keeps the last list, or before the first one a list that trusts nothing, which fails closed. The retry of a failed lookup runs off the request path, the request keeping the list in hand: a resolver that does not answer would otherwise hold a request for the lookup's timeout every five seconds for as long as it is down. */
-func (instance *trustedProxyResolver) current(loggerOf func() melodyloggingcontract.Logger, retryLoggerOf func() melodyloggingcontract.Logger) melodyhttpmiddleware.ClientIpResolver {
+/* current hands back the resolver over the list last resolved, resolving it when there is none or when its interval has passed: the refresh interval for a list whose names all resolved, the retry interval for one where a name did not. The resolution runs outside the lock on the one request that found the list missing or stale; every other request keeps the last list, or before the first one waits for it, bounded by the lookup timeout once per name and by its own context, and past either is answered over a list that trusts nothing, which fails closed. The retry of a failed lookup runs off the request path, the request keeping the list in hand: a resolver that does not answer would otherwise hold a request for the lookup's timeout every five seconds for as long as it is down. */
+func (instance *trustedProxyResolver) current(runtimeInstance melodyruntimecontract.Runtime, loggerOf func() melodyloggingcontract.Logger, retryLoggerOf func() melodyloggingcontract.Logger) melodyhttpmiddleware.ClientIpResolver {
     instance.mutex.Lock()
 
     resolver := instance.resolver
@@ -187,14 +205,52 @@ func (instance *trustedProxyResolver) current(loggerOf func() melodyloggingcontr
     }
 
     if nil == resolver {
-        return forwardedClientIpResolver(nil)
+        return instance.awaitFirstResolution(runtimeInstance)
     }
 
     return resolver
 }
 
-/* refresh resolves the list, installs it with its next instant and answers it; the caller set refreshing */
+/* awaitFirstResolution holds a request that arrived while the first list was being resolved: answered at once over a list that trusts nothing, it would be charged to the balancer's one budget */
+func (instance *trustedProxyResolver) awaitFirstResolution(runtimeInstance melodyruntimecontract.Runtime) melodyhttpmiddleware.ClientIpResolver {
+    var done <-chan struct{}
+    if nil != runtimeInstance && nil != runtimeInstance.Context() {
+        done = runtimeInstance.Context().Done()
+    }
+
+    timer := time.NewTimer(instance.firstResolutionWait)
+    defer timer.Stop()
+
+    select {
+    case <-instance.firstResolved:
+    case <-timer.C:
+        return forwardedClientIpResolver(nil)
+    case <-done:
+        return forwardedClientIpResolver(nil)
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if nil == instance.resolver {
+        return forwardedClientIpResolver(nil)
+    }
+
+    return instance.resolver
+}
+
+/* refresh resolves the list, installs it with its next instant and answers it; the caller set refreshing. The deferred release runs on a panicking lookup too, so the next request resolves again and the requests waiting for the first list are let go. */
 func (instance *trustedProxyResolver) refresh(logger melodyloggingcontract.Logger) melodyhttpmiddleware.ClientIpResolver {
+    defer func() {
+        instance.mutex.Lock()
+        instance.refreshing = false
+        instance.mutex.Unlock()
+
+        instance.firstResolvedOnce.Do(func() {
+            close(instance.firstResolved)
+        })
+    }()
+
     trustedProxyList, lookupFailed := instance.resolvedList(logger)
     resolved := forwardedClientIpResolver(trustedProxyList)
 
@@ -207,7 +263,6 @@ func (instance *trustedProxyResolver) refresh(logger melodyloggingcontract.Logge
     instance.resolver = resolved
     instance.lookupFailed = lookupFailed
     instance.nextRefreshAt = instance.now().Add(refreshInterval)
-    instance.refreshing = false
     instance.mutex.Unlock()
 
     return resolved
