@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [v3.3.5] - 2026-12-10 - Bounded Channel Open and a Reported Cut Write
+## [v3.3.5] - 2026-12-14 - Bounded Channel Open and a Reported Cut Write
 
 ### Changed
 

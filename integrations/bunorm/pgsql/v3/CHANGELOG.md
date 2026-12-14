@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [v3.3.3] - 2026-12-10 - Failed Acquire Unlocks Only a Held Lock
+## [v3.3.3] - 2026-12-14 - Failed Acquire Unlocks Only a Held Lock
 
 ### Fixed
 

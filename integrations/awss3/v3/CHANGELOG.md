@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [v3.1.4] - 2026-12-10 - Fault Beside the Last Declared Byte
+## [v3.1.4] - 2026-12-14 - Fault Beside the Last Declared Byte
 
 ### Changed
 
@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Security
 
 - `go.mod`: `golang.org/x/net` at v0.64.0, raised from v0.55.0, past GO-2026-7051 (excessive CPU in IDNA processing) and GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), reached through the minio client, with `golang.org/x/crypto` v0.60.0, `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
+- `go.mod`: `github.com/klauspost/compress` at v1.20.2, raised from v1.18.7, past GHSA-fpmh-frq8-7rj8 (a panic on a zstd frame of two blocks), reached through the minio client.
 
 ## [v3.1.3] - 2026-11-13 - Bounded Put of Unknown Size
 

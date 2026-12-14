@@ -31,7 +31,7 @@ release the application is built with. A chain that never leaves the origin keep
 
 ### OpenTelemetry: the integration builds with go 1.26
 
-**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.60.0, past four HTTP/2 advisories, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`. Shipped in `integrations/opentelemetry/v3` `v3.2.4`.
+**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.64.0, past four HTTP/2 advisories, GO-2026-7051 and GO-2026-7052, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`, awss3 aside (next section). Shipped in `integrations/opentelemetry/v3` `v3.2.4`.
 
 **Symptom.** An application built with a go 1.25 toolchain and `GOTOOLCHAIN=local` that raises the integration stops at `go mod tidy` or `go build` with "requires go >= 1.26.0"; with the default `GOTOOLCHAIN=auto` the go command downloads a 1.26 toolchain and builds with it, and `go get` or `go mod tidy` raises the application's own `go` line to `1.26.0`, the floor every build of it then needs.
 
