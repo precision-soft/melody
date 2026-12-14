@@ -10,7 +10,7 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
-## [v2.13.5] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
+## [v2.13.5] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
 
 ### Changed
 

@@ -294,6 +294,28 @@ func TestEnsureMigratedSetsAreMemoizedIndependentlyOnOneHandle(t *testing.T) {
     }
 }
 
+func TestMigrateWhileLockedReportsTheUnlockFailureBesideTheMigrationFailure(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    createRefused := errors.New("create refused")
+    unlockRefused := errors.New("unlock refused")
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "CREATE TABLE IF NOT EXISTS `melody_example_v1") {
+            return createRefused
+        }
+        if true == isMigrationLockDelete(query) {
+            return unlockRefused
+        }
+
+        return nil
+    }
+
+    ensureErr := EnsureMigrated(context.Background(), database)
+    if false == errors.Is(ensureErr, createRefused) || false == errors.Is(ensureErr, unlockRefused) {
+        t.Fatalf("expected both the migration's and the unlock's failure reported, got %v", ensureErr)
+    }
+}
+
 /* Reset is the door an operator reaches for when a volume was provisioned by an older build, so what it
    has to do is more than re-run the set: it drops the schema, drops the BOOKKEEPING with it — which is
    where an older set's rows live — and applies the schema again. The order is the assertion, because a

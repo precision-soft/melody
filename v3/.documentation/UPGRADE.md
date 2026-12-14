@@ -31,11 +31,19 @@ release the application is built with. A chain that never leaves the origin keep
 
 ### OpenTelemetry: the integration builds with go 1.26
 
-**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.60.0, past four HTTP/2 advisories, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`. Shipped in `integrations/opentelemetry/v3` `v3.2.4`.
+**What changed.** [`integrations/opentelemetry/v3`](../../integrations/opentelemetry/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: the otel modules at v1.47.0, past GO-2026-6974, and `golang.org/x/net` at v0.64.0, past four HTTP/2 advisories, GO-2026-7051 and GO-2026-7052, declare that floor. The framework and the other v3 integrations keep `go 1.25.0`, awss3 aside (next section). Shipped in `integrations/opentelemetry/v3` `v3.2.4`.
 
 **Symptom.** An application built with a go 1.25 toolchain and `GOTOOLCHAIN=local` that raises the integration stops at `go mod tidy` or `go build` with "requires go >= 1.26.0"; with the default `GOTOOLCHAIN=auto` the go command downloads a 1.26 toolchain and builds with it, and `go get` or `go mod tidy` raises the application's own `go` line to `1.26.0`, the floor every build of it then needs.
 
 **Remedy.** Build with go 1.26 or later, or keep the integration at `v3.2.3` and its advisories with it.
+
+### Awss3: the integration builds with go 1.26
+
+**What changed.** [`integrations/awss3/v3`](../../integrations/awss3/v3/go.mod) declares `go 1.26.0`, raised from `go 1.25.0`: `golang.org/x/net` at v0.64.0, past GO-2026-7051 and GO-2026-7052, declares that floor. The framework and the other v3 integrations except opentelemetry keep `go 1.25.0`. Shipped in `integrations/awss3/v3` `v3.1.4`.
+
+**Symptom.** As for opentelemetry above: a go 1.25 toolchain with `GOTOOLCHAIN=local` stops at "requires go >= 1.26.0"; with `GOTOOLCHAIN=auto` the go command builds with a downloaded 1.26 toolchain and raises the application's `go` line to `1.26.0`.
+
+**Remedy.** Build with go 1.26 or later, or keep the integration at `v3.1.3` and its advisories with it.
 
 ### Http: a static file on a protected path is answered private
 

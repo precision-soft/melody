@@ -18,7 +18,7 @@ func renderedEnrollmentUpsert(t *testing.T) string {
 
     store := &Store{database: newRenderingDatabase()}
 
-    return store.enrollmentUpsert(&Enrollment{
+    return store.enrollmentUpsert(store.database, &Enrollment{
         UserIdentifier: "user-2",
         Secret:         melodyencrypt.EncryptedString("zz-secret"),
         RecoveryCodes:  melodyencrypt.EncryptedString(`["zz-one"]`),

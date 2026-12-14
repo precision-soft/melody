@@ -45,6 +45,11 @@ type enrollmentConnector struct {
     enrolledIdentifier string
     sealedSecret       string
     sealedCodes        string
+
+    insertErr                 error
+    commits                   int
+    rollbacks                 int
+    insertsOutsideTransaction int
 }
 
 func (instance *enrollmentConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -70,7 +75,8 @@ func (instance *enrollmentConnector) recorded() []string {
 }
 
 type enrollmentConnection struct {
-    connector *enrollmentConnector
+    connector     *enrollmentConnector
+    inTransaction bool
 }
 
 func (instance *enrollmentConnection) Prepare(query string) (driver.Stmt, error) {
@@ -81,23 +87,52 @@ func (instance *enrollmentConnection) Close() error {
     return nil
 }
 
-/* a transaction is accepted and changes nothing: the recovery door redeems inside one, and what it read and wrote is still the recorded sequence */
+/* a transaction changes nothing and is counted on its outcome: the recovery door redeems inside one, and what it read and wrote is still the recorded sequence */
 func (instance *enrollmentConnection) Begin() (driver.Tx, error) {
-    return enrollmentTransaction{}, nil
+    instance.inTransaction = true
+
+    return enrollmentTransaction{connector: instance.connector, connection: instance}, nil
 }
 
-type enrollmentTransaction struct{}
+type enrollmentTransaction struct {
+    connector  *enrollmentConnector
+    connection *enrollmentConnection
+}
 
 func (instance enrollmentTransaction) Commit() error {
+    instance.connection.inTransaction = false
+
+    instance.connector.mutex.Lock()
+    defer instance.connector.mutex.Unlock()
+
+    instance.connector.commits = instance.connector.commits + 1
+
     return nil
 }
 
 func (instance enrollmentTransaction) Rollback() error {
+    instance.connection.inTransaction = false
+
+    instance.connector.mutex.Lock()
+    defer instance.connector.mutex.Unlock()
+
+    instance.connector.rollbacks = instance.connector.rollbacks + 1
+
     return nil
 }
 
 func (instance *enrollmentConnection) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
     instance.connector.record(query)
+
+    if false == instance.inTransaction && true == strings.HasPrefix(query, "INSERT INTO ") {
+        instance.connector.mutex.Lock()
+        instance.connector.insertsOutsideTransaction = instance.connector.insertsOutsideTransaction + 1
+        instance.connector.mutex.Unlock()
+    }
+
+    if nil != instance.connector.insertErr && true == strings.HasPrefix(query, "INSERT INTO ") {
+        return nil, instance.connector.insertErr
+    }
 
     return driver.RowsAffected(1), nil
 }

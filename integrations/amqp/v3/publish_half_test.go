@@ -6,6 +6,9 @@ import (
     "sync"
     "testing"
     "time"
+
+    "github.com/precision-soft/melody/v3/exception"
+    amqp091 "github.com/rabbitmq/amqp091-go"
 )
 
 /* a publish whose turn never comes inside the budget is reported lost in the QUEUE, and the write goroutine that finally gets the mutex finds its caller gone and writes nothing */
@@ -358,6 +361,44 @@ func TestPublishHalf_CloseOwnedConnectionCutsTheWriteWhenNoShutdownIsInProgress(
 
     if false == reported || false == returned || nil == closeErr || true == strings.Contains(closeErr.Error(), "did not return within the bound") {
         t.Fatalf("expected the client's own answer to the cut reported, got reported %v returned %v error %v", reported, returned, closeErr)
+    }
+
+    select {
+    case <-wedge.written:
+    case <-time.After(2 * time.Second):
+        t.Fatal("the cut did not unblock the wedged write")
+    }
+}
+
+func TestPublishHalf_CloseOwnedConnectionReportsTheCutWhenTheClientsReaderShutsTheConnectionFirst(t *testing.T) {
+    wedge := wedgeAPublishOnAFakeBroker(t)
+
+    wedge.gated.OnPastDeadlineArmed(func() {
+        deadline := time.Now().Add(2 * time.Second)
+        for false == wedge.connection.IsClosed() {
+            if true == time.Now().After(deadline) {
+                t.Error("the client's reader never shut the connection after the past deadline")
+
+                return
+            }
+
+            time.Sleep(time.Millisecond)
+        }
+    })
+
+    half := &publishHalf{}
+
+    closeContext, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancel()
+
+    closeErr, reported, returned := half.closeOwnedConnectionWithin(closeContext, time.Second, publishJoin{joined: false, writeInFlight: true}, wedge.connection)
+
+    if false == reported || false == returned || nil == closeErr || false == strings.Contains(closeErr.Error(), "cut a publish write in flight") {
+        t.Fatalf("expected the cut reported by name although the client answered ErrClosed, got reported %v returned %v error %v", reported, returned, closeErr)
+    }
+
+    if false == exception.ChainIs(closeErr, amqp091.ErrClosed) {
+        t.Fatalf("expected the cut to wrap the client's ErrClosed, got %v", closeErr)
     }
 
     select {
