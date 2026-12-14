@@ -10,10 +10,16 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v1.19.5] - 2026-12-10 - Redirect Credentials Stay Off a Hop Back to the Origin
+
 ### Changed
 
 - `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
 - `SECURITY.md`: an application that serves HTTP/2 directly must be built with Go 1.26.9 or newer for four `net/http` advisories, whatever the `go` line of the module says.
+
+### Security
+
+- httpclient: **Behavioural change**: once a redirect chain has left the original origin, every later hop goes without the headers the client attaches, a hop that comes back to the origin included. Such a hop carried them again, to a path the other origin chose: from another port of the origin's hostname, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; from another hostname, the configured headers and the request's headers, net/http withholding the other three itself (measured on Go 1.26.11). See `.documentation/UPGRADE.md`.
 
 ## [v1.19.4] - 2026-11-06 - Build Version Matches the Release
 
@@ -1407,7 +1413,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.5...HEAD
+
+[v1.19.5]: https://github.com/precision-soft/melody/compare/v1.19.4...v1.19.5
 
 [v1.19.4]: https://github.com/precision-soft/melody/compare/v1.19.3...v1.19.4
 
