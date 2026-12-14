@@ -4,7 +4,10 @@ import (
     "context"
     "database/sql"
     "errors"
+    "net"
     "os"
+    "strings"
+    "sync"
     "testing"
     "time"
 
@@ -239,5 +242,227 @@ func TestNewLocker_TheReleaseTimeoutOptionReachesEveryLockAndANonPositiveOneTake
         if defaultLockReleaseTimeout != defaulted.releaseTimeout {
             t.Fatalf("expected %s to take the default release timeout, got %s", releaseTimeout, defaulted.releaseTimeout)
         }
+    }
+}
+
+func TestPgsqlLock_AFailedAcquireUnlocksOnlyWhatTheSessionHoldsAndEndsOnlyASessionThatCannotAnswer(t *testing.T) {
+    for _, unlockFails := range []bool{false, true} {
+        connector := &orphanRecordingConnector{unlockFails: unlockFails}
+        lock := NewLocker(newOrphanRecordingDatabase(t, connector)).CreateLock("melody_orphan", 0)
+
+        if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil == acquireErr || true == acquired {
+            t.Fatalf("unlockFails %v: expected the acquire to fail, got %v %v", unlockFails, acquired, acquireErr)
+        }
+
+        closes, unlockStatements := connector.recorded()
+        if 1 != len(unlockStatements) || false == strings.Contains(unlockStatements[0], "pg_locks") {
+            t.Fatalf("unlockFails %v: expected one unlock guarded by the session's own pg_locks row, got %q", unlockFails, unlockStatements)
+        }
+
+        expectedCloses := 0
+        if true == unlockFails {
+            expectedCloses = 1
+        }
+
+        if expectedCloses != closes {
+            t.Fatalf("unlockFails %v: expected %d sessions ended, got %d", unlockFails, expectedCloses, closes)
+        }
+    }
+}
+
+/* noticeSniffingConnection counts the server's "you don't own a lock" warnings on the wire, which pgdriver reads and drops */
+type noticeSniffingConnection struct {
+    net.Conn
+    sniffer *noticeSniffer
+}
+
+func (instance *noticeSniffingConnection) Read(buffer []byte) (int, error) {
+    read, readErr := instance.Conn.Read(buffer)
+    instance.sniffer.observe(buffer[:read])
+
+    return read, readErr
+}
+
+type noticeSniffer struct {
+    mutex    sync.Mutex
+    tail     string
+    warnings int
+}
+
+const notOwnedLockWarning = "you don't own a lock"
+
+func (instance *noticeSniffer) observe(chunk []byte) {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    /* the tail carried over keeps a warning split across two reads countable, and is shorter than the warning so none is counted twice */
+    window := instance.tail + string(chunk)
+    instance.warnings += strings.Count(window, notOwnedLockWarning)
+
+    keep := len(notOwnedLockWarning) - 1
+    if len(window) < keep {
+        keep = len(window)
+    }
+    instance.tail = window[len(window)-keep:]
+}
+
+func (instance *noticeSniffer) count() int {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    return instance.warnings
+}
+
+func pgLockSniffedDatabase(t *testing.T) (*bun.DB, *noticeSniffer) {
+    t.Helper()
+
+    dsn := os.Getenv("POSTGRES_DSN")
+    if "" == dsn {
+        t.Skip("POSTGRES_DSN not set; skipping pgsql lock integration test")
+    }
+
+    sniffer := &noticeSniffer{}
+    sniffing := func(config *pgdriver.Config) {
+        dial := config.Dialer
+        config.Dialer = func(ctx context.Context, network string, address string) (net.Conn, error) {
+            connection, dialErr := dial(ctx, network, address)
+            if nil != dialErr {
+                return nil, dialErr
+            }
+
+            return &noticeSniffingConnection{Conn: connection, sniffer: sniffer}, nil
+        }
+    }
+
+    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn), sniffing))
+    t.Cleanup(func() {
+        sqldb.Close()
+    })
+
+    return bun.NewDB(sqldb, pgdialect.New()), sniffer
+}
+
+func backendPidOf(t *testing.T, connection *sql.Conn) int {
+    t.Helper()
+
+    pid := 0
+    if queryErr := connection.QueryRowContext(context.Background(), "SELECT pg_backend_pid()").Scan(&pid); nil != queryErr {
+        t.Fatalf("backend pid: %v", queryErr)
+    }
+
+    return pid
+}
+
+func TestPgsqlLock_TheOrphanReleaseOfAFailedAcquireRunsOnTheServerWithoutAWarningAndKeepsTheSession(t *testing.T) {
+    database, sniffer := pgLockSniffedDatabase(t)
+    database.DB.SetMaxOpenConns(1)
+
+    /* a negative half is written inline by the driver, where an unparenthesised cast would read as a minus on an oid */
+    keyHigh, keyLow := advisoryLockKey("melody_pg_lock_orphan_live")
+    if 0 <= keyHigh && 0 <= keyLow {
+        t.Fatalf("the fixture name must hash to a negative half")
+    }
+
+    probe, probeErr := database.DB.Conn(context.Background())
+    if nil != probeErr {
+        t.Fatalf("connection: %v", probeErr)
+    }
+    if _, unlockErr := probe.ExecContext(context.Background(), "SELECT pg_advisory_unlock(1, 2)"); nil != unlockErr {
+        t.Fatalf("sniffer probe: %v", unlockErr)
+    }
+    _ = probe.Close()
+    if 1 != sniffer.count() {
+        t.Fatalf("expected the sniffer to see the warning of an unlock the session does not hold, got %d", sniffer.count())
+    }
+
+    /* another session holding the lock must not make the guard unlock on this one */
+    otherSession, otherSessionErr := pgLockDatabase(t).DB.Conn(context.Background())
+    if nil != otherSessionErr {
+        t.Fatalf("other session: %v", otherSessionErr)
+    }
+    defer otherSession.Close()
+
+    otherAcquired := false
+    if lockErr := otherSession.QueryRowContext(context.Background(), "SELECT pg_try_advisory_lock($1, $2)", keyHigh, keyLow).Scan(&otherAcquired); nil != lockErr || false == otherAcquired {
+        t.Fatalf("expected the other session to take the lock: %v %v", otherAcquired, lockErr)
+    }
+
+    heldElsewhere, heldElsewhereErr := database.DB.Conn(context.Background())
+    if nil != heldElsewhereErr {
+        t.Fatalf("connection: %v", heldElsewhereErr)
+    }
+    releaseOrphanedConnection(heldElsewhere, keyHigh, keyLow, defaultLockReleaseTimeout)
+
+    stillHeld := 0
+    if countErr := otherSession.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2", keyHigh, keyLow).Scan(&stillHeld); nil != countErr || 1 != stillHeld {
+        t.Fatalf("expected the other session to keep its lock, got %d (%v)", stillHeld, countErr)
+    }
+
+    if _, unlockErr := otherSession.ExecContext(context.Background(), "SELECT pg_advisory_unlock($1, $2)", keyHigh, keyLow); nil != unlockErr {
+        t.Fatalf("other session unlock: %v", unlockErr)
+    }
+
+    /* a one-key lock over the same halves sits in pg_locks with objsubid 1 and must not make the guard unlock the two-key one */
+    oneKey, oneKeyErr := database.DB.Conn(context.Background())
+    if nil != oneKeyErr {
+        t.Fatalf("connection: %v", oneKeyErr)
+    }
+    oneKeyValue := int64(keyHigh)<<32 | int64(uint32(keyLow))
+    if _, lockErr := oneKey.ExecContext(context.Background(), "SELECT pg_advisory_lock(($1)::int8)", oneKeyValue); nil != lockErr {
+        t.Fatalf("one-key lock: %v", lockErr)
+    }
+    _ = oneKey.Close()
+
+    oneKeyHeld, oneKeyHeldErr := database.DB.Conn(context.Background())
+    if nil != oneKeyHeldErr {
+        t.Fatalf("connection: %v", oneKeyHeldErr)
+    }
+    releaseOrphanedConnection(oneKeyHeld, keyHigh, keyLow, defaultLockReleaseTimeout)
+
+    oneKeyRelease, oneKeyReleaseErr := database.DB.Conn(context.Background())
+    if nil != oneKeyReleaseErr {
+        t.Fatalf("connection: %v", oneKeyReleaseErr)
+    }
+    oneKeyReleased := false
+    if unlockErr := oneKeyRelease.QueryRowContext(context.Background(), "SELECT pg_advisory_unlock(($1)::int8)", oneKeyValue).Scan(&oneKeyReleased); nil != unlockErr || false == oneKeyReleased {
+        t.Fatalf("expected the session to still hold the one-key lock: %v %v", oneKeyReleased, unlockErr)
+    }
+    _ = oneKeyRelease.Close()
+
+    for _, holding := range []bool{false, true} {
+        connection, connectionErr := database.DB.Conn(context.Background())
+        if nil != connectionErr {
+            t.Fatalf("connection: %v", connectionErr)
+        }
+        pid := backendPidOf(t, connection)
+
+        if true == holding {
+            acquired := false
+            if lockErr := connection.QueryRowContext(context.Background(), "SELECT pg_try_advisory_lock($1, $2)", keyHigh, keyLow).Scan(&acquired); nil != lockErr || false == acquired {
+                t.Fatalf("expected the session to take the lock: %v %v", acquired, lockErr)
+            }
+        }
+
+        releaseOrphanedConnection(connection, keyHigh, keyLow, defaultLockReleaseTimeout)
+
+        reused, reusedErr := database.DB.Conn(context.Background())
+        if nil != reusedErr {
+            t.Fatalf("connection after the release: %v", reusedErr)
+        }
+
+        if reusedPid := backendPidOf(t, reused); pid != reusedPid {
+            t.Fatalf("holding %v: expected the session returned to the pool, got backend %d after %d", holding, reusedPid, pid)
+        }
+
+        held := 0
+        if countErr := reused.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2", keyHigh, keyLow).Scan(&held); nil != countErr || 0 != held {
+            t.Fatalf("holding %v: expected the advisory lock freed, got %d (%v)", holding, held, countErr)
+        }
+
+        _ = reused.Close()
+    }
+
+    if 1 != sniffer.count() {
+        t.Fatalf("expected no warning from the orphan release, got %d beyond the probe's", sniffer.count()-1)
     }
 }

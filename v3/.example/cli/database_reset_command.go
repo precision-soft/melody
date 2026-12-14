@@ -210,7 +210,7 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
 
         lineList = append(
             lineList,
-            "  - the bun bookkeeping tables, so an older set's rows go with them",
+            "  - the rows of the bun bookkeeping, under its migration lock, so an older set's rows go with them",
             fmt.Sprintf("  - the rows of %s and %s, which this application wrote", persistence.AuditTable, melodyaudit.DefaultTransactionTable),
         )
 

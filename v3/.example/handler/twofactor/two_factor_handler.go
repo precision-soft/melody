@@ -36,7 +36,7 @@ type enrollPayload struct {
     RecoveryCodes  []string `json:"recoveryCodes"`
 }
 
-/* EnrollHandler enrolls the caller's TOTP second factor: it generates a secret and single-use recovery codes, persists them encrypted, and answers the secret, the otpauth URI and the recovery codes once, to the account they belong to. A first enrollment needs the session alone. Enrolling again REPLACES the secret and its unused recovery codes, so it asks for a factor of the enrollment it replaces — a TOTP code on X-2FA-Code or a recovery code on X-2FA-Recovery-Code, checked and spent as the verification door spends them — and answers 401 with the challenge without one: a session alone, stolen or left open, must not become a second factor of the thief's. An account whose authenticator and codes are both lost is reset from the console (example:twofactor:reset). A nil guard is one of this door's own. */
+/* EnrollHandler enrolls the caller's TOTP second factor: it generates a secret and single-use recovery codes, persists them encrypted, and answers the secret, the otpauth URI and the recovery codes once, to the account they belong to. A first enrollment needs the session alone. Enrolling again REPLACES the secret and its unused recovery codes, so it asks for a factor of the enrollment it replaces — a TOTP code on X-2FA-Code or a recovery code on X-2FA-Recovery-Code, spent in the transaction that writes the replacement, so a refused write leaves it unspent — and answers 401 with the challenge without one: a session alone, stolen or left open, must not become a second factor of the thief's. An account whose authenticator and codes are both lost is reset from the console (example:twofactor:reset). A nil guard is one of this door's own. */
 func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard) melodyhttpcontract.Handler {
     if nil == replayGuard {
         replayGuard = melodysecurity.NewMemoryNonceGuard()
@@ -59,6 +59,19 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
         }
 
         if true == enrolled {
+            if recoveryCode := request.Header(melodysecurity.DefaultTotpRecoveryHeaderName); "" != recoveryCode {
+                secret, uri, recoveryCodes, redeemed, replaceErr := store.EnrollReplacingWithRecoveryCode(runtimeInstance, user, enrollmentIssuer, recoveryCode)
+                if nil != replaceErr {
+                    return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enroll the second factor", replaceErr), nil
+                }
+
+                if false == redeemed {
+                    return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "invalid recovery code"), nil
+                }
+
+                return enrolledResponse(runtimeInstance, request, user, secret, uri, recoveryCodes), nil
+            }
+
             _, refusal := currentFactor(runtimeInstance, request, store, user, replayGuard, func() melodyhttpcontract.Response {
                 return presenter.ApiErrorWithPayload(runtimeInstance, request, nethttp.StatusUnauthorized, map[string]any{"factor": "totp"}, "second factor required")
             })
@@ -67,18 +80,31 @@ func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecurityc
             }
         }
 
-        secret, uri, recoveryCodes, enrollErr := store.Enroll(runtimeInstance.Context(), user, "Melody Example")
+        secret, uri, recoveryCodes, enrollErr := store.Enroll(runtimeInstance.Context(), user, enrollmentIssuer)
         if nil != enrollErr {
             return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not enroll the second factor", enrollErr), nil
         }
 
-        return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, enrollPayload{
-            UserIdentifier: user,
-            Secret:         secret,
-            OtpauthUri:     uri,
-            RecoveryCodes:  recoveryCodes,
-        }), nil
+        return enrolledResponse(runtimeInstance, request, user, secret, uri, recoveryCodes), nil
     }
+}
+
+const enrollmentIssuer = "Melody Example"
+
+func enrolledResponse(
+    runtimeInstance melodyruntimecontract.Runtime,
+    request melodyhttpcontract.Request,
+    user string,
+    secret string,
+    uri string,
+    recoveryCodes []string,
+) melodyhttpcontract.Response {
+    return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, enrollPayload{
+        UserIdentifier: user,
+        Secret:         secret,
+        OtpauthUri:     uri,
+        RecoveryCodes:  recoveryCodes,
+    })
 }
 
 /* VerifyHandler verifies a second factor for the caller's own enrollment: a TOTP code on X-2FA-Code against the stored secret, or a single-use recovery code on X-2FA-Recovery-Code redeemed atomically; 200 on success, 401 on a wrong or replayed factor. An accepted code is burned in the replay guard keyed on the normalized code, since Verify normalizes before comparing, under the nonce the framework's second-factor authenticator writes: handed the guard the sign-in reads, a code is spent once across both doors. A nil guard is one of this door's own. */

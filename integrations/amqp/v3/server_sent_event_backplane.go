@@ -52,6 +52,7 @@ type ServerSentEventBackplane struct {
     reconnecting      bool
     ownsConnection    bool
     publishHalf
+    channelOpens channelOpenGate
 
     ctx    context.Context
     cancel context.CancelFunc
@@ -145,7 +146,7 @@ func (instance *ServerSentEventBackplane) refusalKeepsTheChannel(publishErr erro
         return true
     }
 
-    return exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut)
+    return exception.ChainIs(publishErr, errServerSentEventBackplanePublishTimedOut) || exception.ChainIs(publishErr, errChannelOpenTimedOut) || exception.ChainIs(publishErr, errChannelOpenPending)
 }
 
 /* Close runs no amqp call under instance.mutex, so isClosing and the publish path stay answerable while teardown waits. */
@@ -210,7 +211,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
         closeErrs = append(closeErrs, closeChannelsWithin(teardownStretchWithin(closeContext, closeJoinTimeout), consumeChannel, publishChannel)...)
     }
 
-    /* bounded by closeJoinTimeout: subscribe's AMQP RPCs ignore the context, and a caller-owned connection cannot be cut */
+    /* bounded by closeJoinTimeout, a net under the cancelled context the listen goroutine leaves with, since a caller-owned connection cannot be cut */
     joined := make(chan struct{})
     go func() {
         instance.wait.Wait()
@@ -224,7 +225,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
     select {
     case <-joined:
     case <-timer.C:
-        /* a caller-owned wedged connection cannot be unblocked from here; the listen goroutine is left to end when its RPC does */
+        /* a caller-owned wedged connection cannot be unblocked from here; the listen goroutine is left to end on its own */
     }
 
     return errors.Join(closeErrs...)
@@ -397,35 +398,33 @@ func (instance *ServerSentEventBackplane) subscribe() (<-chan amqp091.Delivery, 
         return nil, connectErr
     }
 
-    channel, channelErr := connection.Channel()
+    /* written by the open's goroutine before it answers, and read only once it answered */
+    var deliveries <-chan amqp091.Delivery
+    channel, channelErr := instance.openChannelWithin(instance.ctx, connection, func(channel *amqp091.Channel) error {
+        if declareErr := instance.declareExchange(channel); nil != declareErr {
+            return declareErr
+        }
+
+        queue, queueErr := channel.QueueDeclare("", false, true, true, false, nil)
+        if nil != queueErr {
+            return exception.NewError("amqp sse backplane queue declare failed", nil, queueErr)
+        }
+
+        if bindErr := channel.QueueBind(queue.Name, "", instance.exchange, false, nil); nil != bindErr {
+            return exception.NewError("amqp sse backplane queue bind failed", nil, bindErr)
+        }
+
+        consumed, consumeErr := channel.Consume(queue.Name, "", true, true, false, false, nil)
+        if nil != consumeErr {
+            return exception.NewError("amqp sse backplane consume failed", nil, consumeErr)
+        }
+
+        deliveries = consumed
+
+        return nil
+    })
     if nil != channelErr {
-        return nil, exception.NewError("amqp sse backplane channel open failed", nil, channelErr)
-    }
-
-    if declareErr := instance.declareExchange(channel); nil != declareErr {
-        channel.Close()
-
-        return nil, declareErr
-    }
-
-    queue, queueErr := channel.QueueDeclare("", false, true, true, false, nil)
-    if nil != queueErr {
-        channel.Close()
-
-        return nil, exception.NewError("amqp sse backplane queue declare failed", nil, queueErr)
-    }
-
-    if bindErr := channel.QueueBind(queue.Name, "", instance.exchange, false, nil); nil != bindErr {
-        channel.Close()
-
-        return nil, exception.NewError("amqp sse backplane queue bind failed", nil, bindErr)
-    }
-
-    deliveries, consumeErr := channel.Consume(queue.Name, "", true, true, false, false, nil)
-    if nil != consumeErr {
-        channel.Close()
-
-        return nil, exception.NewError("amqp sse backplane consume failed", nil, consumeErr)
+        return nil, channelErr
     }
 
     instance.mutex.Lock()
@@ -473,15 +472,9 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel() (*amqp091.Chann
         return nil, nil, connectErr
     }
 
-    channel, channelErr := connection.Channel()
+    channel, channelErr := instance.openChannelWithin(instance.ctx, connection, instance.declareExchange)
     if nil != channelErr {
-        return nil, nil, exception.NewError("amqp sse backplane channel open failed", nil, channelErr)
-    }
-
-    if declareErr := instance.declareExchange(channel); nil != declareErr {
-        channel.Close()
-
-        return nil, nil, declareErr
+        return nil, nil, channelErr
     }
 
     instance.mutex.Lock()
@@ -508,6 +501,28 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel() (*amqp091.Chann
     instance.mutex.Unlock()
 
     return channel, connection, nil
+}
+
+/* the client's channel calls take no context, so the open and its setup are bounded by the call timeout and the backplane's context */
+func (instance *ServerSentEventBackplane) openChannelWithin(ctx context.Context, connection *amqp091.Connection, setup func(*amqp091.Channel) error) (*amqp091.Channel, error) {
+    budget := instance.resolvedCallTimeout()
+
+    channel, verdict, openErr := instance.channelOpens.openWithin(ctx, budget, connection, func() (*amqp091.Channel, error) {
+        return openReadiedChannel(connection, setup, func(channelErr error) error {
+            return exception.NewError("amqp sse backplane channel open failed", nil, channelErr)
+        })
+    })
+
+    switch verdict {
+    case channelOpenRefused:
+        return nil, exception.NewError("amqp sse backplane channel open is refused: an earlier open on this connection is still unanswered", map[string]any{"exchange": instance.exchange}, errChannelOpenPending)
+    case channelOpenTimedOut:
+        return nil, exception.NewError("amqp sse backplane channel open was not answered within the call timeout", map[string]any{"exchange": instance.exchange, "callTimeout": budget.String()}, errChannelOpenTimedOut)
+    case channelOpenLeft:
+        return nil, exception.NewError("amqp sse backplane channel open was left by its context", map[string]any{"exchange": instance.exchange}, openErr)
+    }
+
+    return channel, openErr
 }
 
 func (instance *ServerSentEventBackplane) declareExchange(channel *amqp091.Channel) error {

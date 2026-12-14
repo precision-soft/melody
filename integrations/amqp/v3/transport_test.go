@@ -1437,7 +1437,7 @@ func TestEnsurePublishChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         Registry:   NewMessageRegistry(),
     })
 
-    first, _, _, firstErr := transport.ensurePublishChannel()
+    first, _, _, firstErr := transport.ensurePublishChannel(context.Background())
     if nil != firstErr {
         t.Fatalf("first ensurePublishChannel: %v", firstErr)
     }
@@ -1447,7 +1447,7 @@ func TestEnsurePublishChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         t.Fatalf("expected the channel to report closed after Close")
     }
 
-    second, _, _, secondErr := transport.ensurePublishChannel()
+    second, _, _, secondErr := transport.ensurePublishChannel(context.Background())
     if nil != secondErr {
         t.Fatalf("second ensurePublishChannel: %v", secondErr)
     }
@@ -1478,7 +1478,7 @@ func TestEnsureConsumeChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         Registry:   NewMessageRegistry(),
     })
 
-    first, firstGeneration, firstErr := transport.ensureConsumeChannel()
+    first, firstGeneration, firstErr := transport.ensureConsumeChannel(context.Background())
     if nil != firstErr {
         t.Fatalf("first ensureConsumeChannel: %v", firstErr)
     }
@@ -1488,7 +1488,7 @@ func TestEnsureConsumeChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
         t.Fatalf("expected the channel to report closed after Close")
     }
 
-    second, secondGeneration, secondErr := transport.ensureConsumeChannel()
+    second, secondGeneration, secondErr := transport.ensureConsumeChannel(context.Background())
     if nil != secondErr {
         t.Fatalf("second ensureConsumeChannel: %v", secondErr)
     }
@@ -2234,7 +2234,7 @@ func TestEnsureConsumeChannel_AnswersTheCachedChannelWithItsOwnGeneration(t *tes
     transport.consumeGeneration = 4
     transport.mutex.Unlock()
 
-    channel, generation, channelErr := transport.ensureConsumeChannel()
+    channel, generation, channelErr := transport.ensureConsumeChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensureConsumeChannel: %v", channelErr)
     }
@@ -2592,7 +2592,7 @@ func TestTransport_IsClosingAnswersWhileAChannelCloseIsOnAWedgedSocket(t *testin
     connection, gated := dialGated(t, dsn)
     transport, _ := newWedgeTestTransport(t, connection, nil)
 
-    channel, _, _, channelErr := transport.ensurePublishChannel()
+    channel, _, _, channelErr := transport.ensurePublishChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensurePublishChannel: %v", channelErr)
     }
@@ -2651,7 +2651,7 @@ func TestTransport_CloseClosesTheChannelsWhenNoWriteIsInFlight(t *testing.T) {
     connection, _ := dialGated(t, dsn)
     transport, _ := newWedgeTestTransport(t, connection, nil)
 
-    channel, _, _, channelErr := transport.ensurePublishChannel()
+    channel, _, _, channelErr := transport.ensurePublishChannel(context.Background())
     if nil != channelErr {
         t.Fatalf("ensurePublishChannel: %v", channelErr)
     }
@@ -3225,7 +3225,7 @@ func TestTransport_ACutThatDidNotFreeTheWriteIsNoChannelFaultAndASecondSendIsRef
     }
 
     started := time.Now()
-    _, _, _, channelErr := instance.ensurePublishChannel()
+    _, _, _, channelErr := instance.ensurePublishChannel(context.Background())
     elapsed := time.Since(started)
 
     if false == errors.Is(channelErr, errPublishTimedOut) || false == strings.Contains(channelErr.Error(), "still blocked on this connection") {
@@ -3654,4 +3654,285 @@ func TestIgnoringAlreadyClosed_ReturnsOnACyclicChain(t *testing.T) {
             t.Errorf("expected the already closed connection ignored, got: %v", closeErr)
         }
     })
+}
+
+func newChannelOpenTestTransport(t *testing.T, connection *amqp091.Connection, queue string, publishTimeout time.Duration) (*Transport, runtimecontract.Runtime) {
+    t.Helper()
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.channel-open.message")
+
+    transport := NewTransport(TransportConfig{
+        Connection:     connection,
+        Queue:          queue,
+        Registry:       registry,
+        PublishTimeout: publishTimeout,
+    })
+
+    t.Cleanup(func() {
+        cleanupConnection, dialErr := amqp091.Dial(amqpDsnOrSkip(t))
+        if nil != dialErr {
+            return
+        }
+        defer cleanupConnection.Close()
+
+        if cleanupChannel, channelErr := cleanupConnection.Channel(); nil == channelErr {
+            _, _ = cleanupChannel.QueueDelete(queue, false, false, false)
+            _ = cleanupChannel.Close()
+        }
+    })
+
+    serviceContainer := container.NewContainer()
+
+    return transport, runtime.New(context.Background(), serviceContainer.NewScope(), serviceContainer)
+}
+
+/* the open a test abandoned declares its queue late, so the test waits for it to settle before the cleanup deletes that queue */
+func awaitChannelOpensSettled(t *testing.T, transport *Transport, connection *amqp091.Connection) {
+    t.Helper()
+
+    deadline := time.Now().Add(10 * time.Second)
+    for 0 != transport.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the abandoned channel open settled")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+}
+
+func TestTransport_ASendWhoseChannelOpenIsNotAnsweredEndsWithinThePublishTimeout(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport, runtimeInstance := newChannelOpenTestTransport(t, connection, "melody.amqp.test.channel-open", 500*time.Millisecond)
+
+    gated.HoldReplies()
+    defer time.AfterFunc(5*time.Second, gated.ReleaseReplies).Stop()
+
+    started := time.Now()
+    sendErr := transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 1, Name: "held"}))
+    elapsed := time.Since(started)
+    gated.ReleaseReplies()
+    awaitChannelOpensSettled(t, transport, connection)
+    _ = transport.Close()
+
+    if 2*time.Second < elapsed || false == exception.ChainIs(sendErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the send ended by the publish timeout at its channel open, got %v after %s", sendErr, elapsed)
+    }
+}
+
+func TestTransport_AChannelOpenEndsWithTheCallersContext(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport, _ := newChannelOpenTestTransport(t, connection, "melody.amqp.test.channel-open", time.Minute)
+
+    gated.HoldReplies()
+    defer time.AfterFunc(5*time.Second, gated.ReleaseReplies).Stop()
+
+    callerContext, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    _, _, channelErr := transport.ensureConsumeChannel(callerContext)
+    elapsed := time.Since(started)
+    gated.ReleaseReplies()
+    /* the next open waits for the turn of the one the caller left, so its late queue declaration lands before the cleanup */
+    _, _, _ = transport.ensureConsumeChannel(context.Background())
+    _ = transport.Close()
+
+    if 2*time.Second < elapsed || false == errors.Is(channelErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the channel open left with the caller's context, got %v after %s", channelErr, elapsed)
+    }
+}
+
+func TestTransport_OneChannelOpenIsLeftPendingPerConnectionAndTheNextSendsAreRefusedAtOnce(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    const queue = "melody.amqp.test.channel-open-pending"
+    const sends = 8
+
+    transport, runtimeInstance := newChannelOpenTestTransport(t, connection, queue, 300*time.Millisecond)
+    defer transport.Close()
+
+    send := func(id int) error {
+        return transport.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: id, Name: "pending"}))
+    }
+
+    gated.HoldReplies()
+
+    if sendErr := send(1); false == exception.ChainIs(sendErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the first send ended by the publish timeout at its channel open, got %v", sendErr)
+    }
+
+    refusals := make(chan error, sends-1)
+    started := time.Now()
+    var group sync.WaitGroup
+    for index := 2; index <= sends; index++ {
+        group.Add(1)
+        go func(id int) {
+            defer group.Done()
+            refusals <- send(id)
+        }(index)
+    }
+    group.Wait()
+    elapsed := time.Since(started)
+    close(refusals)
+
+    for refusal := range refusals {
+        if false == exception.ChainIs(refusal, errChannelOpenPending) {
+            t.Fatalf("expected every further send refused with the pending sentinel, got %v", refusal)
+        }
+    }
+
+    if 200*time.Millisecond < elapsed {
+        t.Fatalf("expected the further sends refused at once, took %s", elapsed)
+    }
+
+    if pending := transport.channelOpens.pendingOn(connection); 1 != pending {
+        t.Fatalf("expected one channel open pending on the connection, got %d", pending)
+    }
+
+    exchange, routingKey := transport.mainTarget()
+    if recoverable, publishErr := transport.publishRecoverable(context.Background(), exchange, routingKey, amqp091.Publishing{}); true == recoverable || false == exception.ChainIs(publishErr, errChannelOpenPending) {
+        t.Fatalf("expected a refused open not worth a further attempt, got %v %v", recoverable, publishErr)
+    }
+
+    gated.ReleaseReplies()
+
+    deadline := time.Now().Add(5 * time.Second)
+    for 0 != transport.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the pending open settled once the broker answered")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    if sendErr := send(sends + 1); nil != sendErr {
+        t.Fatalf("expected a send to work once the pending open settled, got %v", sendErr)
+    }
+
+    if cleanup, channelErr := connection.Channel(); nil == channelErr {
+        _, _ = cleanup.QueueDelete(queue, false, false, false)
+        _ = cleanup.Close()
+    }
+}
+
+func TestTransport_APendingChannelOpenNoLongerRefusesOnceItsConnectionClosed(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport, _ := newChannelOpenTestTransport(t, connection, "melody.amqp.test.channel-open-closed", 300*time.Millisecond)
+    defer transport.Close()
+
+    gated.HoldReplies()
+
+    if _, _, channelErr := transport.ensureConsumeChannel(context.Background()); false == exception.ChainIs(channelErr, errChannelOpenTimedOut) {
+        t.Fatalf("expected the open ended by the publish timeout, got %v", channelErr)
+    }
+
+    _ = connection.CloseDeadline(time.Now())
+
+    deadline := time.Now().Add(5 * time.Second)
+    for false == connection.IsClosed() {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the connection closed")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    if _, channelErr := transport.openChannelWithin(context.Background(), connection, func(*amqp091.Channel) error { return nil }); true == exception.ChainIs(channelErr, errChannelOpenPending) {
+        t.Fatalf("expected a closed connection's pending open no longer refusing, got %v", channelErr)
+    }
+
+    for 0 != transport.channelOpens.pendingOn(connection) {
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the pending open settled once its connection closed")
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+}
+
+func TestTransport_AChannelOpenWaitingForTheOneInFlightEndsWithTheCallersContext(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, gated := dialGated(t, dsn)
+    defer gated.ReleaseReplies()
+
+    transport, _ := newChannelOpenTestTransport(t, connection, "melody.amqp.test.channel-open-wait", time.Minute)
+    defer transport.Close()
+
+    gated.HoldReplies()
+
+    inFlight := make(chan error, 1)
+    go func() {
+        _, _, channelErr := transport.ensureConsumeChannel(context.Background())
+        inFlight <- channelErr
+    }()
+
+    deadline := time.Now().Add(5 * time.Second)
+    for {
+        transport.channelOpens.mutex.Lock()
+        slot := transport.channelOpens.connections[connection]
+        started := nil != slot && nil != slot.turn
+        transport.channelOpens.mutex.Unlock()
+
+        if true == started {
+            break
+        }
+
+        if true == time.Now().After(deadline) {
+            t.Fatal("expected the first open in flight")
+        }
+
+        time.Sleep(time.Millisecond)
+    }
+
+    callerContext, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+    defer cancel()
+
+    channel, _, _, channelErr := transport.ensurePublishChannel(callerContext)
+    if nil != channel || false == errors.Is(channelErr, context.DeadlineExceeded) || false == strings.Contains(channelErr.Error(), "left by the caller's context") {
+        t.Fatalf("expected the waiting open left with the caller's context, got %v %v", channel, channelErr)
+    }
+
+    gated.ReleaseReplies()
+
+    if firstErr := awaitOutcome(t, "the open in flight", inFlight, 5*time.Second); nil != firstErr {
+        t.Fatalf("expected the open in flight answered once the broker replied, got %v", firstErr)
+    }
+}
+
+func TestTransport_AChannelWhoseSetupIsRefusedIsClosed(t *testing.T) {
+    dsn := amqpDsnOrSkip(t)
+    connection, _ := dialGated(t, dsn)
+    defer connection.Close()
+
+    transport, _ := newChannelOpenTestTransport(t, connection, "melody.amqp.test.channel-open-setup", 5*time.Second)
+    defer transport.Close()
+
+    setupRefusal := errors.New("setup refused")
+    var readied *amqp091.Channel
+
+    channel, channelErr := transport.openChannelWithin(context.Background(), connection, func(opened *amqp091.Channel) error {
+        readied = opened
+
+        return setupRefusal
+    })
+
+    if nil != channel || false == errors.Is(channelErr, setupRefusal) {
+        t.Fatalf("expected the setup's refusal answered, got %v %v", channel, channelErr)
+    }
+
+    if nil == readied || false == readied.IsClosed() {
+        t.Fatal("expected the channel whose setup was refused closed")
+    }
 }

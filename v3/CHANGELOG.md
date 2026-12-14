@@ -8,6 +8,17 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Changed
+
+- `.documentation/package/SECURITY.md`: the in-memory token store keeps one revocation boundary per revoked user and per revoked device for the life of the process unless a retention is set.
+- `.documentation/package/CONTAINER.md`: every pointer the teardown walk records stays reachable from the container until its teardown ends, unless an override evicted the service that holds it.
+
+## [v3.14.8] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
+
+### Security
+
+- httpclient: **Behavioural change**: once a redirect chain has left the original origin, every later hop goes without the headers the client attaches, a hop that comes back to the origin included. Such a hop carried them again, to a path the other origin chose: from another port of the origin's hostname, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; from another hostname, the configured headers and the request's headers, net/http withholding the other three itself (measured on Go 1.26.11). See `UPGRADE.md`.
+
 ## [v3.14.7] - 2026-12-02 - Private Static Answers and the Matched Route
 
 ### Added
@@ -1227,7 +1238,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.7...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.8...HEAD
+
+[v3.14.8]: https://github.com/precision-soft/melody/compare/v3.14.7...v3.14.8
 
 [v3.14.7]: https://github.com/precision-soft/melody/compare/v3.14.6...v3.14.7
 

@@ -103,7 +103,7 @@ func (instance *pgsqlLock) Acquire(runtimeInstance runtimecontract.Runtime) (boo
     ).Scan(&acquired)
     if nil != queryErr {
         /* pg_try_advisory_lock may have taken the lock server-side before Scan failed (for example on context cancellation), so release it — ending the session if the unlock cannot be issued — before the connection returns to the pool. */
-        _ = releaseLockedConnection(connection, instance.keyHigh, instance.keyLow, instance.releaseTimeout)
+        releaseOrphanedConnection(connection, instance.keyHigh, instance.keyLow, instance.releaseTimeout)
 
         return false, exception.NewError("pgsql lock acquire failed", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, queryErr)
     }
@@ -190,6 +190,27 @@ func releaseLockedConnection(connection *sql.Conn, keyHigh int32, keyLow int32, 
     }
 
     return connection.Close()
+}
+
+/* releaseOrphanedConnection releases, after a failed acquire, the advisory lock only when the session holds it, so the server logs no "you don't own a lock" warning, and returns the session to the pool whatever the answer; only a statement that cannot be run ends the session. The keys are parenthesised, since the driver writes a negative one inline and -1::oid reads as a minus on an oid. */
+func releaseOrphanedConnection(connection *sql.Conn, keyHigh int32, keyLow int32, releaseTimeout time.Duration) {
+    releaseCtx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+    defer cancel()
+
+    released := false
+    unlockErr := connection.QueryRowContext(
+        releaseCtx,
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2 AND granted) THEN pg_advisory_unlock($1, $2) ELSE false END",
+        keyHigh,
+        keyLow,
+    ).Scan(&released)
+    if nil != unlockErr {
+        discardConnection(connection)
+
+        return
+    }
+
+    _ = connection.Close()
 }
 
 /* discardConnection marks the driver connection bad so database/sql closes it instead of returning it to the pool. Ending the PostgreSQL session releases any session advisory lock the connection still holds, which is what makes a still-locked connection safe to abandon rather than reuse. */

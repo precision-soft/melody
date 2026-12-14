@@ -18,8 +18,6 @@ The example application inside this major keeps no changelog: it is not a projec
 ### Changed
 
 - tooling: the defaults band (`.dev/validate/defaults.sh`) reads as door candidates every function, string, string list, `*tls.Config` and interface field of a v4 configuration struct, a `Specification` struct's fields included, the ones that turn nothing off written off with their reason in the new `.dev/validate/defaults.wide-fields`, a field written off there and in `defaults.not-doors` refused; a not-doors line on an enumeration field names each of its values as a whole identifier; a limit row's default cell states the rule literal's constant default, a bare count not read against a size unit, and an `absent:` or `inherited:` cell stating a figure names the rule it inherits and states that rule's default; an env door on a protection row needs the sentence `the key only hardens it`; and a call of a kernel's `DebugMode` counts as a development site.
-- `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
-- `SECURITY.md`: an application that serves HTTP/2 directly must be built with Go 1.26.9 or newer for four `net/http` advisories, whatever the `go` line of the module says.
 - the e2e two-factor section asserts, from the fourth major, that `POST /twofactor/verify` refuses a recovery code `400` and leaves the stored set as it was; the third major keeps its redemption there.
 
 ### Fixed
@@ -39,6 +37,17 @@ The example application inside this major keeps no changelog: it is not a projec
 - tooling: the dev toolchain is go1.26.11, the release that fixes [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (a `net/http` HTTP/1 server crash through a `MaxBytesReader` header race), which govulncheck reports as reachable from every module built on go1.26.10: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.11`, so the ci jobs and the dev image move with them.
 - tooling: the dev toolchain is go1.26.12, the release that fixes [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) (excessive CPU in the IDNA processing of `net/http`) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), which govulncheck reports as reachable from every module built on go1.26.11: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.12`.
 - tooling: the e2e harness modules raise `golang.org/x/net` to `v0.64.0` (GO-2026-7051, GO-2026-7052), which lifts `.dev/e2e` to `go 1.26.0` and `golang.org/x/crypto` to `v0.60.0`; the module vulnerability baseline drops the rows the raise retired, and files GO-2026-7051 and GO-2026-7052 for `integrations/awss3/v3`, whose fix requires go 1.26.
+
+## [v1.19.5] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
+
+### Changed
+
+- `.documentation/package/HTTP.md`: what an error handler installed with `SetErrorHandler` answers and what it takes over from the exception listener.
+- `SECURITY.md`: an application that serves HTTP/2 directly must be built with Go 1.26.9 or newer for four `net/http` advisories, whatever the `go` line of the module says.
+
+### Security
+
+- httpclient: **Behavioural change**: once a redirect chain has left the original origin, every later hop goes without the headers the client attaches, a hop that comes back to the origin included. Such a hop carried them again, to a path the other origin chose: from another port of the origin's hostname, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; from another hostname, the configured headers and the request's headers, net/http withholding the other three itself (measured on Go 1.26.11). See `.documentation/UPGRADE.md`.
 
 ## [v1.19.4] - 2026-11-06 - Build Version Matches the Release
 
@@ -1432,7 +1441,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.5...HEAD
+
+[v1.19.5]: https://github.com/precision-soft/melody/compare/v1.19.4...v1.19.5
 
 [v1.19.4]: https://github.com/precision-soft/melody/compare/v1.19.3...v1.19.4
 
