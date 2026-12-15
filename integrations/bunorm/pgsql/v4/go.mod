@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.9.2
-	github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0
-	github.com/precision-soft/melody/v4 v4.0.0
+	github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0-rc.1
+	github.com/precision-soft/melody/v4 v4.0.0-rc.1
 	github.com/uptrace/bun v1.2.17
 	github.com/uptrace/bun/dialect/pgdialect v1.2.17
 	github.com/uptrace/bun/driver/pgdriver v1.2.17

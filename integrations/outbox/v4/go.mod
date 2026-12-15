@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/go-sql-driver/mysql v1.8.1
-	github.com/precision-soft/melody/v4 v4.0.0
+	github.com/precision-soft/melody/v4 v4.0.0-rc.1
 	github.com/uptrace/bun v1.2.17
 	github.com/uptrace/bun/dialect/mysqldialect v1.2.17
 	github.com/uptrace/bun/dialect/pgdialect v1.2.17

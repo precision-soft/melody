@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/minio/minio-go/v7 v7.0.77
-	github.com/precision-soft/melody/v4 v4.0.0
+	github.com/precision-soft/melody/v4 v4.0.0-rc.1
 )
 
 require (

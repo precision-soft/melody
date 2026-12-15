@@ -3,8 +3,8 @@ module github.com/precision-soft/melody/integrations/bunorm/migrate/v4
 go 1.26.0
 
 require (
-	github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0
-	github.com/precision-soft/melody/v4 v4.0.0
+	github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0-rc.1
+	github.com/precision-soft/melody/v4 v4.0.0-rc.1
 	github.com/uptrace/bun v1.2.17
 )
 
