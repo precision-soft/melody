@@ -36,7 +36,7 @@ func TestLocalStorage_PutGetExistsDelete(t *testing.T) {
         t.Fatalf("put: %v", putErr)
     }
 
-    exists, existsErr := For(runtimeInstance, local).Exists(key)
+    exists, existsErr := For(runtimeInstance, local).Exists(key, storagecontract.StatOptions{})
     if nil != existsErr || false == exists {
         t.Fatalf("expected object to exist: %v %v", exists, existsErr)
     }
@@ -56,7 +56,7 @@ func TestLocalStorage_PutGetExistsDelete(t *testing.T) {
         t.Fatalf("delete: %v", deleteErr)
     }
 
-    existsAfter, _ := For(runtimeInstance, local).Exists(key)
+    existsAfter, _ := For(runtimeInstance, local).Exists(key, storagecontract.StatOptions{})
     if true == existsAfter {
         t.Fatalf("expected object to be gone after delete")
     }
@@ -182,7 +182,7 @@ func TestLocalStorage_RefusesAParentSegmentAtEveryDoor(t *testing.T) {
             t.Fatalf("expected Delete of %q to be refused by name, got %v", key, deleteErr)
         }
 
-        exists, existsErr := For(runtimeInstance, local).Exists(key)
+        exists, existsErr := For(runtimeInstance, local).Exists(key, storagecontract.StatOptions{})
         if nil == existsErr || false == strings.Contains(existsErr.Error(), `".." segment`) || true == exists {
             t.Fatalf("expected Exists of %q to be refused by name, got %v, %v", key, exists, existsErr)
         }
@@ -292,7 +292,7 @@ func TestLocalStorage_RejectsSizeMismatch(t *testing.T) {
         t.Fatalf("expected a size-mismatch error under its sentinel when the reader length does not match the declared size, got %v", putErr)
     }
 
-    if exists, _ := For(runtimeInstance, local).Exists("obj.bin"); true == exists {
+    if exists, _ := For(runtimeInstance, local).Exists("obj.bin", storagecontract.StatOptions{}); true == exists {
         t.Fatalf("expected the mismatched object to be removed")
     }
 }
@@ -351,7 +351,7 @@ func TestLocalStorage_PutRemovesPartialObjectOnReaderError(t *testing.T) {
         t.Fatalf("expected the failure to name the copy, got %v", putErr)
     }
 
-    exists, existsErr := For(runtimeInstance, local).Exists(key)
+    exists, existsErr := For(runtimeInstance, local).Exists(key, storagecontract.StatOptions{})
     if nil != existsErr {
         t.Fatalf("exists: %v", existsErr)
     }
@@ -427,7 +427,7 @@ func TestLocalStorage_ExistsReturnsFalseForDirectoryKey(t *testing.T) {
         t.Fatalf("put: %v", putErr)
     }
 
-    exists, existsErr := For(runtimeInstance, local).Exists("nested")
+    exists, existsErr := For(runtimeInstance, local).Exists("nested", storagecontract.StatOptions{})
     if nil != existsErr {
         t.Fatalf("exists: %v", existsErr)
     }
@@ -452,7 +452,7 @@ func TestLocalStorage_ExistsDoesNotFollowSymlinkToExternalTarget(t *testing.T) {
 
     local := NewLocalStorage(base, LocalStorageConfig{})
 
-    exists, _ := For(testRuntime(), local).Exists("leak")
+    exists, _ := For(testRuntime(), local).Exists("leak", storagecontract.StatOptions{})
     if true == exists {
         t.Fatalf("Exists followed a symlink and reported an external target as existing")
     }
@@ -596,7 +596,7 @@ func TestLocalStorage_PutSweepsStaleTemporaryObjectsAndKeepsLiveOnes(t *testing.
         }
     }
 
-    exists, existsErr := For(runtimeInstance, storage).Exists("report.txt.tmp-00112233445566aa")
+    exists, existsErr := For(runtimeInstance, storage).Exists("report.txt.tmp-00112233445566aa", storagecontract.StatOptions{})
     if nil != existsErr || false == exists {
         t.Fatalf("expected the lookalike key to stay stored, exists %v error %v", exists, existsErr)
     }
@@ -822,7 +822,7 @@ func TestLocalStorage_RefusesAKeySpelledLikeAReservedTemporaryObject(t *testing.
     if putErr := storage.Put(runtimeInstance, reservedKey, strings.NewReader("user data"), -1, storagecontract.PutOptions{}); nil == putErr || false == strings.Contains(putErr.Error(), "reserved .melody-storage- namespace") {
         t.Fatalf("expected a key spelled like a reserved temp object to be refused, got %v", putErr)
     }
-    if _, existsErr := For(runtimeInstance, storage).Exists(reservedKey); nil == existsErr {
+    if _, existsErr := For(runtimeInstance, storage).Exists(reservedKey, storagecontract.StatOptions{}); nil == existsErr {
         t.Fatalf("expected Exists to refuse the reserved spelling too")
     }
     if _, statErr := storage.Stat(runtimeInstance, reservedKey, storagecontract.StatOptions{}); nil == statErr || false == strings.Contains(statErr.Error(), "reserved .melody-storage- namespace") {
@@ -937,7 +937,7 @@ func TestLocalStorage_PutStopsReadingOneBytePastTheDeclaredSize(t *testing.T) {
         t.Fatalf("expected the copy to stop near the declared size, the reader yielded %d bytes", reader.yielded)
     }
 
-    if exists, _ := For(testRuntime(), local).Exists("bounded.bin"); true == exists {
+    if exists, _ := For(testRuntime(), local).Exists("bounded.bin", storagecontract.StatOptions{}); true == exists {
         t.Fatal("expected no object behind a refused put")
     }
 }
@@ -1028,7 +1028,7 @@ func TestLocalStorage_AKeyUnderARegularFileIsAbsent(t *testing.T) {
         t.Fatalf("put: %v", putErr)
     }
 
-    exists, existsErr := For(runtimeInstance, local).Exists("object.bin/child")
+    exists, existsErr := For(runtimeInstance, local).Exists("object.bin/child", storagecontract.StatOptions{})
     if nil != existsErr || true == exists {
         t.Fatalf("expected the key absent, got %v %v", exists, existsErr)
     }

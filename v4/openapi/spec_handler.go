@@ -30,7 +30,7 @@ func SpecificationHandler() httpcontract.Handler {
 
             registry := runtime.MustFromRuntime[*Registry](runtimeInstance, ServiceOpenApiRegistry)
 
-            document, generateErr := Generate(GenerateConfig{Info: info, RouteDefinitions: router.RouteDefinitions(), Registry: registry})
+            document, generateErr := Generate(GenerateOptions{Info: info, RouteDefinitions: router.RouteDefinitions(), Registry: registry})
             if nil != generateErr {
                 return nil, generateErr
             }

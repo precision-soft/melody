@@ -271,7 +271,7 @@ func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontaine
 
         deleted = true
 
-        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCategory, normalizedId, row)
+        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCategory, normalizedId, row, melodyaudit.RecordOptions{})
     })
     if nil != txErr {
         return false, txErr

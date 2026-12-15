@@ -5,9 +5,9 @@ import (
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
 )
 
-/* Exists reports whether the key names an object the storage can serve: true when Stat answers, false when Stat answers ErrObjectNotFound or ErrKeyIsDirectory, and Stat's error beside false for anything else, a key the storage refuses included. */
-func (instance Bound) Exists(key string) (bool, error) {
-    _, statErr := instance.Stat(key, storagecontract.StatOptions{})
+/* Exists reports whether the key names an object the storage can serve, asking Stat with the options: true when Stat answers, false when Stat answers ErrObjectNotFound or ErrKeyIsDirectory, and Stat's error beside false for anything else, a key the storage refuses included. */
+func (instance Bound) Exists(key string, options storagecontract.StatOptions) (bool, error) {
+    _, statErr := instance.Stat(key, options)
     if nil == statErr {
         return true, nil
     }

@@ -51,7 +51,7 @@ func TestLocalStorage_GetRefusesANamedPipe(t *testing.T) {
         t.Fatal("expected Get to answer at once on a named pipe")
     }
 
-    if exists, existsErr := For(runtimeInstance, local).Exists("pipe"); nil == existsErr || false == strings.Contains(existsErr.Error(), "not a regular object") || true == exists {
+    if exists, existsErr := For(runtimeInstance, local).Exists("pipe", storagecontract.StatOptions{}); nil == existsErr || false == strings.Contains(existsErr.Error(), "not a regular object") || true == exists {
         t.Fatalf("expected the pipe refused as no regular object, got %v %v", exists, existsErr)
     }
 }

@@ -89,7 +89,10 @@ func (instance *Recorder) CloseWithContext(closeContext context.Context) error {
     return contextCloseable.CloseWithContext(closeContext)
 }
 
-func (instance *Recorder) RecordInsert(runtimeInstance containercontract.Runtime, entity string, entityId string, after any) error {
+/* RecordOptions is what one RecordInsert, RecordUpdate or RecordDelete is asked beside the entry; empty today. */
+type RecordOptions struct{}
+
+func (instance *Recorder) RecordInsert(runtimeInstance containercontract.Runtime, entity string, entityId string, after any, options RecordOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordInsert"); nil != nilErr {
         return nilErr
     }
@@ -97,7 +100,7 @@ func (instance *Recorder) RecordInsert(runtimeInstance containercontract.Runtime
     return instance.record(runtimeInstance, OperationInsert, entity, entityId, nil, after)
 }
 
-func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, after any) error {
+func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, after any, options RecordOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordUpdate"); nil != nilErr {
         return nilErr
     }
@@ -105,7 +108,7 @@ func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime
     return instance.record(runtimeInstance, OperationUpdate, entity, entityId, before, after)
 }
 
-func (instance *Recorder) RecordDelete(runtimeInstance containercontract.Runtime, entity string, entityId string, before any) error {
+func (instance *Recorder) RecordDelete(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, options RecordOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordDelete"); nil != nilErr {
         return nilErr
     }

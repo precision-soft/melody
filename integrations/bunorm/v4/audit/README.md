@@ -19,15 +19,15 @@ Additional fields can be dropped globally or per entity via the `Registry` (see 
 
 ### Automatic capture (recommended)
 
-`Tracker` runs the bun write and records the matching entry in one call. Its doors, the recorder's, the storages' and `BeginTransaction` take the runtime of the operation: the transaction an entry rides, the actor and the audit transaction id travel on the runtime's context, so code inside a unit of `bunorm.RunInTransaction` hands the unit's runtime, and code holding a bare bun transaction re-bases its runtime over it, `runtime.WithContext(runtimeInstance, audit.WithDatabase(ctx, tx))`. `WithActor`, `ActorFromContext` and `WithDatabase` stay context helpers: they only put a value on, or read one off, the context the runtime is then re-based over. An **update** loads the current row by primary key first (`SELECT ... FOR UPDATE`), so the recorded before-image is the row as the database held it, never the model the caller happened to pass:
+`Tracker` runs the bun write and records the matching entry in one call. Its doors, the recorder's, the storages' and `BeginTransaction` take the runtime of the operation: the transaction an entry rides, the actor and the audit transaction id travel on the runtime's context, so code inside a unit of `bunorm.RunInTransaction` hands the unit's runtime, and code holding a bare bun transaction re-bases its runtime over it, `runtime.WithContext(runtimeInstance, audit.WithDatabase(ctx, tx))`. `WithActor`, `ActorFromContext` and `WithDatabase` stay context helpers: they only put a value on, or read one off, the context the runtime is then re-based over. The tracker's `Insert`, `Update` and `Delete` take an `audit.TrackOptions` last and the recorder's `RecordInsert`, `RecordUpdate` and `RecordDelete` an `audit.RecordOptions`, both empty today. An **update** loads the current row by primary key first (`SELECT ... FOR UPDATE`), so the recorded before-image is the row as the database held it, never the model the caller happened to pass:
 
 ```go
 recorder := audit.NewRecorder(audit.NewBunStorage(appDb), audit.RecorderConfig{})
 tracker := audit.NewTracker(appDb, recorder)
 
 actorRuntime := runtime.WithContext(runtimeInstance, audit.WithActor(runtimeInstance.Context(), "user-42"))
-tracker.Update(actorRuntime, "user", "42", &user)          /* SELECT old, UPDATE, record diff — all in one transaction */
-tracker.Delete(actorRuntime, "user", "42", &User{Id: 42})  /* DELETE, record the identifier — no before-image unless the entity opted in */
+tracker.Update(actorRuntime, "user", "42", &user, audit.TrackOptions{})          /* SELECT old, UPDATE, record diff — all in one transaction */
+tracker.Delete(actorRuntime, "user", "42", &User{Id: 42}, audit.TrackOptions{})  /* DELETE, record the identifier — no before-image unless the entity opted in */
 ```
 
 The entry rides the write's transaction only when the storage writes over the tracker's connection pool, the same `*bun.DB` or another over its `*sql.DB`; a `BunStorage` over another database writes the entry on its own database before the write commits, so a refused entry still rolls the write back, but an entry stays when the write's commit then fails.
@@ -118,11 +118,11 @@ under the boot runtime, a failure failing the boot, or from a command under its 
 Group one unit of work's entries under a shared transaction row; `TransactionOptions.Actor` is who the row is recorded for and `Extras` are encoded as JSON into it, an empty actor and no extras when left out. `audit.BeginTransaction` writes to `melody_audit_transaction`; `registry.BeginTransaction` writes to the registry's `RegistryConfig.TransactionTable`, `melody_audit_transaction` when left out and refused when it is not a plain SQL identifier, a `DefaultTable` or an `EntityOptions.Table` equal to it, letter case aside, refused naming the field, named unquoted as the audit tables are, so PostgreSQL folds a mixed-case name to lower case for both, the table `EnsureSchema` creates:
 
 ```go
-transactionRuntime, txId, _ := audit.BeginTransaction(runtimeInstance, auditDb, audit.TransactionOptions{Actor: "user-42", Extras: map[string]any{"request": reqId}})
-/* every entry recorded under transactionRuntime now carries transaction_id = txId */
+transaction, _ := audit.BeginTransaction(runtimeInstance, auditDb, audit.TransactionOptions{Actor: "user-42", Extras: map[string]any{"request": reqId}})
+/* every entry recorded under transaction.Runtime now carries transaction_id = transaction.TransactionId */
 ```
 
-`BeginTransaction` answers the caller's runtime re-based through `runtime.WithContext` over a context carrying the id, the same scope and kind; on a refusal it answers the caller's runtime untouched.
+`BeginTransaction` answers a `TransactionResult`: `Runtime` is the caller's runtime re-based through `runtime.WithContext` over a context carrying the id, the same scope and kind, and `TransactionId` the id of the transaction row it wrote; on a refusal `Runtime` is the caller's runtime untouched and `TransactionId` is 0.
 
 ### Deletes
 

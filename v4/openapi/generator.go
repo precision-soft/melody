@@ -24,8 +24,8 @@ var pathItemMethods = []string{
     nethttp.MethodTrace,
 }
 
-/* GenerateConfig is what one document is generated from; Servers, Tags and Security land at the document's top level as given. */
-type GenerateConfig struct {
+/* GenerateOptions is what one Generate call builds its document from; Servers, Tags and Security land at the document's top level as given. */
+type GenerateOptions struct {
     Info             Info
     RouteDefinitions []httpcontract.RouteDefinition
     /* Registry describes the routes; nil generates every route undescribed. */
@@ -36,16 +36,16 @@ type GenerateConfig struct {
 }
 
 /* Generate answers the document of the routes, or the refusal VerifyDescriptors answers for them. */
-func Generate(config GenerateConfig) (*Document, error) {
-    routeDefinitions := config.RouteDefinitions
-    registry := config.Registry
+func Generate(options GenerateOptions) (*Document, error) {
+    routeDefinitions := options.RouteDefinitions
+    registry := options.Registry
 
     document := &Document{
         OpenApi:  "3.0.3",
-        Info:     config.Info,
-        Servers:  config.Servers,
-        Tags:     config.Tags,
-        Security: config.Security,
+        Info:     options.Info,
+        Servers:  options.Servers,
+        Tags:     options.Tags,
+        Security: options.Security,
         Paths:    make(map[string]PathItem),
     }
 

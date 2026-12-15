@@ -445,6 +445,7 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
             trimmedId,
             before,
             after,
+            melodyaudit.RecordOptions{},
         )
         if nil != recordErr {
             return recordErr
@@ -527,7 +528,7 @@ func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercon
             return deleteErr
         }
 
-        recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityUser, trimmedId, before)
+        recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityUser, trimmedId, before, melodyaudit.RecordOptions{})
         if nil != recordErr {
             return recordErr
         }

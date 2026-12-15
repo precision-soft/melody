@@ -104,7 +104,7 @@ func seedIfEmptyAudited[Row any](runtimeInstance melodycontainercontract.Runtime
                     return insertErr
                 }
 
-                if recordErr := recorder.RecordInsert(transactionRuntime, auditEntity, idOf(row), row); nil != recordErr {
+                if recordErr := recorder.RecordInsert(transactionRuntime, auditEntity, idOf(row), row, melodyaudit.RecordOptions{}); nil != recordErr {
                     return recordErr
                 }
             }
@@ -254,7 +254,7 @@ func identifierListOf[Row any](ctx context.Context, executor bun.IDB) ([]string,
 func auditedInsert(runtimeInstance melodycontainercontract.Runtime, executor bun.IDB, tracker *melodyaudit.Tracker, recorder *melodyaudit.Recorder, auditEntity string, entityId string, row any) error {
     connection, isPinned := executor.(bun.Conn)
     if false == isPinned {
-        return tracker.Insert(runtimeInstance, auditEntity, entityId, row)
+        return tracker.Insert(runtimeInstance, auditEntity, entityId, row, melodyaudit.TrackOptions{})
     }
 
     var unitErr error
@@ -266,7 +266,7 @@ func auditedInsert(runtimeInstance melodycontainercontract.Runtime, executor bun
             return unitErr
         }
 
-        unitErr = recorder.RecordInsert(melodyruntime.WithContext(runtimeInstance, melodyaudit.WithDatabase(ctx, transaction)), auditEntity, entityId, row)
+        unitErr = recorder.RecordInsert(melodyruntime.WithContext(runtimeInstance, melodyaudit.WithDatabase(ctx, transaction)), auditEntity, entityId, row, melodyaudit.RecordOptions{})
 
         return unitErr
     })
@@ -361,5 +361,5 @@ func recordUpdateWhenChanged(runtimeInstance melodycontainercontract.Runtime, re
         return nil
     }
 
-    return recorder.RecordUpdate(runtimeInstance, entity, entityId, before, after)
+    return recorder.RecordUpdate(runtimeInstance, entity, entityId, before, after, melodyaudit.RecordOptions{})
 }

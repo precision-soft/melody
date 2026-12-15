@@ -30,7 +30,7 @@ type JsonDirectoryLoader struct {
 }
 
 /* Load reads every <domain>.<locale>.json of the directory under the runtime's context, which is judged before the directory is read and before each file, so a done context answers its error and no catalog. */
-func (instance *JsonDirectoryLoader) Load(runtimeInstance containercontract.Runtime) ([]translationcontract.Catalog, error) {
+func (instance *JsonDirectoryLoader) Load(runtimeInstance containercontract.Runtime, options translationcontract.LoadOptions) ([]translationcontract.Catalog, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "translation.JsonDirectoryLoader.Load"); nil != nilErr {
         return nil, nilErr
     }

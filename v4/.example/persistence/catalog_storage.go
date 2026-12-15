@@ -183,7 +183,7 @@ func (instance *CatalogStorage) RecordTwoFactorRemoval(runtimeInstance melodycon
         return errors.New("the catalogue has no audit trail to record the removal of a second factor in")
     }
 
-    return instance.recorder.RecordDelete(withAuditActor(runtimeInstance, actor), AuditEntityTwoFactorEnrollment, userId, nil)
+    return instance.recorder.RecordDelete(withAuditActor(runtimeInstance, actor), AuditEntityTwoFactorEnrollment, userId, nil, melodyaudit.RecordOptions{})
 }
 
 /* twoFactorChange is the audit image of a second-factor change: what happened, never a secret or a code */
@@ -199,10 +199,10 @@ func (instance *CatalogStorage) RecordTwoFactorChange(runtimeInstance melodycont
 
     actorRuntime := withAuditActor(runtimeInstance, actor)
     if true == created {
-        return instance.recorder.RecordInsert(actorRuntime, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{Change: change})
+        return instance.recorder.RecordInsert(actorRuntime, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{Change: change}, melodyaudit.RecordOptions{})
     }
 
-    return instance.recorder.RecordUpdate(actorRuntime, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{}, &twoFactorChange{Change: change})
+    return instance.recorder.RecordUpdate(actorRuntime, AuditEntityTwoFactorEnrollment, userId, &twoFactorChange{}, &twoFactorChange{Change: change}, melodyaudit.RecordOptions{})
 }
 
 func withAuditActor(runtimeInstance melodycontainercontract.Runtime, actor string) melodycontainercontract.Runtime {

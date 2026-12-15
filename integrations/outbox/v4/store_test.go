@@ -175,20 +175,20 @@ func TestStore_RecordDeliveryAttemptIncrementsPerRowNotClaim(t *testing.T) {
     }
     id := claimed[0].Id
 
-    first, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
+    first, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
-    if false == claimedOk || 1 != first {
-        t.Fatalf("expected the first recorded attempt to return 1 and claimed, got %d claimed=%v", first, claimedOk)
+    if false == first.Claimed || 1 != first.DeliveryAttempts {
+        t.Fatalf("expected the first recorded attempt to return 1 and claimed, got %d claimed=%v", first.DeliveryAttempts, first.Claimed)
     }
 
-    second, _, secondErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
+    second, secondErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != secondErr {
         t.Fatalf("second record: %v", secondErr)
     }
-    if 2 != second {
-        t.Fatalf("expected the second recorded attempt to return 2, got %d", second)
+    if false == second.Claimed || 2 != second.DeliveryAttempts {
+        t.Fatalf("expected the second recorded attempt to return 2 and claimed, got %d claimed=%v", second.DeliveryAttempts, second.Claimed)
     }
 }
 
@@ -208,12 +208,12 @@ func TestStore_RecordDeliveryAttemptReportsUnclaimedWhenNotInFlight(t *testing.T
         t.Fatalf("mark sent: %v", sentErr)
     }
 
-    _, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
+    unclaimed, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
-    if true == claimedOk {
-        t.Fatal("expected a resolved (no longer in-flight) row to report claimed=false")
+    if true == unclaimed.Claimed || 0 != unclaimed.DeliveryAttempts {
+        t.Fatalf("expected a resolved (no longer in-flight) row to report claimed=false and no count, got %d claimed=%v", unclaimed.DeliveryAttempts, unclaimed.Claimed)
     }
 }
 
@@ -240,11 +240,11 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
 
     id := firstClaim[0].Id
 
-    _, staleClaimed, staleRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
+    staleRecord, staleRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != staleRecordErr {
         t.Fatalf("stale record: %v", staleRecordErr)
     }
-    if true == staleClaimed {
+    if true == staleRecord.Claimed {
         t.Fatal("expected the stale claim's RecordDeliveryAttempt to report claimed=false after re-claim")
     }
 
@@ -252,11 +252,11 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
         t.Fatalf("expected the stale mark sent to answer ErrClaimLost, got %v", sentErr)
     }
 
-    _, freshClaimed, freshRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, secondClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
+    freshRecord, freshRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, secondClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != freshRecordErr {
         t.Fatalf("fresh record: %v", freshRecordErr)
     }
-    if false == freshClaimed {
+    if false == freshRecord.Claimed {
         t.Fatal("expected the current owner's RecordDeliveryAttempt to report claimed=true after a stale resolution")
     }
 }
@@ -370,7 +370,7 @@ func TestStore_AnUnchargedRescheduleHandsTheRowBackAsNeverTried(t *testing.T) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
-    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
+    if _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
 
@@ -387,7 +387,7 @@ func TestStore_AnUnchargedRescheduleHandsTheRowBackAsNeverTried(t *testing.T) {
         t.Fatalf("expected neither counter charged, got attempts %d delivery attempts %d", reclaimed[0].Attempts, reclaimed[0].DeliveryAttempts)
     }
 
-    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), reclaimed[0].Id, reclaimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
+    if _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), reclaimed[0].Id, reclaimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record the re-claim's delivery attempt: %v", recordErr)
     }
 
@@ -496,7 +496,7 @@ func TestStore_ReleaseClaimsHandsBackOnlyTheNamedRowsStillClaimedUnderTheToken(t
     }
 
     token := claimed[0].ClaimToken
-    if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, claimed[0].Id, token, RecordDeliveryAttemptOptions{}); nil != recordErr {
+    if _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, claimed[0].Id, token, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record: %v", recordErr)
     }
 
@@ -550,7 +550,7 @@ func markOutboxRowsDead(t *testing.T, store *Store, count int) []int64 {
 
     ids := make([]int64, 0, count)
     for _, pending := range claimed {
-        if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
+        if _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
             t.Fatalf("record: %v", recordErr)
         }
 
@@ -952,7 +952,7 @@ func TestStore_EveryRepositoryDoorRefusesANilRuntime(t *testing.T) {
     store := &Store{}
 
     _, claimErr := store.ClaimDueMessages(nil, ClaimOptions{Limit: bound.Of(1), Visibility: bound.Of(time.Minute)})
-    _, _, recordErr := store.RecordDeliveryAttempt(nil, 1, "token", RecordDeliveryAttemptOptions{})
+    _, recordErr := store.RecordDeliveryAttempt(nil, 1, "token", RecordDeliveryAttemptOptions{})
     _, releaseErr := store.ReleaseClaims(nil, []int64{1}, "token", ReleaseClaimsOptions{})
     _, requeueErr := store.RequeueDead(nil, RequeueDeadOptions{})
     _, pruneErr := store.PruneSent(nil, PruneSentOptions{SentBefore: time.Now()})
@@ -1079,8 +1079,8 @@ func TestStore_TheTableNameIsTheConfigs(t *testing.T) {
             t.Fatalf("expected the claimed row to name its table, got %q", pending.Table)
         }
 
-        if _, recorded, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr || false == recorded {
-            t.Fatalf("record: %v (recorded %v)", recordErr, recorded)
+        if recordResult, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr || false == recordResult.Claimed {
+            t.Fatalf("record: %v (recorded %v)", recordErr, recordResult.Claimed)
         }
     }
 

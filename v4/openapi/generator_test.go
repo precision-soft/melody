@@ -1065,7 +1065,7 @@ func TestGenerate_UnnamedRoutesCarryNoOperationId(t *testing.T) {
 }
 
 func generateRefusal(routes []httpcontract.RouteDefinition, registry *Registry) error {
-    document, generateErr := Generate(GenerateConfig{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
+    document, generateErr := Generate(GenerateOptions{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
     if nil != generateErr && nil != document {
         panic("a refused generation answered a document")
     }
@@ -1077,7 +1077,7 @@ func generateRefusal(routes []httpcontract.RouteDefinition, registry *Registry) 
 func mustGenerate(t *testing.T, info Info, routes []httpcontract.RouteDefinition, registry *Registry) *Document {
     t.Helper()
 
-    document, generateErr := Generate(GenerateConfig{Info: info, RouteDefinitions: routes, Registry: registry})
+    document, generateErr := Generate(GenerateOptions{Info: info, RouteDefinitions: routes, Registry: registry})
     if nil != generateErr {
         t.Fatalf("unexpected generate refusal: %v", generateErr)
     }
@@ -1426,7 +1426,7 @@ func TestGenerate_PublishesTheConfiguredServersTagsAndSecurity(t *testing.T) {
         fakeRoute{name: "thing.read", pattern: "/thing/", methods: []string{"GET"}},
     }
 
-    document, generateErr := Generate(GenerateConfig{
+    document, generateErr := Generate(GenerateOptions{
         Info:             Info{Title: "Example", Version: "1.0.0"},
         RouteDefinitions: routes,
         Servers:          []Server{{Url: "https://api.example.test"}},
@@ -1465,7 +1465,7 @@ func TestGenerate_AnswersARefusalAsAnErrorAndNoDocument(t *testing.T) {
             }
         }()
 
-        document, generateErr = Generate(GenerateConfig{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
+        document, generateErr = Generate(GenerateOptions{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
     }()
 
     if nil == generateErr || nil != document {

@@ -65,7 +65,7 @@ func TestObjectStorage_PutGetExistsPresignDelete(t *testing.T) {
         t.Fatalf("put: %v", putErr)
     }
 
-    exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
+    exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key, storagecontract.StatOptions{})
     if nil != existsErr || false == exists {
         t.Fatalf("expected object to exist: %v %v", exists, existsErr)
     }
@@ -123,7 +123,7 @@ func TestObjectStorage_PutGetExistsPresignDelete(t *testing.T) {
         t.Fatalf("delete: %v", deleteErr)
     }
 
-    existsAfter, _ := melodystorage.For(runtimeInstance, store).Exists(key)
+    existsAfter, _ := melodystorage.For(runtimeInstance, store).Exists(key, storagecontract.StatOptions{})
     if true == existsAfter {
         t.Fatalf("expected object to be gone after delete")
     }
@@ -756,7 +756,7 @@ func TestObjectStorage_RejectedPutPreservesTheStoredObject(t *testing.T) {
             t.Fatalf("%s: expected a body longer than the declared size to be rejected", testCase.name)
         }
 
-        exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
+        exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key, storagecontract.StatOptions{})
         if nil != existsErr || false == exists {
             t.Fatalf("%s: the stored object must survive a rejected put: %v %v", testCase.name, exists, existsErr)
         }
@@ -1151,7 +1151,7 @@ func TestStorage_RefusesAParentSegmentAtEveryDoorBeforeTouchingTheBucket(t *test
     _, statErr := store.Stat(runtimeInstance, key, storagecontract.StatOptions{})
     putErr := store.Put(runtimeInstance, key, strings.NewReader("B"), 1, storagecontract.PutOptions{})
     deleteErr := store.Delete(runtimeInstance, key, storagecontract.DeleteOptions{})
-    _, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
+    _, existsErr := melodystorage.For(runtimeInstance, store).Exists(key, storagecontract.StatOptions{})
     _, presignErr := store.PresignedUrl(runtimeInstance, key, storagecontract.PresignOptions{Expiry: bound.Of(time.Minute)})
     _, unsupportedPresignErr := store.PresignedUrl(runtimeInstance, key, storagecontract.PresignOptions{Method: http.MethodDelete, Expiry: bound.UnlimitedDuration()})
 

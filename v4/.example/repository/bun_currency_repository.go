@@ -355,7 +355,7 @@ func (instance *bunCurrencyRepository) DeleteById(runtimeInstance melodycontaine
 
         deleted = true
 
-        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCurrency, normalizedId, row)
+        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCurrency, normalizedId, row, melodyaudit.RecordOptions{})
     })
     if nil != txErr {
         return false, txErr

@@ -53,10 +53,10 @@ func (instance *lazyRepository) ClaimDueMessages(runtimeInstance containercontra
     return store.ClaimDueMessages(runtimeInstance, options)
 }
 
-func (instance *lazyRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
+func (instance *lazyRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error) {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.RecordDeliveryAttempt")
     if nil != resolveErr {
-        return 0, false, resolveErr
+        return RecordDeliveryAttemptResult{}, resolveErr
     }
 
     return store.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)

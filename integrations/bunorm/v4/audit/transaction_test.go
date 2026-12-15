@@ -53,7 +53,8 @@ func TestTransactionIdFromContext_AnswersZeroWhenNoTransactionWasOpened(t *testi
 func TestBeginTransaction_RefusesExtrasItCanNotEncodeWithoutOpeningAnything(t *testing.T) {
     runtimeInstance := auditTestRuntime(context.Background())
 
-    answeredRuntime, id, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42", Extras: map[string]any{"channel": make(chan int)}})
+    beginResult, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42", Extras: map[string]any{"channel": make(chan int)}})
+    answeredRuntime, id := beginResult.Runtime, beginResult.TransactionId
     if nil == beginErr {
         t.Fatal("expected unencodable extras to be refused")
     }
@@ -78,7 +79,8 @@ func TestBeginTransaction_RefusesExtrasItCanNotEncodeWithoutOpeningAnything(t *t
 func TestBeginTransaction_WrapsAnInsertItCouldNotRun(t *testing.T) {
     runtimeInstance := auditTestRuntime(context.Background())
 
-    answeredRuntime, id, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42"})
+    beginResult, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42"})
+    answeredRuntime, id := beginResult.Runtime, beginResult.TransactionId
     if nil == beginErr {
         t.Fatal("expected an unreachable database to refuse")
     }
@@ -98,7 +100,7 @@ func beginScriptedTransaction(t *testing.T, options TransactionOptions) string {
     scripted := &scriptedDatabase{}
     database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
 
-    if _, _, beginErr := BeginTransaction(auditTestRuntime(context.Background()), database, options); nil != beginErr {
+    if _, beginErr := BeginTransaction(auditTestRuntime(context.Background()), database, options); nil != beginErr {
         t.Fatalf("begin: %v", beginErr)
     }
 
@@ -107,6 +109,42 @@ func beginScriptedTransaction(t *testing.T, options TransactionOptions) string {
     }
 
     return scripted.statements[0]
+}
+
+func TestBeginTransaction_AnswersTheRowIdAndARuntimeCarryingIt(t *testing.T) {
+    scripted := &scriptedDatabase{insertId: 42}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    runtimeInstance := auditTestRuntime(context.Background())
+
+    for name, begin := range map[string]func() (TransactionResult, error){
+        "package": func() (TransactionResult, error) {
+            return BeginTransaction(runtimeInstance, database, TransactionOptions{})
+        },
+        "registry": func() (TransactionResult, error) {
+            return NewRegistry(RegistryConfig{}).BeginTransaction(runtimeInstance, database, TransactionOptions{})
+        },
+    } {
+        beginResult, beginErr := begin()
+        if nil != beginErr {
+            t.Fatalf("%s: begin: %v", name, beginErr)
+        }
+
+        if 42 != beginResult.TransactionId {
+            t.Fatalf("%s: expected the inserted row's id 42, got %d", name, beginResult.TransactionId)
+        }
+
+        if nil == beginResult.Runtime || runtimeInstance == beginResult.Runtime {
+            t.Fatalf("%s: expected a runtime re-based over the transaction", name)
+        }
+
+        if 42 != transactionIdFromContext(beginResult.Runtime.Context()) {
+            t.Fatalf("%s: expected the answered runtime to carry the id 42, got %d", name, transactionIdFromContext(beginResult.Runtime.Context()))
+        }
+
+        if 0 != transactionIdFromContext(runtimeInstance.Context()) {
+            t.Fatalf("%s: expected the caller's runtime to stay unbound", name)
+        }
+    }
 }
 
 func TestBeginTransaction_RecordsTheOptionsActorAndExtras(t *testing.T) {
@@ -131,7 +169,7 @@ func TestRegistry_BeginTransactionAndEnsureSchemaUseTheConfiguredTransactionTabl
     scripted := &scriptedDatabase{}
     database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
 
-    if _, _, beginErr := registry.BeginTransaction(auditTestRuntime(context.Background()), database, TransactionOptions{Actor: "alice"}); nil != beginErr {
+    if _, beginErr := registry.BeginTransaction(auditTestRuntime(context.Background()), database, TransactionOptions{Actor: "alice"}); nil != beginErr {
         t.Fatalf("begin: %v", beginErr)
     }
 

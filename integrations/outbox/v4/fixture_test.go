@@ -358,16 +358,16 @@ func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, op
     return instance.due, nil
 }
 
-func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string, _ RecordDeliveryAttemptOptions) (int, bool, error) {
+func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string, _ RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error) {
     for index := range instance.due {
         if id == instance.due[index].Id {
             instance.due[index].DeliveryAttempts++
 
-            return instance.due[index].DeliveryAttempts, true, nil
+            return RecordDeliveryAttemptResult{DeliveryAttempts: instance.due[index].DeliveryAttempts, Claimed: true}, nil
         }
     }
 
-    return 0, false, nil
+    return RecordDeliveryAttemptResult{}, nil
 }
 
 func (instance *fakeRepository) MarkSent(_ containercontract.Runtime, id int64, _ string, _ MarkSentOptions) error {

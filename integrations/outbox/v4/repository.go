@@ -16,8 +16,8 @@ type Repository interface {
     /* ClaimDueMessages claims up to options.Limit due rows of options.Transport alone, an empty one claiming the rows that name none, hiding them for options.Visibility. */
     ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error)
 
-    /* RecordDeliveryAttempt answers the post-increment count; claimed is false when the row is not held under claimToken. */
-    RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (deliveryAttempts int, claimed bool, err error)
+    /* RecordDeliveryAttempt answers the post-increment count; Claimed is false when the row is not held under claimToken. */
+    RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error)
 
     /* MarkSent, Reschedule and MarkDead are fenced by claimToken and answer ErrClaimLost when the fence matched no row, which the relay reads as a row another instance holds. */
     MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkSentOptions) error
@@ -82,6 +82,12 @@ type ClaimOptions struct {
 
 /* RecordDeliveryAttemptOptions is what one RecordDeliveryAttempt is asked beside the row and its fence; empty today. */
 type RecordDeliveryAttemptOptions struct{}
+
+/* RecordDeliveryAttemptResult is the row's delivery count after the increment, zero with Claimed false when the row is not held under the claim token. */
+type RecordDeliveryAttemptResult struct {
+    DeliveryAttempts int
+    Claimed          bool
+}
 
 /* MarkSentOptions is what one MarkSent is asked beside the row and its fence; empty today. */
 type MarkSentOptions struct{}

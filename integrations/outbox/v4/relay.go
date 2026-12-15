@@ -372,11 +372,10 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     ctx := runtimeInstance.Context()
 
     /* a row that hangs the relay advances only its own poison counter, and a cancelled run still settles it */
-    var deliveryAttempts int
-    var claimed bool
+    var recordResult RecordDeliveryAttemptResult
     recordErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         var writeErr error
-        deliveryAttempts, claimed, writeErr = instance.config.Repository.RecordDeliveryAttempt(resolutionRuntime, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{})
+        recordResult, writeErr = instance.config.Repository.RecordDeliveryAttempt(resolutionRuntime, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{})
 
         return writeErr
     })
@@ -384,12 +383,12 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
         return false, nil, recordErr
     }
 
-    if false == claimed {
+    if false == recordResult.Claimed {
         /* the claim lapsed and another instance owns the row */
         return false, nil, nil
     }
 
-    if deliveryAttempts > instance.config.MaxDeliveryAttempts {
+    if recordResult.DeliveryAttempts > instance.config.MaxDeliveryAttempts {
         /* past the delivery cap the row keeps crashing or hanging the relay before resolve, so it is dead-lettered as poison */
         return false, nil, withoutLostClaim(instance.markDead(runtimeInstance, pending, pending.Attempts, "exceeded max delivery attempts (poison crashing the relay between claim and resolve)"))
     }

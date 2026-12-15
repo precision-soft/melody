@@ -712,7 +712,7 @@ func TestDatabaseResetCommandWithForceReadsThePicturesUnderTheLockBeforeTheDropA
     }
 
     for pictureKey, expected := range map[string]bool{"product/first/0001": false, "product/second/0002": false, "product/unnamed/0004": true} {
-        if exists, _ := pictureStorage.Exists(pictureKey); expected != exists {
+        if exists, _ := pictureStorage.Exists(pictureKey, melodystoragecontract.StatOptions{}); expected != exists {
             t.Fatalf("expected %s held %t after the reset, got %t", pictureKey, expected, exists)
         }
     }

@@ -48,32 +48,38 @@ type TransactionOptions struct {
     Extras map[string]any
 }
 
+/* TransactionResult is the runtime an audited operation records under and the id of the transaction row it wrote, the id the entries recorded under that runtime carry. */
+type TransactionResult struct {
+    Runtime       containercontract.Runtime
+    TransactionId int64
+}
+
 /* BeginTransaction answers the runtime an audited operation records under, the caller's re-based over a context carrying the transaction id; it writes to DefaultTransactionTable, and Registry.BeginTransaction to the registry's RegistryConfig.TransactionTable. */
-func BeginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, options TransactionOptions) (containercontract.Runtime, int64, error) {
+func BeginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, options TransactionOptions) (TransactionResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.BeginTransaction"); nil != nilErr {
-        return runtimeInstance, 0, nilErr
+        return TransactionResult{Runtime: runtimeInstance}, nilErr
     }
 
     return beginTransaction(runtimeInstance, database, DefaultTransactionTable, options)
 }
 
 /* BeginTransaction is the package's BeginTransaction writing to the registry's transaction table. */
-func (instance *Registry) BeginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, options TransactionOptions) (containercontract.Runtime, int64, error) {
+func (instance *Registry) BeginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, options TransactionOptions) (TransactionResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Registry.BeginTransaction"); nil != nilErr {
-        return runtimeInstance, 0, nilErr
+        return TransactionResult{Runtime: runtimeInstance}, nilErr
     }
 
     return beginTransaction(runtimeInstance, database, instance.transactionTable, options)
 }
 
-func beginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, table string, options TransactionOptions) (containercontract.Runtime, int64, error) {
+func beginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, table string, options TransactionOptions) (TransactionResult, error) {
     ctx := runtimeInstance.Context()
 
     encodedExtras := ""
     if 0 != len(options.Extras) {
         payload, marshalErr := json.Marshal(options.Extras)
         if nil != marshalErr {
-            return runtimeInstance, 0, exception.NewError("could not encode audit transaction extras", nil, marshalErr)
+            return TransactionResult{Runtime: runtimeInstance}, exception.NewError("could not encode audit transaction extras", nil, marshalErr)
         }
         encodedExtras = string(payload)
     }
@@ -85,8 +91,11 @@ func beginTransaction(runtimeInstance containercontract.Runtime, database *bun.D
     }
 
     if _, insertErr := databaseFromContext(ctx, database).NewInsert().Model(&transaction).ModelTableExpr(table).Exec(ctx); nil != insertErr {
-        return runtimeInstance, 0, exception.NewError("could not open the audit transaction", map[string]any{"table": table}, insertErr)
+        return TransactionResult{Runtime: runtimeInstance}, exception.NewError("could not open the audit transaction", map[string]any{"table": table}, insertErr)
     }
 
-    return runtime.WithContext(runtimeInstance, context.WithValue(ctx, transactionContextKey{}, transaction.Id)), transaction.Id, nil
+    return TransactionResult{
+        Runtime:       runtime.WithContext(runtimeInstance, context.WithValue(ctx, transactionContextKey{}, transaction.Id)),
+        TransactionId: transaction.Id,
+    }, nil
 }

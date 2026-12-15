@@ -1133,9 +1133,9 @@ type recordRefusingRepository struct {
     refusedId int64
 }
 
-func (instance *recordRefusingRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
+func (instance *recordRefusingRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error) {
     if id == instance.refusedId {
-        return 0, false, errors.New("database unreachable")
+        return RecordDeliveryAttemptResult{}, errors.New("database unreachable")
     }
 
     return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)
@@ -1757,9 +1757,9 @@ type contextCheckingRecordRepository struct {
     cancellingRepository
 }
 
-func (instance *contextCheckingRecordRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
+func (instance *contextCheckingRecordRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error) {
     if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
-        return 0, false, contextErr
+        return RecordDeliveryAttemptResult{}, contextErr
     }
 
     return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)

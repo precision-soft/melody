@@ -61,7 +61,7 @@ func openApiDocumentOverTheRegisteredRoutes(t *testing.T) (*melodyopenapi.Docume
         t.Fatalf("expected the descriptors to pass the boot's check, got %v", verifyErr)
     }
 
-    document, generateErr := melodyopenapi.Generate(melodyopenapi.GenerateConfig{Info: moduleInstance.openApiDocumentInfo(), RouteDefinitions: router.RouteDefinitions(), Registry: moduleInstance.openApiRegistry})
+    document, generateErr := melodyopenapi.Generate(melodyopenapi.GenerateOptions{Info: moduleInstance.openApiDocumentInfo(), RouteDefinitions: router.RouteDefinitions(), Registry: moduleInstance.openApiRegistry})
     if nil != generateErr {
         t.Fatalf("expected the document generated, got %v", generateErr)
     }

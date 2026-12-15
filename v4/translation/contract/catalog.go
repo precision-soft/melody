@@ -11,6 +11,9 @@ type Catalog interface {
     Get(messageId string, domain string) (string, bool)
 }
 
+/* LoadOptions is what one Load is asked beside its runtime; empty today. */
+type LoadOptions struct{}
+
 type Loader interface {
-    Load(runtimeInstance containercontract.Runtime) ([]Catalog, error)
+    Load(runtimeInstance containercontract.Runtime, options LoadOptions) ([]Catalog, error)
 }

@@ -212,6 +212,7 @@ type scriptedDatabase struct {
     execErr    func(query string) error
     begins     int
     commits    int
+    insertId   int64
 }
 
 type widget struct {
@@ -323,5 +324,5 @@ func (instance *scriptedConnection) ExecContext(_ context.Context, query string,
         return scriptedResult{affected: affected}, nil
     }
 
-    return scriptedResult{affected: 1}, nil
+    return scriptedResult{affected: 1, insertId: instance.database.insertId}, nil
 }

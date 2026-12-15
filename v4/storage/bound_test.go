@@ -165,7 +165,7 @@ func TestBound_AViewOverNoStorageRefusesEveryDoor(t *testing.T) {
         object, getErr := boundStorage.Get("key", storagecontract.GetOptions{})
         objectInfo, statErr := boundStorage.Stat("key", storagecontract.StatOptions{})
         deleteErr := boundStorage.Delete("key", storagecontract.DeleteOptions{})
-        exists, existsErr := boundStorage.Exists("key")
+        exists, existsErr := boundStorage.Exists("key", storagecontract.StatOptions{})
         url, presignErr := boundStorage.PresignedUrl("key", storagecontract.PresignOptions{})
 
         for doorName, doorErr := range map[string]error{"Put": putErr, "Get": getErr, "Stat": statErr, "Delete": deleteErr, "Exists": existsErr, "PresignedUrl": presignErr} {

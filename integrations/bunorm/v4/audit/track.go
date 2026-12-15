@@ -31,8 +31,11 @@ type Tracker struct {
     recorder *Recorder
 }
 
+/* TrackOptions is what one Insert, Update or Delete is asked beside the write; empty today. */
+type TrackOptions struct{}
+
 /* Insert runs the insert and records it; a model that is a pointer to a slice records one entry per row with the row's own identifier, so a caller-supplied identifier, which cannot name several rows, is refused beside it before anything is written. */
-func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entity string, entityId string, model any, options TrackOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Insert"); nil != nilErr {
         return nilErr
     }
@@ -51,7 +54,7 @@ func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entit
 
         if false == isSlice {
             /* an autoincrement key is known only after the insert */
-            return instance.recorder.RecordInsert(recordRuntime, entity, instance.resolveEntityId(entityId, model), model)
+            return instance.recorder.RecordInsert(recordRuntime, entity, instance.resolveEntityId(entityId, model), model, RecordOptions{})
         }
 
         for index := 0; index < rows.Len(); index++ {
@@ -60,7 +63,7 @@ func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entit
                 row = row.Addr()
             }
 
-            if recordErr := instance.recorder.RecordInsert(recordRuntime, entity, entityIdFromModel(instance.database, row.Interface()), row.Interface()); nil != recordErr {
+            if recordErr := instance.recorder.RecordInsert(recordRuntime, entity, entityIdFromModel(instance.database, row.Interface()), row.Interface(), RecordOptions{}); nil != recordErr {
                 return recordErr
             }
         }
@@ -114,7 +117,7 @@ func (instance *Tracker) runInTransaction(runtimeInstance containercontract.Runt
     return exception.NewError("audited write transaction failed", map[string]any{"entity": entity, "operation": operation}, transactionErr)
 }
 
-func (instance *Tracker) Update(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+func (instance *Tracker) Update(runtimeInstance containercontract.Runtime, entity string, entityId string, model any, options TrackOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Update"); nil != nilErr {
         return nilErr
     }
@@ -133,12 +136,12 @@ func (instance *Tracker) Update(runtimeInstance containercontract.Runtime, entit
             return exception.NewError("audited update failed", map[string]any{"entity": entity}, updateErr)
         }
 
-        return instance.recorder.RecordUpdate(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before, model)
+        return instance.recorder.RecordUpdate(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before, model, RecordOptions{})
     })
 }
 
 /* Delete records the identifier, the actor and the time of a delete, never the passed model's other fields, which the caller usually leaves zero. An entity whose deleted contents must be recoverable opts into CaptureDeleteBeforeImage. */
-func (instance *Tracker) Delete(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+func (instance *Tracker) Delete(runtimeInstance containercontract.Runtime, entity string, entityId string, model any, options TrackOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Delete"); nil != nilErr {
         return nilErr
     }
@@ -169,7 +172,7 @@ func (instance *Tracker) Delete(runtimeInstance containercontract.Runtime, entit
             return nil
         }
 
-        return instance.recorder.RecordDelete(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before)
+        return instance.recorder.RecordDelete(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before, RecordOptions{})
     })
 }
 

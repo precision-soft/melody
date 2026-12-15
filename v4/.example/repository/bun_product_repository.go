@@ -354,7 +354,7 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
             return asProductReferenceRefusal(updateErr)
         }
 
-        return instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, after)
+        return instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, after, melodyaudit.RecordOptions{})
     })
     if true == errors.Is(txErr, ErrProductVersionConflict) || true == errors.Is(txErr, ErrUnknownCategory) || true == errors.Is(txErr, ErrUnknownCurrency) {
         return found, txErr
@@ -413,7 +413,7 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
             return deleteErr
         }
 
-        if recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityProduct, normalizedId, row); nil != recordErr {
+        if recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityProduct, normalizedId, row, melodyaudit.RecordOptions{}); nil != recordErr {
             return recordErr
         }
 
@@ -483,7 +483,7 @@ func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodyconta
             return updateErr
         }
 
-        if recordErr := instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, &after); nil != recordErr {
+        if recordErr := instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, &after, melodyaudit.RecordOptions{}); nil != recordErr {
             return recordErr
         }
 

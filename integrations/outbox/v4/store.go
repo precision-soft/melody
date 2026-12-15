@@ -461,9 +461,9 @@ func newClaimToken() (string, error) {
 }
 
 /* RecordDeliveryAttempt increments under FOR UPDATE, so a concurrent claimer loses no increment. */
-func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
+func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (RecordDeliveryAttemptResult, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.RecordDeliveryAttempt"); nil != refuseErr {
-        return 0, false, refuseErr
+        return RecordDeliveryAttemptResult{}, refuseErr
     }
 
     ctx := runtimeInstance.Context()
@@ -507,10 +507,10 @@ func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.R
         return updateErr
     })
     if nil != recordErr {
-        return 0, false, exception.NewError("could not record outbox delivery attempt", map[string]any{"id": id}, recordErr)
+        return RecordDeliveryAttemptResult{}, exception.NewError("could not record outbox delivery attempt", map[string]any{"id": id}, recordErr)
     }
 
-    return deliveryAttempts, claimed, nil
+    return RecordDeliveryAttemptResult{DeliveryAttempts: deliveryAttempts, Claimed: claimed}, nil
 }
 
 /* MarkSent records the send time PruneSent judges; every resolution write is guarded on in-flight and the claim token. */

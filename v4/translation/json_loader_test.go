@@ -40,7 +40,7 @@ func TestJsonDirectoryLoader_LoadsDomainsAndLocales(t *testing.T) {
     writeCatalogFile(t, directory, "errors.en.json", `{"not_found": "Not found"}`)
     writeCatalogFile(t, directory, "messages.ro.json", `{"greeting": "Salut"}`)
 
-    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil != loadErr {
         t.Fatalf("unexpected load error: %v", loadErr)
     }
@@ -80,7 +80,7 @@ func TestJsonDirectoryLoader_IgnoresNonJsonFilesAndDirectories(t *testing.T) {
         t.Fatalf("could not create directory entry: %v", mkdirErr)
     }
 
-    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil != loadErr {
         t.Fatalf("unexpected load error: %v", loadErr)
     }
@@ -98,7 +98,7 @@ func TestJsonDirectoryLoader_ACatalogWhoseSuffixIsNotLowerCaseIsAHardError(t *te
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.ro.JSON", `{"greeting": "Salut"}`)
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil == loadErr || false == strings.Contains(loadErr.Error(), "translation file name does not match") {
         t.Fatalf("expected a catalog spelled .JSON refused as misnamed, got %v", loadErr)
     }
@@ -109,7 +109,7 @@ func TestJsonDirectoryLoader_MisnamedJsonFileIsAHardError(t *testing.T) {
     writeCatalogFile(t, directory, "messages.en.json", `{"greeting": "Hello"}`)
     writeCatalogFile(t, directory, "en.json", `{"orphan": "no domain"}`)
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil == loadErr {
         t.Fatalf("expected a hard error for a .json file that does not parse as <domain>.<locale>.json")
     }
@@ -123,7 +123,7 @@ func TestJsonDirectoryLoader_MalformedJsonReturnsError(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{"greeting": `)
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil == loadErr {
         t.Fatalf("expected an error for malformed json")
     }
@@ -137,7 +137,7 @@ func TestJsonDirectoryLoader_MalformedJsonReturnsError(t *testing.T) {
 func TestJsonDirectoryLoader_MissingDirectoryReturnsError(t *testing.T) {
     missing := filepath.Join(t.TempDir(), "does-not-exist")
 
-    _, loadErr := NewJsonDirectoryLoader(missing, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(missing, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil == loadErr {
         t.Fatalf("expected an error for a missing directory")
     }
@@ -149,7 +149,7 @@ func TestJsonDirectoryLoader_NamesTheFileTheMessageAndTheOffset(t *testing.T) {
     writeCatalogFile(t, directory, "errors.ro.json", `{"a_valid": "{n, plural, one {# eroare} other {# erori}}", "c_broken": "{g, select, male {el}}", "b_broken": "{n, plural, one {# eroare} other}"}`)
 
     for attempt := 0; attempt < 20; attempt++ {
-        catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+        catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
         if nil == loadErr {
             t.Fatalf("expected the loader to refuse a plural whose other has no block")
         }
@@ -174,7 +174,7 @@ func TestJsonDirectoryLoader_RefusesTwoFilesSpellingOneLocaleTwoWays(t *testing.
         t.Fatal(writeErr)
     }
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     exceptionError, isExceptionError := loadErr.(*exception.Error)
     if false == isExceptionError || "validation.ro-ro.json" != exceptionError.Context()["file"] || "messages.ro-RO.json" != exceptionError.Context()["otherFile"] {
         t.Fatalf("expected both files named, got %v", loadErr)
@@ -190,7 +190,7 @@ func TestJsonDirectoryLoader_AnswersItsCatalogsInAStableOrder(t *testing.T) {
     }
 
     for attempt := 0; attempt < 20; attempt++ {
-        catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+        catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
         if nil != loadErr || 3 != len(catalogs) || "de" != catalogs[0].Locale() || "en" != catalogs[1].Locale() || "ro" != catalogs[2].Locale() {
             t.Fatalf("expected de, en, ro, got %v (%v)", catalogs, loadErr)
         }
@@ -219,7 +219,7 @@ func TestJsonDirectoryLoader_RefusesADoneContext(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
 
-    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx))
+    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx), translationcontract.LoadOptions{})
     if false == errors.Is(loadErr, context.Canceled) || nil != catalogs {
         t.Fatalf("expected context.Canceled and no catalog, got %v, %v", catalogs, loadErr)
     }
@@ -229,12 +229,12 @@ func TestJsonDirectoryLoader_RefusesADoneContext(t *testing.T) {
     }
 
     missingDirectory := filepath.Join(directory, "missing")
-    _, missingErr := NewJsonDirectoryLoader(missingDirectory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx))
+    _, missingErr := NewJsonDirectoryLoader(missingDirectory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx), translationcontract.LoadOptions{})
     if false == errors.Is(missingErr, context.Canceled) || missingDirectory != exception.FromError(missingErr).Context()["directory"] {
         t.Fatalf("expected the done context refused before the directory is read, got %v", missingErr)
     }
 
-    _, nilErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(nil)
+    _, nilErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(nil, translationcontract.LoadOptions{})
     if nil == nilErr || false == strings.Contains(nilErr.Error(), "the runtime is nil or carries no context") {
         t.Fatalf("expected a nil runtime refused, got %v", nilErr)
     }
@@ -247,7 +247,7 @@ func TestJsonDirectoryLoader_StopsBetweenTwoFilesWhenTheContextEnds(t *testing.T
 
     ctx := &cancelledAfterContext{Context: context.Background(), allowed: 2}
 
-    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx))
+    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(ctx), translationcontract.LoadOptions{})
     if false == errors.Is(loadErr, context.Canceled) || nil != catalogs {
         t.Fatalf("expected the load stopped before the second file with no partial catalog, got %v, %v", catalogs, loadErr)
     }
@@ -264,7 +264,7 @@ type jsonLoaderTypedNilRuntime struct {
 func TestJsonDirectoryLoader_RefusesATypedNilRuntime(t *testing.T) {
     var typedNil *jsonLoaderTypedNilRuntime
 
-    _, loadErr := NewJsonDirectoryLoader(t.TempDir(), JsonDirectoryLoaderConfig{}).Load(typedNil)
+    _, loadErr := NewJsonDirectoryLoader(t.TempDir(), JsonDirectoryLoaderConfig{}).Load(typedNil, translationcontract.LoadOptions{})
     if nil == loadErr || false == strings.Contains(loadErr.Error(), "the runtime is nil or carries no context") {
         t.Fatalf("expected a typed-nil runtime refused, got %v", loadErr)
     }
@@ -279,7 +279,7 @@ func TestJsonDirectoryLoader_RefusesADocumentThatIsNotOneObject(t *testing.T) {
         directory := t.TempDir()
         writeCatalogFile(t, directory, "messages.en.json", content)
 
-        _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+        _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
         melodyErr, isMelodyErr := loadErr.(*exception.Error)
         if false == isMelodyErr || "could not parse the translation file" != melodyErr.Error() || "messages.en.json" != melodyErr.Context()["file"] {
             t.Fatalf("%s: expected the document refused, got %v", content, loadErr)
@@ -291,7 +291,7 @@ func TestJsonDirectoryLoader_RefusesARepeatedMessageId(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{"greeting": "hello", "farewell": "bye", "greeting": "hi"}`)
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     melodyErr, isMelodyErr := loadErr.(*exception.Error)
     if false == isMelodyErr || "translation file repeats a message id" != melodyErr.Error() || "greeting" != melodyErr.Context()["messageId"] {
         t.Fatalf("expected the repeated message id refused, got %v", loadErr)
@@ -302,7 +302,7 @@ func TestJsonDirectoryLoader_RefusesANullMessage(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{"farewell": "bye", "greeting": null}`)
 
-    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    _, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     melodyErr, isMelodyErr := loadErr.(*exception.Error)
     if false == isMelodyErr || "translation file holds a null message" != melodyErr.Error() || "greeting" != melodyErr.Context()["messageId"] {
         t.Fatalf("expected the null message refused, got %v", loadErr)
@@ -313,7 +313,7 @@ func TestJsonDirectoryLoader_AnEmptyObjectIsAnEmptyCatalog(t *testing.T) {
     directory := t.TempDir()
     writeCatalogFile(t, directory, "messages.en.json", `{}`)
 
-    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()))
+    catalogs, loadErr := NewJsonDirectoryLoader(directory, JsonDirectoryLoaderConfig{}).Load(loaderRuntimeUnder(context.Background()), translationcontract.LoadOptions{})
     if nil != loadErr || 1 != len(catalogs) {
         t.Fatalf("expected one empty catalog, got %v %v", catalogs, loadErr)
     }

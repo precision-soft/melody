@@ -340,7 +340,7 @@ func TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLo
     }
     second, _ := fixture.stored(t, "prod-1")
 
-    if exists, _ := bound.Exists(first.PictureKey); true == exists {
+    if exists, _ := bound.Exists(first.PictureKey, melodystoragecontract.StatOptions{}); true == exists {
         t.Fatalf("expected the replaced object %s deleted from the bucket", first.PictureKey)
     }
 
@@ -348,7 +348,7 @@ func TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLo
         t.Fatalf("delete: %d %s", status, body)
     }
 
-    if exists, existsErr := bound.Exists(second.PictureKey); nil != existsErr || true == exists {
+    if exists, existsErr := bound.Exists(second.PictureKey, melodystoragecontract.StatOptions{}); nil != existsErr || true == exists {
         t.Fatalf("expected the picture %s deleted from the bucket with its product, got %v (%v)", second.PictureKey, exists, existsErr)
     }
 }
