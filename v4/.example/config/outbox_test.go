@@ -142,6 +142,7 @@ func TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledB
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerCatalogSchemaService(containerRegistrar{Container: containerInstance})
 
@@ -262,6 +263,7 @@ func TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailed
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerCatalogSchemaService(containerRegistrar{Container: containerInstance})
 

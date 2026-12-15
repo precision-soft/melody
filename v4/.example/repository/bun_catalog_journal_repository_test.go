@@ -12,7 +12,7 @@ func TestBunCatalogJournalRepository_AppendInsertsTheEntryUnderTheSystemActorAnd
 
     instant := time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
 
-    stored, appendErr := newBunCatalogJournalRepository(database).Append(frozenClockRuntime(t, instant), &CatalogJournalEntry{RequestId: "request-1", Action: CatalogJournalActionCreated, Subject: "product", SubjectId: "product-7"})
+    stored, appendErr := newBunCatalogJournalRepository(database, nil).Append(frozenClockRuntime(t, instant), &CatalogJournalEntry{RequestId: "request-1", Action: CatalogJournalActionCreated, Subject: "product", SubjectId: "product-7"})
     if nil != appendErr {
         t.Fatalf("append: %v", appendErr)
     }
@@ -31,7 +31,7 @@ func TestBunCatalogJournalRepository_AppendRefusesAnEntryWithoutItsActionBeforeT
     database, recorder := newFakeBunDatabase()
     t.Cleanup(func() { _ = database.Close() })
 
-    if _, appendErr := newBunCatalogJournalRepository(database).Append(exampleTestRuntime(), &CatalogJournalEntry{Subject: "product", SubjectId: "product-7"}); nil == appendErr || false == strings.Contains(appendErr.Error(), "action is required") {
+    if _, appendErr := newBunCatalogJournalRepository(database, nil).Append(exampleTestRuntime(), &CatalogJournalEntry{Subject: "product", SubjectId: "product-7"}); nil == appendErr || false == strings.Contains(appendErr.Error(), "action is required") {
         t.Fatalf("expected the entry without its action refused, got %v", appendErr)
     }
 

@@ -4,6 +4,7 @@ import (
     "context"
     "time"
 
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     melodyrueidiscache "github.com/precision-soft/melody/integrations/rueidis/v4/cache"
     "github.com/precision-soft/melody/v4/.example/cache"
@@ -244,12 +245,21 @@ func (instance *Module) registerCatalogStorageService(registrar melodyapplicatio
                 return catalogStorageSeeding(persistence.NewCatalogStorage(nil), seedsAccounts, seedsNomenclature), nil
             }
 
-            database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceDatabase)
-            if nil != resolveErr {
-                return nil, repository.MarkCatalogOutage(resolveErr)
+            registry, registryErr := melodycontainer.FromResolver[*melodybunorm.ManagerRegistry](resolver.Runtime().Context(), resolver, serviceDatabaseRegistry)
+            if nil != registryErr {
+                return nil, registryErr
             }
 
-            return catalogStorageSeeding(persistence.NewCatalogStorageAt(database, instance.catalogLocation).WithProductDeletionNotice(productDeletionNotice(outboxStoreFromRuntime)).WithAccountWelcomeNotice(accountWelcomeNotice(outboxStoreFromRuntime)), seedsAccounts, seedsNomenclature), nil
+            markOutage := func(failure error) error {
+                return registry.MarkOutage(databaseManagerName, failure)
+            }
+
+            database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceDatabase)
+            if nil != resolveErr {
+                return nil, markOutage(resolveErr)
+            }
+
+            return catalogStorageSeeding(persistence.NewCatalogStorageAt(database, instance.catalogLocation).WithOutageMarking(markOutage).WithProductDeletionNotice(productDeletionNotice(outboxStoreFromRuntime)).WithAccountWelcomeNotice(accountWelcomeNotice(outboxStoreFromRuntime)), seedsAccounts, seedsNomenclature), nil
         },
         melodycontainer.RegisterOptions{},
     )
@@ -296,12 +306,21 @@ func (instance *Module) registerArchiveStorageService(registrar melodyapplicatio
                 return persistence.NewArchiveStorage(nil), nil
             }
 
-            database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceArchiveDatabase)
-            if nil != resolveErr {
-                return nil, repository.MarkArchiveOutage(resolveErr)
+            registry, registryErr := melodycontainer.FromResolver[*melodybunorm.ManagerRegistry](resolver.Runtime().Context(), resolver, serviceDatabaseRegistry)
+            if nil != registryErr {
+                return nil, registryErr
             }
 
-            return persistence.NewArchiveStorageAt(database, instance.archiveLocation).WithContext(instance.processContext), nil
+            markOutage := func(failure error) error {
+                return registry.MarkOutage(databaseArchiveManagerName, failure)
+            }
+
+            database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceArchiveDatabase)
+            if nil != resolveErr {
+                return nil, markOutage(resolveErr)
+            }
+
+            return persistence.NewArchiveStorageAt(database, instance.archiveLocation).WithContext(instance.processContext).WithOutageMarking(markOutage), nil
         },
         melodycontainer.RegisterOptions{},
     )

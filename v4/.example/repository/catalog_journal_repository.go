@@ -49,5 +49,5 @@ func NewCatalogJournalRepository(storage *persistence.CatalogStorage, catalogSch
         return newInMemoryCatalogJournalRepository(), nil
     }
 
-    return newBunCatalogJournalRepository(storage.Database()), nil
+    return newBunCatalogJournalRepository(storage.Database(), storage.MarkOutage), nil
 }

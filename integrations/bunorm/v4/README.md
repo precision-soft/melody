@@ -190,6 +190,18 @@ reportDatabase, openErr := boundRegistry.Database(ManagerAdminName)
 
 A zero view, or one over no registry, refuses its five error doors with `manager registry is nil`, and its four `Must…` doors panic with that refusal. `MigrationDatabase` takes its hold through the view; the hold is released through `boundRegistry.Registry().CloseMigrationDatabase(name)`, which takes no runtime, as `HasProviderDefinition` and `CloseWithContext` do. The splitter has no view: `splitter.Reader(runtimeInstance)` is one call per query function. The wiring generator refuses a constructor argument of type `bunorm.Bound`, by value or by pointer: bind it inside the method, from the runtime.
 
+### A database that does not answer
+
+`registry.MarkOutage(name, err)` marks a failure of the connection `name` as an infrastructure failure when it says the database does not answer, so the error renderer answers it `503` with `Retry-After`; `registry.IsOutage(name, err)` gives the same judgement as a boolean. The signs are an open failure filed under `ErrDatabaseUnreachable`, `driver.ErrBadConn`, `io.EOF`, `io.ErrUnexpectedEOF`, a `net.Error`, and whatever the connection's provider classifies through `ConnectionFailureClassifier` (the `mysql` provider's invalid connection, the `pgsql` provider's SQLSTATE class 08 and 57P01–57P03). `context.Canceled` and `context.DeadlineExceeded` are never an outage: a caller that left or ran out of time says nothing about the database. Any other failure, `nil` included, comes back as it was. A name the registry holds no definition under, and a nil registry, are judged on the signs alone. Through the bound view the two methods are reached as `boundRegistry.Registry().MarkOutage(name, err)`.
+
+```go
+func (instance *ProductRepository) All(runtimeInstance containercontract.Runtime) (_ []*Product, resultErr error) {
+    defer func() { resultErr = instance.registry.MarkOutage(ManagerCatalogueName, resultErr) }()
+
+    /* ... */
+}
+```
+
 ### Read/write splitting
 
 ```go

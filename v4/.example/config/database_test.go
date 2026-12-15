@@ -269,6 +269,7 @@ func TestRegisterArchiveStorageService_BindsTheProcessContext(t *testing.T) {
         },
         melodycontainer.RegisterOptions{Closer: registryOwnedDatabaseCloser},
     )
+    registerOutageJudgingRegistry(t, serviceContainer)
     moduleInstance.registerArchiveStorageService(&containerRegistrar{Container: serviceContainer})
 
     storage, resolveErr := melodycontainer.FromResolver[*persistence.ArchiveStorage](ctx, serviceContainer, persistence.ServiceArchiveStorage)

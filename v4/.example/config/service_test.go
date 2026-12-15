@@ -22,6 +22,8 @@ import (
     "github.com/precision-soft/melody/v4/.example/reporting"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/subscriber"
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"
@@ -39,6 +41,29 @@ import (
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
+/* registerOutageJudgingRegistry registers the registry the storages take their outage judge from; it opens nothing */
+func registerOutageJudgingRegistry(t *testing.T, containerInstance melodycontainercontract.Container) {
+    t.Helper()
+
+    registry, registryErr := melodybunorm.NewManagerRegistry(
+        []melodybunorm.ProviderDefinition{
+            {Name: databaseManagerName, Provider: melodymysql.NewProvider(melodymysql.ProviderConfig{}), Parameters: melodybunorm.ConnectionParameters{Host: "127.0.0.1", Port: "1", Database: "never", User: "nobody"}, IsDefault: true},
+        },
+        melodybunorm.ManagerRegistryConfig{Logger: melodylogging.NewNopLogger()},
+    )
+    if nil != registryErr {
+        t.Fatalf("build the registry: %v", registryErr)
+    }
+
+    containerInstance.MustRegister(
+        serviceDatabaseRegistry,
+        func(resolver melodycontainercontract.Resolver) (*melodybunorm.ManagerRegistry, error) {
+            return registry, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+}
+
 func TestRegisterCatalogStorageService_ResolvesTheHandleRatherThanCapturingIt(t *testing.T) {
     containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
 
@@ -55,6 +80,7 @@ func TestRegisterCatalogStorageService_ResolvesTheHandleRatherThanCapturingIt(t 
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
 
     storage, storageErr := melodycontainer.FromResolver[*persistence.CatalogStorage](t.Context(), containerInstance, persistence.ServiceCatalogStorage)
@@ -101,6 +127,7 @@ func TestRegisterCatalogStorageService_SeedsTheAccountsInDevelopmentOnly(t *test
                 containerInstance.MustRegister(serviceDatabase, func(resolver melodycontainercontract.Resolver) (*bun.DB, error) {
                     return database, nil
                 }, melodycontainer.RegisterOptions{Closer: registryOwnedDatabaseCloser})
+                registerOutageJudgingRegistry(t, containerInstance)
             }
 
             moduleInstance := moduleWithEnvironment(t, map[string]string{melodyconfig.EnvironmentNameKey: environmentCase.environment})
@@ -170,6 +197,7 @@ func TestRegisterCatalogSchemaService_IsBuiltAtBootWarnsAndAnswersACatalogueItCa
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerCatalogSchemaService(containerRegistrar{Container: containerInstance})
 
@@ -245,6 +273,7 @@ func TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPr
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerCatalogSchemaService(containerRegistrar{Container: containerInstance})
 

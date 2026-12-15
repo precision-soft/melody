@@ -71,10 +71,10 @@ func TestAsReadingAlreadyRecordedHandsBackEveryOtherFailure(t *testing.T) {
 func TestBunCatalogReadingRepository_AnAppendAndACountUnderAUnitOfWorkRideItsTransaction(t *testing.T) {
     for name, statement := range map[string]func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error{
         "append": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            return newBunCatalogReadingRepository(database).Append(runtimeInstance, &CatalogReadingRecord{TakenAt: time.Now().UTC(), Headline: "probe"})
+            return newBunCatalogReadingRepository(database, nil).Append(runtimeInstance, &CatalogReadingRecord{TakenAt: time.Now().UTC(), Headline: "probe"})
         },
         "count": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            _, countErr := newBunCatalogReadingRepository(database).Count(runtimeInstance)
+            _, countErr := newBunCatalogReadingRepository(database, nil).Count(runtimeInstance)
             return countErr
         },
     } {

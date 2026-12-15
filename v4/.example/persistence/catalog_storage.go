@@ -64,6 +64,7 @@ type CatalogStorage struct {
     recorder                *melodyaudit.Recorder
     productDeletionNotice   ProductDeletionNotice
     accountWelcomeNotice    AccountWelcomeNotice
+    outageMarking           func(error) error
     seedsAccounts           bool
     /* the zero value seeds, so a handle nobody marked starts from the example's nomenclature */
     withoutNomenclatureSeed bool
@@ -131,6 +132,22 @@ func (instance *CatalogStorage) WithProductDeletionNotice(notice ProductDeletion
 
 func (instance *CatalogStorage) ProductDeletionNotice() ProductDeletionNotice {
     return instance.productDeletionNotice
+}
+
+/* WithOutageMarking takes the judge of the catalogue's failures, the bunorm registry's MarkOutage over the catalogue's connection */
+func (instance *CatalogStorage) WithOutageMarking(mark func(error) error) *CatalogStorage {
+    instance.outageMarking = mark
+
+    return instance
+}
+
+/* MarkOutage answers the failure marked as an infrastructure failure when it says the catalogue does not answer, and as it was without a judge */
+func (instance *CatalogStorage) MarkOutage(failure error) error {
+    if nil == instance.outageMarking {
+        return failure
+    }
+
+    return instance.outageMarking(failure)
 }
 
 func (instance *CatalogStorage) WithAccountWelcomeNotice(notice AccountWelcomeNotice) *CatalogStorage {

@@ -43,15 +43,16 @@ func (instance *currencyRow) toEntity() *entity.Currency {
 }
 
 func newBunCurrencyRepository(storage *persistence.CatalogStorage) *bunCurrencyRepository {
-    return &bunCurrencyRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder()}
+    return &bunCurrencyRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), markOutage: storage.MarkOutage}
 }
 
 const currencyIdentifierMintLockName = "melody_example_v4_currency.id"
 
 type bunCurrencyRepository struct {
-    database *bun.DB
-    tracker  *melodyaudit.Tracker
-    recorder *melodyaudit.Recorder
+    database   *bun.DB
+    tracker    *melodyaudit.Tracker
+    recorder   *melodyaudit.Recorder
+    markOutage outageMarking
 }
 
 func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
@@ -74,7 +75,7 @@ func (instance *bunCurrencyRepository) seedIfEmpty(runtimeInstance melodycontain
 }
 
 func (instance *bunCurrencyRepository) All(runtimeInstance melodycontainercontract.Runtime) (_ []*entity.Currency, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.All"); nil != refuseErr {
         return nil, refuseErr
@@ -103,7 +104,7 @@ func (instance *bunCurrencyRepository) All(runtimeInstance melodycontainercontra
 }
 
 func (instance *bunCurrencyRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (_ *entity.Currency, _ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.FindById"); nil != refuseErr {
         return nil, false, refuseErr
@@ -145,7 +146,7 @@ func (instance *bunCurrencyRepository) findRowById(runtimeInstance melodycontain
 }
 
 func (instance *bunCurrencyRepository) Create(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.Create"); nil != refuseErr {
         return refuseErr
@@ -197,7 +198,7 @@ func (instance *bunCurrencyRepository) Create(runtimeInstance melodycontainercon
 }
 
 func (instance *bunCurrencyRepository) Update(runtimeInstance melodycontainercontract.Runtime, currency *entity.Currency) (_ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.Update"); nil != refuseErr {
         return false, refuseErr
@@ -238,7 +239,7 @@ func renameQuery(executor bun.IDB, row *currencyRow) *bun.UpdateQuery {
 }
 
 func (instance *bunCurrencyRepository) UpdateQuote(runtimeInstance melodycontainercontract.Runtime, id string, quote entity.RateQuote) (_ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.UpdateQuote"); nil != refuseErr {
         return false, refuseErr
@@ -321,7 +322,7 @@ func updateQuoteQuery(executor bun.IDB, id string, quote entity.RateQuote) *bun.
 }
 
 func (instance *bunCurrencyRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (_ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCurrencyRepository.DeleteById"); nil != refuseErr {
         return false, refuseErr

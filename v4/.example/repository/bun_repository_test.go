@@ -923,11 +923,11 @@ func TestBunRepositories_AReadUnderAUnitOfWorkRidesItsTransaction(t *testing.T) 
             return findErr
         },
         "catalog journal latest": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            _, latestErr := newBunCatalogJournalRepository(database).Latest(runtimeInstance, 5)
+            _, latestErr := newBunCatalogJournalRepository(database, nil).Latest(runtimeInstance, 5)
             return latestErr
         },
         "catalog reading recent": func(database *bun.DB, runtimeInstance melodycontainercontract.Runtime) error {
-            _, recentErr := newBunCatalogReadingRepository(database).Recent(runtimeInstance, 5)
+            _, recentErr := newBunCatalogReadingRepository(database, nil).Recent(runtimeInstance, 5)
             return recentErr
         },
     } {
@@ -990,13 +990,13 @@ func TestRepositoryFamilies_RefuseANilRuntimeUnderTheDoorsOwnNameOnBothTwins(t *
             return newInMemoryUserRepository(true).Create(nil, entity.NewUser("", "probe", "probe@example.test", "digest", []string{entity.RoleUser}))
         },
         "repository.bunCatalogJournalRepository.AppendBatch": func() error {
-            return newBunCatalogJournalRepository(database).AppendBatch(nil, []*CatalogJournalEntry{{Action: CatalogJournalActionCreated, Subject: "category", SubjectId: "cat-1"}})
+            return newBunCatalogJournalRepository(database, nil).AppendBatch(nil, []*CatalogJournalEntry{{Action: CatalogJournalActionCreated, Subject: "category", SubjectId: "cat-1"}})
         },
         "repository.inMemoryCatalogJournalRepository.AppendBatch": func() error {
             return newInMemoryCatalogJournalRepository().AppendBatch(nil, []*CatalogJournalEntry{{Action: CatalogJournalActionCreated, Subject: "category", SubjectId: "cat-1"}})
         },
         "repository.bunCatalogReadingRepository.Count": func() error {
-            _, countErr := newBunCatalogReadingRepository(database).Count(nil)
+            _, countErr := newBunCatalogReadingRepository(database, nil).Count(nil)
             return countErr
         },
         "repository.inMemoryCatalogReadingRepository.Count": func() error {
@@ -1026,7 +1026,7 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
 
     categoryRepository := newBunCategoryRepository(persistence.NewCatalogStorage(database))
     currencyRepository := newBunCurrencyRepository(persistence.NewCatalogStorage(database))
-    journalRepository := newBunCatalogJournalRepository(database)
+    journalRepository := newBunCatalogJournalRepository(database, nil)
 
     category := entity.NewCategory(fmt.Sprintf("cat-unit-probe-%d", probeSuffix), "Unit of work probe")
     rateAsOf := time.Now().UTC().Truncate(time.Second)

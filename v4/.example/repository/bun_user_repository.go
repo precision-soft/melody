@@ -57,7 +57,7 @@ func (instance *userRow) toEntity() *entity.User {
 }
 
 func newBunUserRepository(storage *persistence.CatalogStorage) *bunUserRepository {
-    return &bunUserRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), seedsAccounts: storage.SeedsAccounts(), welcomeNotice: storage.AccountWelcomeNotice()}
+    return &bunUserRepository{database: storage.Database(), tracker: storage.Tracker(), recorder: storage.Recorder(), seedsAccounts: storage.SeedsAccounts(), welcomeNotice: storage.AccountWelcomeNotice(), markOutage: storage.MarkOutage}
 }
 
 const userIdentifierMintLockName = "melody_example_v4_user.id"
@@ -68,6 +68,7 @@ type bunUserRepository struct {
     recorder      *melodyaudit.Recorder
     seedsAccounts bool
     welcomeNotice persistence.AccountWelcomeNotice
+    markOutage    outageMarking
 }
 
 func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainercontract.Runtime) error {
@@ -94,7 +95,7 @@ func (instance *bunUserRepository) seedIfEmpty(runtimeInstance melodycontainerco
 }
 
 func (instance *bunUserRepository) All(runtimeInstance melodycontainercontract.Runtime) (_ []*entity.User, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.All"); nil != refuseErr {
         return nil, refuseErr
@@ -123,7 +124,7 @@ func (instance *bunUserRepository) All(runtimeInstance melodycontainercontract.R
 }
 
 func (instance *bunUserRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (_ *entity.User, _ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.FindById"); nil != refuseErr {
         return nil, false, refuseErr
@@ -143,7 +144,7 @@ func (instance *bunUserRepository) FindById(runtimeInstance melodycontainercontr
 }
 
 func (instance *bunUserRepository) FindByUsername(runtimeInstance melodycontainercontract.Runtime, username string) (_ *entity.User, _ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.FindByUsername"); nil != refuseErr {
         return nil, false, refuseErr
@@ -194,7 +195,7 @@ func (instance *bunUserRepository) findRowById(runtimeInstance melodycontainerco
 }
 
 func (instance *bunUserRepository) Create(runtimeInstance melodycontainercontract.Runtime, user *entity.User) (resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.Create"); nil != refuseErr {
         return refuseErr
@@ -290,7 +291,7 @@ func (instance *bunUserRepository) create(runtimeInstance melodycontainercontrac
 }
 
 func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontract.Runtime, id string, change UserChange, guard UserGuard) (_ *entity.User, _ *entity.User, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.Update"); nil != refuseErr {
         return nil, nil, refuseErr
@@ -395,7 +396,7 @@ func lockUserRow(ctx context.Context, tx bun.IDB, id string) (*userRow, bool, er
 }
 
 func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercontract.Runtime, id string, role string) (_ *entity.User, _ GrantRoleOutcome, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.GrantRole"); nil != refuseErr {
         return nil, GrantRoleAccountAbsent, refuseErr
@@ -467,7 +468,7 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
 }
 
 func (instance *bunUserRepository) DeletedAccountRecorded(runtimeInstance melodycontainercontract.Runtime, id string) (_ bool, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeletedAccountRecorded"); nil != refuseErr {
         return false, refuseErr
@@ -494,7 +495,7 @@ func (instance *bunUserRepository) DeletedAccountRecorded(runtimeInstance melody
 }
 
 func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string, guard UserGuard) (_ *entity.User, resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer instance.markOutage.of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunUserRepository.DeleteById"); nil != refuseErr {
         return nil, refuseErr

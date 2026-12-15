@@ -7,7 +7,7 @@ import (
 )
 
 func PrepareCatalog(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) (resultErr error) {
-    defer markCatalogOutageOf(&resultErr)
+    defer outageMarking(storage.MarkOutage).of(&resultErr)
 
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.PrepareCatalog"); nil != refuseErr {
         return refuseErr

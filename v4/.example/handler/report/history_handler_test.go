@@ -11,6 +11,8 @@ import (
     "testing"
     "time"
 
+    melodypgsql "github.com/precision-soft/melody/integrations/bunorm/pgsql/v4"
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/persistence"
     "github.com/precision-soft/melody/v4/.example/reporting"
@@ -230,7 +232,19 @@ func TestApiHistoryHandler_AnswersAnArchiveThatDoesNotAnswer503WithRetryAfter(t 
     archiveDatabase := bun.NewDB(sql.OpenDB(pgdriver.NewConnector(pgdriver.WithAddr("127.0.0.1:1"), pgdriver.WithInsecure(true), pgdriver.WithUser("example"), pgdriver.WithDatabase("archive"))), pgdialect.New())
     t.Cleanup(func() { _ = archiveDatabase.Close() })
 
-    response := historyDoorResponse(t, cacheInstance, persistence.NewArchiveStorage(archiveDatabase))
+    registry, registryErr := melodybunorm.NewManagerRegistry(
+        []melodybunorm.ProviderDefinition{{Name: "archive", Provider: melodypgsql.NewProvider(melodypgsql.ProviderConfig{}), Parameters: melodybunorm.ConnectionParameters{Host: "127.0.0.1", Port: "1", Database: "archive", User: "example"}, IsDefault: true}},
+        melodybunorm.ManagerRegistryConfig{Logger: melodylogging.NewNopLogger()},
+    )
+    if nil != registryErr {
+        t.Fatalf("build the registry: %v", registryErr)
+    }
+
+    archiveStorage := persistence.NewArchiveStorage(archiveDatabase).WithOutageMarking(func(failure error) error {
+        return registry.MarkOutage("archive", failure)
+    })
+
+    response := historyDoorResponse(t, cacheInstance, archiveStorage)
     if nethttp.StatusServiceUnavailable != response.StatusCode() || "" == response.Headers().Get("Retry-After") {
         t.Fatalf("expected 503 with Retry-After for an archive that refuses the dial, got %d %q", response.StatusCode(), response.Headers().Get("Retry-After"))
     }

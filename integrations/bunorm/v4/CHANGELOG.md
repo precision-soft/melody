@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `outage.go`: `ManagerRegistry.MarkOutage(name, err)` and `ManagerRegistry.IsOutage(name, err)` judge a failure of a named connection as its database not answering, from the driver's and the network's signs, `ErrDatabaseUnreachable` and the connection's `ConnectionFailureClassifier`, never a caller's cancel or deadline; `MarkOutage` marks it as an infrastructure failure, which the error renderer answers `503`, so an application no longer copies the classification to answer a database that is down.
 - `encrypt/migrate.go`, `encrypt/encrypt_database_command.go`: `TableSpecification.Randomize` and the flag `--randomize`, `EncryptDatabaseRandomizeFlagName`, the door that re-seals with a random nonce a deterministic seal already under the target key of a `reencrypt`, a `gcm1` seal over a bound column included; set beside `Deterministic` / `--deterministic`, or outside a re-encryption, it is refused before the first query, naming the field or the flag.
 - `connection_parameters.go`: `ConnectionParameters.Format`, `LogValue` and `MarshalJSON` render the parameters with the password redacted, an empty one left empty, so `%v`, `%+v`, a `slog` attribute and a json document of them no longer carry it in clear.
 - `encrypt/encrypt_database_command.go`: `EncryptDatabaseCommandName`, `melody:encrypt:database`, the bulk command's name when its config names none, a compartment's command being it followed by a colon and the compartment's name.

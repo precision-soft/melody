@@ -58,6 +58,7 @@ func TestRegisterTwoFactorStoreService_ARefusedMigrationIsAskedAgainAtTheNextRes
 
     moduleInstance := moduleWithEnvironment(t, map[string]string{})
     moduleInstance.catalogueWired = true
+    registerOutageJudgingRegistry(t, containerInstance)
     moduleInstance.registerCatalogStorageService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerCatalogSchemaService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerTwoFactorStoreService(containerRegistrar{Container: containerInstance})

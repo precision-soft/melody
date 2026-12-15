@@ -44,10 +44,10 @@ func NewCatalogReadingRepository(storage *persistence.ArchiveStorage) (CatalogRe
 
     migrateErr := migration.EnsureArchiveMigrated(storage.Context(), storage.Database())
     if nil != migrateErr {
-        return nil, MarkArchiveOutage(migrateErr)
+        return nil, storage.MarkOutage(migrateErr)
     }
 
-    return newBunCatalogReadingRepository(storage.Database()), nil
+    return newBunCatalogReadingRepository(storage.Database(), storage.MarkOutage), nil
 }
 
 func validateCatalogReading(reading *CatalogReadingRecord) error {
