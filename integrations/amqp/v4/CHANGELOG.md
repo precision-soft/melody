@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `server_sent_event_backplane.go`: `ServerSentEventBackplaneConfig.DialTimeout` bounds one dial of a `FromDialer` source and its handshake, 30s when left out, at least 1ms, unlimited refused, by ending the context handed to the dialer: a dial past it is answered `amqp sse backplane dial timed out` naming the field under `bound`, a failure the dialer answers as it ends too, a connection answered as it ends is taken, and one answered later is closed off the caller under `CloseTimeout`; a dialer of the application's own honouring only its context, facing a broker that accepts the connection and never answers the handshake, held the pending dial until the backplane closed, every publish refused after its call timeout.
@@ -120,3 +124,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - readme: the server-sent event backplane section names `ServerSentEventBackplaneConfig.CloseTimeout` with its default, the provider's when built through one and 30s otherwise, its minimum and the unlimited refusal, and the sample sets `CallTimeout`.
 - `README.md`, `module.go`: under `BootFailureWarns` a cli process builds the connection at its first use, and `BootFailureFailsBoot` dials in every process, a command included; a broker that does not answer at all holds a boot that builds the connection for `ProviderConfig.DialTimeout`.
 - `README.md` carries the server-sent event backplane's configuration contract; its GoDoc keeps one short line. The readme also states what a later close of a connection answers, and the GoDoc of the transport, the provider and the replay keeps one short line.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/amqp/v4.0.0-rc.1

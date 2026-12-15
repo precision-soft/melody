@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - This major includes every change of the third major, `integrations/awss3/v3`, up to v3.1.0; that history is in the third major's changelog.
@@ -63,3 +67,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - `README.md`: the refusal of a `Region` or a `BootFailure` without `Enabled`; the GoDoc keeps one short line. The GoDoc of `PutSpoolLimit`, `UnknownSizePartSize` and `EnsureBucketOptions` keeps one short line too.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/aws/s3/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/aws/s3/v4.0.0-rc.1

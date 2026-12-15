@@ -6,11 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Removed
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
-- **Breaking** — `message.go`: `TableName` is removed; `DefaultTableName` is the table a store left unconfigured reads and writes, `Store.TableName()` the table one store binds.
-- **Breaking** — `service_resolver.go`: `StoreMustFromContainer` and `RelayMustFromContainer` are removed, their `…FromResolver` forms taking the container as they take a scope.
-- **Breaking** — `service_resolver.go`: `RegisterStoreService`, `RegisterRelayService` and the `ServiceRegistrar` interface they took are removed; the module is the door that registers the store and the relay.
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
 
 ### Added
 
@@ -62,6 +60,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `service_resolver_twin_test.go` is folded into `service_resolver_test.go`, and the tests of `repository.go` move to its own test file.
 - **Behavioural change**: a `ModuleConfig.PruneSentCommand` set beyond `Disabled` without a `ModuleConfig.Store` is refused at registration naming the field and `ModuleConfig.Store`, as a `RelayCommand` without a `Relay` is, where it was ignored.
 
+### Removed
+
+- **Breaking** — `message.go`: `TableName` is removed; `DefaultTableName` is the table a store left unconfigured reads and writes, `Store.TableName()` the table one store binds.
+- **Breaking** — `service_resolver.go`: `StoreMustFromContainer` and `RelayMustFromContainer` are removed, their `…FromResolver` forms taking the container as they take a scope.
+- **Breaking** — `service_resolver.go`: `RegisterStoreService`, `RegisterRelayService` and the `ServiceRegistrar` interface they took are removed; the module is the door that registers the store and the relay.
+
 ### Fixed
 
 - `relay.go`: a first row the transport could not take, whose probe the transport refused on a verdict, is charged as its message's failure even when the probe's own `Reschedule` or `MarkDead` write failed, where it was handed back uncharged as an outage, counting an outage pass and writing the `transportUnavailable` record of an outage the probe had already disproved.
@@ -104,3 +108,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `README.md`, `module.go`: under `BootFailureWarns` a cli process builds the store at its first use, and `BootFailureFailsBoot` builds it in every process, a command included.
 - `README.md`: the order promise is stated as the code keeps it: within one batch, a held row never leaving before the row that held it, and a row written after the hold claimed by the next poll and able to leave first.
 - `README.md`: the fields of a claimed `Pending` row, its fencing token and delivery counters; the GoDoc keeps one short line. The GoDoc of `ErrorBackoff` and `MaintenanceBatchTimeout` keeps one short line too.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/outbox/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/outbox/v4.0.0-rc.1

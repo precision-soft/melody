@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `provider.go`, `mysql_error.go`: `Provider.ProbeConnection`, the `bunorm.ConnectionProber` the read/write splitter requires of a replica's provider: one connection dialled outside the pool over the connector the pool was opened with, its TLS session and post-build hook included, pinged and closed under the probe's bound; a server refusing that connection at its cap, error 1040 (`max_connections`) or 1203 (`max_user_connections`), is answered under `bunorm.ErrProbeInconclusive`, so the splitter does not mark a replica whose pool still serves.
@@ -67,3 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - the long GoDoc of `ModuleConfig`, `PostBuildHook`, `LockerConfig.ReleaseTimeout`, `LockerConfig.Namespace` and `ErrPostBuildHookDroppedTls` keeps one short line, the contract staying in `README.md`.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/mysql/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/mysql/v4.0.0-rc.1

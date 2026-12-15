@@ -2,7 +2,7 @@
 
 Integrations are optional modules that connect Melody to third-party systems (databases, Redis, message brokers, object storage, observability). Each integration is a **separate Go module** with its own version line, so you only pull in what you use.
 
-**v3 is the actively maintained release line.** New integration features land on v3 until the fourth major ships; v1/v2 bindings receive fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)). Every integration also has a **v4** binding, unreleased, built against the fourth major of the framework; the object storage binding moved there from `awss3` to `aws/s3`.
+**v3 is the actively maintained release line.** New integration features land on v3 until the fourth major ships; v1/v2 bindings receive fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)). Every integration also has a **v4** binding, a release candidate (`v4.0.0-rc.1`) built against the fourth major of the framework; the object storage binding moved there from `awss3` to `aws/s3`.
 
 ## Available integrations
 

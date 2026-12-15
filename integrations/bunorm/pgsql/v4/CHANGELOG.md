@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `provider.go`, `pgsql_error.go`: `Provider.ProbeConnection`, the `bunorm.ConnectionProber` the read/write splitter requires of a replica's provider: one connection dialled outside the pool over the connector the pool was opened with, its TLS session and post-build hook included, pinged and closed under the probe's bound; a server refusing that connection at its cap, SQLSTATE 53300 (`too_many_connections`: `max_connections`, a role's or a database's connection limit), is answered under `bunorm.ErrProbeInconclusive`, so the splitter does not mark a replica whose pool still serves.
@@ -69,3 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - `README.md`: `NewLocker`'s refusals of a nil database and an out-of-rule `ReleaseTimeout`; the GoDoc keeps one short line. The readme also documents `IsDuplicateKey`, and the GoDoc of the module, provider, timeout and lock declarations keeps one short line.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/pgsql/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/pgsql/v4.0.0-rc.1

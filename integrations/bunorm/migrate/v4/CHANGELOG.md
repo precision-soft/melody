@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `output.go`: `OutputWarningCode`, `migrate.warning`, and `OutputFailedCode`, `migrate.failed`, the codes a command's json envelope carries its warnings and a failed run's error under.
@@ -65,3 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - `README.md`: what a migration context inherits from the base config, and that it never inherits the base manager pin; the GoDoc keeps one short line. The readme also states how `RunQueries` runs and stops, and the GoDoc of `RunQueries`, `RunnerOptions` and the register doors keeps one short line.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/migrate/v4.0.0-rc.1

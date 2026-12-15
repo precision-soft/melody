@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of the fourth major, `github.com/precision-soft/melody/v4`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair, recorded here and, when an application has to act on it, in [`UPGRADE.md`](.documentation/UPGRADE.md). An application moving from the third major starts at the `v4.0.0-rc.1` section of that guide.
+
 ### Added
 
 - example: `REDIS_USER` and `REDIS_PASSWORD` reach the rueidis connection, so the example runs against a redis that requires AUTH; `.env` declares both empty.
@@ -1291,3 +1295,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - http: the static file server ignores a `Range` header and answers the whole file.
 - godoc: the long contract comments on exported declarations move to the package pages, the GoDoc keeping one short line: `CACHE.md` gains the backend's shared refusal order and the empty payload, `Remember`'s refused options; `CONTAINER.md` the `Lazy` handle's lock and racing first uses; `CLI.md` `DispatchCommand`'s invoked name, writer and error; `EXCEPTION.md` what security and the outbox relay read off the infrastructure mark; `SECURITY.md` the token source, authenticator and hmac secret provider answers, the `Sign` path cut at its first `?`, the raw prefix matcher's trailing slash, the segment matcher's fold, the raw rule's `PUBLIC_ACCESS` refusal and the impersonation token's refusals; `HTTP.md` the cookie deletion's fields, the undecorated cors `500`s, the backplane message decode, the static exclusion list and the confined file's swap window; `APPLICATION.md` the runtime flags' foreign-flag form; `SESSION.md`, `STORAGE.md` and `VALIDATION.md` the storage locking, the future storage
   verbs and the parameterized constraint's purity. Beside these, `SECURITY.md` states the reach `NewRule` names through `Matching`, the exact rule's fold and the segment rule's empty path, `Compile` of the empty configuration, the failed attempt window, the extra second of the hmac and jwt leeway and the whitespace `totp.Verify` strips; `HTTP.md` a later and a typed-nil `Refuse`, the file server's copied config and embedded content tags, `static.VerifyConfig`, `NewRateLimitGate` and the pipeline `Add` refusals; `APPLICATION.md` the route queue drained before the modules' routes; `LOGGING.md` `LogError` without a logger and a failed signal reopen; `CACHE.md` `SetTtl`, `SkipStore` and the `SetMultiple` refusal; `BOUND.md` the `Rule` fields; `EVENT.md` the adapter's `RegisteredEvents` and `AddSubscriber`; `CONTAINER.md` the widened phase reservation; `MESSAGEBUS.md` the in-memory subscriptions; `VALIDATION.md` the constraint registry under concurrency; `EXCEPTION.md` `LogContext`.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/v4.0.0-rc.1

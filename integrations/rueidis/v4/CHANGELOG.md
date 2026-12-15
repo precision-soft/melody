@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `rate_limit.go`: `RateLimiter.Refund(runtimeInstance, key, units, httpcontract.RefundOptions{Window})`, the rate limiter contract's refund, in one script, of the window `RateLimitDecision.Window` named: the counter loses at most what it holds, never below zero, its ttl kept, and an absent or lapsed counter, or one of a later window, is never created nor touched; a `units` below 1 is refused with `httpcontract.ErrRefundUnitsBelowOne` and an empty `Window` with `httpcontract.ErrRefundWindowMissing`, a store failure answered marked.
@@ -141,3 +145,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - `README.md`: what the provider holds and how the application arms credential redaction; the GoDoc keeps one short line. The readme also states the connection close's wait and a lock release without a lease.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/rueidis/v4.0.0-rc.1

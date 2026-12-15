@@ -6,7 +6,7 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 
 ## Versioning policy for breaking changes
 
-**Before the tag.** Every compatibility break of the fourth major lands before its freeze, on 2027-01-15. This document lists each one under `Unreleased`, with the symptom an upgrader sees and the remedy.
+**Before the tag.** Every compatibility break of the fourth major landed before its freeze, on 2026-12-15, the day of its first release candidate, `v4.0.0-rc.1`. This document lists each one under `v4.0.0-rc.1`, with the symptom an upgrader sees and the remedy; until `v4.0.0` a change to the major is a defect repair.
 
 **After `v4.0.0`.** A PATCH repairs a defect, and nothing else ships until the first MINOR. A MINOR adds: a struct field, which is why configuration travels in structs, a function, an optional capability. No exported signature changes, no symbol leaves, and no default that protects is lowered.
 
@@ -26,9 +26,9 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 
 An upgrader who needs the old behaviour of any entry below pins the previous patch release; the remedies here are the supported path forward.
 
-## Unreleased
+## v4.0.0-rc.1
 
-This section covers every change of the fourth major before its first tag, which this major's [`CHANGELOG.md`](../CHANGELOG.md) records under `[Unreleased]`. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers every change of the fourth major up to its first tag, the release candidate `v4.0.0-rc.1`, which this major's [`CHANGELOG.md`](../CHANGELOG.md) records under `[v4.0.0-rc.1]`. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 The fourth major starts from the third: the sections the third major shipped, in the `[v3.14.0]` block of its [`CHANGELOG.md`](../../v3/CHANGELOG.md) and the patch releases after it, are kept here because an application that upgrades from an earlier third-major release meets them too. Each of those is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 

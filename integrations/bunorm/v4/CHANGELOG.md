@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `outage.go`: `ManagerRegistry.MarkOutage(name, err)` and `ManagerRegistry.IsOutage(name, err)` judge a failure of a named connection as its database not answering, from the driver's and the network's signs, `ErrDatabaseUnreachable` and the connection's `ConnectionFailureClassifier`, never a caller's cancel or deadline; `MarkOutage` marks it as an infrastructure failure, which the error renderer answers `503`, so an application no longer copies the classification to answer a database that is down.
@@ -157,3 +161,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Documentation
 
 - `README.md`: the provider contract's ownership, retry context and container-level registry, the splitter's construction refusals; the audit readme the recorder's journaling of a refused async entry and `EnsureSchema` as a boot door; the encrypt readme the key provider's obligations and the module without a database; the GoDoc keeps one short line. The readme also states the registry close of a nil context and `DatabaseUnreachable`'s chain, the audit readme the async close of a spent deadline and the file storage's parked write, and the encrypt readme the command's resolver memo, the candidates' key order and a bound column over the fake cipher.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/v4.0.0-rc.1

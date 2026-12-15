@@ -96,11 +96,11 @@ At a high level, a Melody application is assembled as follows:
 
 ## Versions & project status
 
-Melody ships as three parallel Go module lines, with a fourth in development:
+Melody ships as three parallel Go module lines, with a fourth as a release candidate:
 
 | Version line | Module path                                              | Released              | Latest      | Status                                                                                                                                                                | Supported until                          |
 |--------------|----------------------------------------------------------|-----------------------|-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------|
-| v4           | `github.com/precision-soft/melody/v4` ([`./v4/`](./v4/)) | **Q1 2027** (planned) | —           | In development, unreleased: its API may still break until the freeze on 2027-01-15; the deprecations v3 accumulates are removed there | —                                        |
+| v4           | `github.com/precision-soft/melody/v4` ([`./v4/`](./v4/)) | **Q1 2027** (planned) | v4.0.0-rc.1 | Release candidate since 2026-12-15: its API is frozen and until `v4.0.0` only defect repairs land; the deprecations v3 accumulates are removed there | —                                        |
 | **v3**       | `github.com/precision-soft/melody/v3` ([`./v3/`](./v3/)) | 2026-03-08            | **v3.14.8** | **Stable, actively maintained — use this for new projects.** v3.14.0 is its last feature release; security fixes, patch-level defect fixes and deprecations land here | set the day v4 ships, 18 months after it |
 | v2           | `github.com/precision-soft/melody/v2` ([`./v2/`](./v2/)) | 2026-02-17            | v2.13.5     | Feature-frozen since 2026-08-18 (`v2.13.0`)                                                                                                                           | **2027-09-08**                           |
 | v1           | `github.com/precision-soft/melody` (repository root)     | 2026-01-17            | v1.19.5     | Feature-frozen since 2026-08-18 (`v1.19.0`)                                                                                                                           | **2027-08-17**                           |
@@ -111,7 +111,7 @@ Every end-of-support date in the table is that one rule applied to the release d
 
 Four version lines exist for historical reasons: earlier major versions introduced changes that were not backwards compatible, and each was maintained in parallel. **v3.14.0 is the last feature release of v3; the next features ship in v4 (planned Q1 2027).** Until then v3 keeps receiving security fixes and patch-level defect fixes, and the day v4 ships it enters the 18-month window v1 and v2 are in now. v1 and v2 are feature-frozen and receive patch-level defect and security fixes through the dates in the table above (see [`SECURITY.md`](./SECURITY.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md)). An application moving off a frozen major starts at the "Migrating to v3" section of its upgrade guide: [`.documentation/UPGRADE.md`](./.documentation/UPGRADE.md) for v1, [`v2/.documentation/UPGRADE.md`](./v2/.documentation/UPGRADE.md) for v2.
 
-Within v3, evolution follows the standard Go approach: APIs that need to change are first marked with a `/* Deprecated: ... */` doc comment and kept working, and the breaking changes they lead to land in **v4**, in development under [`./v4/`](./v4/) and planned for Q1 2027.
+Within v3, evolution follows the standard Go approach: APIs that need to change are first marked with a `/* Deprecated: ... */` doc comment and kept working, and the breaking changes they lead to land in **v4**, a release candidate under [`./v4/`](./v4/) since 2026-12-15, with `v4.0.0` planned for Q1 2027.
 
 The version lines are intentionally **self-contained duplicates** rather than shared code, so that every module and integration binds to exactly one framework version. **This duplication is by design and is not to be consolidated.**
 

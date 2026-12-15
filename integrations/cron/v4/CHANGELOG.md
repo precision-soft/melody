@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `tick_dedup.go`, `runner_command.go`, `module.go`: `Run` writes one warning, `TickDedupLockerNotSharedLeaseBootWarningName` (`cron.tickDedup.lockerNotSharedLease`), when the tick dedup's locker does not answer `lockcontract.SharedLeaseLocker`, naming the locker's type, the type it resolved to, the window and where the locker came from, a locker that fails or panics when asked writing `cron.tickDedup.lockerAskFailed` instead; the warning of a runner without a locker carries the code `TickDedupNoLockerBootWarningName` (`cron.tickDedup.noLocker`), its message unchanged; the module declares the codes, so `MELODY_BOOT_WARNINGS_IGNORED` leaves any of them out.
@@ -124,3 +128,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - configuration: the GoDoc of `EntryConfig` states that a nil `Schedule`, like a field left out, runs the entry every minute, where it said the field was required.
 - `README.md`: under `--once` every invocation is a `Run` and writes its warnings, `MELODY_BOOT_WARNINGS_IGNORED` naming the code being the door.
 - `README.md`: `EntryConfig.Arguments` beside `Command`, and `RunnerConfig.Dialect`'s crontab and kubernetes day-field rules; the GoDoc keeps one short line. The readme also states `Configuration.InTimezone`, `RunnerConfig.ClockJumpResetThreshold`, the concurrent runs and the shutdown window, the module's `Configuration` and `Runner` refusals and `ShellQuoteIfNeeded`.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/cron/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/cron/v4.0.0-rc.1

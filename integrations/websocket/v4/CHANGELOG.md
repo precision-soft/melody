@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `StreamHandlerConfig.ConnectionOptions` and `StreamConnectionOptions{WriteTimeout}`: one connection's own write timeout, absent the handler's, judged by its rule and refused before the upgrade naming `StreamConnectionOptions.WriteTimeout`; the ping's write grace follows it.
@@ -47,3 +51,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `README.md`: the refusals answered before the hub name the `405` of a method other than `GET`.
 - the long GoDoc of `StreamHandlerConfig.IdleTimeout` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Send` and the module's `RegisterHttpRoutes`.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/websocket/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/websocket/v4.0.0-rc.1

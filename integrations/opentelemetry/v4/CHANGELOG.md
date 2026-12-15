@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
+
+The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
+
 ### Added
 
 - `module.go`: the module declares the boot warning `opentelemetry.metricsRouteUncovered` (`MetricsRouteUncoveredBootWarningName`) and adds it, through the framework's `HttpRouteBootWarningModule`, when it registers the metrics route on a path no access rule names, the claiming firewall's control or the global one deciding, a `PUBLIC_ACCESS` rule naming the path counting as a cover and the public fallback over every path or the firewall's whole prefix not, naming `path`, `route` and the `firewall`, with `reach: unknown` when a matcher that is no prefix may select the path first; `MELODY_BOOT_WARNINGS_IGNORED` silences it.
@@ -74,3 +78,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `README.md`: the version lines name the third major's own module, `integrations/opentelemetry/v3`; the teardown applies no reserve of its own when the teardown has no deadline, where the caveat promised five seconds; an `Insecure` export ignores the vendor's certificate keys.
 - README: the metrics route is registered with no access rule, so the application covers `MetricsPath` with a firewall or an access-control rule, or serves it on a listener only scrapers reach; the tests of `otlp/sampling.go` move to its own test file.
 - the long GoDoc of `Config`, `NewTracerProvider` and the module's `CloseWithContext` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Sampling`, `SampleNone`, the propagators, the handler decorators and the prometheus close.
+
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v4.0.0-rc.1...HEAD
+
+[v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/opentelemetry/v4.0.0-rc.1

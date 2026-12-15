@@ -16,7 +16,9 @@ func TestBuildVersion_AnswersTheLinkedVersion(t *testing.T) {
         t.Fatalf("expected the version to keep its leading v, got %q", buildVersionValue)
     }
 
-    if 2 != strings.Count(buildVersionValue, ".") {
+    releaseVersionValue, _, _ := strings.Cut(buildVersionValue, "-")
+
+    if 2 != strings.Count(releaseVersionValue, ".") {
         t.Fatalf("expected a three-part semantic version, got %q", buildVersionValue)
     }
 }

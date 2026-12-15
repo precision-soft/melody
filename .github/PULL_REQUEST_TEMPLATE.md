@@ -4,7 +4,7 @@ What does this change do, and why?
 
 # Version line
 
-- [ ] v4 (in development, unreleased: features and breaking changes before the 2027-01-15 freeze)
+- [ ] v4 (release candidate since the 2026-12-15 freeze: defect repairs only until `v4.0.0`)
 - [ ] v3 (new features up to v3.14.0, fixes)
 - [ ] v2 (patch-level defect / security fix only)
 - [ ] v1 (patch-level defect / security fix only)

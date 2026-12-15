@@ -4,9 +4,9 @@ This document describes local development, testing, and contribution rules for M
 
 ## Versioning and where to make changes
 
-Melody ships as three parallel Go module lines, with a fourth in development (see the [`README.md`](./README.md#versions--project-status)):
+Melody ships as three parallel Go module lines, with a fourth as a release candidate (see the [`README.md`](./README.md#versions--project-status)):
 
-- **v4** (`./v4/`) — in development, unreleased. Its breaking changes land before its freeze on 2027-01-15, each recorded in [`v4/.documentation/UPGRADE.md`](./v4/.documentation/UPGRADE.md) and its `CHANGELOG.md` under `[Unreleased]`; the tag is planned for Q1 2027.
+- **v4** (`./v4/`) — release candidate `v4.0.0-rc.1` since 2026-12-15, the day its API froze. Its breaking changes are recorded in [`v4/.documentation/UPGRADE.md`](./v4/.documentation/UPGRADE.md) and its `CHANGELOG.md` under `[v4.0.0-rc.1]`; until `v4.0.0`, planned for Q1 2027, only defect repairs land.
 - **v3** (`./v3/`) — stable, actively maintained. **New features go here up to v3.14.0, its last feature release;** after it v3 receives security fixes and patch-level defect fixes, and new features target v4 (planned Q1 2027).
 - **v2** (`./v2/`) and **v1** (repository root) — maintenance mode.
 
