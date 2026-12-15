@@ -354,15 +354,15 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
     )
 
     releaseCallbackChannel := make(chan struct{})
+    callbackEnteredChannel := make(chan struct{}, 1)
 
     var callbackCalls int64
     callback := func(runtimeInstance containercontract.Runtime, _ *RememberItem) (any, error) {
         atomic.AddInt64(&callbackCalls, 1)
+        callbackEnteredChannel <- struct{}{}
         <-releaseCallbackChannel
         return "value", nil
     }
-
-    startTime := time.Now()
 
     resultChannelA := make(chan error, 1)
     go func() {
@@ -375,7 +375,12 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
         resultChannelA <- err
     }()
 
-    time.Sleep(10 * time.Millisecond)
+    select {
+    case <-callbackEnteredChannel:
+    case <-time.After(10 * time.Second):
+        close(releaseCallbackChannel)
+        t.Fatalf("expected caller A to enter the callback")
+    }
 
     resultChannelB := make(chan error, 1)
     go func() {
@@ -388,7 +393,18 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
         resultChannelB <- err
     }()
 
-    time.Sleep(20 * time.Millisecond)
+    var errB error
+    select {
+    case errB = <-resultChannelB:
+    case <-time.After(10 * time.Second):
+        close(releaseCallbackChannel)
+        t.Fatalf("expected caller B to time out while the callback is held")
+    }
+
+    if nil == errB || false == strings.Contains(errB.Error(), "cache remember wait timed out") {
+        close(releaseCallbackChannel)
+        t.Fatalf("expected timeout error for caller B, got %v", errB)
+    }
 
     resultChannelC := make(chan any, 1)
     resultChannelCErr := make(chan error, 1)
@@ -396,28 +412,21 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
         value, err := Remember(
             For(testRuntime(), cacheManager),
             "product.3",
-            RememberOptions{Ttl: bound.Of(time.Minute), WaitTimeout: bound.Of(150 * time.Millisecond), Detached: true},
+            RememberOptions{Ttl: bound.Of(time.Minute), WaitTimeout: bound.Of(5 * time.Second), Detached: true},
             callback,
         )
         resultChannelC <- value
         resultChannelCErr <- err
     }()
 
-    elapsedUntilRelease := time.Since(startTime)
-    if 120*time.Millisecond > elapsedUntilRelease {
-        time.Sleep(120*time.Millisecond - elapsedUntilRelease)
-    }
+    /* C must join the flight B left, not read the value stored after the release */
+    waitForRememberItemWaiters(t, "product.3", 2)
 
     close(releaseCallbackChannel)
 
     errA := <-resultChannelA
     if nil != errA {
         t.Fatalf("unexpected error for caller A: %v", errA)
-    }
-
-    errB := <-resultChannelB
-    if nil == errB {
-        t.Fatalf("expected timeout error for caller B")
     }
 
     errC := <-resultChannelCErr
@@ -503,11 +512,10 @@ func TestRemember_CancelableLateJoinerIsNotPoisonedByCanceledCall(t *testing.T) 
         joinerErrChannel <- err
     }()
 
-    time.Sleep(20 * time.Millisecond)
-    close(holdLeader)
-
+    /* the joiner answers while the canceled leader is still held, so it cannot have waited on that flight */
     joinerValue := <-joinerValueChannel
     joinerErr := <-joinerErrChannel
+    close(holdLeader)
 
     if nil != joinerErr {
         t.Fatalf("late joiner inherited the canceled call's poison: %v", joinerErr)
@@ -664,7 +672,7 @@ func TestRemember_AConfigurationOfOnlyTheTtlKeepsStampedeProtection(t *testing.T
         joinerResultChannel <- err
     }()
 
-    time.Sleep(20 * time.Millisecond)
+    waitForRememberItemWaiters(t, "zero.value.option", 2)
 
     close(releaseCallbackChannel)
 
@@ -715,7 +723,12 @@ func TestRemember_ADeliberateProtectionOffWithZeroWaitIsNotCoalesced(t *testing.
         }()
     }
 
-    time.Sleep(50 * time.Millisecond)
+    /* a caller arriving after the release would read the stored value, so both must be inside the callback first */
+    deadline := time.Now().Add(10 * time.Second)
+    for 2 != atomic.LoadInt64(&callbackCalls) && true == time.Now().Before(deadline) {
+        time.Sleep(time.Millisecond)
+    }
+
     close(releaseCallbackChannel)
     waitGroup.Wait()
 
@@ -1579,7 +1592,7 @@ func TestRemember_ACanceledCallerContextEndsThatWaitAndLeavesTheFlightForTheOthe
         abandonedErrorChannel <- err
     }()
 
-    time.Sleep(50 * time.Millisecond)
+    waitForRememberItemWaiters(t, "report.daily", 2)
 
     cancelAbandoned()
 
@@ -2158,7 +2171,7 @@ func TestRemember_AnUnlimitedWaitIsHandedTheLeadersValue(t *testing.T) {
         joinerErr <- err
     }()
 
-    time.Sleep(20 * time.Millisecond)
+    waitForRememberItemWaiters(t, "unlimited.wait", 2)
     close(release)
 
     if err := <-joinerErr; nil != err {

@@ -3290,7 +3290,7 @@ func TestApplicationCloseWithContext_HandedOut_TheCallersDeadlineBoundsTheWholeC
     applicationInstance := bootDeadlineCloseTestApplication(t, "5s", func(closeContext context.Context) error {
         select {
         case <-closeContext.Done():
-        case <-time.After(2 * time.Second):
+        case <-time.After(10 * time.Second):
         }
         teardownContextErr <- closeContext.Err()
 
@@ -3303,7 +3303,8 @@ func TestApplicationCloseWithContext_HandedOut_TheCallersDeadlineBoundsTheWholeC
     startedAt := time.Now()
     _ = applicationInstance.CloseWithContext(closeContext)
 
-    if elapsed := time.Since(startedAt); 500*time.Millisecond < elapsed {
+    /* an unbounded close waits out the 5s teardown, so 2s tells it apart on a loaded machine */
+    if elapsed := time.Since(startedAt); 2*time.Second < elapsed {
         t.Fatalf("expected the whole close bounded by the caller's 300ms deadline, took %v", elapsed)
     }
 

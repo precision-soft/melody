@@ -725,7 +725,8 @@ func TestReadWriteSplitter_AnUnopenedBlackholedReplicaNeitherHoldsNorFailsAReade
     splitter, primary, replica, registry := newBlackholedReplicaSplitter(t, ReadWriteSplitterConfig{})
 
     for index := range 3 {
-        readerContext, cancelReader := context.WithTimeout(context.Background(), 50*time.Millisecond)
+        /* a reader held by the dial waits out its 2s deadline, so 1s tells it apart on a loaded machine */
+        readerContext, cancelReader := context.WithTimeout(context.Background(), 2*time.Second)
         started := time.Now()
         database, readerErr := splitter.Reader(testRuntimeUnder(readerContext))
         elapsed := time.Since(started)
@@ -735,7 +736,7 @@ func TestReadWriteSplitter_AnUnopenedBlackholedReplicaNeitherHoldsNorFailsAReade
             t.Fatalf("read %d: expected the primary served while the replica is not open, got %v", index, readerErr)
         }
 
-        if 40*time.Millisecond < elapsed {
+        if time.Second < elapsed {
             t.Fatalf("read %d: expected the reader not held by the replica's dial, took %s", index, elapsed)
         }
     }

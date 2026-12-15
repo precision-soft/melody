@@ -1869,13 +1869,14 @@ func TestNewLeaderGate_RefusesAStopRenewalLimitBelowTheRefreshInterval(t *testin
 func TestLeaderGate_ACleanWindDownUnderRenewalCallsNoOnLost(t *testing.T) {
     runContext, cancel := context.WithCancel(context.Background())
 
+    /* the wind-down outlasts the ttl, and three renewals fit before each demotion instant */
     var lost atomic.Bool
-    config := fastGateConfig(bound.Of(40 * time.Millisecond))
-    config.RefreshInterval = bound.Of(10 * time.Millisecond)
+    config := fastGateConfig(bound.Of(time.Second))
+    config.RefreshInterval = bound.Of(250 * time.Millisecond)
     config.OnElected = func(termRuntime containercontract.Runtime) {
         cancel()
         <-termRuntime.Context().Done()
-        time.Sleep(60 * time.Millisecond)
+        time.Sleep(1500 * time.Millisecond)
     }
     config.OnLost = func(containercontract.Runtime, error) {
         lost.Store(true)

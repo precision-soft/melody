@@ -283,25 +283,51 @@ func TestRedactUrlUserInfoInText_AGoSqlDsnPasswordHoldingASpaceIsRedacted(t *tes
 }
 
 func TestRedactUrlUserInfoInText_ALongHostileLineIsRedactedInLinearTime(t *testing.T) {
-    for _, testCase := range []struct {
-        name string
-        text string
-    }{
-        {"go sql driver addresses after short words", strings.Repeat("a@/ ", 64<<10)},
-        {"go sql driver addresses in one word", strings.Repeat("a@/", 85<<10)},
-        {"urls whose authority holds a colon", strings.Repeat("a://b:c ", 128<<10) + "@"},
-    } {
-        startedAt := time.Now()
-        redacted := RedactUrlUserInfoInText(testCase.text)
-        elapsed := time.Since(startedAt)
-
-        /* linear work takes tens of milliseconds, under -race about a second */
-        if 10*time.Second < elapsed {
-            t.Fatalf("%s: expected %d bytes redacted in linear time, took %v", testCase.name, len(testCase.text), elapsed)
-        }
+    timed := func(name string, text string) time.Duration {
+        redacted := ""
+        elapsed := measuredCpuTime(
+            func() {
+                redacted = RedactUrlUserInfoInText(text)
+            },
+        )
 
         if "" == redacted {
-            t.Fatalf("%s: expected the text answered", testCase.name)
+            t.Fatalf("%s: expected the text answered", name)
+        }
+
+        return elapsed
+    }
+
+    for _, testCase := range []struct {
+        name   string
+        unit   string
+        repeat int
+        tail   string
+    }{
+        {"go sql driver addresses after short words", "a@/ ", 64 << 10, ""},
+        {"go sql driver addresses in one word", "a@/", 85 << 10, ""},
+        {"urls whose authority holds a colon", "a://b:c ", 128 << 10, "@"},
+    } {
+        quarterText := strings.Repeat(testCase.unit, testCase.repeat/4) + testCase.tail
+        text := strings.Repeat(testCase.unit, testCase.repeat) + testCase.tail
+
+        /* cpu time, best of three; 4x the text costs 4x linear, 16x quadratic */
+        quarter := time.Hour
+        for attempt := 0; attempt < 3; attempt = attempt + 1 {
+            if elapsed := timed(testCase.name, quarterText); elapsed < quarter {
+                quarter = elapsed
+            }
+        }
+
+        whole := time.Hour
+        for attempt := 0; attempt < 3 && 10*quarter < whole; attempt = attempt + 1 {
+            if elapsed := timed(testCase.name, text); elapsed < whole {
+                whole = elapsed
+            }
+        }
+
+        if 10*quarter < whole {
+            t.Fatalf("%s: expected %d bytes redacted in linear time, took %v against %v for a quarter of them", testCase.name, len(text), whole, quarter)
         }
     }
 }

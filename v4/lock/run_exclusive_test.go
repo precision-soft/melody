@@ -541,8 +541,9 @@ func (instance *slowSucceedingRefreshLock) Refresh(runtimeInstance containercont
 }
 
 func TestRunExclusive_ASlowButSuccessfulRenewalDoesNotLoseTheLease(t *testing.T) {
-    ttl := 400 * time.Millisecond
-    locker := &slowSucceedingRefreshLocker{delay: 60 * time.Millisecond}
+    /* the renewal lands 200ms before the demotion instant, wide enough for a loaded machine */
+    ttl := 2 * time.Second
+    locker := &slowSucceedingRefreshLocker{delay: 300 * time.Millisecond}
 
     completed := false
 
@@ -552,7 +553,7 @@ func TestRunExclusive_ASlowButSuccessfulRenewalDoesNotLoseTheLease(t *testing.T)
         "worker:slow-store",
         ExclusiveOptions{Ttl: bound.Of(ttl)},
         func(runtimeInstance containercontract.Runtime) error {
-            time.Sleep(time.Second)
+            time.Sleep(5 * time.Second / 2)
             completed = true
 
             return nil
@@ -1361,12 +1362,12 @@ func TestRunExclusive_StopsRenewingPastTheStopRenewalLimit(t *testing.T) {
     locker := &countingRefreshLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}
 
     var pastLimit int64
-    _, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:past-limit", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond), StopRenewalLimit: bound.Of(60 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+    _, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:past-limit", ExclusiveOptions{Ttl: bound.Of(800 * time.Millisecond), StopRenewalLimit: bound.Of(1200 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
         cancelParent()
 
-        time.Sleep(100 * time.Millisecond)
+        time.Sleep(2400 * time.Millisecond)
         pastLimit = locker.refreshes()
-        time.Sleep(100 * time.Millisecond)
+        time.Sleep(1200 * time.Millisecond)
 
         return nil
     })
@@ -1553,8 +1554,18 @@ func TestResolveSessionProbeInterval_DefaultsMinimumUnlimitedAndALeaseTtl(t *tes
 func TestRunExclusive_ASessionLockIsProbedAtTheConfiguredInterval(t *testing.T) {
     locker := &refreshRecordingLocker{inner: &sessionStyleLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}}
 
-    ran, runErr := RunExclusive(testRuntime(), locker, "session-probe", ExclusiveOptions{Ttl: bound.UnlimitedDuration(), ProbeInterval: bound.Of(5 * time.Millisecond)}, func(containercontract.Runtime) error {
-        time.Sleep(60 * time.Millisecond)
+    /* each probe may take its whole interval, so the interval is wide; the deadline stays far below the 15s default */
+    probeInterval := 100 * time.Millisecond
+
+    ran, runErr := RunExclusive(testRuntime(), locker, "session-probe", ExclusiveOptions{Ttl: bound.UnlimitedDuration(), ProbeInterval: bound.Of(probeInterval)}, func(containercontract.Runtime) error {
+        waitUntil(
+            t,
+            5*time.Second,
+            func() bool {
+                return 2 <= len(locker.refreshTtls())
+            },
+            "expected a 100ms probe to refresh at least twice in 5s",
+        )
 
         return nil
     })
@@ -1564,10 +1575,10 @@ func TestRunExclusive_ASessionLockIsProbedAtTheConfiguredInterval(t *testing.T) 
 
     refreshTtls := locker.refreshTtls()
     if 2 > len(refreshTtls) {
-        t.Fatalf("expected a 5ms probe to refresh at least twice in 60ms, got %d", len(refreshTtls))
+        t.Fatalf("expected a 100ms probe to refresh at least twice in 5s, got %d", len(refreshTtls))
     }
 
-    if wanted := bound.Of(sessionProbeTtlFactor * 5 * time.Millisecond); wanted != refreshTtls[0] {
+    if wanted := bound.Of(sessionProbeTtlFactor * probeInterval); wanted != refreshTtls[0] {
         t.Fatalf("expected each probe to write twice its interval, got %s", refreshTtls[0])
     }
 }

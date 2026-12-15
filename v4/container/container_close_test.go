@@ -2853,32 +2853,60 @@ func TestTeardownCloseOrder_TwoIndependentRingsCloseLatestFirst(t *testing.T) {
 }
 
 func TestTeardownCloseOrder_HundredsOfRingsCloseInMilliseconds(t *testing.T) {
-    const ringCount = 400
+    const smallRingCount = 100
+    const largeRingCount = 4 * smallRingCount
 
-    nodeKeys := make([]string, 0, 2*ringCount)
-    edges := make(map[string]map[string]struct{}, 2*ringCount)
-    creationOrderOf := make(map[string]int, 2*ringCount)
+    drain := func(ringCount int) time.Duration {
+        nodeKeys := make([]string, 0, 2*ringCount)
+        edges := make(map[string]map[string]struct{}, 2*ringCount)
+        creationOrderOf := make(map[string]int, 2*ringCount)
 
-    for ringIndex := 0; ringIndex < ringCount; ringIndex = ringIndex + 1 {
-        first := fmt.Sprintf("service:ring.%d.a", ringIndex)
-        second := fmt.Sprintf("service:ring.%d.b", ringIndex)
-        nodeKeys = append(nodeKeys, first, second)
-        edges[first] = map[string]struct{}{second: {}}
-        edges[second] = map[string]struct{}{first: {}}
-        creationOrderOf[first] = 2 * ringIndex
-        creationOrderOf[second] = 2*ringIndex + 1
+        for ringIndex := 0; ringIndex < ringCount; ringIndex = ringIndex + 1 {
+            first := fmt.Sprintf("service:ring.%d.a", ringIndex)
+            second := fmt.Sprintf("service:ring.%d.b", ringIndex)
+            nodeKeys = append(nodeKeys, first, second)
+            edges[first] = map[string]struct{}{second: {}}
+            edges[second] = map[string]struct{}{first: {}}
+            creationOrderOf[first] = 2 * ringIndex
+            creationOrderOf[second] = 2*ringIndex + 1
+        }
+
+        var closeOrder []string
+        var cycleNodeKeys []string
+        elapsed := measuredCpuTime(
+            func() {
+                closeOrder, _, cycleNodeKeys = teardownCloseOrder(nodeKeys, edges, creationOrderOf)
+            },
+        )
+
+        if 2*ringCount != len(closeOrder) || 2*ringCount != len(cycleNodeKeys) {
+            t.Fatalf("expected every ring member closed and reported, got %d closed and %d reported", len(closeOrder), len(cycleNodeKeys))
+        }
+
+        return elapsed
     }
 
-    startedAt := time.Now()
-    closeOrder, _, cycleNodeKeys := teardownCloseOrder(nodeKeys, edges, creationOrderOf)
-    elapsed := time.Since(startedAt)
+    /* cpu time, best of seven; 4x the rings costs 16x quadratic, 64x cubic */
+    fastest := func(ringCount int) time.Duration {
+        best := time.Hour
+        for attempt := 0; attempt < 7; attempt = attempt + 1 {
+            if elapsed := drain(ringCount); elapsed < best {
+                best = elapsed
+            }
+        }
 
-    if 2*ringCount != len(closeOrder) || 2*ringCount != len(cycleNodeKeys) {
-        t.Fatalf("expected every ring member closed and reported, got %d closed and %d reported", len(closeOrder), len(cycleNodeKeys))
+        return best
     }
 
-    if 500*time.Millisecond < elapsed {
-        t.Fatalf("expected %d rings to drain within 500ms, took %s", ringCount, elapsed)
+    small := fastest(smallRingCount)
+    large := fastest(largeRingCount)
+
+    if 0 >= small {
+        small = time.Microsecond
+    }
+
+    if 32*small < large {
+        t.Fatalf("expected %d rings to drain in at most 32x the time of %d, took %s against %s", largeRingCount, smallRingCount, large, small)
     }
 }
 
