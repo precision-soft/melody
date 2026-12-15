@@ -11,9 +11,9 @@ import (
     "strings"
     "sync"
 
+    "github.com/go-sql-driver/mysql"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/go-sql-driver/mysql"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
 )

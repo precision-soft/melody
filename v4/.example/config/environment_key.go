@@ -68,11 +68,11 @@ const (
     parameterS3Region    = "app.s3.region"
     parameterS3Bucket    = "app.s3.bucket"
 
-    parameterSmtpAddress     = "app.smtp.address"
-    parameterSmtpUsername    = "app.smtp.username"
-    parameterSmtpPassword    = "app.smtp.password"
-    parameterSmtpAllowPlaintext  = "app.smtp.allow_plaintext"
-    parameterSmtpImplicitTls = "app.smtp.implicit_tls"
+    parameterSmtpAddress        = "app.smtp.address"
+    parameterSmtpUsername       = "app.smtp.username"
+    parameterSmtpPassword       = "app.smtp.password"
+    parameterSmtpAllowPlaintext = "app.smtp.allow_plaintext"
+    parameterSmtpImplicitTls    = "app.smtp.implicit_tls"
 
     parameterDeviceIdentifierMaxBytes = "app.device_identifier.max_bytes"
     parameterLocalStorageDirectory    = "app.local_storage.directory"

@@ -184,13 +184,13 @@ func NewContainer(config ContainerConfig) containercontract.Container {
 }
 
 type container struct {
-    mutex                       sync.RWMutex
+    mutex sync.RWMutex
     /* the kind each phase name is installed under, read where a scope answers that a name is not registered */
-    phaseReservationMutex sync.RWMutex
-    phaseReservations     map[string][]containercontract.Kind
-    phaseTypeReservations map[reflect.Type]string
-    builtAtBootMutex      sync.Mutex
-    builtAtBootRegistrations []containercontract.BuiltAtBootRegistration
+    phaseReservationMutex       sync.RWMutex
+    phaseReservations           map[string][]containercontract.Kind
+    phaseTypeReservations       map[reflect.Type]string
+    builtAtBootMutex            sync.Mutex
+    builtAtBootRegistrations    []containercontract.BuiltAtBootRegistration
     providers                   map[string]providerAny
     instances                   map[string]any
     typeProviders               map[reflect.Type]providerAny
@@ -229,7 +229,7 @@ type container struct {
     /* set by SealBootDeclarations once the boot read its declarations, so a later one is refused rather than never built or verified */
     bootDeclarationsSealed bool
     /* closedChannel is closed under the lock that raises isClosed, so a resolution parked on another goroutine's creation leaves when the teardown begins */
-    closedChannel chan struct{}
+    closedChannel   chan struct{}
     creationWaiters bound.Resolved[int]
 
     scopeTeardownTimeout bound.Resolved[time.Duration]
@@ -245,9 +245,9 @@ type container struct {
     /* the identities of the values filed so far, the only ones a walk keeps */
     filedIdentities map[pointerIdentity]struct{}
     /* the held targets no filed value named yet, kept alive until filed or until the seal lets them go; pendingHeldByValue and pendingHeldByNodeKey are what each holder waits for */
-    pendingHeldTargets   map[pointerIdentity]*pendingHeldTarget
-    pendingHeldByValue   map[pointerIdentity][]pointerIdentity
-    pendingHeldByNodeKey map[string][]pointerIdentity
+    pendingHeldTargets       map[pointerIdentity]*pendingHeldTarget
+    pendingHeldByValue       map[pointerIdentity][]pointerIdentity
+    pendingHeldByNodeKey     map[string][]pointerIdentity
     teardownIdentitiesSealed bool
     lateHeldCollaborator     func(closingServiceName string, holderServiceName string, collaboratorServiceName string)
     /* lateHeldCollaboratorDeliveries are the hook calls handed out, each closed once its call returned */

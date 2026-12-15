@@ -2046,10 +2046,10 @@ type jsonLoggerProbeDsn string
 
 func TestJsonLogger_RedactsADefinedStringTypeAndTheStringsOfAMapOrSliceOfAnotherShape(t *testing.T) {
     for name, value := range map[string]any{
-        "a defined string type":             jsonLoggerProbeDsn("postgres://app:s3cret@db/app"),
-        "a map of strings":                  map[string]string{"dsn": "postgres://app:s3cret@db/app"},
-        "a slice of a defined string type":  []jsonLoggerProbeDsn{"postgres://app:s3cret@db/app"},
-        "a map of slices of strings":        map[string][]string{"dsn": {"postgres://app:s3cret@db/app"}},
+        "a defined string type":            jsonLoggerProbeDsn("postgres://app:s3cret@db/app"),
+        "a map of strings":                 map[string]string{"dsn": "postgres://app:s3cret@db/app"},
+        "a slice of a defined string type": []jsonLoggerProbeDsn{"postgres://app:s3cret@db/app"},
+        "a map of slices of strings":       map[string][]string{"dsn": {"postgres://app:s3cret@db/app"}},
     } {
         var buffer bytes.Buffer
         NewJsonLogger(&buffer, JsonLoggerConfig{}).Info("connect", loggingcontract.Context{"value": value})

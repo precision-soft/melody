@@ -125,15 +125,15 @@ func TestRedactRefererForDiagnostics_AnUnparsableRefererDropsItsUserInformation(
 
 func TestRedactUrlUserInfoForDiagnostics_DropsTheUserInformationParsedOrNot(t *testing.T) {
     for value, expected := range map[string]string{
-        "":                                     "",
-        "https://example.com/app":              "https://example.com/app",
-        "https://user:s3cr3t@example.com/app":  "https://example.com/app",
-        "https://user:s3cr3t@example.com?a=1":  "https://example.com?a=1",
-        "https://user:s3cr3t@example.com/%zz":  "https://example.com/%zz",
-        "https://us@er:s3cr3t@example.com":     "https://example.com",
-        "user:s3cr3t@example.com":              "example.com",
-        "https://example.com/path@segment":     "https://example.com/path@segment",
-        "//user:s3cr3t@example.com/app":        "//example.com/app",
+        "":                                    "",
+        "https://example.com/app":             "https://example.com/app",
+        "https://user:s3cr3t@example.com/app": "https://example.com/app",
+        "https://user:s3cr3t@example.com?a=1": "https://example.com?a=1",
+        "https://user:s3cr3t@example.com/%zz": "https://example.com/%zz",
+        "https://us@er:s3cr3t@example.com":    "https://example.com",
+        "user:s3cr3t@example.com":             "example.com",
+        "https://example.com/path@segment":    "https://example.com/path@segment",
+        "//user:s3cr3t@example.com/app":       "//example.com/app",
     } {
         if actual := RedactUrlUserInfoForDiagnostics(value); expected != actual {
             t.Fatalf("expected %q to be written as %q, got %q", value, expected, actual)
@@ -157,13 +157,13 @@ func TestRedactUrlUserInfoForDiagnostics_APasswordHoldingARawDelimiterIsNeverQuo
 
 func TestRedactUrlUserInfoInText_RedactsTheUserInformationOfEveryUrlAndDsnInAText(t *testing.T) {
     for text, expected := range map[string]string{
-        "dial postgres://app:s3cret@db:5432/app failed":                    "dial postgres://xxxxx@db:5432/app failed",
-        "open app:s3cret@tcp(db:3306)/app?parseTime=true: refused":         "open xxxxx@tcp(db:3306)/app?parseTime=true: refused",
-        `dsn "root:p@ss@unix(/run/mysqld.sock)/app"`:                        `dsn "xxxxx@unix(/run/mysqld.sock)/app"`,
-        "two: amqp://a:b@one/ and redis://:token@two:6379/0":                "two: amqp://xxxxx@one/ and redis://xxxxx@two:6379/0",
-        "postgres://app:p@ss@db/app":                                        "postgres://xxxxx@db/app",
-        "https://example.com/path?mail=a@b.c stays":                         "https://example.com/path?mail=a@b.c stays",
-        "a user@example.com address and a 10:30 time stay":                  "a user@example.com address and a 10:30 time stay",
+        "dial postgres://app:s3cret@db:5432/app failed":            "dial postgres://xxxxx@db:5432/app failed",
+        "open app:s3cret@tcp(db:3306)/app?parseTime=true: refused": "open xxxxx@tcp(db:3306)/app?parseTime=true: refused",
+        `dsn "root:p@ss@unix(/run/mysqld.sock)/app"`:               `dsn "xxxxx@unix(/run/mysqld.sock)/app"`,
+        "two: amqp://a:b@one/ and redis://:token@two:6379/0":       "two: amqp://xxxxx@one/ and redis://xxxxx@two:6379/0",
+        "postgres://app:p@ss@db/app":                               "postgres://xxxxx@db/app",
+        "https://example.com/path?mail=a@b.c stays":                "https://example.com/path?mail=a@b.c stays",
+        "a user@example.com address and a 10:30 time stay":         "a user@example.com address and a 10:30 time stay",
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
@@ -173,15 +173,15 @@ func TestRedactUrlUserInfoInText_RedactsTheUserInformationOfEveryUrlAndDsnInATex
 
 func TestRedactUrlUserInfoInText_RedactsARawDelimiterPasswordTheShortDsnFormsAndAPasswordPair(t *testing.T) {
     for text, expected := range map[string]string{
-        `parse "postgres://app:s3/cr3t@db/app": invalid port`:                `parse "postgres://xxxxx@db/app": invalid port`,
-        "dial postgres://app:s3?cr3t@db/app failed":                          "dial postgres://xxxxx@db/app failed",
-        "dial amqp://app:s3#cr3t@rabbit/ failed":                             "dial amqp://xxxxx@rabbit/ failed",
-        "open root:s3cret@/app: refused":                                     "open xxxxx@/app: refused",
-        "open root:s3cret@(db:3306)/app: refused":                            "open xxxxx@(db:3306)/app: refused",
-        "connect host=db user=app password=s3cret dbname=app":                "connect host=db user=app password=xxxxx dbname=app",
-        "connect host=db Password = 's3 cr3t' dbname=app":                    "connect host=db Password = xxxxx dbname=app",
-        "open mysql://root:s3cret@/app: refused":                             "open mysql://xxxxx@/app: refused",
-        "https://example.com:8443/path?mail=a@b.c stays":                     "https://example.com:8443/path?mail=a@b.c stays",
+        `parse "postgres://app:s3/cr3t@db/app": invalid port`: `parse "postgres://xxxxx@db/app": invalid port`,
+        "dial postgres://app:s3?cr3t@db/app failed":           "dial postgres://xxxxx@db/app failed",
+        "dial amqp://app:s3#cr3t@rabbit/ failed":              "dial amqp://xxxxx@rabbit/ failed",
+        "open root:s3cret@/app: refused":                      "open xxxxx@/app: refused",
+        "open root:s3cret@(db:3306)/app: refused":             "open xxxxx@(db:3306)/app: refused",
+        "connect host=db user=app password=s3cret dbname=app": "connect host=db user=app password=xxxxx dbname=app",
+        "connect host=db Password = 's3 cr3t' dbname=app":     "connect host=db Password = xxxxx dbname=app",
+        "open mysql://root:s3cret@/app: refused":              "open mysql://xxxxx@/app: refused",
+        "https://example.com:8443/path?mail=a@b.c stays":      "https://example.com:8443/path?mail=a@b.c stays",
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
@@ -191,19 +191,19 @@ func TestRedactUrlUserInfoInText_RedactsARawDelimiterPasswordTheShortDsnFormsAnd
 
 func TestRedactUrlUserInfoInText_APasswordHoldingAQuoteASpaceOrAnAngleBracketOrUserDigitsIsRedactedWhole(t *testing.T) {
     for text, expected := range map[string]string{
-        `parse "postgres://app:s3\"cr3t@db/app": invalid port`:          `parse "postgres://xxxxx@db/app": invalid port`,
-        "dial postgres://app:s3 cr3t@db/app failed":                       "dial postgres://xxxxx@db/app failed",
-        "dial postgres://app:s3'cr3t@db/app failed":                       "dial postgres://xxxxx@db/app failed",
-        "dial postgres://app:s3<cr>3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
-        "dial postgres://app:s3 c@r3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
-        "dial postgres://app:2024/x@db/app failed":                        "dial postgres://xxxxx@db/app failed",
+        `parse "postgres://app:s3\"cr3t@db/app": invalid port`:           `parse "postgres://xxxxx@db/app": invalid port`,
+        "dial postgres://app:s3 cr3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3'cr3t@db/app failed":                      "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3<cr>3t@db/app failed":                     "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:s3 c@r3t@db/app failed":                     "dial postgres://xxxxx@db/app failed",
+        "dial postgres://app:2024/x@db/app failed":                       "dial postgres://xxxxx@db/app failed",
         `parse "postgres://app:50%off@db/app": invalid URL escape "%of"`: `parse "postgres://xxxxx@db/app": invalid URL escape "%of"`,
-        "dial postgres://db:5432/app failed for user@example.com":         "dial postgres://db:5432/app failed for user@example.com",
-        "see https://registry.example.com/@scope/package":                 "see https://registry.example.com/@scope/package",
-        "dial postgres://db:5432 failed\nmail user@example.com":           "dial postgres://db:5432 failed\nmail user@example.com",
-        "dial postgres://db:5432 failed for user@example.com":             "dial postgres://db:5432 failed for user@example.com",
-        "dial=postgres://db:5432 user=app mail=user@example.com":          "dial=postgres://db:5432 user=app mail=user@example.com",
-        "dial postgres://app:1234 5@db/app failed":                        "dial postgres://xxxxx@db/app failed",
+        "dial postgres://db:5432/app failed for user@example.com":        "dial postgres://db:5432/app failed for user@example.com",
+        "see https://registry.example.com/@scope/package":                "see https://registry.example.com/@scope/package",
+        "dial postgres://db:5432 failed\nmail user@example.com":          "dial postgres://db:5432 failed\nmail user@example.com",
+        "dial postgres://db:5432 failed for user@example.com":            "dial postgres://db:5432 failed for user@example.com",
+        "dial=postgres://db:5432 user=app mail=user@example.com":         "dial=postgres://db:5432 user=app mail=user@example.com",
+        "dial postgres://app:1234 5@db/app failed":                       "dial postgres://xxxxx@db/app failed",
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
@@ -213,18 +213,18 @@ func TestRedactUrlUserInfoInText_APasswordHoldingAQuoteASpaceOrAnAngleBracketOrU
 
 func TestRedactUrlUserInfoInText_APasswordPairUnderAnyKeyNamingAPasswordIsRedactedThroughItsEscapes(t *testing.T) {
     for text, expected := range map[string]string{
-        "connect host=db sslpassword=s3cret dbname=app":               "connect host=db sslpassword=xxxxx dbname=app",
-        "env PGPASSWORD=s3cret psql":                                  "env PGPASSWORD=xxxxx psql",
-        "env DB_PASSWORD=s3cret":                                      "env DB_PASSWORD=xxxxx",
-        "user_password=s3cret&next=1":                                 "user_password=xxxxx&next=1",
-        "DB_PASSWORD_FILE=/run/secrets/db":                            "DB_PASSWORD_FILE=xxxxx",
-        `connect host=db password='ab\'cd' dbname=app`:                "connect host=db password=xxxxx dbname=app",
-        `connect host=db password="ab\"cd ef" dbname=app`:             "connect host=db password=xxxxx dbname=app",
-        "connect host=db password='never closed dbname=app":           "connect host=db password=xxxxx",
-        `connect host=db password='ends on a backslash\`:              "connect host=db password=xxxxx",
-        "a passwordless sign-in stays":                                "a passwordless sign-in stays",
-        `connect host=db password=ab"cd dbname=app`:                   "connect host=db password=xxxxx dbname=app",
-        `connect host=db password=ab'cd dbname=app`:                   "connect host=db password=xxxxx dbname=app",
+        "connect host=db sslpassword=s3cret dbname=app":     "connect host=db sslpassword=xxxxx dbname=app",
+        "env PGPASSWORD=s3cret psql":                        "env PGPASSWORD=xxxxx psql",
+        "env DB_PASSWORD=s3cret":                            "env DB_PASSWORD=xxxxx",
+        "user_password=s3cret&next=1":                       "user_password=xxxxx&next=1",
+        "DB_PASSWORD_FILE=/run/secrets/db":                  "DB_PASSWORD_FILE=xxxxx",
+        `connect host=db password='ab\'cd' dbname=app`:      "connect host=db password=xxxxx dbname=app",
+        `connect host=db password="ab\"cd ef" dbname=app`:   "connect host=db password=xxxxx dbname=app",
+        "connect host=db password='never closed dbname=app": "connect host=db password=xxxxx",
+        `connect host=db password='ends on a backslash\`:    "connect host=db password=xxxxx",
+        "a passwordless sign-in stays":                      "a passwordless sign-in stays",
+        `connect host=db password=ab"cd dbname=app`:         "connect host=db password=xxxxx dbname=app",
+        `connect host=db password=ab'cd dbname=app`:         "connect host=db password=xxxxx dbname=app",
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
@@ -265,16 +265,16 @@ func TestRedactUrlUserInfoInText_APasswordHoldingASlashAndAnotherDelimiterOrAnAt
 
 func TestRedactUrlUserInfoInText_AGoSqlDsnPasswordHoldingASpaceIsRedacted(t *testing.T) {
     for text, expected := range map[string]string{
-        "open app:pa ss@tcp(db:3306)/x failed":         "open xxxxx@tcp(db:3306)/x failed",
-        "error: open app:pa ss wd@tcp(db:3306)/x":      "error: open xxxxx@tcp(db:3306)/x",
-        "dsn=app:pa\tss@/x":                            "dsn=xxxxx@/x",
-        "open app:secret@tcp(db:3306)/x failed":        "open xxxxx@tcp(db:3306)/x failed",
-        "mail admin@/x failed":                         "mail admin@/x failed",
-        "time 10:30\nmail admin@/x":                    "time 10:30\nmail admin@/x",
-        "dial https://db:5432/app as x@/y":             "dial https://db:5432/app as x@/y",
-        "open app:pw x //h:p@/db":                      "open xxxxx@/db",
-        "open a:b then app:secret@tcp(db)/x":           "open a:b then xxxxx@tcp(db)/x",
-        "a:b\nss@tcp(db)/x":                            "a:b\nss@tcp(db)/x",
+        "open app:pa ss@tcp(db:3306)/x failed":    "open xxxxx@tcp(db:3306)/x failed",
+        "error: open app:pa ss wd@tcp(db:3306)/x": "error: open xxxxx@tcp(db:3306)/x",
+        "dsn=app:pa\tss@/x":                       "dsn=xxxxx@/x",
+        "open app:secret@tcp(db:3306)/x failed":   "open xxxxx@tcp(db:3306)/x failed",
+        "mail admin@/x failed":                    "mail admin@/x failed",
+        "time 10:30\nmail admin@/x":               "time 10:30\nmail admin@/x",
+        "dial https://db:5432/app as x@/y":        "dial https://db:5432/app as x@/y",
+        "open app:pw x //h:p@/db":                 "open xxxxx@/db",
+        "open a:b then app:secret@tcp(db)/x":      "open a:b then xxxxx@tcp(db)/x",
+        "a:b\nss@tcp(db)/x":                       "a:b\nss@tcp(db)/x",
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)

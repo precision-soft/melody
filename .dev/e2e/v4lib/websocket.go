@@ -11,8 +11,8 @@ import (
     coderwebsocket "github.com/coder/websocket"
     melodywebsocket "github.com/precision-soft/melody/integrations/websocket/v4"
     "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/exception"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )

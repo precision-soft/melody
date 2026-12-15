@@ -485,8 +485,8 @@ const runRefusalBootWarningsProbeMarker = "MELODY_TEST_RUN_REFUSAL_BOOT_WARNINGS
 func TestRun_AnHttpRunRefusedBeforeItsWriterWritesTheBootWarningsBeforeItsExitRecord(t *testing.T) {
     if projectDirectory := os.Getenv(runRefusalBootWarningsProbeMarker); "" != projectDirectory {
         environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: map[string]string{
-            config.EnvironmentNameKey:      config.EnvironmentDevelopment,
-            config.HttpAddressKey:          freeLoopbackAddress(t),
+            config.EnvironmentNameKey: config.EnvironmentDevelopment,
+            config.HttpAddressKey:     freeLoopbackAddress(t),
         }})
         if nil != environmentErr {
             os.Exit(91)

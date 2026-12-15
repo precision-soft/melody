@@ -12,10 +12,10 @@ func TestAccountRevision_MovesOnRolesAndPasswordAndIgnoresRoleOrder(t *testing.T
     }
 
     for name, moved := range map[string]string{
-        "a role added":       AccountRevision("user-1", "version-1", []string{"ROLE_USER", "ROLE_EDITOR", "ROLE_ADMIN"}),
-        "a role removed":     AccountRevision("user-1", "version-1", []string{"ROLE_USER"}),
-        "the password":       AccountRevision("user-1", "version-2", []string{"ROLE_USER", "ROLE_EDITOR"}),
-        "the account":        AccountRevision("user-2", "version-1", []string{"ROLE_USER", "ROLE_EDITOR"}),
+        "a role added":        AccountRevision("user-1", "version-1", []string{"ROLE_USER", "ROLE_EDITOR", "ROLE_ADMIN"}),
+        "a role removed":      AccountRevision("user-1", "version-1", []string{"ROLE_USER"}),
+        "the password":        AccountRevision("user-1", "version-2", []string{"ROLE_USER", "ROLE_EDITOR"}),
+        "the account":         AccountRevision("user-2", "version-1", []string{"ROLE_USER", "ROLE_EDITOR"}),
         "the parts regrouped": AccountRevision("user-1version-1", "", []string{"ROLE_USER", "ROLE_EDITOR"}),
     } {
         if revision == moved {

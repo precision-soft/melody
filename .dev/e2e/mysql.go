@@ -14,7 +14,6 @@ import (
 
 const mysqlLabel = "mysql and audit"
 
-
 const (
     mysqlProductProbeName    = "e2e audit probe"
     mysqlProductProbeRenamed = "e2e audit probe renamed"

@@ -42,4 +42,3 @@ type PublishResponse struct {
     Published bool   `json:"published"`
     Topic     string `json:"topic"`
 }
-

@@ -636,9 +636,9 @@ func TestCompile_RefusesAProtectedRuleNoDecisionManagerReaches(t *testing.T) {
         global   GlobalConfig
         override FirewallOverride
     }{
-        "its own rule":       {override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
-        "an inherited rule":  {global: GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
-        "a disabled global":  {global: GlobalConfig{AccessControl: openAccessControl()}, override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
+        "its own rule":      {override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
+        "an inherited rule": {global: GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
+        "a disabled global": {global: GlobalConfig{AccessControl: openAccessControl()}, override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
     } {
         _, compileErr := compileConfiguration(declaredConfiguration{
             global:    declaration.global,
@@ -681,10 +681,10 @@ func TestCompile_TheUnavailableRetryAfterIsInheritedOverriddenAndDefaulted(t *te
         override bound.Duration
         expected time.Duration
     }{
-        "both absent":        {expected: 5 * time.Second},
-        "the global":         {global: bound.Of(30 * time.Second), expected: 30 * time.Second},
-        "the override wins":  {global: bound.Of(30 * time.Second), override: bound.Of(10 * time.Second), expected: 10 * time.Second},
-        "an override alone":  {override: bound.Of(2 * time.Second), expected: 2 * time.Second},
+        "both absent":       {expected: 5 * time.Second},
+        "the global":        {global: bound.Of(30 * time.Second), expected: 30 * time.Second},
+        "the override wins": {global: bound.Of(30 * time.Second), override: bound.Of(10 * time.Second), expected: 10 * time.Second},
+        "an override alone": {override: bound.Of(2 * time.Second), expected: 2 * time.Second},
     } {
         t.Run(name, func(t *testing.T) {
             override := openFirewallConfig().Override
@@ -916,11 +916,11 @@ func TestCompile_AdmitsEveryFallbackForm(t *testing.T) {
     adminRule := accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
 
     for name, fallback := range map[string]security.AccessControlRule{
-        "a segment prefix on /":   accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
-        "a raw prefix on /":       accesscontrol.NewRawPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
-        "the empty raw prefix":    accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
-        "a last ^/ regex rule":    accesscontrol.NewRegexRule("^/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
-        "AllowAnonymous on /":     NewAccessControlBuilder().AllowAnonymous("/").Build().Rules()[0],
+        "a segment prefix on /": accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        "a raw prefix on /":     accesscontrol.NewRawPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
+        "the empty raw prefix":  accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
+        "a last ^/ regex rule":  accesscontrol.NewRegexRule("^/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        "AllowAnonymous on /":   NewAccessControlBuilder().AllowAnonymous("/").Build().Rules()[0],
     } {
         t.Run(name, func(t *testing.T) {
             withFallback := security.NewAccessControl([]security.AccessControlRule{adminRule, fallback})

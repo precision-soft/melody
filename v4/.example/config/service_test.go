@@ -14,6 +14,8 @@ import (
     "testing"
     "time"
 
+    melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     examplecache "github.com/precision-soft/melody/v4/.example/cache"
     "github.com/precision-soft/melody/v4/.example/generated"
@@ -22,8 +24,6 @@ import (
     "github.com/precision-soft/melody/v4/.example/reporting"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/subscriber"
-    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
-    melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
     melodybound "github.com/precision-soft/melody/v4/bound"
     melodycache "github.com/precision-soft/melody/v4/cache"
     melodycachecontract "github.com/precision-soft/melody/v4/cache/contract"

@@ -1,8 +1,8 @@
 package amqp
 
 import (
-    "reflect"
     "context"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -325,7 +325,6 @@ func TestModule_RegistersNoDeadLetterReplayCommandWhenItIsDisabled(t *testing.T)
         t.Fatalf("expected no command, got %v", commands)
     }
 }
-
 
 func TestModule_NameIsTheExportedModuleName(t *testing.T) {
     if "amqp" != ModuleName || ModuleName != (&Module{}).Name() {

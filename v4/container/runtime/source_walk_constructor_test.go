@@ -20,15 +20,15 @@ var constructorArgumentRuleException = map[string]string{
 }
 
 var configRequiredFieldException = map[string]string{
-    "integrations/cron/v4:RunnerConfig.TickDedup":                    "optional, the application's registered locker when left out; only a typed nil is refused",
-    "v4/translation:ManagerConfig.FallbackLocales":                   "required only beside catalogs, and an empty entry of the list is refused by its index",
-    "integrations/bunorm/v4/encrypt:ModuleConfig.Cipher":             "a module's one argument is its declaration",
-    "integrations/bunorm/v4/encrypt:CommandContextConfig.Name":       "an entry of the module's context list cannot be positional",
-    "integrations/bunorm/v4/encrypt:CommandContextConfig.Cipher":     "an entry of the module's context list cannot be positional",
-    "integrations/websocket/v4:ModuleConfig.Streams":                 "an entry of the module's stream list cannot be positional; the refusal names the index",
-    "v4/security:CompiledFirewallConfig.Name":                        "a firewall's name is its declaration, which the security configuration's list of firewalls carries",
-    "v4/httpclient:HttpClientConfig.RoundTripperDecorators":          "optional, the transport alone when left out; only a nil entry of the list is refused, by its index",
-    "v4/http/static:Config.FileSystem":                               "required only in the embedded mode; the filesystem mode builds it from the public directory",
+    "integrations/cron/v4:RunnerConfig.TickDedup":                "optional, the application's registered locker when left out; only a typed nil is refused",
+    "v4/translation:ManagerConfig.FallbackLocales":               "required only beside catalogs, and an empty entry of the list is refused by its index",
+    "integrations/bunorm/v4/encrypt:ModuleConfig.Cipher":         "a module's one argument is its declaration",
+    "integrations/bunorm/v4/encrypt:CommandContextConfig.Name":   "an entry of the module's context list cannot be positional",
+    "integrations/bunorm/v4/encrypt:CommandContextConfig.Cipher": "an entry of the module's context list cannot be positional",
+    "integrations/websocket/v4:ModuleConfig.Streams":             "an entry of the module's stream list cannot be positional; the refusal names the index",
+    "v4/security:CompiledFirewallConfig.Name":                    "a firewall's name is its declaration, which the security configuration's list of firewalls carries",
+    "v4/httpclient:HttpClientConfig.RoundTripperDecorators":      "optional, the transport alone when left out; only a nil entry of the list is refused, by its index",
+    "v4/http/static:Config.FileSystem":                           "required only in the embedded mode; the filesystem mode builds it from the public directory",
 }
 
 var frameworkOnlySymbol = []string{

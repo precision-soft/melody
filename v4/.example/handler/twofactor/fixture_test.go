@@ -62,10 +62,10 @@ type enrollmentConnector struct {
     sealedSecret       string
     sealedCodes        string
 
-    pendingIdentifier    string
-    pendingSealedSecret  string
-    pendingSealedCodes   string
-    pendingReplaces      bool
+    pendingIdentifier   string
+    pendingSealedSecret string
+    pendingSealedCodes  string
+    pendingReplaces     bool
 
     begins    int
     commits   int

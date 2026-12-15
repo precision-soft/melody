@@ -15,7 +15,6 @@ import (
     "strings"
     "syscall"
     "testing"
-
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -35,7 +34,7 @@ func TestSmtpTransport_RequireAuthenticationFailsWhenServerHasNoAuthExtension(t 
     go serveAuthlessSmtp(listener)
 
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
-        AllowPlaintext: true,
+        AllowPlaintext:        true,
         Username:              "user",
         Password:              "pass",
         RequireAuthentication: true,
@@ -587,8 +586,8 @@ func TestSmtpTransport_SendsLargePayloadToSlowButSteadyReader(t *testing.T) {
 
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
         AllowPlaintext: true,
-        Host:    "127.0.0.1",
-        Timeout: bound.Of(500 * time.Millisecond),
+        Host:           "127.0.0.1",
+        Timeout:        bound.Of(500 * time.Millisecond),
     })
 
     finished := make(chan error, 1)
@@ -627,8 +626,8 @@ func TestSmtpTransport_TimesOutWhenServerStopsReadingMidPayload(t *testing.T) {
 
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
         AllowPlaintext: true,
-        Host:    "127.0.0.1",
-        Timeout: bound.Of(sessionTimeout),
+        Host:           "127.0.0.1",
+        Timeout:        bound.Of(sessionTimeout),
     })
 
     finished := make(chan error, 1)
@@ -992,7 +991,7 @@ func TestSmtpTransport_SlowDotAcknowledgmentSucceedsWithinItsOwnCeiling(t *testi
     go serveDelayedDotAcknowledgmentSmtp(listener, 700*time.Millisecond)
 
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
-        AllowPlaintext: true,
+        AllowPlaintext:         true,
         Host:                   "127.0.0.1",
         Timeout:                bound.Of(200 * time.Millisecond),
         DataTerminationTimeout: bound.Of(5 * time.Second),
@@ -1109,8 +1108,8 @@ func TestSmtpTransport_ConfiguredCredentialsFailClosedWhenAuthIsNotAdvertised(t 
     /* RequireAuthentication deliberately left false, its zero value */
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
         AllowPlaintext: true,
-        Username: "user",
-        Password: "pass",
+        Username:       "user",
+        Password:       "pass",
     })
 
     _, sendErr := transport.Send(testRuntime(), mailercontract.Message{

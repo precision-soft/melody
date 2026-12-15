@@ -60,14 +60,14 @@ type RateRefreshService struct {
 }
 
 type RateRefreshOutcome struct {
-    Configured bool
-    Attempts   int
-    Updated    int
-    Unchanged  int
-    Stale      int
-    Skipped    int
-    Refused    int
-    AsOf       time.Time
+    Configured            bool
+    Attempts              int
+    Updated               int
+    Unchanged             int
+    Stale                 int
+    Skipped               int
+    Refused               int
+    AsOf                  time.Time
     ProviderClockMeasured bool
     ProviderClockOffset   time.Duration
 }

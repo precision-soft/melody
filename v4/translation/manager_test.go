@@ -287,14 +287,14 @@ func TestHasMessage_ReadsDomainAndLocaleFromTheConfigAndIgnoresParameters(t *tes
         config    translationcontract.TranslateOptions
         expected  bool
     }{
-        "the zero config reads the default domain":   {"greeting", translationcontract.TranslateOptions{}, true},
-        "a message of another domain":                {"greeting", translationcontract.TranslateOptions{Domain: "mail"}, false},
-        "the domain the config names":                {"subject", translationcontract.TranslateOptions{Domain: "mail"}, true},
-        "the default domain lacks the mail message":  {"subject", translationcontract.TranslateOptions{}, false},
-        "the locale the config names":                {"only.ro", translationcontract.TranslateOptions{Locale: "ro"}, true},
-        "the default locale lacks the ro message":    {"only.ro", translationcontract.TranslateOptions{Locale: "en"}, false},
-        "parameters are not read":                    {"greeting", translationcontract.TranslateOptions{Parameters: map[string]any{"name": "Ada"}}, true},
-        "a missing message":                          {"nope", translationcontract.TranslateOptions{Domain: "messages", Locale: "en"}, false},
+        "the zero config reads the default domain":  {"greeting", translationcontract.TranslateOptions{}, true},
+        "a message of another domain":               {"greeting", translationcontract.TranslateOptions{Domain: "mail"}, false},
+        "the domain the config names":               {"subject", translationcontract.TranslateOptions{Domain: "mail"}, true},
+        "the default domain lacks the mail message": {"subject", translationcontract.TranslateOptions{}, false},
+        "the locale the config names":               {"only.ro", translationcontract.TranslateOptions{Locale: "ro"}, true},
+        "the default locale lacks the ro message":   {"only.ro", translationcontract.TranslateOptions{Locale: "en"}, false},
+        "parameters are not read":                   {"greeting", translationcontract.TranslateOptions{Parameters: map[string]any{"name": "Ada"}}, true},
+        "a missing message":                         {"nope", translationcontract.TranslateOptions{Domain: "messages", Locale: "en"}, false},
     }
 
     for name, testCase := range cases {

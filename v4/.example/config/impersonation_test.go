@@ -44,7 +44,6 @@ type failingUserRepository struct {
     repository.UserRepository
 }
 
-
 func resolver() *directoryImpersonatedUserResolver {
     return &directoryImpersonatedUserResolver{roleHierarchy: security.NewRoleHierarchy()}
 }

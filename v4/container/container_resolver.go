@@ -17,8 +17,8 @@ import (
 )
 
 type creationState struct {
-    waitChannel     chan struct{}
-    ownerContextId  uint64
+    waitChannel    chan struct{}
+    ownerContextId uint64
     /* the goroutine running the provider, so a later resolution on that same goroutine is known to block the creation it waits on */
     ownerGoroutine  uint64
     lastCreationErr error

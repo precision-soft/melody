@@ -624,7 +624,7 @@ func (instance *EventDispatcher) dispatch(runtimeInstance containercontract.Runt
             logger.Debug(
                 "event dispatch ended by a listener failure",
                 loggingcontract.Context{
-                    "eventName":          eventName,
+                    "eventName":            eventName,
                     "failedListenerName":   entryNameOf(failedEntry),
                     "ranAfterFailureCount": ranAfterFailureCount,
                     "skippedCount":         len(skippedListenerList),

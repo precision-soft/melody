@@ -1,11 +1,12 @@
 package migrate
 
 import (
-    "github.com/precision-soft/melody/v4/bound"
-    "github.com/precision-soft/melody/v4/exception"
     "strings"
     "testing"
     "time"
+
+    "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/exception"
 
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/uptrace/bun/migrate"

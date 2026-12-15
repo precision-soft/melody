@@ -187,8 +187,8 @@ func newValidationWalk(runtimeInstance containercontract.Runtime, limits validat
     return &validationWalk{
         runtime: runtimeInstance,
         limits:  limits,
-        onPath: make(map[cyclicReference]bool),
-        memo:   make(map[validationMemoKey][]memoizedValidationError),
+        onPath:  make(map[cyclicReference]bool),
+        memo:    make(map[validationMemoKey][]memoizedValidationError),
     }
 }
 

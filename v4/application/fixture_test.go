@@ -897,7 +897,7 @@ func (instance *teardownOrderProbeBus) Dispatch(runtimeInstance containercontrac
 }
 
 type testKernel struct {
-    bootRuntime containercontract.Runtime
+    bootRuntime      containercontract.Runtime
     configuration    configcontract.Configuration
     serviceContainer containercontract.Container
     eventDispatcher  eventcontract.EventDispatcher

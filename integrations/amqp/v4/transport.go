@@ -334,10 +334,10 @@ func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
 }
 
 type TransportConfig struct {
-    Exchange   string
+    Exchange string
     /* ExchangeKind is the kind Exchange is declared with: DefaultExchangeKind, direct, when left out; one of direct, fanout, topic and headers, refused beside no Exchange. */
     ExchangeKind string
-    RoutingKey string
+    RoutingKey   string
     /* QueueSuffixes names the dead-letter exchange, the dead-letter queue and the delay queues declared beside the queue. */
     QueueSuffixes QueueSuffixConfig
     /* RepublishAttempts bounds the publishes of one requeue carrying its advanced counters: 3 by default, at least 1, unlimited refused. */
@@ -370,19 +370,19 @@ type TransportConfig struct {
 }
 
 type Transport struct {
-    connection *amqp091.Connection
-    connectedOnce bool
-    dialer        Dialer
-    queue         string
-    exchange      string
-    exchangeKind  string
-    queueSuffixes QueueSuffixConfig
+    connection        *amqp091.Connection
+    connectedOnce     bool
+    dialer            Dialer
+    queue             string
+    exchange          string
+    exchangeKind      string
+    queueSuffixes     QueueSuffixConfig
     republishAttempts int
-    routingKey    string
-    prefetch      int
-    registry      *MessageRegistry
-    serializer    serializercontract.Serializer
-    deadLetter    bool
+    routingKey        string
+    prefetch          int
+    registry          *MessageRegistry
+    serializer        serializercontract.Serializer
+    deadLetter        bool
     /* the x-max-length and x-message-ttl the .dlq queue is declared with; nil declares it without arguments */
     deadLetterQueueArgs amqp091.Table
 
@@ -393,11 +393,11 @@ type Transport struct {
     dialTimeout         time.Duration
     confirmationTimeout time.Duration
     /* deadLetterReplayed runs after each dead letter a replay republished; nil outside the tests that move a message back meanwhile */
-    deadLetterReplayed  func()
+    deadLetterReplayed func()
     /* deadLetterRepublishing runs before each republish of a replay; nil outside the tests that interrupt one */
     deadLetterRepublishing func()
     /* answers in place of the replay's ack; nil outside the tests that fail the ack */
-    deadLetterAcking func() error
+    deadLetterAcking    func() error
     headerLimits        melodymessagebus.HeaderLimits
     headerMaxCount      int
     headerMaxBytes      int
@@ -414,8 +414,8 @@ type Transport struct {
     closing           bool
     reconnecting      bool
     /* closed when the dial in flight ends, so a caller arriving during it waits for its outcome */
-    dialDone          chan struct{}
-    ownsConnection    bool
+    dialDone       chan struct{}
+    ownsConnection bool
     publishHalf
     closeSignal chan struct{}
     closeOnce   sync.Once

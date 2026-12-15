@@ -60,9 +60,9 @@ func (instance *e2eCodec) Decode(typeName string, payload []byte) (any, error) {
 
 /* recordingTransport records the message id of every send, and fails the first sends with the error it is given */
 type recordingTransport struct {
-    sent        []string
-    failures    int
-    failWith    error
+    sent     []string
+    failures int
+    failWith error
 }
 
 func (instance *recordingTransport) Send(_ containercontract.Runtime, envelope messagebuscontract.Envelope) error {

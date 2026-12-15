@@ -20,7 +20,6 @@ var errInvalidLimit = errors.New("limit must be a positive whole number")
 const (
     historyLimitParameter = "limit"
 
-
     /* historyMaximumLimit is the door's own cap: the archive grows for the life of a volume, and a limit without a ceiling would let any signed-in caller choose how much of it this process loads at once. */
     historyMaximumLimit = 100
 )

@@ -392,7 +392,7 @@ func TestFindByIdAnswersARowFoundForAnotherSpellingAsAbsentAndCachesNothing(t *t
     cacheInstance := newTtlRecordingCache()
     userService := NewUserService(&paddingUserRepository{UserRepository: inMemory}, cacheInstance, nil)
 
-    if _, padded, paddedErr := userService.FindById(exampleTestRuntime(), editor.Id + " "); nil != paddedErr || true == padded {
+    if _, padded, paddedErr := userService.FindById(exampleTestRuntime(), editor.Id+" "); nil != paddedErr || true == padded {
         t.Fatalf("expected the padded identifier answered absent, got found=%v err=%v", padded, paddedErr)
     }
 
@@ -402,7 +402,7 @@ func TestFindByIdAnswersARowFoundForAnotherSpellingAsAbsentAndCachesNothing(t *t
         }
     }
 
-    if cached, exists, _ := melodycache.Get[*entity.UserProfile](melodycache.For(exampleTestRuntime(), cacheInstance), CacheKeyUserById(editor.Id + " ")); true == exists && nil != cached {
+    if cached, exists, _ := melodycache.Get[*entity.UserProfile](melodycache.For(exampleTestRuntime(), cacheInstance), CacheKeyUserById(editor.Id+" ")); true == exists && nil != cached {
         t.Fatalf("the padded identifier holds an account in the cache: %+v", cached)
     }
 

@@ -22,12 +22,12 @@ import (
 type userRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_user,alias:example_user"`
 
-    Id       string `bun:"id,pk"`
-    Username string `bun:"username,notnull"`
+    Id                 string `bun:"id,pk"`
+    Username           string `bun:"username,notnull"`
     UsernameNormalized string `bun:"username_normalized,notnull"`
-    Email    string `bun:"email,notnull"`
-    Password string `bun:"password,notnull" audit:"redact"`
-    Roles    string `bun:"roles,notnull"`
+    Email              string `bun:"email,notnull"`
+    Password           string `bun:"password,notnull" audit:"redact"`
+    Roles              string `bun:"roles,notnull"`
 }
 
 func newUserRow(user *entity.User) *userRow {

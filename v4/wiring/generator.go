@@ -229,7 +229,6 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
         report.SkippedVendorDirectories = append(report.SkippedVendorDirectories, scanResult.SkippedVendorDirectories...)
         report.ExcludedFiles = append(report.ExcludedFiles, scanResult.ExcludedFiles...)
 
-
         for _, constructor := range scanResult.Constructors {
             registrationKeys := registrationKeysFor(constructor)
             for _, registrationKey := range registrationKeys {
@@ -424,8 +423,8 @@ var requestLifetimeTypes = map[string]bool{
 
 /* keptResolutionTypes are the field types through which a service keeps the resolution that built it */
 var keptResolutionTypes = map[string]bool{
-    "context.CancelFunc":                    true,
-    "context.Context":                       true,
+    "context.CancelFunc":                     true,
+    "context.Context":                        true,
     containerContractImportPath + ".Runtime": true,
 }
 

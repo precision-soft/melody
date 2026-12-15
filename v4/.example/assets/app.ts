@@ -7,9 +7,9 @@
  * hardcoded path — the same manifest the melody:routes:manifest command exports.
  */
 
-import qrcode from "qrcode-generator";
+import qrcode from 'qrcode-generator';
 
-import {RouteGenerator, RouteManifest, RouteParameters} from "./melody-routes";
+import {RouteGenerator, RouteManifest, RouteParameters} from './melody-routes';
 
 /* jQuery is loaded separately by the pages and is not bundled here. */
 declare const $: any;
@@ -24,8 +24,8 @@ declare global {
 }
 
 const requireJquery = (): void => {
-    if ("undefined" === typeof window.$) {
-        throw new Error("jquery is required");
+    if ('undefined' === typeof window.$) {
+        throw new Error('jquery is required');
     }
 };
 
@@ -34,7 +34,7 @@ const routeGenerator = new RouteGenerator(
 );
 
 const route = (routeName: string, parameters?: RouteParameters): string => {
-    return routeGenerator.path(String(routeName ?? ""), parameters ?? {});
+    return routeGenerator.path(String(routeName ?? ''), parameters ?? {});
 };
 
 const toNormalizedAjaxError = (ajaxErr: any): Error => {
@@ -46,10 +46,10 @@ const toNormalizedAjaxError = (ajaxErr: any): Error => {
     const responseJson = ajaxErr?.responseJSON ?? null;
 
     const errorList = Array.isArray(responseJson?.errors) ? responseJson.errors : [];
-    const firstError = 0 < errorList.length ? String(errorList[0] ?? "").trim() : "";
+    const firstError = 0 < errorList.length ? String(errorList[0] ?? '').trim() : '';
 
-    const fallbackMessage = String(ajaxErr?.statusText ?? "request failed").trim();
-    const message = "" === firstError ? fallbackMessage : firstError;
+    const fallbackMessage = String(ajaxErr?.statusText ?? 'request failed').trim();
+    const message = '' === firstError ? fallbackMessage : firstError;
 
     const normalized = new Error(message) as Error & { statusCode?: number; serverMessage?: string };
     normalized.statusCode = statusCode;
@@ -60,8 +60,8 @@ const toNormalizedAjaxError = (ajaxErr: any): Error => {
 
 const normalizeSuccessBodyOrThrow = (body: any): any => {
     if (true !== (body?.success ?? false)) {
-        const message = body?.errors?.[0] ?? "request failed";
-        throw new Error(String(message ?? "request failed"));
+        const message = body?.errors?.[0] ?? 'request failed';
+        throw new Error(String(message ?? 'request failed'));
     }
 
     return body;
@@ -72,7 +72,7 @@ let csrfToken: string | null = null;
 /* the page renders its session's token into the csrf-token meta; the firewall asks it of every unsafe request riding the session */
 const readCsrfToken = (): string => {
     if (null === csrfToken) {
-        csrfToken = String(document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") ?? "").trim();
+        csrfToken = String(document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '').trim();
     }
 
     return csrfToken;
@@ -81,30 +81,30 @@ const readCsrfToken = (): string => {
 const requestJson = (method: string, url: string, data?: unknown, extraHeaders?: Record<string, string>): any => {
     requireJquery();
 
-    const safeMethod = String(method ?? "").trim().toUpperCase();
-    if ("" === safeMethod) {
-        throw new Error("invalid http method");
+    const safeMethod = String(method ?? '').trim().toUpperCase();
+    if ('' === safeMethod) {
+        throw new Error('invalid http method');
     }
 
     const headers: Record<string, string> = {
         ...(extraHeaders ?? {}),
-        Accept: "application/json",
+        Accept: 'application/json',
     };
 
-    const hasBody = null != data && "GET" !== safeMethod && "HEAD" !== safeMethod;
+    const hasBody = null != data && 'GET' !== safeMethod && 'HEAD' !== safeMethod;
     if (true === hasBody) {
-        headers["Content-Type"] = "application/json";
+        headers['Content-Type'] = 'application/json';
     }
 
-    if ("GET" !== safeMethod && "HEAD" !== safeMethod && "" !== readCsrfToken()) {
-        headers["X-CSRF-Token"] = readCsrfToken();
+    if ('GET' !== safeMethod && 'HEAD' !== safeMethod && '' !== readCsrfToken()) {
+        headers['X-CSRF-Token'] = readCsrfToken();
     }
 
     const requestOptions: Record<string, unknown> = {
         url: url,
         method: safeMethod,
         headers: headers,
-        dataType: "json",
+        dataType: 'json',
     };
 
     if (true === hasBody) {
@@ -118,28 +118,28 @@ const requestJson = (method: string, url: string, data?: unknown, extraHeaders?:
         });
 };
 
-const getJson = (url: string): any => requestJson("GET", url, null);
-const postJson = (url: string, data?: unknown): any => requestJson("POST", url, data ?? {});
-const putJson = (url: string, data?: unknown): any => requestJson("PUT", url, data ?? {});
-const deleteJson = (url: string): any => requestJson("DELETE", url, null);
+const getJson = (url: string): any => requestJson('GET', url, null);
+const postJson = (url: string, data?: unknown): any => requestJson('POST', url, data ?? {});
+const putJson = (url: string, data?: unknown): any => requestJson('PUT', url, data ?? {});
+const deleteJson = (url: string): any => requestJson('DELETE', url, null);
 
 const setStatus = (text: string, variant?: string): void => {
     requireJquery();
 
-    const node = $("#status");
+    const node = $('#status');
     if (0 === node.length) {
         return;
     }
 
-    const message = String(text ?? "").trim();
-    if ("" === message) {
-        node.addClass("d-none");
-        node.text("");
+    const message = String(text ?? '').trim();
+    if ('' === message) {
+        node.addClass('d-none');
+        node.text('');
         return;
     }
 
-    const safeVariant = String(variant ?? "info").trim();
-    node.removeClass("alert-info alert-success alert-danger alert-warning d-none");
+    const safeVariant = String(variant ?? 'info').trim();
+    node.removeClass('alert-info alert-success alert-danger alert-warning d-none');
     node.addClass(`alert-${safeVariant}`);
     node.text(message);
 };
@@ -147,22 +147,22 @@ const setStatus = (text: string, variant?: string): void => {
 const resolveDataRoutes = (): void => {
     requireJquery();
 
-    const nodes = $("[data-route]");
+    const nodes = $('[data-route]');
     if (0 === nodes.length) {
         return;
     }
 
     nodes.each((_index: number, element: any) => {
         const node = $(element);
-        const routeName = String(node.attr("data-route") ?? "").trim();
-        if ("" === routeName) {
+        const routeName = String(node.attr('data-route') ?? '').trim();
+        if ('' === routeName) {
             return;
         }
 
-        const parametersJsonString = String(node.attr("data-route-parameters") ?? "").trim();
+        const parametersJsonString = String(node.attr('data-route-parameters') ?? '').trim();
         let parameters: RouteParameters = {};
 
-        if ("" !== parametersJsonString) {
+        if ('' !== parametersJsonString) {
             try {
                 parameters = JSON.parse(parametersJsonString);
             } catch (err) {
@@ -173,16 +173,16 @@ const resolveDataRoutes = (): void => {
         try {
             const url = route(routeName, parameters);
 
-            if (true === node.is("a")) {
-                node.attr("href", url);
+            if (true === node.is('a')) {
+                node.attr('href', url);
             }
 
-            if (true === node.is("form")) {
-                node.attr("action", url);
+            if (true === node.is('form')) {
+                node.attr('action', url);
             }
 
-            if (true === node.is("button")) {
-                node.attr("data-route-url", url);
+            if (true === node.is('button')) {
+                node.attr('data-route-url', url);
             }
         } catch (err) {
             /* an unknown or unsatisfiable route leaves the element untouched */
@@ -194,26 +194,26 @@ const resolveDataRoutes = (): void => {
 const viewerHoldsRole = (role: string): boolean => {
     const roleList = Array.isArray(window.melodyViewer?.roles) ? window.melodyViewer?.roles ?? [] : [];
 
-    return roleList.includes(String(role ?? "").trim());
+    return roleList.includes(String(role ?? '').trim());
 };
 
 const applyRoleVisibility = (): void => {
     requireJquery();
 
-    $("[data-requires-role]").each((_index: number, element: any) => {
+    $('[data-requires-role]').each((_index: number, element: any) => {
         const node = $(element);
-        const role = String(node.attr("data-requires-role") ?? "").trim();
+        const role = String(node.attr('data-requires-role') ?? '').trim();
 
-        if ("" !== role && false === viewerHoldsRole(role)) {
-            node.addClass("d-none");
+        if ('' !== role && false === viewerHoldsRole(role)) {
+            node.addClass('d-none');
         }
     });
 };
 
 /* drawQrCode paints the text as a QR code on the canvas from the module matrix, so no markup is generated from the text; the quiet zone is the four modules the standard asks for */
 const drawQrCode = (canvas: HTMLCanvasElement, text: string, pixelSize?: number): void => {
-    const code = qrcode(0, "M");
-    code.addData(String(text ?? ""));
+    const code = qrcode(0, 'M');
+    code.addData(String(text ?? ''));
     code.make();
 
     const quietZone = 4;
@@ -226,16 +226,16 @@ const drawQrCode = (canvas: HTMLCanvasElement, text: string, pixelSize?: number)
     canvas.height = side * cell;
     canvas.style.width = `${canvas.width}px`;
     canvas.style.height = `${canvas.height}px`;
-    canvas.style.imageRendering = "pixelated";
+    canvas.style.imageRendering = 'pixelated';
 
-    const context = canvas.getContext("2d");
+    const context = canvas.getContext('2d');
     if (null === context) {
-        throw new Error("canvas is not supported");
+        throw new Error('canvas is not supported');
     }
 
-    context.fillStyle = "#ffffff";
+    context.fillStyle = '#FFFFFF';
     context.fillRect(0, 0, canvas.width, canvas.height);
-    context.fillStyle = "#000000";
+    context.fillStyle = '#000000';
 
     for (let row = 0; row < moduleCount; row++) {
         for (let column = 0; column < moduleCount; column++) {

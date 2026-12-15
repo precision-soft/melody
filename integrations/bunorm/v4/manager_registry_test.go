@@ -1765,9 +1765,9 @@ func TestNewManagerRegistry_AConstructionRefusalNamesTheDefinitionItIsAbout(t *t
 
 func TestNewManagerRegistry_RefusesAnEmptyHostOrDatabaseNamingTheFieldAndTheDefinition(t *testing.T) {
     for _, testCase := range []struct {
-        parameters   ConnectionParameters
-        sentinel error
-        field    string
+        parameters ConnectionParameters
+        sentinel   error
+        field      string
     }{
         {parameters: ConnectionParameters{Database: "melody"}, sentinel: ErrConnectionHostIsRequired, field: "ProviderDefinition.Parameters.Host"},
         {parameters: ConnectionParameters{Host: "127.0.0.1"}, sentinel: ErrConnectionDatabaseIsRequired, field: "ProviderDefinition.Parameters.Database"},
@@ -3246,11 +3246,11 @@ func TestManagerRegistry_ATeardownWaitsForTheParkedCloseOfARefusedManagerDatabas
 }
 
 type gatedProvider struct {
-    opens   atomic.Int32
-    entered chan struct{}
-    release chan struct{}
+    opens      atomic.Int32
+    entered    chan struct{}
+    release    chan struct{}
     ownRefusal error
-    departure func(openContext context.Context) error
+    departure  func(openContext context.Context) error
 }
 
 func newGatedProvider() *gatedProvider {

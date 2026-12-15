@@ -35,7 +35,7 @@ func (instance *Module) outboxModuleConfig() outbox.ModuleConfig {
     return outbox.ModuleConfig{
         Store:            instance.outboxStoreFactory,
         StoreBuiltAtBoot: true, StoreBootFailure: melodycontainer.BootFailureWarns,
-        Relay:            instance.outboxRelayFactory,
+        Relay: instance.outboxRelayFactory,
     }
 }
 
@@ -85,9 +85,9 @@ func (instance *Module) outboxRelayFactory(resolver melodycontainercontract.Reso
     }
 
     return outbox.NewRelay(store, transport, &outboxNoticeCodec{}, outbox.RelayConfig{
-        BatchSize:  bound.Of(50),
-        Locker:     locker,
-        LockTtl:    bound.Of(outboxRelayLockTtl),
+        BatchSize: bound.Of(50),
+        Locker:    locker,
+        LockTtl:   bound.Of(outboxRelayLockTtl),
     }), nil
 }
 

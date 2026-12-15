@@ -247,12 +247,12 @@ func ValidatePattern(pattern string) error {
 }
 
 const (
-    patternDefectKeywordWithoutBlock = "a selector keyword has no block"
-    patternDefectBlockWithoutKeyword = "a selector block has no keyword"
-    patternDefectWithoutOther        = "a select or plural has no other block"
-    patternDefectNestedTooDeep       = "a select or plural is nested deeper than 32 levels"
-    patternDefectUnclosedQuote       = "an apostrophe before # in a plural block must be '#' or ''#"
-    patternDefectRepeatedKeyword     = "a selector keyword appears twice in one select or plural"
+    patternDefectKeywordWithoutBlock  = "a selector keyword has no block"
+    patternDefectBlockWithoutKeyword  = "a selector block has no keyword"
+    patternDefectWithoutOther         = "a select or plural has no other block"
+    patternDefectNestedTooDeep        = "a select or plural is nested deeper than 32 levels"
+    patternDefectUnclosedQuote        = "an apostrophe before # in a plural block must be '#' or ''#"
+    patternDefectRepeatedKeyword      = "a selector keyword appears twice in one select or plural"
     patternDefectUnknownPluralKeyword = "a plural keyword is neither a plural category (zero, one, two, few, many, other) nor =N with N written as the number renders"
 )
 

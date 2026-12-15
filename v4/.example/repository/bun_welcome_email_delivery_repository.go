@@ -5,8 +5,8 @@ import (
     "time"
 
     mysqldriver "github.com/go-sql-driver/mysql"
-    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/.example/migration"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"

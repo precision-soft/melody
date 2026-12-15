@@ -1061,9 +1061,13 @@ func (instance *testScriptedCache) setCalls() int {
     return instance.setCallCount
 }
 
-func (instance *testScriptedCache) Delete(runtimeInstance containercontract.Runtime, key string) error { return nil }
+func (instance *testScriptedCache) Delete(runtimeInstance containercontract.Runtime, key string) error {
+    return nil
+}
 
-func (instance *testScriptedCache) Has(runtimeInstance containercontract.Runtime, key string) (bool, error) { return false, nil }
+func (instance *testScriptedCache) Has(runtimeInstance containercontract.Runtime, key string) (bool, error) {
+    return false, nil
+}
 
 func (instance *testScriptedCache) Clear(runtimeInstance containercontract.Runtime) error { return nil }
 
@@ -1080,7 +1084,9 @@ func (instance *testScriptedCache) SetMultiple(runtimeInstance containercontract
     return nil
 }
 
-func (instance *testScriptedCache) DeleteMultiple(runtimeInstance containercontract.Runtime, keys []string) error { return nil }
+func (instance *testScriptedCache) DeleteMultiple(runtimeInstance containercontract.Runtime, keys []string) error {
+    return nil
+}
 
 func (instance *testScriptedCache) Increment(runtimeInstance containercontract.Runtime, key string, delta int64, options cachecontract.CounterOptions) (int64, error) {
     return 0, nil

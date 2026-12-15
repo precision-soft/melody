@@ -109,13 +109,13 @@ func TestMigrate_JudgesThePagingKey(t *testing.T) {
         indexes [][]driver.Value
         refused bool
     }{
-        "primary":            {columns: accountsColumns, indexes: accountsPrimary},
-        "unique not null":    {columns: accountsColumns, indexes: [][]driver.Value{{"uniq_id", "id", int64(0)}}},
-        "unique nullable":    {columns: [][]driver.Value{{"id", "YES"}, {"notes", "YES"}}, indexes: [][]driver.Value{{"uniq_id", "id", int64(0)}}, refused: true},
-        "composite":          {columns: accountsColumns, indexes: [][]driver.Value{{"PRIMARY", "id", int64(0)}, {"PRIMARY", "notes", int64(0)}}, refused: true},
-        "not unique":         {columns: accountsColumns, indexes: [][]driver.Value{{"idx_id", "id", int64(1)}}, refused: true},
-        "no index":           {columns: accountsColumns, indexes: [][]driver.Value{}, refused: true},
-        "another column's":   {columns: accountsColumns, indexes: [][]driver.Value{{"PRIMARY", "notes", int64(0)}}, refused: true},
+        "primary":          {columns: accountsColumns, indexes: accountsPrimary},
+        "unique not null":  {columns: accountsColumns, indexes: [][]driver.Value{{"uniq_id", "id", int64(0)}}},
+        "unique nullable":  {columns: [][]driver.Value{{"id", "YES"}, {"notes", "YES"}}, indexes: [][]driver.Value{{"uniq_id", "id", int64(0)}}, refused: true},
+        "composite":        {columns: accountsColumns, indexes: [][]driver.Value{{"PRIMARY", "id", int64(0)}, {"PRIMARY", "notes", int64(0)}}, refused: true},
+        "not unique":       {columns: accountsColumns, indexes: [][]driver.Value{{"idx_id", "id", int64(1)}}, refused: true},
+        "no index":         {columns: accountsColumns, indexes: [][]driver.Value{}, refused: true},
+        "another column's": {columns: accountsColumns, indexes: [][]driver.Value{{"PRIMARY", "notes", int64(0)}}, refused: true},
     } {
         migrator, stub := newScriptedMigrator(t, judgeTable(testCase.columns, testCase.indexes, nil, "STRICT_TRANS_TABLES"))
 
@@ -303,7 +303,7 @@ func TestMigrate_AFunctionalIndexIsAPartThatIsNotTheKey(t *testing.T) {
         indexes [][]driver.Value
         refused bool
     }{
-        "a functional index beside the primary key": {indexes: [][]driver.Value{{"PRIMARY", "id", int64(0)}, {"idx_lower", nil, int64(1)}}},
+        "a functional index beside the primary key":     {indexes: [][]driver.Value{{"PRIMARY", "id", int64(0)}, {"idx_lower", nil, int64(1)}}},
         "a unique index over the key and an expression": {indexes: [][]driver.Value{{"uniq_mix", "id", int64(0)}, {"uniq_mix", nil, int64(0)}}, refused: true},
     } {
         migrator, _ := newScriptedMigrator(t, judgeTable(accountsColumns, testCase.indexes, nil, "STRICT_TRANS_TABLES"))

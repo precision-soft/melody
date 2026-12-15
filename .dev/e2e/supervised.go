@@ -34,11 +34,11 @@ type supervisedExample struct {
 
     sessionJournal bool
 
-    loadBalancerHost string
-    writesNeedCsrf bool
+    loadBalancerHost       string
+    writesNeedCsrf         bool
     errorBodyCarriesObject bool
-    plainTextStructured bool
-    prometheusJob string
+    plainTextStructured    bool
+    prometheusJob          string
 
     /* 0 for none */
     deviceIdentifierMaxBytes int
@@ -83,27 +83,27 @@ func newSupervisedExampleV3(baseUrl string) supervisedExample {
 
 func newSupervisedExampleV4(baseUrl string) supervisedExample {
     return supervisedExample{
-        label:            "v4",
-        major:            4,
-        baseUrl:          baseUrl,
-        redisNamespace:   "melody-example-v4",
-        tablePrefix:      "melody_example_v4_",
-        exampleDirectory: "../../v4/.example",
-        firewallDoors:    true,
-        tokenKeyDigested: true,
-        revocationByGeneration: true,
-        formatVersion:    4,
-        sessionsInRedis:  true,
-        catalogueTranslated: true,
+        label:                          "v4",
+        major:                          4,
+        baseUrl:                        baseUrl,
+        redisNamespace:                 "melody-example-v4",
+        tablePrefix:                    "melody_example_v4_",
+        exampleDirectory:               "../../v4/.example",
+        firewallDoors:                  true,
+        tokenKeyDigested:               true,
+        revocationByGeneration:         true,
+        formatVersion:                  4,
+        sessionsInRedis:                true,
+        catalogueTranslated:            true,
         ecmaIncompatiblePatternOmitted: true,
-        accountsCarryAnEmail: true,
-        switchTarget:     "user-2",
-        loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",
-        prometheusJob:    "melody-example-v4",
-        plainTextStructured:        true,
-        errorBodyCarriesObject:     true,
-        writesNeedCsrf:             true,
-        nonceLeeway:      5 * time.Second,
+        accountsCarryAnEmail:           true,
+        switchTarget:                   "user-2",
+        loadBalancerHost:               "v4-example.melody.localhost.precision-soft.com",
+        prometheusJob:                  "melody-example-v4",
+        plainTextStructured:            true,
+        errorBodyCarriesObject:         true,
+        writesNeedCsrf:                 true,
+        nonceLeeway:                    5 * time.Second,
 
         deviceIdentifierMaxBytes: 64,
         twoFactorConfirm:         true,

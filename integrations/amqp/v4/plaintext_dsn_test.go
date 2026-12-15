@@ -14,9 +14,9 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
 )
 

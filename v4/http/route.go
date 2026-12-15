@@ -11,15 +11,15 @@ import (
 )
 
 const (
-    RouteAttributeName    = "_route"
+    RouteAttributeName = "_route"
     /* set by Match on the path and methods of a definition no handler answers; an unserved request there is still a 404 */
     RouteAttributeDefinitionOnly = "_definitionOnly"
-    RouteAttributePattern = "_pattern"
-    RouteAttributeMethods = "_methods"
-    RouteAttributeHost    = "_host"
-    RouteAttributeSchemes = "_schemes"
-    RouteAttributeLocales = "_locales"
-    RouteAttributeLocale  = "_locale"
+    RouteAttributePattern        = "_pattern"
+    RouteAttributeMethods        = "_methods"
+    RouteAttributeHost           = "_host"
+    RouteAttributeSchemes        = "_schemes"
+    RouteAttributeLocales        = "_locales"
+    RouteAttributeLocale         = "_locale"
 
     /* RouteAttributeProtection carries the route's RouteOptions.Protection, written only when it turns something off; read it through RouteProtection. */
     RouteAttributeProtection = "_protection"

@@ -54,10 +54,10 @@ func TestRegistry_RefusesAnAuditTableThatIsTheTransactionTable(t *testing.T) {
         field string
         call  func()
     }{
-        "default table":             {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: DefaultTransactionTable}) }},
-        "default table by case":     {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: "Trail", TransactionTable: "trail"}) }},
-        "configured transaction":    {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{TransactionTable: DefaultTable}) }},
-        "entity table":              {field: "EntityOptions.Table", call: func() { NewRegistry(RegistryConfig{}).Register("order", EntityOptions{Table: DefaultTransactionTable}) }},
+        "default table":          {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: DefaultTransactionTable}) }},
+        "default table by case":  {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: "Trail", TransactionTable: "trail"}) }},
+        "configured transaction": {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{TransactionTable: DefaultTable}) }},
+        "entity table":           {field: "EntityOptions.Table", call: func() { NewRegistry(RegistryConfig{}).Register("order", EntityOptions{Table: DefaultTransactionTable}) }},
     } {
         t.Run(name, func(t *testing.T) {
             defer func() {

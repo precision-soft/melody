@@ -856,7 +856,9 @@ func (instance *sharedHeadersResponse) SetStatusCode(statusCode int) {}
 
 func (instance *sharedHeadersResponse) Headers() nethttp.Header { return instance.shared }
 
-func (instance *sharedHeadersResponse) SetHeaders(headers nethttp.Header) { instance.published = headers }
+func (instance *sharedHeadersResponse) SetHeaders(headers nethttp.Header) {
+    instance.published = headers
+}
 
 func (instance *sharedHeadersResponse) BodyReader() io.Reader { return nil }
 

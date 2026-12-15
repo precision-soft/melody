@@ -14,7 +14,7 @@ const (
 
 /* the tags the framework's own listeners carry; the application declares them on kernel.terminate and kernel.response, so those listeners still run after a listener ahead of them failed. The melody. namespace is the framework's. */
 const (
-    ListenerTagKernelAccessLog = listenertag.FrameworkAccessLog
-    ListenerTagKernelCors      = listenertag.FrameworkCors
+    ListenerTagKernelAccessLog       = listenertag.FrameworkAccessLog
+    ListenerTagKernelCors            = listenertag.FrameworkCors
     ListenerTagKernelSecurityHeaders = listenertag.FrameworkSecurityHeaders
 )

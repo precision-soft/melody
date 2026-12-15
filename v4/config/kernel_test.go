@@ -108,7 +108,7 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotActNamingTheKeyAndThePa
             environment:      EnvironmentDevelopment,
             projectDirectory: "",
             expectedMessage:  "project directory may not be empty",
-            parameterName:   KernelProjectDirectory,
+            parameterName:    KernelProjectDirectory,
         },
         {
             name:             "an empty logs directory",
@@ -118,7 +118,7 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotActNamingTheKeyAndThePa
             projectDirectory: "/srv/app",
             logsDirectory:    "",
             expectedMessage:  "logs directory may not be empty",
-            parameterName:   KernelLogsDirectory,
+            parameterName:    KernelLogsDirectory,
         },
         {
             name:             "an empty cache directory",
@@ -129,7 +129,7 @@ func TestNewKernelConfiguration_RefusesEveryValueItCannotActNamingTheKeyAndThePa
             logsDirectory:    "/srv/app/var/log",
             cacheDirectory:   "",
             expectedMessage:  "cache directory may not be empty",
-            parameterName:   KernelCacheDirectory,
+            parameterName:    KernelCacheDirectory,
         },
         {
             name:             "a log level no logger knows",

@@ -55,7 +55,7 @@ func TestService_OriginAllowed_WildcardMatchesAll(t *testing.T) {
 
 func TestService_OriginAllowed_SubdomainWildcard(t *testing.T) {
     service := NewService(Config{
-        AllowOrigins: []string{"*.example.com"},
+        AllowOrigins:              []string{"*.example.com"},
         SchemelessOriginsAdmitted: true,
     })
 
@@ -383,7 +383,7 @@ func TestNewService_PanicsWhenCredentialsWithExplicitlyEmptyOrigins(t *testing.T
 
 func TestService_SchemelessEntryIsPortSignificant(t *testing.T) {
     service := NewService(Config{
-        AllowOrigins: []string{"app.example.com"},
+        AllowOrigins:              []string{"app.example.com"},
         SchemelessOriginsAdmitted: true,
     })
 
@@ -398,7 +398,7 @@ func TestService_SchemelessEntryIsPortSignificant(t *testing.T) {
 
 func TestService_PortedSchemelessEntryMatchesOnlyThatPort(t *testing.T) {
     service := NewService(Config{
-        AllowOrigins: []string{"app.example.com:8443"},
+        AllowOrigins:              []string{"app.example.com:8443"},
         SchemelessOriginsAdmitted: true,
     })
 
@@ -417,7 +417,7 @@ func TestService_PortedSchemelessEntryMatchesOnlyThatPort(t *testing.T) {
 
 func TestService_WildcardEntriesArePortSignificant(t *testing.T) {
     service := NewService(Config{
-        AllowOrigins: []string{"*.example.com"},
+        AllowOrigins:              []string{"*.example.com"},
         SchemelessOriginsAdmitted: true,
     })
 

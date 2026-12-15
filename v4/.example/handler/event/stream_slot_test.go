@@ -153,4 +153,3 @@ func TestStreamSlotMiddleware_LeavesEveryOtherRouteAlone(t *testing.T) {
         t.Fatalf("expected another route to reach its handler, ran=%v err=%v", handlerRan, handlerErr)
     }
 }
-

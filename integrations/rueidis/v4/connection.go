@@ -68,8 +68,8 @@ type Connection struct {
     dial           func(dialContext context.Context) (rueidis.Client, error)
     lifetime       context.Context
     cancelLifetime context.CancelFunc
-    closeOnce sync.Once
-    closeDone chan struct{}
+    closeOnce      sync.Once
+    closeDone      chan struct{}
     /* closeErr is written before closeDone is closed, so a reader past closeDone reads it */
     closeErr error
 }

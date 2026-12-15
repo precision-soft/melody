@@ -17,14 +17,14 @@ import (
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/bound"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
-    "github.com/uptrace/bun"
     "github.com/uptrace/bun/schema"
 )
 
@@ -312,7 +312,7 @@ func TestProvider_ThePostBuildHooksContextEndsAtTheConnectTimeout(t *testing.T) 
     var hasDeadline bool
     provider := NewProvider(ProviderConfig{
         Insecure: true,
-        Timeout: TimeoutConfig{ConnectTimeout: bound.Of(connectTimeout)},
+        Timeout:  TimeoutConfig{ConnectTimeout: bound.Of(connectTimeout)},
         PostBuildHook: func(runtimeInstance containercontract.Runtime, connector *pgdriver.Connector) error {
             seenDeadline, hasDeadline = runtimeInstance.Context().Deadline()
 
@@ -1209,9 +1209,9 @@ func TestProviderOpen_RefusesAnEmptyDatabaseUserOrHostBeforeBuildingTheConnector
     })
 
     testCases := []struct {
-        name     string
-        parameters   bunorm.ConnectionParameters
-        expected string
+        name       string
+        parameters bunorm.ConnectionParameters
+        expected   string
     }{
         {name: "empty database", parameters: newTestParameters("db.internal", "5432", "", "melody_user", "melody_password"), expected: "the database name is empty"},
         {name: "empty user", parameters: newTestParameters("db.internal", "5432", "melody", "", "melody_password"), expected: "the user is empty"},

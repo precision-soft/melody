@@ -143,13 +143,13 @@ func TestJwtTokenValidator_AMalformedAsymmetricKeyOfACustomSetIsTheSetsFailure(t
         key         securitycontract.JwtKey
         tokenString string
     }{
-        "a typed-nil rsa public key":    {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: (*rsa.PublicKey)(nil)}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
-        "a typed-nil rsa private key":   {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
-        "a zero rsa public key":         {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{}}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
-        "a 1024-bit rsa public key":     {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: shortRsa.Public()}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(shortRsaSignature)},
-        "a typed-nil ecdsa public key":  {securitycontract.JwtKey{Algorithm: JwtAlgorithmEs256, PublicKey: (*ecdsa.PublicKey)(nil)}, ecSigningInput + "." + base64.RawURLEncoding.EncodeToString(ecSignature)},
+        "a typed-nil rsa public key":     {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: (*rsa.PublicKey)(nil)}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
+        "a typed-nil rsa private key":    {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
+        "a zero rsa public key":          {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{}}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(rsaSignature)},
+        "a 1024-bit rsa public key":      {securitycontract.JwtKey{Algorithm: JwtAlgorithmRs256, PublicKey: shortRsa.Public()}, rsaSigningInput + "." + base64.RawURLEncoding.EncodeToString(shortRsaSignature)},
+        "a typed-nil ecdsa public key":   {securitycontract.JwtKey{Algorithm: JwtAlgorithmEs256, PublicKey: (*ecdsa.PublicKey)(nil)}, ecSigningInput + "." + base64.RawURLEncoding.EncodeToString(ecSignature)},
         "an ecdsa key without its point": {securitycontract.JwtKey{Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256()}}, ecSigningInput + "." + base64.RawURLEncoding.EncodeToString(ecSignature)},
-        "an ecdsa point off its curve":  {securitycontract.JwtKey{Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1), Y: big.NewInt(1)}}, ecSigningInput + "." + base64.RawURLEncoding.EncodeToString(ecSignature)},
+        "an ecdsa point off its curve":   {securitycontract.JwtKey{Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1), Y: big.NewInt(1)}}, ecSigningInput + "." + base64.RawURLEncoding.EncodeToString(ecSignature)},
     } {
         t.Run(name, func(t *testing.T) {
             keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{testCase.key}}

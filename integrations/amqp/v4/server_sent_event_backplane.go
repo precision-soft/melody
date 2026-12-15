@@ -90,8 +90,8 @@ type ServerSentEventBackplane struct {
 
 /* ServerSentEventBackplaneConfig declares the backplane; its fields and defaults are in the README. */
 type ServerSentEventBackplaneConfig struct {
-    Exchange   string
-    Logger     loggingcontract.Logger
+    Exchange string
+    Logger   loggingcontract.Logger
     /* Reconnect is the re-subscribe backoff, each field left out inherited from the provider that built the backplane, or the package default. */
     Reconnect ReconnectConfig
     /* CallTimeout bounds the wait for a turn and the write of one Publish, 1s by default. */
@@ -149,20 +149,20 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
     ctx, cancel := context.WithCancel(context.Background())
 
     backplane := &ServerSentEventBackplane{
-        connection:    source.connection.Raw(),
-        dialer:        source.dialer,
-        connectedOnce: nil != source.connection,
-        hub:           hub,
-        exchange:      exchange,
-        origin:        newServerSentEventBackplaneOrigin(),
-        logger:        logger,
+        connection:              source.connection.Raw(),
+        dialer:                  source.dialer,
+        connectedOnce:           nil != source.connection,
+        hub:                     hub,
+        exchange:                exchange,
+        origin:                  newServerSentEventBackplaneOrigin(),
+        logger:                  logger,
         supportedFormatVersions: supportedFormatVersions,
-        reconnect:     reconnect,
-        callTimeout:   callTimeout.Value,
-        dialTimeout:   dialTimeout.Value,
-        publishHalf:   publishHalf{joinBound: closeTimeout},
-        ctx:           ctx,
-        cancel:        cancel,
+        reconnect:               reconnect,
+        callTimeout:             callTimeout.Value,
+        dialTimeout:             dialTimeout.Value,
+        publishHalf:             publishHalf{joinBound: closeTimeout},
+        ctx:                     ctx,
+        cancel:                  cancel,
     }
 
     backplane.plaintextDial.journal.Store(&plaintextJournal{logger: logger})

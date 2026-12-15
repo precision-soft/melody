@@ -607,7 +607,9 @@ type sliceBackplane struct {
     names []string
 }
 
-func (instance sliceBackplane) Publish(runtimeInstance containercontract.Runtime, topic string, event ServerSentEvent) error { return nil }
+func (instance sliceBackplane) Publish(runtimeInstance containercontract.Runtime, topic string, event ServerSentEvent) error {
+    return nil
+}
 
 func (instance sliceBackplane) CloseWithContext(closeContext context.Context) error { return nil }
 

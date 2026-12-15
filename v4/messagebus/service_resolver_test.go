@@ -1,8 +1,8 @@
 package messagebus
 
 import (
-    "errors"
     "context"
+    "errors"
     "strings"
     "sync/atomic"
     "testing"

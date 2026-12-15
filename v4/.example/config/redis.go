@@ -91,7 +91,7 @@ func (instance *redisInfrastructure) openConnection(resolver melodycontainercont
 func (instance *redisInfrastructure) Modules() []melodyapplicationcontract.Module {
     return []melodyapplicationcontract.Module{
         melodyrueidis.NewModule(melodyrueidis.ModuleConfig{
-            Connection: instance.openConnection,
+            Connection:            instance.openConnection,
             ConnectionBuiltAtBoot: true, ConnectionBootFailure: melodycontainer.BootFailureFailsBoot,
             Locker:     &melodyrueidis.LockerConfig{},
             TokenStore: &melodyrueidis.TokenStoreConfig{KeyPrefix: redisTokenStoreKeyPrefix(instance.namespace)},

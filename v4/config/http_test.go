@@ -528,7 +528,7 @@ func TestNewHttpConfiguration_CompletesABarePortAndKeepsEveryAcceptedValue(t *te
         bound.Resolved[time.Duration]{Value: 11 * time.Minute},
         bound.Resolved[time.Duration]{Value: session.DefaultStorageTimeout},
         bound.Resolved[int]{Value: 13},
-        bound.Of(7 * time.Second),
+        bound.Of(7*time.Second),
         httpServerLimits{readTimeout: bound.Of(time.Second)},
     )
     if nil != httpErr {

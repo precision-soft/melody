@@ -13,7 +13,7 @@ func TestRenderProducesHeaderAndEntries(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"first"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
                 Hour:   "*",
             },
@@ -47,7 +47,7 @@ func TestRenderFillsScheduleWildcardsForEmptyFields(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"everything-wildcards"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "*/5",
             },
             LogPath: "/var/log/app.log",
@@ -72,7 +72,7 @@ func TestRenderOmitsLogRedirectionWhenLogPathEmpty(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"no-log"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "*",
             },
         },
@@ -98,7 +98,7 @@ func TestRenderReturnsErrorWhenEntryUserEmpty(t *testing.T) {
             Name:      "missing-user",
             Binary:    "/bin/foo",
             Arguments: []string{"missing-user"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/tmp/x.log",
@@ -121,7 +121,7 @@ func TestRenderReturnsErrorWhenEntryBinaryEmpty(t *testing.T) {
             Name:      "missing-binary",
             User:      "www-data",
             Arguments: []string{"missing-binary"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
         },
@@ -144,7 +144,7 @@ func TestRenderUsesCustomUserWhenProvided(t *testing.T) {
             User:      "ec2-user",
             Binary:    "/bin/foo",
             Arguments: []string{"custom"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/tmp/x.log",
@@ -196,7 +196,7 @@ func TestRenderOmitsHeartbeatWhenPathEmpty(t *testing.T) {
             User:      "www-data",
             Binary:    "/bin/foo",
             Arguments: []string{"any"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/tmp/x.log",
@@ -220,7 +220,7 @@ func TestRenderHandlesMultipleArgsCorrectly(t *testing.T) {
             User:      "www-data",
             Binary:    "/bin/echo",
             Arguments: []string{"foo", "bar", "baz"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/tmp/x.log",
@@ -360,7 +360,7 @@ func TestRenderShellQuotesArgsContainingSpaces(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/bin/echo",
             Arguments: []string{"hello world", "next"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/var/log/x.log",
@@ -409,7 +409,7 @@ func TestRenderEscapesEmbeddedSingleQuoteInLogPath(t *testing.T) {
             User:      "www-data",
             Binary:    "/bin/echo",
             Arguments: []string{"hello"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/var/log/o'reilly.log",
@@ -464,7 +464,7 @@ func TestRenderQuotesEmptyStringToken(t *testing.T) {
             User:      "www-data",
             Binary:    "/bin/echo",
             Arguments: []string{"", "after"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/tmp/x.log",
@@ -489,7 +489,7 @@ func TestRenderRejectsEntryArgContainingPercent(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"--time=%H"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
         },
@@ -530,7 +530,7 @@ func TestRenderRejectsLogPathContainingPercent(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"rotated"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/var/log/app/%Y.log",
@@ -586,7 +586,7 @@ func TestRenderRejectsEntryArgContainingNewline(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"line1\nline2"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
         },
@@ -609,7 +609,7 @@ func TestRenderRejectsLogPathContainingNewline(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"rotated"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
             LogPath: "/var/log/app\nrotated.log",
@@ -719,7 +719,7 @@ func TestRenderRejectsWhitespaceInScheduleField(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"broken"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0 30",
                 Hour:   "*",
             },
@@ -744,7 +744,7 @@ func TestRenderRejectsForbiddenCharacterInScheduleField(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"broken"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "*/5%id",
                 Hour:   "*",
             },
@@ -769,7 +769,7 @@ func TestRenderAcceptsRangeAndStepNotation(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"valid"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute:     "*/15",
                 Hour:       "9-17",
                 DayOfMonth: "1,15",
@@ -797,7 +797,7 @@ func TestRenderRejectsEntryUserContainingWhitespace(t *testing.T) {
             User:      "www data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"bad-user"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
         },
@@ -824,7 +824,7 @@ func TestRenderRejectsEntryUserContainingNewline(t *testing.T) {
             User:      "www\ndata",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"bad-user"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
             },
         },
@@ -873,7 +873,7 @@ func TestRenderRejectsCarriageReturnInScheduleField(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/bin/app",
             Arguments: []string{"stamper"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0\r",
                 Hour:   "3",
             },
@@ -897,7 +897,7 @@ func TestCrontabNoUserTemplateOmitsTheUserColumn(t *testing.T) {
             User:      "www-data",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"tick"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "0",
                 Hour:   "*",
             },
@@ -930,7 +930,7 @@ func TestCrontabNoUserTemplateAcceptsEntriesWithoutUser(t *testing.T) {
             Name:      "no-user-job",
             Binary:    "/usr/local/bin/app",
             Arguments: []string{"tick"},
-            Schedule:  &Schedule{
+            Schedule: &Schedule{
                 Minute: "*/5",
             },
         },

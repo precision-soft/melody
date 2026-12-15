@@ -675,7 +675,7 @@ func TestRunPrefersExplicitHeartbeatPathOverAutoDerive(t *testing.T) {
 
     configuration := newStubConfiguration(map[string]string{
         ParameterHeartbeatEnabled: "true",
-        ParameterHeartbeatPath:        explicitHeartbeatPath,
+        ParameterHeartbeatPath:    explicitHeartbeatPath,
     })
 
     _, err := runGenerateCommandWithConfiguration(

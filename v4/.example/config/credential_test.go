@@ -168,9 +168,9 @@ func TestBuildTokenAuth_NeitherJwtKeyHoldsEitherCommittedSecretOutsideDevelopmen
         previousSecret string
         refusedKey     string
     }{
-        "the committed current secret as the previous one": {ownJwtSecret, exampleJwtSecret, environmentKeyJwtPreviousSecret},
-        "the committed previous secret as the current one": {exampleJwtPreviousSecret, "", environmentKeyJwtSecret},
-        "the committed current secret as the current one":  {exampleJwtSecret, "", environmentKeyJwtSecret},
+        "the committed current secret as the previous one":  {ownJwtSecret, exampleJwtSecret, environmentKeyJwtPreviousSecret},
+        "the committed previous secret as the current one":  {exampleJwtPreviousSecret, "", environmentKeyJwtSecret},
+        "the committed current secret as the current one":   {exampleJwtSecret, "", environmentKeyJwtSecret},
         "the committed previous secret as the previous one": {ownJwtSecret, exampleJwtPreviousSecret, environmentKeyJwtPreviousSecret},
     } {
         t.Run(name, func(t *testing.T) {

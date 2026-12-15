@@ -1,9 +1,9 @@
 package openapi
 
 import (
-    "strings"
     nethttp "net/http"
     "reflect"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/exception"

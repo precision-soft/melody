@@ -7,8 +7,8 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
-    "github.com/precision-soft/melody/v4/internal"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* CodingGzip is the one coding melody encodes itself */

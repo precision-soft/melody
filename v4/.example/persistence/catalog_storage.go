@@ -58,15 +58,15 @@ type AccountWelcomeNoticeWriter func(unitRuntime melodycontainercontract.Runtime
 
 /* always registered, so one generated provider serves an application with and without a database */
 type CatalogStorage struct {
-    database                *bun.DB
-    location                string
-    auditRegistry           *melodyaudit.Registry
-    tracker                 *melodyaudit.Tracker
-    recorder                *melodyaudit.Recorder
-    productDeletionNotice   ProductDeletionNotice
-    accountWelcomeNotice    AccountWelcomeNotice
-    outageMarking           func(error) error
-    seedsAccounts           bool
+    database              *bun.DB
+    location              string
+    auditRegistry         *melodyaudit.Registry
+    tracker               *melodyaudit.Tracker
+    recorder              *melodyaudit.Recorder
+    productDeletionNotice ProductDeletionNotice
+    accountWelcomeNotice  AccountWelcomeNotice
+    outageMarking         func(error) error
+    seedsAccounts         bool
     /* the zero value seeds, so a handle nobody marked starts from the example's nomenclature */
     withoutNomenclatureSeed bool
 }

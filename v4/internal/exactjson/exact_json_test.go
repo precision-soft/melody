@@ -21,16 +21,16 @@ type exactEmbedded struct {
 
 type exactClaims struct {
     exactEmbedded
-    UserIdentifier string                     `json:"userIdentifier"`
-    Shared         string                     `json:"shared"`
+    UserIdentifier string `json:"userIdentifier"`
+    Shared         string `json:"shared"`
     Untagged       string
-    Skipped        string                     `json:"-"`
-    Dash           string                     `json:"-,"`
-    Actors         []exactActor               `json:"actors"`
-    ByName         map[string]exactActor      `json:"byName"`
-    IssuedAt       time.Time                  `json:"issuedAt"`
-    Raw            json.RawMessage            `json:"raw"`
-    Free           any                        `json:"free"`
+    Skipped        string                `json:"-"`
+    Dash           string                `json:"-,"`
+    Actors         []exactActor          `json:"actors"`
+    ByName         map[string]exactActor `json:"byName"`
+    IssuedAt       time.Time             `json:"issuedAt"`
+    Raw            json.RawMessage       `json:"raw"`
+    Free           any                   `json:"free"`
     hidden         string
 }
 

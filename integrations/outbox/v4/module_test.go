@@ -1,8 +1,8 @@
 package outbox
 
 import (
-    "reflect"
     "fmt"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -332,4 +332,3 @@ func TestModule_RegistersNoMaintenanceCommandItsConfigDisables(t *testing.T) {
         }
     }
 }
-

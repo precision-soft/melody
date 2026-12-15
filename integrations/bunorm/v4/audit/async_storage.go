@@ -7,8 +7,8 @@ import (
     "sync/atomic"
     "time"
 
-    "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
+    "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"

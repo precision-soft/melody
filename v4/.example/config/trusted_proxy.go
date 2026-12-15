@@ -52,18 +52,18 @@ var trustedProxyLookup = func(host string) ([]string, error) {
 type trustedProxyResolver struct {
     entryList []string
 
-    mutex         sync.Mutex
-    resolver      melodyhttpmiddleware.ClientIpResolver
-    nextRefreshAt time.Time
-    refreshing    bool
-    lookupFailed bool
-    retries sync.WaitGroup
-    closed bool
-    now    func() time.Time
-    firstResolved     chan struct{}
-    firstResolvedOnce sync.Once
+    mutex               sync.Mutex
+    resolver            melodyhttpmiddleware.ClientIpResolver
+    nextRefreshAt       time.Time
+    refreshing          bool
+    lookupFailed        bool
+    retries             sync.WaitGroup
+    closed              bool
+    now                 func() time.Time
+    firstResolved       chan struct{}
+    firstResolvedOnce   sync.Once
     firstResolutionWait time.Duration
-    lastResolved map[string][]string
+    lastResolved        map[string][]string
 }
 
 func (instance *trustedProxyResolver) Close() {

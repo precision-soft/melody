@@ -3,8 +3,8 @@ package rueidis
 import (
     "bytes"
     "context"
-    "crypto/tls"
     "crypto/rand"
+    "crypto/tls"
     "encoding/hex"
     "errors"
     "fmt"
@@ -431,11 +431,11 @@ func TestSessionStorage_TheStoredValueCarriesTheFormatMarker(t *testing.T) {
 
 func TestSessionStorage_AStoredValueThatDoesNotDecodeIsRemovedAndJournalledOnce(t *testing.T) {
     for name, stored := range map[string]string{
-        "unmarked":                   `{"values":{"id":"broken"}}`,
-        "not json":                   `not json`,
-        "marked without values":      `{"_melody":4}`,
+        "unmarked":                    `{"values":{"id":"broken"}}`,
+        "not json":                    `not json`,
+        "marked without values":       `{"_melody":4}`,
         "a marker that is no integer": `{"_melody":"five","values":{}}`,
-        "a marker below the current": `{"_melody":3,"values":{}}`,
+        "a marker below the current":  `{"_melody":3,"values":{}}`,
     } {
         t.Run(name, func(t *testing.T) {
             client := liveSessionClient(t)
@@ -1212,7 +1212,7 @@ func TestSessionStorage_Admit_ScoresPastTheNewestMemberWhenTheServerClockIsBehin
     mustAdmitSession(t, storage, "ahead", "account", bound.Of(2))
 
     indexKey := storage.accountKeyPrefix() + sessionKeyDigest("account")
-    farAhead := float64(time.Now().Add(24*time.Hour).UnixMicro())
+    farAhead := float64(time.Now().Add(24 * time.Hour).UnixMicro())
     client.Do(context.Background(), client.B().Zadd().Key(indexKey).ScoreMember().ScoreMember(farAhead, sessionKeyDigest("ahead")).Build())
 
     mustAdmitSession(t, storage, "behind", "account", bound.Of(2))

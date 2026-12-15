@@ -10,8 +10,8 @@ import (
     "sync"
     "testing"
 
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/bound"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/routeseam"
@@ -367,9 +367,9 @@ func TestRouter_AddRoute_NonTrailingOptionalWithADefaultSurvivesASuppliedEmptyVa
     urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
 
     generatedPath, generateErr := urlGenerator.GeneratePath("list", httpcontract.PathOptions{Parameters: map[string]string{
-            "locale": "",
-            "page":   "2",
-        }})
+        "locale": "",
+        "page":   "2",
+    }})
     if nil != generateErr {
         t.Fatalf("unexpected generate error: %v", generateErr)
     }

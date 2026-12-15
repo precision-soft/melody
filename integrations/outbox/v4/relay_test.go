@@ -378,7 +378,7 @@ func TestRelay_SkipsWorkWhenLeaseNotAcquired(t *testing.T) {
     transport := &fakeTransport{}
 
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{acquire: false},
+        Locker: &fakeLocker{acquire: false},
     })
 
     published, _ := relay.RunOnce(relayTestRuntime())
@@ -402,7 +402,7 @@ func TestRelay_ALockerThatRefusesTheLockIsTheRunsError(t *testing.T) {
 
 func TestRelay_NextBackoffDoesNotOverflowWithLargeMax(t *testing.T) {
     relay := NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Backoff:        bound.Backoff{Initial: bound.Of(time.Hour), Max: bound.Of(time.Duration(math.MaxInt64)), Factor: 1000},
+        Backoff: bound.Backoff{Initial: bound.Of(time.Hour), Max: bound.Of(time.Duration(math.MaxInt64)), Factor: 1000},
     })
 
     for _, attempts := range []int{1, 3, 8, 20, 100} {
@@ -428,8 +428,8 @@ func TestRelay_ALostLeaseDrainsTheClaimedBatchThenReportsTheFailure(t *testing.T
     transport := &fakeTransport{}
 
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
-        LockName:   "melody:outbox:test",
+        Locker:   &fakeLocker{lock: lock},
+        LockName: "melody:outbox:test",
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -462,7 +462,7 @@ func TestRelay_ARepositoryFailureAfterALostLeaseCarriesTheRefreshFailure(t *test
     }}}
 
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -491,7 +491,7 @@ func TestRelay_RefreshesLeaseAndDrainsWholeBatch(t *testing.T) {
     transport := &fakeTransport{}
 
     relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -556,7 +556,7 @@ func TestRelay_ReleasesLeaseOnAContextThatOutlivesCancellation(t *testing.T) {
     }
 
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
 
     if _, runErr := relay.RunOnce(runtimeInstance); nil != runErr {
@@ -598,7 +598,7 @@ func TestRelay_ReportsAFailedLeaseRelease(t *testing.T) {
     lock := &fakeLock{acquire: true, releaseErr: errors.New("release script failed")}
 
     relay := NewRelay(&fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}}}, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
 
     if _, runErr := relay.RunOnce(runtimeInstance); nil != runErr {
@@ -618,7 +618,7 @@ func TestRelay_ReportsAFailedLeaseRelease(t *testing.T) {
 
 func TestRelay_NextBackoffCapsAtMax(t *testing.T) {
     relay := NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Backoff:        bound.Backoff{Initial: bound.Of(time.Second), Max: bound.Of(5 * time.Second), Factor: 2},
+        Backoff: bound.Backoff{Initial: bound.Of(time.Second), Max: bound.Of(5 * time.Second), Factor: 2},
     })
 
     if time.Second != relay.nextBackoff(1) {
@@ -738,7 +738,7 @@ func TestRelay_LeaseRefreshCadenceIsAnchoredAtAcquisitionNotAfterTheClaim(t *tes
     }
 
     relay := NewRelay(repository, &fakeTransport{}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{acquire: true, lock: lock},
+        Locker: &fakeLocker{acquire: true, lock: lock},
     })
     relay.config.LockTtl = 100 * time.Millisecond
 
@@ -1235,7 +1235,7 @@ func TestRelay_ALostLeaseIsReportedAfterABatchAFailedSendEnded(t *testing.T) {
     }}
 
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -1260,7 +1260,7 @@ func TestRelay_AFailedHoldWriteAfterALostLeaseCarriesTheRefreshFailure(t *testin
     }
 
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -1344,8 +1344,8 @@ func TestRelay_AHoldWriteRunsOnABoundedContextOfItsOwn(t *testing.T) {
 
 type cancellingRefusingTransport struct {
     fakeTransport
-    cancel context.CancelFunc
-    marked bool
+    cancel     context.CancelFunc
+    marked     bool
     afterSends int
 }
 
@@ -1514,7 +1514,7 @@ func TestRelay_TheHoldKeepsTheLease(t *testing.T) {
     }}
 
     relay := NewRelay(repository, &fakeTransport{fail: true}, &stringCodec{}, RelayConfig{
-        Locker:     &fakeLocker{lock: lock},
+        Locker: &fakeLocker{lock: lock},
     })
     relay.config.LockTtl = 2 * time.Nanosecond
 
@@ -1540,8 +1540,8 @@ func TestRelay_HandsTheLockerItsLockTtl(t *testing.T) {
             locker := &fakeLocker{acquire: false}
 
             relay := NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{
-                Locker:     locker,
-                LockTtl:    testCase.lockTtl,
+                Locker:  locker,
+                LockTtl: testCase.lockTtl,
             })
 
             _, _ = relay.RunOnce(relayTestRuntime())
@@ -2172,12 +2172,12 @@ func TestRelay_TheDefaultLockNameCarriesTheNamespace(t *testing.T) {
         runtimeInstance containercontract.Runtime
         expected        string
     }{
-        "the runtime's namespace":            {lockName: "", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "shop:outbox:relay"},
-        "a runtime with no configuration":    {lockName: "", runtimeInstance: relayTestRuntime(), expected: "melody:outbox:relay"},
-        "an explicit name under a namespace": {lockName: "legacy:relay", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "legacy:relay"},
-        "a named relay":                      {transportName: "orders", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "shop:outbox:relay:orders"},
+        "the runtime's namespace":             {lockName: "", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "shop:outbox:relay"},
+        "a runtime with no configuration":     {lockName: "", runtimeInstance: relayTestRuntime(), expected: "melody:outbox:relay"},
+        "an explicit name under a namespace":  {lockName: "legacy:relay", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "legacy:relay"},
+        "a named relay":                       {transportName: "orders", runtimeInstance: runtimeWithNamespace(t, "shop"), expected: "shop:outbox:relay:orders"},
         "a named relay with no configuration": {transportName: "billing", runtimeInstance: relayTestRuntime(), expected: "melody:outbox:relay:billing"},
-        "an explicit name for a named relay": {lockName: "legacy:relay", transportName: "orders", runtimeInstance: relayTestRuntime(), expected: "legacy:relay"},
+        "an explicit name for a named relay":  {lockName: "legacy:relay", transportName: "orders", runtimeInstance: relayTestRuntime(), expected: "legacy:relay"},
     } {
         locker := &fakeLocker{acquire: false}
         relay := NewRelay(&fakeRepository{}, &fakeTransport{}, &stringCodec{}, RelayConfig{Locker: locker, LockName: testCase.lockName, TransportName: testCase.transportName})
@@ -2299,9 +2299,9 @@ func TestRelay_TheMessageIdCarriesANonDefaultTable(t *testing.T) {
         table    string
         expected string
     }{
-        "a row with no table":   {table: "", expected: "melody-outbox-1"},
-        "the default table":     {table: DefaultTableName, expected: "melody-outbox-1"},
-        "another table":         {table: "orders_outbox", expected: "melody-outbox-orders_outbox-1"},
+        "a row with no table": {table: "", expected: "melody-outbox-1"},
+        "the default table":   {table: DefaultTableName, expected: "melody-outbox-1"},
+        "another table":       {table: "orders_outbox", expected: "melody-outbox-orders_outbox-1"},
     } {
         transport := &fakeTransport{}
         repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("first"), Table: testCase.table}}}
@@ -2581,7 +2581,7 @@ func TestRelay_ARunCancelledBetweenTwoRowsReleasesTheRowsNotReached(t *testing.T
 
 func TestRelay_AMarkedFailureWhoseProbeAnswersNoVerdictStaysAnOutage(t *testing.T) {
     for name, transport := range map[string]*fakeTransport{
-        "a probe whose send panics":            {unavailableFor: map[any]bool{"oversize": true}, panicFor: map[any]bool{"probe": true}},
+        "a probe whose send panics":              {unavailableFor: map[any]bool{"oversize": true}, panicFor: map[any]bool{"probe": true}},
         "a probe on a transport that is closing": {unavailableFor: map[any]bool{"oversize": true}, closingFor: map[any]bool{"probe": true}},
     } {
         repository := &fakeRepository{due: []Pending{

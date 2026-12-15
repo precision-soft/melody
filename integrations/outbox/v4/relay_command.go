@@ -49,14 +49,14 @@ func NewRelayCommand(config RelayCommandConfig) *RelayCommand {
     }
 
     return &RelayCommand{
-        errorBackoff:            errorBackoff,
-        errorBackoffFromTheRun:  true == config.ErrorBackoff.Initial.IsAbsent(),
+        errorBackoff:           errorBackoff,
+        errorBackoffFromTheRun: true == config.ErrorBackoff.Initial.IsAbsent(),
     }
 }
 
 type RelayCommand struct {
-    errorBackoff            bound.ResolvedBackoff
-    errorBackoffFromTheRun  bool
+    errorBackoff           bound.ResolvedBackoff
+    errorBackoffFromTheRun bool
 }
 
 /* runErrorBackoff answers the error backoff of a run polling at interval: an Initial left out is the interval, capped at Max. */
@@ -109,7 +109,7 @@ func (instance *RelayCommand) Flags() []clicontract.Flag {
             HideDefault: true,
         },
         &clicontract.IntFlag{
-            Name:   RelayLimitFlagName,
+            Name:      RelayLimitFlagName,
             Usage:     "stop after draining this many batches; 0 means run until interrupted",
             Config:    output.DecimalIntegerConfig(),
             Validator: nonNegativeCount(RelayLimitFlagName),

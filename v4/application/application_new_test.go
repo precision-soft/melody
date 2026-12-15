@@ -398,7 +398,7 @@ func TestNewApplication_HttpKernelRetryAfter_KeyWinsOverTheField(t *testing.T) {
         environmentLines string
         expected         string
     }{
-        "the key over the field":   {environmentLines: config.HttpUnavailableRetryAfterKey + "=7s\n", expected: "7"},
+        "the key over the field":    {environmentLines: config.HttpUnavailableRetryAfterKey + "=7s\n", expected: "7"},
         "the field without the key": {environmentLines: "", expected: "9"},
     } {
         applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, testCase.environmentLines, ApplicationConfig{HttpKernel: http.KernelConfig{UnavailableRetryAfter: bound.Of(9 * time.Second)}}, nil)

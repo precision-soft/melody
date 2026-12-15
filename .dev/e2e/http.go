@@ -184,7 +184,6 @@ func runExampleLoadBalancerCheck(client *http.Client, target supervisedExample, 
     pass("example rate limit ignored a spoofed X-Forwarded-For sent through the load balancer (budget spent once)")
 }
 
-
 /* originStatingTransport states the request's own origin on an unsafe request, as a browser does, so a firewall's forgery check reads a same-origin write */
 type originStatingTransport struct {
     next http.RoundTripper

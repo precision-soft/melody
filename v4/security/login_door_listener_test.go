@@ -31,11 +31,11 @@ const (
 )
 
 type doorFixture struct {
-    kernel   *testKernel
-    login    *doorLoginHandler
-    logout   *doorLogoutHandler
-    logger   *recordingLogger
-    failures *int
+    kernel    *testKernel
+    login     *doorLoginHandler
+    logout    *doorLogoutHandler
+    logger    *recordingLogger
+    failures  *int
     successes *int
 }
 
@@ -357,17 +357,17 @@ func TestDoors_ACrossSiteRequestIsRefusedUnlessTheCsrfCheckIsDisabled(t *testing
         headers map[string]string
         status  int
     }{
-        "cross-site":      {map[string]string{"Sec-Fetch-Site": "cross-site"}, nethttp.StatusForbidden},
-        "sibling":         {map[string]string{"Sec-Fetch-Site": "same-site"}, nethttp.StatusForbidden},
-        "same-origin":     {map[string]string{"Sec-Fetch-Site": "same-origin"}, nethttp.StatusOK},
-        "user initiated":  {map[string]string{"Sec-Fetch-Site": "none"}, nethttp.StatusOK},
-        "foreign origin":  {map[string]string{"Origin": "https://elsewhere.example"}, nethttp.StatusForbidden},
-        "foreign host":    {map[string]string{"Origin": "http://elsewhere.example"}, nethttp.StatusForbidden},
-        "other scheme":    {map[string]string{"Origin": "https://example.com"}, nethttp.StatusForbidden},
-        "opaque origin":   {map[string]string{"Origin": "null"}, nethttp.StatusForbidden},
-        "own origin":      {map[string]string{"Origin": "http://example.com"}, nethttp.StatusOK},
-        "no metadata":     {nil, nethttp.StatusOK},
-        "metadata first":  {map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://elsewhere.example"}, nethttp.StatusOK},
+        "cross-site":     {map[string]string{"Sec-Fetch-Site": "cross-site"}, nethttp.StatusForbidden},
+        "sibling":        {map[string]string{"Sec-Fetch-Site": "same-site"}, nethttp.StatusForbidden},
+        "same-origin":    {map[string]string{"Sec-Fetch-Site": "same-origin"}, nethttp.StatusOK},
+        "user initiated": {map[string]string{"Sec-Fetch-Site": "none"}, nethttp.StatusOK},
+        "foreign origin": {map[string]string{"Origin": "https://elsewhere.example"}, nethttp.StatusForbidden},
+        "foreign host":   {map[string]string{"Origin": "http://elsewhere.example"}, nethttp.StatusForbidden},
+        "other scheme":   {map[string]string{"Origin": "https://example.com"}, nethttp.StatusForbidden},
+        "opaque origin":  {map[string]string{"Origin": "null"}, nethttp.StatusForbidden},
+        "own origin":     {map[string]string{"Origin": "http://example.com"}, nethttp.StatusOK},
+        "no metadata":    {nil, nethttp.StatusOK},
+        "metadata first": {map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "https://elsewhere.example"}, nethttp.StatusOK},
     } {
         t.Run(name, func(t *testing.T) {
             fixture := newDoorFixture(t, nil)
@@ -1973,7 +1973,7 @@ func TestLoginDoor_AHandlerAnsweringAnUnauthenticatedTokenIsRefused(t *testing.T
 
 type concurrentRotationSessionManager struct {
     sessioncontract.Manager
-    seeded        bool
+    seeded       bool
     firstDeletes bool
 }
 

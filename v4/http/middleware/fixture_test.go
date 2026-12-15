@@ -221,11 +221,11 @@ func (instance *cancellingRuntimeLimiter) Refund(runtimeInstance containercontra
 }
 
 type fakeRuntimeRateLimiter struct {
-    allowCalls   int
-    allowed      bool
-    retryAfter   time.Duration
-    err          error
-    seenRuntime  containercontract.Runtime
+    allowCalls  int
+    allowed     bool
+    retryAfter  time.Duration
+    err         error
+    seenRuntime containercontract.Runtime
 }
 
 func (instance *fakeRuntimeRateLimiter) Allow(runtimeInstance containercontract.Runtime, key string, _ httpcontract.AllowOptions) (httpcontract.RateLimitDecision, error) {

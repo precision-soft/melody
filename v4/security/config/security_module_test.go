@@ -55,9 +55,9 @@ func TestBuilder_AddFirewall_CarriesItsDoors(t *testing.T) {
         security.NewPathPrefixMatcher("/"),
         &anonymousTokenSource{},
         FirewallConfig{
-            Login:  LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true},
-            Logout: LogoutConfig{Path: "/logout", Handler: &noopLogoutHandler{}},
-            Override:      openFirewallConfig().Override,
+            Login:    LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true},
+            Logout:   LogoutConfig{Path: "/logout", Handler: &noopLogoutHandler{}},
+            Override: openFirewallConfig().Override,
         },
     )
 

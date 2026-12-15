@@ -55,8 +55,8 @@ func TestApiKeyMinimumLength_RefusesAShortKeyAtEitherDoorAndLowersOnlyThroughThe
         }
 
         for name, admitted := range map[string]func(){
-            "a key of the default minimum": func() { build(exactKey, bound.Count{}) },
-            "a short key under a lowered minimum": func() { build(shortKey, bound.Of(DefaultApiKeyMinimumLength-1)) },
+            "a key of the default minimum":            func() { build(exactKey, bound.Count{}) },
+            "a short key under a lowered minimum":     func() { build(shortKey, bound.Of(DefaultApiKeyMinimumLength-1)) },
             "a one byte key under the lowest minimum": func() { build("k", bound.Of(1)) },
         } {
             if refusal := apiKeyConstructionRefusal(admitted); nil != refusal {

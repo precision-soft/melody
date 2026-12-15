@@ -1447,13 +1447,13 @@ func TestInMemoryBackend_CloseRefusesEveryLaterDoor(t *testing.T) {
     _ = backend.CloseWithContext(t.Context())
 
     for door, call := range map[string]func() error{
-        "Get":    func() error { _, _, err := backend.Get(testRuntime(), "key"); return err },
-        "Has":    func() error { _, err := backend.Has(testRuntime(), "key"); return err },
-        "Set":    func() error { return backend.Set(testRuntime(), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{}) },
-        "Delete": func() error { return backend.Delete(testRuntime(), "key") },
-        "Clear":  func() error { return backend.Clear(testRuntime()) },
+        "Get":           func() error { _, _, err := backend.Get(testRuntime(), "key"); return err },
+        "Has":           func() error { _, err := backend.Has(testRuntime(), "key"); return err },
+        "Set":           func() error { return backend.Set(testRuntime(), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{}) },
+        "Delete":        func() error { return backend.Delete(testRuntime(), "key") },
+        "Clear":         func() error { return backend.Clear(testRuntime()) },
         "ClearByPrefix": func() error { return backend.ClearByPrefix(testRuntime(), "key") },
-        "Many":   func() error { _, err := backend.Many(testRuntime(), []string{"key"}); return err },
+        "Many":          func() error { _, err := backend.Many(testRuntime(), []string{"key"}); return err },
         "SetMultiple": func() error {
             return backend.SetMultiple(testRuntime(), map[string][]byte{"key": []byte("value")}, bound.Of(time.Minute), cachecontract.SetOptions{})
         },

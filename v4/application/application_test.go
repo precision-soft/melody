@@ -1832,11 +1832,11 @@ func TestBoot_EveryFrameworkServiceNameIsRegisteredByTheBoot(t *testing.T) {
 
 type bootRuntimeProbeModule struct {
     fakeModule
-    seenRuntime        containercontract.Runtime
-    liveInsideBoot     bool
-    builtKind          containercontract.Kind
-    processContextErr  error
-    failingBootCloser  bool
+    seenRuntime       containercontract.Runtime
+    liveInsideBoot    bool
+    builtKind         containercontract.Kind
+    processContextErr error
+    failingBootCloser bool
 }
 
 type failingBootScopeCloser struct{}

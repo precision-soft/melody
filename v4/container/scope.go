@@ -59,11 +59,11 @@ type scope struct {
     /* the boot scope builds no scoped service */
     boot bool
     /* the immutable plan this scope was created against, shared by reference so creating a scope is O(1) */
-    plan          *scopePlan
+    plan *scopePlan
 
     teardownTimeout bound.Resolved[time.Duration]
-    instances     map[string]any
-    typeInstances map[reflect.Type]any
+    instances       map[string]any
+    typeInstances   map[reflect.Type]any
     /* made by the first close and closed when its services are closed */
     closeFinishedChannel chan struct{}
     /* the goroutine running the first close's teardown, so a close reached from a closing service answers at once instead of waiting on itself */

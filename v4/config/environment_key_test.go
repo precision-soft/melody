@@ -508,11 +508,11 @@ func TestCheckEnvironmentKeys_FailsOnTheSameKeyEveryRun(t *testing.T) {
 
 func TestUndeclaredEnvironmentKeys_NamesWhatNobodyDeclared(t *testing.T) {
     configuration := mustConfigurationFromValues(t, map[string]string{
-        "MELODY_TYPO":             "x",
-        "MELODY_INACTIVE_DSN":     "secret",
-        HttpAddressKey:            ":8080",
-        "MELODY_X_TEXT":           "declared",
-        "APP_X":                   "application",
+        "MELODY_TYPO":              "x",
+        "MELODY_INACTIVE_DSN":      "secret",
+        HttpAddressKey:             ":8080",
+        "MELODY_X_TEXT":            "declared",
+        "APP_X":                    "application",
         "XMELODY_NOT_IN_NAMESPACE": "x",
     })
     mustDeclare(t, configuration, "x", textKey(""))

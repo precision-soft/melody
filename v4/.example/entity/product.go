@@ -42,5 +42,5 @@ type Product struct {
     /* Version counts the saves of the details; a picture replacement leaves it */
     Version   int64
     CreatedAt time.Time
-    UpdatedAt   time.Time
+    UpdatedAt time.Time
 }

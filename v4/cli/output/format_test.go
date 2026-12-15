@@ -7,11 +7,11 @@ import (
 
 func TestParseFormat_AcceptsTheSupportedValuesAndTheUnsetCase(t *testing.T) {
     cases := map[string]Format{
-        "":      FormatTable,
-        " ":     FormatTable,
-        "table": FormatTable,
-        "json":  FormatJson,
-        " json": FormatJson,
+        "":             FormatTable,
+        " ":            FormatTable,
+        "table":        FormatTable,
+        "json":         FormatJson,
+        " json":        FormatJson,
         "json-pretty":  FormatJsonPretty,
         " json-pretty": FormatJsonPretty,
     }

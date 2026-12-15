@@ -349,7 +349,7 @@ func suggestCliCommand(
         CliSuggestCommandName,
         output.MetaConfig{
             Arguments: []string{commandName},
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )

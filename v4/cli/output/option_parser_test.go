@@ -54,9 +54,9 @@ func TestNormalizeOption_DefaultsAnEmptyFormatAndOrder(t *testing.T) {
 
 func TestNormalizeOption_RefusesACountItsRuleDoesNotAdmit(t *testing.T) {
     cases := []struct {
-        name   string
+        name    string
         options Options
-        field  string
+        field   string
     }{
         {"negativeLimit", Options{Limit: bound.Of(-1)}, "Options.Limit"},
         {"negativeOffset", Options{Offset: bound.Of(-1)}, "Options.Offset"},

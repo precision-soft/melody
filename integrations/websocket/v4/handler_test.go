@@ -927,9 +927,9 @@ func TestResolveStreamHandlerConfig_GivenValuesReachTheResolvedConfig(t *testing
 
 func TestNewStreamHandler_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
     testCases := []struct {
-        name    string
-        config  StreamHandlerConfig
-        field   string
+        name   string
+        config StreamHandlerConfig
+        field  string
     }{
         {"sub-second idle timeout", StreamHandlerConfig{IdleTimeout: bound.Of(500 * time.Millisecond)}, "StreamHandlerConfig.IdleTimeout"},
         {"negative idle timeout", StreamHandlerConfig{IdleTimeout: bound.Of(-time.Second)}, "StreamHandlerConfig.IdleTimeout"},

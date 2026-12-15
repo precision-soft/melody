@@ -92,11 +92,11 @@ func NewRelay(repository Repository, transport messagebuscontract.Transport, cod
 }
 
 type Relay struct {
-    config resolvedRelay
+    config       resolvedRelay
     outagePasses atomic.Int64
     /* set once the outage's ERROR is written, so a failed first write leaves it to the next */
     outageReported atomic.Bool
-    lockerOutage atomic.Bool
+    lockerOutage   atomic.Bool
 }
 
 /* RunOnce answers the published count, 0 when another instance holds the lease. */
@@ -304,8 +304,8 @@ func (instance *Relay) reportContainedPanic(runtimeInstance containercontract.Ru
 }
 
 type failedSend struct {
-    cause   error
-    retryAt time.Time
+    cause       error
+    retryAt     time.Time
     unavailable *unavailableSend
 
     /* noVerdict marks an unmarked failure the transport did not answer about the message: a contained panic, or a transport whose close began */

@@ -14,10 +14,10 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
-    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -175,8 +175,8 @@ func TestConnection_TwoNamespacesOnOneClientShareNothing(t *testing.T) {
     store := NewConnection(client, "store", ConnectionConfig{})
 
     name := "twin-" + strings.ReplaceAll(t.Name(), "/", "-")
-    shopLock := mustCreateLock(NewLocker(shop, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
-    storeLock := mustCreateLock(NewLocker(store, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    shopLock := mustCreateLock(NewLocker(shop, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
+    storeLock := mustCreateLock(NewLocker(store, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
     defer func() {
         _ = shopLock.Release(runtimeInstance)
         _ = storeLock.Release(runtimeInstance)

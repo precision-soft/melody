@@ -322,10 +322,10 @@ func TestManager_Many_RefusesATargetThatIsNoPointerToAStringKeyedMap(t *testing.
     manager, backend := newCacheTestManager(t)
 
     for name, target := range map[string]any{
-        "nil":          nil,
-        "slice":        &[]cacheTestUser{},
-        "int keyed":    &map[int]cacheTestUser{},
-        "map value":    map[string]cacheTestUser{},
+        "nil":       nil,
+        "slice":     &[]cacheTestUser{},
+        "int keyed": &map[int]cacheTestUser{},
+        "map value": map[string]cacheTestUser{},
     } {
         if manyErr := manager.Many(testRuntime(), []string{"k"}, target); nil == manyErr || true == IsDeserializationError(manyErr) {
             t.Fatalf("%s: expected a refusal that is no deserialization error, got %v", name, manyErr)

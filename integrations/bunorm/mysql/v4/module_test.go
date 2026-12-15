@@ -1,9 +1,9 @@
 package mysql
 
 import (
-    "reflect"
     "database/sql/driver"
     "errors"
+    "reflect"
     "testing"
     "time"
 

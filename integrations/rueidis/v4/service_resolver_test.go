@@ -293,7 +293,9 @@ func twinRecoveredText(value any) string {
     for nil != current {
         builder.WriteString(current.Error())
 
-        if contextual, ok := current.(interface{ Context() exceptioncontract.Context }); true == ok {
+        if contextual, ok := current.(interface {
+            Context() exceptioncontract.Context
+        }); true == ok {
             builder.WriteString(fmt.Sprint(contextual.Context()))
         }
 

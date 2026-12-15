@@ -24,9 +24,8 @@ import (
 func TestServerSentEventBackplane_PublishAfterCloseDoesNotRetry(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
-            return nil, errors.New("no broker")
-        }), ServerSentEventBackplaneConfig{
-    })
+        return nil, errors.New("no broker")
+    }), ServerSentEventBackplaneConfig{})
 
     if closeErr := backplane.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
@@ -52,11 +51,11 @@ func TestServerSentEventBackplane_ADialThatNeverAnswersIsEndedByTheDialTimeout(t
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
-            <-dialContext.Done()
-            dialEnded <- dialContext.Err()
+        <-dialContext.Done()
+        dialEnded <- dialContext.Err()
 
-            return nil, dialContext.Err()
-        }), ServerSentEventBackplaneConfig{
+        return nil, dialContext.Err()
+    }), ServerSentEventBackplaneConfig{
         DialTimeout: bound.Of(100 * time.Millisecond),
     })
     t.Cleanup(func() { _ = backplane.CloseWithContext(context.Background()) })
@@ -148,8 +147,8 @@ func TestNewServerSentEventBackplane_RefusesAnUnlimitedDialTimeout(t *testing.T)
     }()
 
     newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
-            return nil, errors.New("no broker")
-        }), ServerSentEventBackplaneConfig{DialTimeout: bound.UnlimitedDuration()})
+        return nil, errors.New("no broker")
+    }), ServerSentEventBackplaneConfig{DialTimeout: bound.UnlimitedDuration()})
 }
 
 func TestServerSentEventBackplane_CloseDoesNotDeadlockDuringReconnect(t *testing.T) {
@@ -158,14 +157,13 @@ func TestServerSentEventBackplane_CloseDoesNotDeadlockDuringReconnect(t *testing
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
-            select {
-            case dialStarted <- struct{}{}:
-            default:
-            }
-            <-dialUnblock
-            return nil, errors.New("dial cancelled")
-        }), ServerSentEventBackplaneConfig{
-    })
+        select {
+        case dialStarted <- struct{}{}:
+        default:
+        }
+        <-dialUnblock
+        return nil, errors.New("dial cancelled")
+    }), ServerSentEventBackplaneConfig{})
 
     select {
     case <-dialStarted:
@@ -195,14 +193,13 @@ func TestServerSentEventBackplane_CloseReturnsWhileDialStillBlocked(t *testing.T
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
-            select {
-            case dialStarted <- struct{}{}:
-            default:
-            }
-            <-dialUnblock
-            return nil, errors.New("dial released")
-        }), ServerSentEventBackplaneConfig{
-    })
+        select {
+        case dialStarted <- struct{}{}:
+        default:
+        }
+        <-dialUnblock
+        return nil, errors.New("dial released")
+    }), ServerSentEventBackplaneConfig{})
 
     select {
     case <-dialStarted:
@@ -339,10 +336,10 @@ func TestServerSentEventBackplane_ListenStopsWhenConnectionGoneAndNoDialer(t *te
 
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        reconnect: defaultReconnect,
-        ctx:       ctx,
-        cancel:    cancel,
+        logger:      logging.NewNopLogger(),
+        reconnect:   defaultReconnect,
+        ctx:         ctx,
+        cancel:      cancel,
     }
 
     instance.wait.Add(1)
@@ -376,7 +373,7 @@ func TestServerSentEventBackplane_EnsurePublishChannel_ReopensClosedChannel(t *t
     defer connectionOwner.CloseWithContext(context.Background())
 
     backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), borrowedSource(connection), ServerSentEventBackplaneConfig{
-        Exchange:   "melody.sse.reopen-publish",
+        Exchange: "melody.sse.reopen-publish",
     })
 
     first, _, firstErr := backplane.ensurePublishChannel(context.Background())
@@ -416,7 +413,7 @@ func TestBackplane_TerminalStopIsReportedThroughTheConfiguredLogger(t *testing.T
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
 
     backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
-        Logger:     logger,
+        Logger: logger,
     })
     defer backplane.CloseWithContext(context.Background())
 
@@ -581,10 +578,10 @@ func TestServerSentEventBackplane_ACutOwnedConnectionIsLetGoBeforeTheAbandonRetu
 
     dials := 0
     instance := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:         logging.NewNopLogger(),
         exchange:       "melody.sse.test.wedge",
         callTimeout:    time.Second,
-        dialTimeout: 30 * time.Second,
+        dialTimeout:    30 * time.Second,
         ctx:            ctx,
         cancel:         cancel,
         ownsConnection: true,
@@ -1084,7 +1081,7 @@ func TestServerSentEventBackplane_AnOwnedConnectionClosesUnderCloseTimeout(t *te
 
         backplaneContext, backplaneCancel := context.WithCancel(context.Background())
         backplane := &ServerSentEventBackplane{
-            logger: logging.NewNopLogger(),
+            logger:         logging.NewNopLogger(),
             connection:     fake.connection,
             ownsConnection: true,
             hub:            melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}),
@@ -1092,7 +1089,7 @@ func TestServerSentEventBackplane_AnOwnedConnectionClosesUnderCloseTimeout(t *te
             ctx:            backplaneContext,
             cancel:         backplaneCancel,
             callTimeout:    testCase.callTimeout,
-            dialTimeout: 30 * time.Second,
+            dialTimeout:    30 * time.Second,
             publishHalf:    publishHalf{joinBound: testCase.closeTimeout},
         }
 
@@ -1385,8 +1382,8 @@ func TestServerSentEventBackplane_CloseWithContextReturnsWithinTheDeadlineWhileT
 
     backplaneContext, backplaneCancel := context.WithCancel(context.Background())
     backplane := &ServerSentEventBackplane{
-        dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
+        dialTimeout:    30 * time.Second,
+        logger:         logging.NewNopLogger(),
         connection:     wedge.connection,
         ownsConnection: true,
         publishChannel: wedge.channel,
@@ -1430,8 +1427,8 @@ func TestServerSentEventBackplane_ARedialOverAWedgedPublishChannelDoesNotHoldThe
     defer cancel()
 
     instance := &ServerSentEventBackplane{
-        dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
+        dialTimeout:    30 * time.Second,
+        logger:         logging.NewNopLogger(),
         connection:     wedge.connection,
         ownsConnection: true,
         publishChannel: wedge.channel,
@@ -1476,7 +1473,7 @@ func TestServerSentEventBackplane_CloseWithContextReturnsWithinTheDeadlineWhenAn
 
     backplaneContext, backplaneCancel := context.WithCancel(context.Background())
     backplane := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:         logging.NewNopLogger(),
         connection:     wedge.connection,
         ownsConnection: true,
         publishChannel: wedge.channel,
@@ -1485,7 +1482,7 @@ func TestServerSentEventBackplane_CloseWithContextReturnsWithinTheDeadlineWhenAn
         ctx:            backplaneContext,
         cancel:         backplaneCancel,
         callTimeout:    200 * time.Millisecond,
-        dialTimeout: 30 * time.Second,
+        dialTimeout:    30 * time.Second,
     }
 
     holdPublishMutex(t, &backplane.publishMutex)
@@ -1514,7 +1511,7 @@ func TestServerSentEventBackplane_CloseNamesTheWriteLeftBlockedOnAConnectionAnEa
 
     backplaneContext, backplaneCancel := context.WithCancel(context.Background())
     backplane := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:         logging.NewNopLogger(),
         connection:     wedge.connection,
         ownsConnection: true,
         publishChannel: wedge.channel,
@@ -1523,7 +1520,7 @@ func TestServerSentEventBackplane_CloseNamesTheWriteLeftBlockedOnAConnectionAnEa
         ctx:            backplaneContext,
         cancel:         backplaneCancel,
         callTimeout:    200 * time.Millisecond,
-        dialTimeout: 30 * time.Second,
+        dialTimeout:    30 * time.Second,
     }
     backplane.joinBound = 300 * time.Millisecond
 
@@ -1549,7 +1546,7 @@ func TestServerSentEventBackplane_ADialThatLandsAfterCloseBeganIsClosedOffTheCal
 
     var backplane *ServerSentEventBackplane
     backplane = &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:      logging.NewNopLogger(),
         ctx:         context.Background(),
         callTimeout: time.Hour,
         dialTimeout: 30 * time.Second,
@@ -1593,7 +1590,7 @@ func TestServerSentEventBackplane_ADialThatLandsAfterTheCancellationIsClosedWith
     release := make(chan struct{})
     backplaneContext, cancel := context.WithCancel(context.Background())
     backplane := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:      logging.NewNopLogger(),
         ctx:         backplaneContext,
         cancel:      cancel,
         callTimeout: time.Hour,
@@ -1640,9 +1637,9 @@ func TestServerSentEventBackplane_TheFirstDialIsNotAReconnect(t *testing.T) {
 
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        ctx:    ctx,
-        cancel: cancel,
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
         dialer: func(dialContext context.Context) (*Connection, error) {
             return nil, errors.New("dial refused")
         },
@@ -1668,9 +1665,9 @@ func TestServerSentEventBackplane_APanickingDialerIsAnsweredAsADialFailure(t *te
 
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        ctx:    ctx,
-        cancel: cancel,
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
         dialer: func(dialContext context.Context) (*Connection, error) {
             panic("the application's dialer exploded")
         },
@@ -1693,9 +1690,9 @@ func TestServerSentEventBackplane_PublishReturnsOnACyclicChainFromTheDialer(t *t
 
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        ctx:    ctx,
-        cancel: cancel,
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
         dialer: func(dialContext context.Context) (*Connection, error) {
             return nil, newCyclicChainError()
         },
@@ -1715,10 +1712,10 @@ func TestServerSentEventBackplane_ListenReturnsOnACyclicChainFromTheDialer(t *te
     dialed := make(chan struct{}, 1)
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        reconnect: defaultReconnect,
-        ctx:       ctx,
-        cancel:    cancel,
+        logger:      logging.NewNopLogger(),
+        reconnect:   defaultReconnect,
+        ctx:         ctx,
+        cancel:      cancel,
         dialer: func(dialContext context.Context) (*Connection, error) {
             select {
             case dialed <- struct{}{}:
@@ -1748,7 +1745,7 @@ func TestServerSentEventBackplane_ListenGrowsTheWaitOverConsecutiveSubscribeFail
     var mutex sync.Mutex
     dialedAt := make([]time.Time, 0, 4)
     instance := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:      logging.NewNopLogger(),
         exchange:    "melody.sse.test.growth",
         callTimeout: time.Second,
         dialTimeout: 30 * time.Second,
@@ -1806,16 +1803,16 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResubsc
     dialedAt := make(chan time.Time, 8)
 
     backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
-            dialedAt <- time.Now()
+        dialedAt <- time.Now()
 
-            connection, dialErr := amqp091.Dial(dsn)
-            if nil == dialErr {
-                connections <- connection
-            }
+        connection, dialErr := amqp091.Dial(dsn)
+        if nil == dialErr {
+            connections <- connection
+        }
 
-            return ownerOf(connection), dialErr
-        }), ServerSentEventBackplaneConfig{
-        Exchange: "melody.sse.test.reset",
+        return ownerOf(connection), dialErr
+    }), ServerSentEventBackplaneConfig{
+        Exchange:  "melody.sse.test.reset",
         Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(400 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
     })
     defer backplane.CloseWithContext(context.Background())
@@ -1946,9 +1943,9 @@ func TestServerSentEventBackplane_PublishRefusesADoneContextBeforeMarshalling(t 
     dials := 0
     instance := &ServerSentEventBackplane{
         dialTimeout: 30 * time.Second,
-        logger: logging.NewNopLogger(),
-        ctx:    ctx,
-        cancel: cancel,
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dials++
 
@@ -2029,10 +2026,10 @@ func TestServerSentEventBackplane_AFailedDialIsNotRetriedByThePublish(t *testing
 
     var dials atomic.Int64
     instance := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
-        ctx:       ctx,
-        cancel:    cancel,
-        reconnect: defaultReconnect,
+        logger:      logging.NewNopLogger(),
+        ctx:         ctx,
+        cancel:      cancel,
+        reconnect:   defaultReconnect,
         callTimeout: time.Second,
         dialTimeout: 30 * time.Second,
         dialer: func(dialContext context.Context) (*Connection, error) {

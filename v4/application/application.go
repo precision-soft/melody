@@ -25,8 +25,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
-    "github.com/precision-soft/melody/v4/http/static"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/http/static"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/configseam"
@@ -57,60 +57,60 @@ type Application struct {
     /* the one claim Run and HttpHandler race for: whichever takes it first owns the serving */
     servingClaim atomic.Int32
     /* raised for the boot window so the module doors refuse a registration from inside a module boot hook: the phase loops iterate a snapshot, so such a module would receive only the hooks of the phases not yet run */
-    booting             bool
+    booting bool
     /* set while HttpHandler boots, so a refused boot is answered to it as an error rather than exiting the host's process; bootRefusal is that refusal, which a later Boot names */
     bootRefusalAnswered bool
     bootRefusal         error
     /* the module hook running before the framework registers its own services, named in the refusal of a framework service resolved too early */
     bootHookPhase string
     /* set once every module's RegisterBootWarnings returned */
-    bootWarningRegistrarsSealed bool
+    bootWarningRegistrarsSealed          bool
     httpRouteBootWarningRegistrarsSealed bool
-    ctx                 context.Context
-    applicationConfig   ApplicationConfig
-    consumeCommand      *messagebus.ConsumeCommand
-    configuration       configcontract.Configuration
-    runtimeFlags        *RuntimeFlags
-    kernel              kernelcontract.Kernel
+    ctx                                  context.Context
+    applicationConfig                    ApplicationConfig
+    consumeCommand                       *messagebus.ConsumeCommand
+    configuration                        configcontract.Configuration
+    runtimeFlags                         *RuntimeFlags
+    kernel                               kernelcontract.Kernel
     /* NewApplication builds it; an Application built by literal gets one over the kernel's router at its first use */
     httpKernel          *http.Kernel
     embeddedPublicFiles fs.FS
     modules             []applicationcontract.Module
     /* each registered module's identity, its name folded to lower case, to the spelling registered first. Populated lazily, since tests assemble a bare Application without the constructor. */
-    registeredModuleNames     map[string]string
-    cliCommands               []clicontract.Command
-    httpRouteRegistrars       []routeRegistrar
-    httpMiddlewares           *httpMiddlewareRegistry
-    httpHandlerDecorators     []applicationcontract.HttpHandlerDecorator
-    httpShutdownHooks         []func(shutdownContext context.Context)
+    registeredModuleNames map[string]string
+    cliCommands           []clicontract.Command
+    httpRouteRegistrars   []routeRegistrar
+    httpMiddlewares       *httpMiddlewareRegistry
+    httpHandlerDecorators []applicationcontract.HttpHandlerDecorator
+    httpShutdownHooks     []func(shutdownContext context.Context)
     /* guards the handler HttpHandler builds once and answers on every call, or the refusal it answers instead, and Run's claim while a build decides it */
-    httpHandlerMutex          sync.Mutex
-    httpHandlerBuilt          bool
-    httpHandler               nethttp.Handler
-    httpHandlerErr            error
+    httpHandlerMutex sync.Mutex
+    httpHandlerBuilt bool
+    httpHandler      nethttp.Handler
+    httpHandlerErr   error
     /* published once the handler is out, read without the build's mutex, so a close running inside a build that dies never waits on it */
-    httpHandlerHandedOut      atomic.Pointer[handedOutHttpHandler]
+    httpHandlerHandedOut atomic.Pointer[handedOutHttpHandler]
     /* a listener a test bound, served instead of the configured address, so no other process takes the port between its bind and the serve */
-    httpListener              net.Listener
+    httpListener net.Listener
     /* starts the shutdown hooks of a handed-out handler once, from BeginHttpShutdown or from the close */
-    httpShutdownHooksOnce     sync.Once
-    httpShutdownHookSet       httpShutdownHookSet
-    securityConfiguration     *security.CompiledConfiguration
-    bootWarnings              []internal.BootWarning
+    httpShutdownHooksOnce sync.Once
+    httpShutdownHookSet   httpShutdownHookSet
+    securityConfiguration *security.CompiledConfiguration
+    bootWarnings          []internal.BootWarning
     /* the run writes the boot warnings when it starts and an exit handler when the process dies before that, so the two never write them twice */
-    bootWarningsWritten       bool
+    bootWarningsWritten bool
     /* builtValueClaims are this application's shares of the kinds of value the boot warns of, released at the close */
-    builtValueClaims map[string]*internal.BuiltValueClaim
+    builtValueClaims          map[string]*internal.BuiltValueClaim
     lateTeardownCollaborators lateTeardownCollaborators
     bootWarningRegistry       *internal.BootWarningRegistry
     /* the module that declared each code, so a second declaration names both owners */
-    bootWarningOwners         map[string]string
-    routeRegistry             httpcontract.RouteRegistry
-    moduleConfigurations      map[string]any
-    bootCollisions            []bootCollision
-    unappliedSecretMarks      []string
-    optionalSecretMarks       []string
-    unmatchedPublicMarks      []string
+    bootWarningOwners    map[string]string
+    routeRegistry        httpcontract.RouteRegistry
+    moduleConfigurations map[string]any
+    bootCollisions       []bootCollision
+    unappliedSecretMarks []string
+    optionalSecretMarks  []string
+    unmatchedPublicMarks []string
     /* set when the framework supplied the session storage; with an unbounded session ttl it grows from the request path */
     defaultInMemorySessionStorage bool
     defaultInMemoryCacheBackend   bool

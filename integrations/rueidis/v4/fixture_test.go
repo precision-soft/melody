@@ -123,9 +123,9 @@ type gatedConn struct {
 }
 
 type gate struct {
-    mutex      sync.Mutex
-    wedged     bool
-    replyType  byte
+    mutex       sync.Mutex
+    wedged      bool
+    replyType   byte
     passReplies int
 }
 

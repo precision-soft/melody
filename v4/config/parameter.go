@@ -24,7 +24,7 @@ func newParameter(environmentKey string, template any, value any, isDefault bool
 
 type Parameter struct {
     environmentKey string
-    template any
+    template       any
     /* the registration name, which identifies a parameter that has no environment key in an error */
     name string
     /* valueMutex guards value on its own: a service holding the *Parameter reads it without the configuration lock, while Resolve rewrites it under that lock, so writes go through storeValue and reads through loadValue */

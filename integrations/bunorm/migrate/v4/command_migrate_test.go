@@ -7,10 +7,11 @@ import (
     "encoding/json"
     "errors"
     "fmt"
-    "github.com/precision-soft/melody/v4/bound"
     "strings"
     "testing"
     "time"
+
+    "github.com/precision-soft/melody/v4/bound"
 
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"

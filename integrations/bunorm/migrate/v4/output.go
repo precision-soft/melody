@@ -29,7 +29,7 @@ const (
 type commandOutput struct {
     writer    *errorTrackingWriter
     arguments []string
-    options    output.Options
+    options   output.Options
 
     /* under --format=json every print records instead of writing, and finish renders the one machine-readable document */
     messages   []string
@@ -78,7 +78,7 @@ func newCommandOutput(writer io.Writer, arguments []string, options output.Optio
     return &commandOutput{
         writer:    &errorTrackingWriter{writer: writer},
         arguments: append([]string{}, arguments...),
-        options:    options,
+        options:   options,
     }
 }
 

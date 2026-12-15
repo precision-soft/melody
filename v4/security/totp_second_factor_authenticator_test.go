@@ -102,8 +102,8 @@ func TestTotpSecondFactor_AConfigOutsideItsRangesIsRefusedAtConstruction(t *test
     } {
         expectPanicNamingField(t, field, func() {
             NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
-                Name:        totpTestName,
-                Totp:        config,
+                Name: totpTestName,
+                Totp: config,
             })
         })
     }
@@ -119,8 +119,8 @@ func TestTotpSecondFactor_ATotpClockBesideTheAuthenticatorsIsRefused(t *testing.
         t.Run(name, func(t *testing.T) {
             expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.Totp.Clock", func() {
                 NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
-                    Name:        totpTestName,
-                    Totp:        totp.Options{Clock: totpClock},
+                    Name: totpTestName,
+                    Totp: totp.Options{Clock: totpClock},
                 })
             })
         })
@@ -314,8 +314,8 @@ func TestTotpSecondFactor_RecoveryIgnoredWhenStoreUnsupported(t *testing.T) {
 
 func TestTotpSecondFactor_ReplayWindowCoversEverySpanACodeVerifies(t *testing.T) {
     authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
-        Name:        totpTestName,
-        Totp:        totp.Options{Period: bound.Of(60 * time.Second), Skew: bound.Of(10)},
+        Name: totpTestName,
+        Totp: totp.Options{Period: bound.Of(60 * time.Second), Skew: bound.Of(10)},
     })
 
     if expected := 21 * 60 * time.Second; expected != authenticator.codeValidityWindow {

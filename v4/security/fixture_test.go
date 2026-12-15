@@ -213,9 +213,9 @@ func newSecurityTestRequest(method string, path string, headers map[string]strin
         runtimeInstance,
         http.RequestConfig{
             RequestContext: &securityTestRequestContext{
-            requestIdValue: "test",
-            startedAtValue: time.Now(),
-        },
+                requestIdValue: "test",
+                startedAtValue: time.Now(),
+            },
         },
     )
 }
@@ -236,9 +236,9 @@ func newFirewallTestRequest(path string) httpcontract.Request {
         nil,
         http.RequestConfig{
             RequestContext: &firewallTestRequestContext{
-            requestIdValue: "test",
-            startedAtValue: time.Now(),
-        },
+                requestIdValue: "test",
+                startedAtValue: time.Now(),
+            },
         },
     )
 }
@@ -490,7 +490,7 @@ func servedSecurityContainer(t *testing.T, kernelInstance *testKernel, logger lo
     serviceContainer.MustRegister(
         session.ServiceSessionManager,
         func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
-            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30*time.Minute)}), nil
+            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}), nil
         },
         container.RegisterOptions{},
     )

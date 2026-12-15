@@ -30,17 +30,17 @@ type fakeDirectory struct {
     owner syscall.Stat_t
 }
 
-func (instance fakeDirectory) Name() string       { return "logs" }
+func (instance fakeDirectory) Name() string { return "logs" }
 
-func (instance fakeDirectory) Size() int64        { return 0 }
+func (instance fakeDirectory) Size() int64 { return 0 }
 
-func (instance fakeDirectory) Mode() os.FileMode  { return instance.mode }
+func (instance fakeDirectory) Mode() os.FileMode { return instance.mode }
 
 func (instance fakeDirectory) ModTime() time.Time { return time.Time{} }
 
-func (instance fakeDirectory) IsDir() bool        { return instance.mode.IsDir() }
+func (instance fakeDirectory) IsDir() bool { return instance.mode.IsDir() }
 
-func (instance fakeDirectory) Sys() any           { return &instance.owner }
+func (instance fakeDirectory) Sys() any { return &instance.owner }
 
 func withFakeLogsRoot(t *testing.T, entries map[string]fakeDirectory, groups []string, acl bool) {
     t.Helper()
@@ -154,13 +154,13 @@ func TestCreateTheLogsRoot_CreatesTheRootWhereNothingNeedsJudging(t *testing.T) 
         scheduled       *ScheduledCommand
         options         func(*runOptions)
     }{
-        "the entry runs as root":                {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "root", "")},
-        "the entry runs as uid 0 under a name":  {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "toor", "")},
-        "the entry logs in a subdirectory":      {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "deploy", "reports/a.log")},
-        "the generator is not root":             {effectiveUserId: 1000, scheduled: scheduledLogging("a:job", "deploy", "")},
-        "a user the host does not know":         {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "nobody-here", "")},
-        "an entry without a log":                {effectiveUserId: 0, scheduled: &ScheduledCommand{CommandName: "a:job", Config: EntryConfig{User: "deploy", LogDisabled: true, Schedule: &Schedule{Minute: "0"}}}},
-        "a template rendering no user":          {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "deploy", ""), options: func(options *runOptions) { options.logDirectoryOwnership.rendersUserColumn = false }},
+        "the entry runs as root":               {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "root", "")},
+        "the entry runs as uid 0 under a name": {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "toor", "")},
+        "the entry logs in a subdirectory":     {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "deploy", "reports/a.log")},
+        "the generator is not root":            {effectiveUserId: 1000, scheduled: scheduledLogging("a:job", "deploy", "")},
+        "a user the host does not know":        {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "nobody-here", "")},
+        "an entry without a log":               {effectiveUserId: 0, scheduled: &ScheduledCommand{CommandName: "a:job", Config: EntryConfig{User: "deploy", LogDisabled: true, Schedule: &Schedule{Minute: "0"}}}},
+        "a template rendering no user":         {effectiveUserId: 0, scheduled: scheduledLogging("a:job", "deploy", ""), options: func(options *runOptions) { options.logDirectoryOwnership.rendersUserColumn = false }},
     } {
         root := filepath.Join(t.TempDir(), "logs")
         withLogDirectoryOwnership(t, testCase.effectiveUserId, knownAccount)
@@ -223,16 +223,16 @@ func TestJudgeTheLogsRoot_AnExistingRoot(t *testing.T) {
         acl     bool
         refused bool
     }{
-        "root's 0755, a direct writer":                    {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: []string{}, refused: true},
-        "writable by others":                              {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o777)}, writers: direct, groups: []string{}},
-        "the group writes, the user in it":                {entries: map[string]fakeDirectory{root: {mode: os.ModeDir | 0o770, owner: syscall.Stat_t{Gid: 77}}}, writers: direct, groups: []string{"77"}},
-        "groups unreadable":                               {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: nil},
-        "an access control list":                          {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: []string{}, acl: true},
-        "its log file exists and is the user's":           {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755), root + "/a.log": {mode: 0o640, owner: syscall.Stat_t{Uid: 1234}}}, writers: direct, groups: []string{}},
-        "its log file exists and is root's":               {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755), root + "/a.log": {mode: 0o644}}, writers: direct, groups: []string{}, refused: true},
+        "root's 0755, a direct writer":                     {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: []string{}, refused: true},
+        "writable by others":                               {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o777)}, writers: direct, groups: []string{}},
+        "the group writes, the user in it":                 {entries: map[string]fakeDirectory{root: {mode: os.ModeDir | 0o770, owner: syscall.Stat_t{Gid: 77}}}, writers: direct, groups: []string{"77"}},
+        "groups unreadable":                                {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: nil},
+        "an access control list":                           {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: direct, groups: []string{}, acl: true},
+        "its log file exists and is the user's":            {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755), root + "/a.log": {mode: 0o640, owner: syscall.Stat_t{Uid: 1234}}}, writers: direct, groups: []string{}},
+        "its log file exists and is root's":                {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755), root + "/a.log": {mode: 0o644}}, writers: direct, groups: []string{}, refused: true},
         "its log file is the user's, the root unenterable": {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o700), root + "/a.log": {mode: 0o640, owner: syscall.Stat_t{Uid: 1234}}}, writers: direct, groups: []string{}, refused: true},
-        "a subdirectory writer on a searchable root":      {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: through, groups: []string{}},
-        "a subdirectory writer on a root it cannot enter": {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o700)}, writers: through, groups: []string{}, refused: true},
+        "a subdirectory writer on a searchable root":       {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o755)}, writers: through, groups: []string{}},
+        "a subdirectory writer on a root it cannot enter":  {entries: map[string]fakeDirectory{root: rootOwnedDirectory(0o700)}, writers: through, groups: []string{}, refused: true},
     } {
         withFakeLogsRoot(t, testCase.entries, testCase.groups, testCase.acl)
 

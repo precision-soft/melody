@@ -185,9 +185,9 @@ func (instance *rendezvousCommand) Run(runtimeInstance containercontract.Runtime
 }
 
 type blockingCommand struct {
-    commandName    string
-    started        chan struct{}
-    completedCount atomic.Int32
+    commandName     string
+    started         chan struct{}
+    completedCount  atomic.Int32
     completionDelay time.Duration
 }
 
@@ -2779,7 +2779,7 @@ func TestRunnerCommand_TheAbandonErrorsNameTheWindowUnderShutdownTimeout(t *test
 
     for name, abandonErr := range map[string]error{"timeout": runner.timeoutError(entry, true, nil), "shutdown": runner.shutdownAbandonError(entry)} {
         abandonContext := exception.FromError(abandonErr).Context()
-        if (30*time.Millisecond).String() != abandonContext["shutdownTimeout"] {
+        if (30 * time.Millisecond).String() != abandonContext["shutdownTimeout"] {
             t.Fatalf("%s: expected the window under shutdownTimeout, got %v", name, abandonContext)
         }
 
@@ -2912,7 +2912,7 @@ func driveOneIdleLoopMinute(t *testing.T, reportIdle bool) (*bytes.Buffer, chan 
     buffer := &bytes.Buffer{}
     reporting := &runReporting{
         commandContext: parsedContextValues{WriterValue: buffer}.parse(),
-        options:         option,
+        options:        option,
         reportIdle:     reportIdle,
     }
 

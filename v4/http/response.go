@@ -524,4 +524,3 @@ func RedirectFound(location string) *Response { return RedirectResponse(nethttp.
 func RedirectMovedPermanently(location string) *Response {
     return RedirectResponse(nethttp.StatusMovedPermanently, location)
 }
-

@@ -1530,7 +1530,7 @@ func TestRegisterRateLimitRequestListener_RefusesATypedNilLimiterByName(t *testi
 func TestSlidingWindowLimiter_AClockMovedBackwardsNeverReplenishesTheBudget(t *testing.T) {
     startedAt := time.Now()
     frozenClock := clock.NewFrozenClock(startedAt)
-    limiter := NewSlidingWindowLimiter("test", 2, 12 * time.Second, LimiterConfig{Clock: frozenClock})
+    limiter := NewSlidingWindowLimiter("test", 2, 12*time.Second, LimiterConfig{Clock: frozenClock})
 
     frozenClock.TravelTo(startedAt.Add(20 * time.Second))
     if false == allowedBy(limiter, "key1") {
@@ -1837,13 +1837,13 @@ func BenchmarkLimiters_KnownKeys(b *testing.B) {
 func BenchmarkLimiters_UnseenKeysAtAFullTable(b *testing.B) {
     for _, subject := range boundedLimiters(1_000_000_000, time.Hour, LimiterConfig{MaxKeys: bound.Of(10_000)}) {
         for index := 0; index < 10_000; index++ {
-            allowedBy(subject.limiter, "warm" + strconv.Itoa(index))
+            allowedBy(subject.limiter, "warm"+strconv.Itoa(index))
         }
 
         b.Run(subject.name, func(b *testing.B) {
             b.ReportAllocs()
             for index := 0; index < b.N; index++ {
-                allowedBy(subject.limiter, "flood" + strconv.Itoa(index))
+                allowedBy(subject.limiter, "flood"+strconv.Itoa(index))
             }
         })
     }

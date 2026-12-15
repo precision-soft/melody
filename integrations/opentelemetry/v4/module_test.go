@@ -1,15 +1,16 @@
 package opentelemetry
 
 import (
-    melodyconfig "github.com/precision-soft/melody/v4/config"
-    "github.com/precision-soft/melody/v4/container/runtime"
-    containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container"
     "context"
     "fmt"
     nethttp "net/http"
     "strings"
     "testing"
+
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -85,7 +86,6 @@ func newTestPrometheusMetrics(t *testing.T) *PrometheusMetrics {
 
     return prometheusMetrics
 }
-
 
 func (instance *spyKernel) HttpRouter() httpcontract.Router {
     return instance.router

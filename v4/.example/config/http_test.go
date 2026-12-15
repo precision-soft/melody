@@ -162,8 +162,8 @@ func TestAccessTokenRevokeDeviceHandler_SpendsTheWriteBudget(t *testing.T) {
 
 func TestPlatformCheckAndAccessTokenDoors_SpendTheWriteBudget(t *testing.T) {
     doors := map[string]func(moduleInstance *Module) melodyhttpcontract.Handler{
-        "platform check":    func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.platformCheckHandler() },
-        "access token issue": func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.accessTokenIssueHandler(64) },
+        "platform check":           func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.platformCheckHandler() },
+        "access token issue":       func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.accessTokenIssueHandler(64) },
         "access token revoke user": func(moduleInstance *Module) melodyhttpcontract.Handler { return moduleInstance.accessTokenRevokeUserHandler() },
     }
 

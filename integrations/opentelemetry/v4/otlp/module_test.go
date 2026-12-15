@@ -365,7 +365,6 @@ func TestModule_RegisterHttpMiddlewaresInstallsTheTracingMiddleware(t *testing.T
     }
 }
 
-
 func TestProviderHandle_ACloseWithoutADeadlineHandsShutdownNoDeadline(t *testing.T) {
     processor := &recordingSpanProcessor{}
     handle := &TracerProviderHandle{provider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(processor))}

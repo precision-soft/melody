@@ -251,4 +251,3 @@ func (instance *httpMiddlewareRegistry) defaultDefinitions(kernelInstance kernel
 
     return definitions
 }
-

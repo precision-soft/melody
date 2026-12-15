@@ -28,7 +28,6 @@ const (
 /* IdentifierSequenceTableName holds, per entity, the highest identifier suffix ever minted, so a deleted entity's identifier is never handed to the next one */
 const IdentifierSequenceTableName = "melody_example_v4_identifier_sequence"
 
-
 /* upSchema creates the tables this example owns, every constraint declared with its table, in one step */
 func upSchema(ctx context.Context, database *bun.DB) error {
     built, beginErr := beginSchemaSet(ctx, database, catalogueSchemaSetRecord, schemaTableNameList)

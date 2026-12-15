@@ -69,17 +69,17 @@
                 <div class="card-header"><i class="fa-solid fa-mobile-screen me-2"></i><span id="setupTitle">Set up your authenticator</span></div>
                 <div class="card-body">
                     <div id="scanStep">
-                    <h2 class="h6">1. Scan the code</h2>
-                    <div class="d-flex flex-wrap gap-3 align-items-start mb-3">
-                        <canvas aria-label="QR code of the authenticator key" class="border rounded" id="qrCanvas" role="img"></canvas>
-                        <div class="flex-grow-1" style="min-width: 12rem">
-                            <div class="form-label" id="secretLabel">Or type this key</div>
-                            <div class="d-flex gap-2 align-items-start">
-                                <code aria-labelledby="secretLabel" class="d-block flex-grow-1 border rounded bg-body px-2 py-1 fs-6 text-body text-break" id="secretText"></code>
-                                <button aria-label="Copy the key" class="btn btn-outline-secondary" id="copySecretButton" title="Copy the key" type="button"><i class="fa-regular fa-copy"></i></button>
+                        <h2 class="h6">1. Scan the code</h2>
+                        <div class="d-flex flex-wrap gap-3 align-items-start mb-3">
+                            <canvas aria-label="QR code of the authenticator key" class="border rounded" id="qrCanvas" role="img"></canvas>
+                            <div class="flex-grow-1" style="min-width: 12rem">
+                                <div class="form-label" id="secretLabel">Or type this key</div>
+                                <div class="d-flex gap-2 align-items-start">
+                                    <code aria-labelledby="secretLabel" class="d-block flex-grow-1 border rounded bg-body px-2 py-1 fs-6 text-body text-break" id="secretText"></code>
+                                    <button aria-label="Copy the key" class="btn btn-outline-secondary" id="copySecretButton" title="Copy the key" type="button"><i class="fa-regular fa-copy"></i></button>
+                                </div>
                             </div>
                         </div>
-                    </div>
 
                     </div>
 
@@ -89,15 +89,15 @@
                     <button class="btn btn-outline-secondary btn-sm mb-3" id="copyCodesButton" type="button"><i class="fa-regular fa-copy me-1"></i>Copy the codes</button>
 
                     <div id="confirmStep">
-                    <h2 class="h6">3. Enter the code the app shows</h2>
-                    <div class="d-flex flex-wrap gap-2 align-items-start">
-                        <div style="max-width: 12rem">
-                            <label class="visually-hidden" for="confirmCode">Code from the authenticator</label>
-                            <input autocomplete="one-time-code" class="form-control" id="confirmCode" inputmode="numeric" maxlength="8" placeholder="123456" type="text"/>
+                        <h2 class="h6">3. Enter the code the app shows</h2>
+                        <div class="d-flex flex-wrap gap-2 align-items-start">
+                            <div style="max-width: 12rem">
+                                <label class="visually-hidden" for="confirmCode">Code from the authenticator</label>
+                                <input autocomplete="one-time-code" class="form-control" id="confirmCode" inputmode="numeric" maxlength="8" placeholder="123456" type="text"/>
+                            </div>
+                            <button class="btn btn-primary" id="confirmButton" type="button"><i class="fa-solid fa-check me-1"></i>Confirm</button>
                         </div>
-                        <button class="btn btn-primary" id="confirmButton" type="button"><i class="fa-solid fa-check me-1"></i>Confirm</button>
-                    </div>
-                    <div class="invalid-feedback d-block d-none" id="confirmError"></div>
+                        <div class="invalid-feedback d-block d-none" id="confirmError"></div>
                     </div>
                 </div>
             </div>

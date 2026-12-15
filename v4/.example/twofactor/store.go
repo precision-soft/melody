@@ -88,7 +88,7 @@ const DefaultPendingEnrollmentLifetime = 15 * time.Minute
 type StoreConfig struct {
     Clock                     clockcontract.Clock
     PendingEnrollmentLifetime time.Duration
-    ChangeRecord ChangeRecord
+    ChangeRecord              ChangeRecord
 }
 
 type Change string

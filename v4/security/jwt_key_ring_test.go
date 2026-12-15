@@ -3,8 +3,8 @@ package security
 import (
     "crypto/ecdsa"
     "crypto/elliptic"
-    "crypto/rsa"
     "crypto/rand"
+    "crypto/rsa"
     "math/big"
     "testing"
 
@@ -96,18 +96,18 @@ func TestNewJwtKeyRing_RefusesAKeyItsAlgorithmRefuses(t *testing.T) {
         key     securitycontract.JwtKey
         message string
     }{
-        "an empty key id":             {securitycontract.JwtKey{Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret)}, "jwt key ring key has an empty key id"},
-        "alg none":                    {securitycontract.JwtKey{KeyId: "k", Algorithm: "none", Secret: []byte(thirtyTwoByteSecret)}, "jwt algorithm is not supported"},
-        "an algorithm not implemented": {securitycontract.JwtKey{KeyId: "k", Algorithm: "HS512", Secret: []byte(thirtyTwoByteSecret)}, "jwt algorithm is not supported"},
-        "an rsa key under 2048 bits":  {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: shortRsa}, "jwt rs256 key is shorter than 2048 bits"},
-        "an rsa key of 2047 bits":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: oneBitShortRsa}, "jwt rs256 key is shorter than 2048 bits"},
-        "an ec key as rs256":          {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: p256}, "jwt rs256 key is not an rsa key"},
-        "a p-384 key as es256":        {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestEcdsaKey(t, elliptic.P384())}, "jwt es256 key is not a p-256 ecdsa key"},
-        "an rsa key as es256":         {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestRsaKey(t, 0)}, "jwt es256 key is not a p-256 ecdsa key"},
-        "an asymmetric key's secret":  {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: p256, Secret: []byte(thirtyTwoByteSecret)}, "jwt asymmetric key carries a secret"},
-        "an hmac key's private key":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret), PrivateKey: p256}, "jwt hs256 key carries an asymmetric key"},
-        "an hmac key's public key":    {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret), PublicKey: p256.Public()}, "jwt hs256 key carries an asymmetric key"},
-        "mismatched halves":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0), PublicKey: jwtTestRsaKey(t, 1).Public()}, "jwt key public half does not match its private half"},
+        "an empty key id":                        {securitycontract.JwtKey{Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret)}, "jwt key ring key has an empty key id"},
+        "alg none":                               {securitycontract.JwtKey{KeyId: "k", Algorithm: "none", Secret: []byte(thirtyTwoByteSecret)}, "jwt algorithm is not supported"},
+        "an algorithm not implemented":           {securitycontract.JwtKey{KeyId: "k", Algorithm: "HS512", Secret: []byte(thirtyTwoByteSecret)}, "jwt algorithm is not supported"},
+        "an rsa key under 2048 bits":             {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: shortRsa}, "jwt rs256 key is shorter than 2048 bits"},
+        "an rsa key of 2047 bits":                {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: oneBitShortRsa}, "jwt rs256 key is shorter than 2048 bits"},
+        "an ec key as rs256":                     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: p256}, "jwt rs256 key is not an rsa key"},
+        "a p-384 key as es256":                   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestEcdsaKey(t, elliptic.P384())}, "jwt es256 key is not a p-256 ecdsa key"},
+        "an rsa key as es256":                    {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: jwtTestRsaKey(t, 0)}, "jwt es256 key is not a p-256 ecdsa key"},
+        "an asymmetric key's secret":             {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: p256, Secret: []byte(thirtyTwoByteSecret)}, "jwt asymmetric key carries a secret"},
+        "an hmac key's private key":              {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret), PrivateKey: p256}, "jwt hs256 key carries an asymmetric key"},
+        "an hmac key's public key":               {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte(thirtyTwoByteSecret), PublicKey: p256.Public()}, "jwt hs256 key carries an asymmetric key"},
+        "mismatched halves":                      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0), PublicKey: jwtTestRsaKey(t, 1).Public()}, "jwt key public half does not match its private half"},
         "a current key without its private half": {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: p256.Public()}, "jwt signing key carries no private key"},
     } {
         t.Run(name, func(t *testing.T) {
@@ -152,30 +152,30 @@ func TestNewJwtKeyRing_RefusesAMalformedAsymmetricKeyNamingItsKeyIdAndField(t *t
         key      securitycontract.JwtKey
         keyField string
     }{
-        "a typed-nil rsa private key":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)}, "JwtKey.PrivateKey"},
-        "a typed-nil ecdsa private key":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: (*ecdsa.PrivateKey)(nil)}, "JwtKey.PrivateKey"},
-        "a typed-nil rsa public key":      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: (*rsa.PublicKey)(nil)}, "JwtKey.PublicKey"},
-        "a typed-nil ecdsa public key":    {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: (*ecdsa.PublicKey)(nil)}, "JwtKey.PublicKey"},
-        "an rsa public key without n":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{E: 65537}}, "JwtKey.PublicKey"},
-        "an rsa public key with e of 1":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: jwtTestRsaKey(t, 0).N, E: 1}}, "JwtKey.PublicKey"},
-        "a zero rsa private key":          {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: &rsa.PrivateKey{}}, "JwtKey.PrivateKey"},
-        "an ecdsa public key without x":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), Y: big.NewInt(1)}}, "JwtKey.PublicKey"},
-        "an ecdsa public key without y":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1)}}, "JwtKey.PublicKey"},
-        "an ecdsa point off its curve":    {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1), Y: big.NewInt(1)}}, "JwtKey.PublicKey"},
-        "an rsa private key without its private exponent": {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: &rsa.PrivateKey{PublicKey: rsaKey.PublicKey, Primes: rsaKey.Primes}}, "JwtKey.PrivateKey"},
-        "an rsa private key another public key names":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: rsaKey, PublicKey: jwtTestRsaKey(t, 1).Public()}, "JwtKey.PublicKey"},
-        "an ecdsa private key without its scalar":          {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(nil)}, "JwtKey.PrivateKey"},
-        "an ecdsa private key with a zero scalar":          {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(big.NewInt(0))}, "JwtKey.PrivateKey"},
-        "an ecdsa private key with a negative scalar":      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(new(big.Int).Neg(ecKey.D))}, "JwtKey.PrivateKey"},
-        "an ecdsa private key with the curve's order":      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(elliptic.P256().Params().N)}, "JwtKey.PrivateKey"},
+        "a typed-nil rsa private key":                       {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)}, "JwtKey.PrivateKey"},
+        "a typed-nil ecdsa private key":                     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: (*ecdsa.PrivateKey)(nil)}, "JwtKey.PrivateKey"},
+        "a typed-nil rsa public key":                        {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: (*rsa.PublicKey)(nil)}, "JwtKey.PublicKey"},
+        "a typed-nil ecdsa public key":                      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: (*ecdsa.PublicKey)(nil)}, "JwtKey.PublicKey"},
+        "an rsa public key without n":                       {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{E: 65537}}, "JwtKey.PublicKey"},
+        "an rsa public key with e of 1":                     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: jwtTestRsaKey(t, 0).N, E: 1}}, "JwtKey.PublicKey"},
+        "a zero rsa private key":                            {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: &rsa.PrivateKey{}}, "JwtKey.PrivateKey"},
+        "an ecdsa public key without x":                     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), Y: big.NewInt(1)}}, "JwtKey.PublicKey"},
+        "an ecdsa public key without y":                     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1)}}, "JwtKey.PublicKey"},
+        "an ecdsa point off its curve":                      {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: &ecdsa.PublicKey{Curve: elliptic.P256(), X: big.NewInt(1), Y: big.NewInt(1)}}, "JwtKey.PublicKey"},
+        "an rsa private key without its private exponent":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: &rsa.PrivateKey{PublicKey: rsaKey.PublicKey, Primes: rsaKey.Primes}}, "JwtKey.PrivateKey"},
+        "an rsa private key another public key names":       {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: rsaKey, PublicKey: jwtTestRsaKey(t, 1).Public()}, "JwtKey.PublicKey"},
+        "an ecdsa private key without its scalar":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(nil)}, "JwtKey.PrivateKey"},
+        "an ecdsa private key with a zero scalar":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(big.NewInt(0))}, "JwtKey.PrivateKey"},
+        "an ecdsa private key with a negative scalar":       {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(new(big.Int).Neg(ecKey.D))}, "JwtKey.PrivateKey"},
+        "an ecdsa private key with the curve's order":       {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(elliptic.P256().Params().N)}, "JwtKey.PrivateKey"},
         "an ecdsa private key holding another key's scalar": {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKeyWithScalar(otherEcKey.D)}, "JwtKey.PrivateKey"},
-        "an ecdsa private key without its curve":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{D: ecKey.D}, PublicKey: ecKey.Public()}, "JwtKey.PrivateKey"},
-        "an ecdsa private key without its public point":    {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: elliptic.P256()}, D: ecKey.D}}, "JwtKey.PrivateKey"},
-        "an ecdsa private key another public key names":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKey, PublicKey: otherEcKey.Public()}, "JwtKey.PublicKey"},
-        "an rsa public key with an even modulus":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Add(rsaKey.N, big.NewInt(1)), E: 65537}}, "JwtKey.PublicKey"},
-        "an rsa public key with a negative modulus":        {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Neg(rsaKey.N), E: 65537}}, "JwtKey.PublicKey"},
-        "an rsa public key with an even exponent":          {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 65536}}, "JwtKey.PublicKey"},
-        "an rsa public key with an exponent above 2^31-1":  {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 1<<31 + 1}}, "JwtKey.PublicKey"},
+        "an ecdsa private key without its curve":            {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{D: ecKey.D}, PublicKey: ecKey.Public()}, "JwtKey.PrivateKey"},
+        "an ecdsa private key without its public point":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{PublicKey: ecdsa.PublicKey{Curve: elliptic.P256()}, D: ecKey.D}}, "JwtKey.PrivateKey"},
+        "an ecdsa private key another public key names":     {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: ecKey, PublicKey: otherEcKey.Public()}, "JwtKey.PublicKey"},
+        "an rsa public key with an even modulus":            {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Add(rsaKey.N, big.NewInt(1)), E: 65537}}, "JwtKey.PublicKey"},
+        "an rsa public key with a negative modulus":         {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Neg(rsaKey.N), E: 65537}}, "JwtKey.PublicKey"},
+        "an rsa public key with an even exponent":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 65536}}, "JwtKey.PublicKey"},
+        "an rsa public key with an exponent above 2^31-1":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 1<<31 + 1}}, "JwtKey.PublicKey"},
     } {
         t.Run(name, func(t *testing.T) {
             defer func() {

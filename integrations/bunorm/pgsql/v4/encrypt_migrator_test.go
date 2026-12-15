@@ -480,9 +480,9 @@ func TestMigrator_OnPostgreSql_RefusesAPagingKeyThatIsNotASingleUniqueNotNullCol
         table := "melody_encrypt_probe_paging_key"
 
         for name, statements := range map[string][]string{
-            "a nullable unique column": {"CREATE TABLE " + table + " (id bigint UNIQUE, secret bytea)"},
-            "a part of a composite key": {"CREATE TABLE " + table + " (id bigint, tenant bigint DEFAULT 1, secret bytea, PRIMARY KEY (id, tenant))"},
-            "a partial unique index":    {"CREATE TABLE " + table + " (id bigint NOT NULL, secret bytea)", "CREATE UNIQUE INDEX " + table + "_partial ON " + table + " (id) WHERE id > 0"},
+            "a nullable unique column":    {"CREATE TABLE " + table + " (id bigint UNIQUE, secret bytea)"},
+            "a part of a composite key":   {"CREATE TABLE " + table + " (id bigint, tenant bigint DEFAULT 1, secret bytea, PRIMARY KEY (id, tenant))"},
+            "a partial unique index":      {"CREATE TABLE " + table + " (id bigint NOT NULL, secret bytea)", "CREATE UNIQUE INDEX " + table + "_partial ON " + table + " (id) WHERE id > 0"},
             "an index that is not unique": {"CREATE TABLE " + table + " (id bigint NOT NULL, secret bytea)", "CREATE INDEX " + table + "_plain ON " + table + " (id)"},
             "an expression index":         {"CREATE TABLE " + table + " (id bigint NOT NULL, secret bytea)", "CREATE UNIQUE INDEX " + table + "_expression ON " + table + " ((id + 1))"},
         } {
@@ -502,7 +502,7 @@ func TestMigrator_OnPostgreSql_RefusesAPagingKeyThatIsNotASingleUniqueNotNullCol
         }
 
         for name, statements := range map[string][]string{
-            "a unique not null column":          {"CREATE TABLE " + table + " (id bigint NOT NULL UNIQUE, secret bytea)"},
+            "a unique not null column":             {"CREATE TABLE " + table + " (id bigint NOT NULL UNIQUE, secret bytea)"},
             "a unique index with included columns": {"CREATE TABLE " + table + " (id bigint NOT NULL, other bigint, secret bytea)", "CREATE UNIQUE INDEX " + table + "_including ON " + table + " (id) INCLUDE (other)"},
         } {
             t.Run(name, func(t *testing.T) {
@@ -814,10 +814,10 @@ func TestMigrator_OnPostgreSql_PagesABinaryKeyByItsBytes(t *testing.T) {
             secrets []any
         }{
             "a key the escape format reads as another byte, its row needing no write": {keys: [][]byte{[]byte(`\377`), []byte("a"), []byte("b"), []byte("z")}, secrets: []any{nil, []byte("plain-1"), []byte("plain-2"), []byte("plain-3")}},
-            "a backslash":             {keys: [][]byte{[]byte(`\\`), []byte(`\\a`), []byte("]")}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3")}},
-            "a NUL":                   {keys: [][]byte{[]byte("a"), []byte("a\x00"), []byte("b")}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3")}},
-            "bytes above 0x7f":        {keys: [][]byte{{0x01}, {0x80}, {0x81}, {0xc3, 0x28}}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3"), []byte("plain-4")}},
-            "hash keys, half sealed":  {keys: hashKeys, secrets: hashSecrets},
+            "a backslash":            {keys: [][]byte{[]byte(`\\`), []byte(`\\a`), []byte("]")}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3")}},
+            "a NUL":                  {keys: [][]byte{[]byte("a"), []byte("a\x00"), []byte("b")}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3")}},
+            "bytes above 0x7f":       {keys: [][]byte{{0x01}, {0x80}, {0x81}, {0xc3, 0x28}}, secrets: []any{[]byte("plain-1"), []byte("plain-2"), []byte("plain-3"), []byte("plain-4")}},
+            "hash keys, half sealed": {keys: hashKeys, secrets: hashSecrets},
         } {
             t.Run(name, func(t *testing.T) {
                 createEncryptProbeTable(t, database, table, "CREATE TABLE "+table+" (id bytea PRIMARY KEY, secret bytea)")

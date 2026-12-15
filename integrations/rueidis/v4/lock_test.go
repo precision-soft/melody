@@ -71,8 +71,8 @@ func TestRedisLock_MutualExclusionReleaseAndRefresh(t *testing.T) {
 
     name := "melody:lock:test"
 
-    first := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
-    second := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    first := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
+    second := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     acquired, acquireErr := first.Acquire(runtimeInstance)
     if nil != acquireErr || false == acquired {
@@ -84,7 +84,7 @@ func TestRedisLock_MutualExclusionReleaseAndRefresh(t *testing.T) {
         t.Fatalf("expected contention while held: %v %v", contended, contendedErr)
     }
 
-    if refreshErr := first.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(10*time.Second)}); nil != refreshErr {
+    if refreshErr := first.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(10 * time.Second)}); nil != refreshErr {
         t.Fatalf("refresh: %v", refreshErr)
     }
 
@@ -120,7 +120,7 @@ func TestRedisLock_RefreshFailsWhenLostToAnotherClient(t *testing.T) {
 
     name := "melody:lock:lost"
 
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
     acquired, acquireErr := lock.Acquire(runtimeInstance)
     if nil != acquireErr || false == acquired {
         t.Fatalf("expected acquire to succeed: %v %v", acquired, acquireErr)
@@ -130,7 +130,7 @@ func TestRedisLock_RefreshFailsWhenLostToAnotherClient(t *testing.T) {
         t.Fatalf("del: %v", delErr)
     }
 
-    if refreshErr := lock.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(10*time.Second)}); nil == refreshErr {
+    if refreshErr := lock.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(10 * time.Second)}); nil == refreshErr {
         t.Fatalf("expected refresh to fail once the lock was lost")
     }
 }
@@ -153,7 +153,7 @@ func TestRedisLock_ReacquireIsReentrantForSameLock(t *testing.T) {
     locker := NewLocker(newTestConnection(client), LockerConfig{})
     runtimeInstance := newLockRuntime()
 
-    lock := mustCreateLock(locker.CreateLock("melody:lock:reentrant", lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock("melody:lock:reentrant", lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
     defer lock.Release(runtimeInstance)
 
     first, firstErr := lock.Acquire(runtimeInstance)
@@ -208,7 +208,7 @@ func newWedgedLock(t *testing.T, config LockerConfig) (lockcontract.Lock, *gate)
         t.Fatalf("clearing the key: %v", deleteErr)
     }
 
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     acquired, acquireErr := lock.Acquire(newLockRuntime())
     if nil != acquireErr || false == acquired {
@@ -242,7 +242,7 @@ func TestRedisLock_RefreshIsBoundedByTheCallTimeout(t *testing.T) {
     lock, _ := newWedgedLock(t, LockerConfig{})
 
     requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
-        return lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10*time.Second)})
+        return lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10 * time.Second)})
     }))
 }
 
@@ -306,7 +306,7 @@ func TestRedisLock_AnAcquireThatLostItsReplyDoesNotStrandTheLease(t *testing.T) 
 
     client, lockGate := dialGated(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(50 * time.Millisecond)})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     lockGate.WedgeIntegerReplies()
 
@@ -346,7 +346,7 @@ func TestRedisLock_AnAmbiguousReacquireKeepsTheLeaseItAlreadyHolds(t *testing.T)
 
     client, lockGate := dialGated(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(50 * time.Millisecond)})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     acquired, acquireErr := lock.Acquire(newLockRuntime())
     if nil != acquireErr || false == acquired {
@@ -387,7 +387,7 @@ func TestRedisLock_AReleasedHandleGivesBackAnAmbiguousAcquireAgain(t *testing.T)
 
     client, lockGate := dialGated(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(50 * time.Millisecond)})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the first acquire to succeed: %v %v", acquired, acquireErr)
@@ -434,7 +434,7 @@ func TestRedisLock_ARefreshThatLostTheLeaseDropsTheClaim(t *testing.T) {
 
     client, lockGate := dialGated(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(50 * time.Millisecond)})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the first acquire to succeed: %v %v", acquired, acquireErr)
@@ -444,7 +444,7 @@ func TestRedisLock_ARefreshThatLostTheLeaseDropsTheClaim(t *testing.T) {
         t.Fatalf("stealing the key: %v", stealErr)
     }
 
-    if refreshErr := lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10*time.Second)}); nil == refreshErr {
+    if refreshErr := lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10 * time.Second)}); nil == refreshErr {
         t.Fatalf("expected the refresh to report the lease lost")
     }
 
@@ -489,7 +489,7 @@ func TestRedisLock_AnAmbiguousAcquireAfterTheLeaseEndedStillGivesItBack(t *testi
 
     client, lockGate := dialGated(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(50 * time.Millisecond)})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
     acquired, acquireErr := lock.Acquire(newLockRuntime())
     if nil != acquireErr || false == acquired {
@@ -532,7 +532,7 @@ func TestRedisLock_AReleaseThatNeverReachedTheStoreKeepsTheLeaseNameable(t *test
     }
 
     locker := NewLocker(newTestConnection(client), LockerConfig{})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30 * time.Second)}))
 
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the first acquire to succeed: %v %v", acquired, acquireErr)
@@ -564,7 +564,7 @@ func TestRedisLock_ConcurrentAcquiresOnOneHandleAreBothGranted(t *testing.T) {
             t.Fatalf("clearing the key: %v", deleteErr)
         }
 
-        lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+        lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
 
         var waitGroup sync.WaitGroup
         var mutex sync.Mutex
@@ -629,7 +629,7 @@ func TestRedisLock_AnAcquireThatNeverReachedTheStoreCostsNoGiveBack(t *testing.T
     }
 
     locker := NewLocker(newTestConnection(client), LockerConfig{})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30 * time.Second)}))
 
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the warm-up acquire to succeed: %v %v", acquired, acquireErr)
@@ -663,7 +663,7 @@ func TestRedisLock_ARefusedAcquireDropsTheClaimItCouldNotKeep(t *testing.T) {
 
     client := newTokenStoreClient(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{})
-    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30*time.Second)}))
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30 * time.Second)}))
 
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the first acquire to succeed: %v %v", acquired, acquireErr)
@@ -804,7 +804,7 @@ func TestRedisLock_ARefreshTheRuleRefusesIsAnsweredBeforeTheStoreNamingIt(t *tes
         _ = outOfBand.Do(context.Background(), outOfBand.B().Del().Key(defaultLockKey(name)).Build()).Error()
     })
 
-    lock := mustCreateLock(NewLocker(newTestConnection(newTokenStoreClient(t)), LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
+    lock := mustCreateLock(NewLocker(newTestConnection(newTokenStoreClient(t)), LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
     if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the lock to be acquired: %v %v", acquired, acquireErr)
     }
@@ -816,7 +816,7 @@ func TestRedisLock_ARefreshTheRuleRefusesIsAnsweredBeforeTheStoreNamingIt(t *tes
         }
     }
 
-    if refreshErr := lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10*time.Second)}); nil != refreshErr {
+    if refreshErr := lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(10 * time.Second)}); nil != refreshErr {
         t.Fatalf("expected the refused refreshes to leave the lease held: %v", refreshErr)
     }
 }

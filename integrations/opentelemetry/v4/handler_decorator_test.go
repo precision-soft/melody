@@ -571,7 +571,7 @@ type routeSpanCase struct {
     target                string
     config                HandlerDecoratorConfig
     refuseInKernelRequest bool
-    panicAfterKernel        bool
+    panicAfterKernel      bool
 }
 
 func serveThroughDecoratedKernel(t *testing.T, testCase routeSpanCase) tracetest.SpanStubs {

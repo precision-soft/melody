@@ -26,7 +26,7 @@ import (
 )
 
 type Module struct {
-    configuration melodyconfigcontract.Configuration
+    configuration      melodyconfigcontract.Configuration
     applicationVersion string
 
     messageBusDispatch  melodymessagebuscontract.Bus
@@ -39,8 +39,8 @@ type Module struct {
     opaqueTokenStore     *melodysecurity.InMemoryTokenStore
     opaqueTokenValidator melodysecuritycontract.TokenValidator
 
-    hmacSecrets      melodysecurity.HmacSecretProvider
-    hmacApplications melodysecurity.HmacApplicationRegistry
+    hmacSecrets             melodysecurity.HmacSecretProvider
+    hmacApplications        melodysecurity.HmacApplicationRegistry
     internalAuthApplication string
 
     impersonatedUsers melodysecuritycontract.ImpersonatedUserResolver
@@ -49,7 +49,7 @@ type Module struct {
 
     /* the http shutdown hook is handed no runtime, so the provider leaves the hub here */
     builtServerSentEventHub atomic.Pointer[melodyhttp.ServerSentEventHub]
-    eventStreamSlots *handlerevent.StreamSlots
+    eventStreamSlots        *handlerevent.StreamSlots
 
     openApiRegistry *melodyopenapi.Registry
 
@@ -148,11 +148,11 @@ const (
     environmentKeyS3Region    = "S3_REGION"
     environmentKeyS3Bucket    = "S3_BUCKET"
 
-    environmentKeySmtpAddress     = "SMTP_ADDRESS"
-    environmentKeySmtpUsername    = "SMTP_USERNAME"
-    environmentKeySmtpPassword    = "SMTP_PASSWORD"
-    environmentKeySmtpAllowPlaintext  = "SMTP_ALLOW_PLAINTEXT"
-    environmentKeySmtpImplicitTls = "SMTP_IMPLICIT_TLS"
+    environmentKeySmtpAddress        = "SMTP_ADDRESS"
+    environmentKeySmtpUsername       = "SMTP_USERNAME"
+    environmentKeySmtpPassword       = "SMTP_PASSWORD"
+    environmentKeySmtpAllowPlaintext = "SMTP_ALLOW_PLAINTEXT"
+    environmentKeySmtpImplicitTls    = "SMTP_IMPLICIT_TLS"
 
     environmentKeyDeviceIdentifierMaxBytes = "APP_DEVICE_IDENTIFIER_MAX_BYTES"
 

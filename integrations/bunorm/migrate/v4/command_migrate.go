@@ -177,7 +177,7 @@ func printAppliedGroup(outputInstance *commandOutput, managerName string, migrat
 
     if "" != ranNotRecorded {
         outputInstance.printMigrationsBlock("ranNotRecorded", "RAN BUT NOT RECORDED", []string{ranNotRecorded})
-        outputInstance.printWarning(ranNotRecorded + " ran but was not recorded in "+migrationsTable+": do not run it again; insert its row in "+migrationsTable+", or roll its change back by hand")
+        outputInstance.printWarning(ranNotRecorded + " ran but was not recorded in " + migrationsTable + ": do not run it again; insert its row in " + migrationsTable + ", or roll its change back by hand")
     }
 }
 

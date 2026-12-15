@@ -555,7 +555,7 @@ func newEnvelopeErrorCommand() *testCommand {
                 output.NewMeta(
                     "hello",
                     output.MetaConfig{
-                        Options:    option,
+                        Options:   option,
                         StartedAt: time.Now(),
                     },
                 ),

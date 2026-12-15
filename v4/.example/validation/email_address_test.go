@@ -15,18 +15,18 @@ func TestEmailAddressRefusal_AdmitsAnAddressOfTheEmailShapeWithinTheColumn(t *te
 
 func TestEmailAddressRefusal_RefusesABlankALongAndAMalformedAddressByName(t *testing.T) {
     for value, wanted := range map[string]string{
-        "":                                             "email is required",
-        strings.Repeat("a", 242) + "@example.test":     "email must stay within 254 bytes",
-        "ada":                                          "email is not a valid address",
-        " ada@example.test":                            "email is not a valid address",
-        "ada@example.test\r\nBcc: eve@example.test":    "email is not a valid address",
-        "<b>ada</b>@example.test":                      "email is not a valid address",
-        "ada..lovelace@example.test":                   "email is not a valid address",
-        ".ada@example.test":                            "email is not a valid address",
-        "ada.@example.test":                            "email is not a valid address",
-        "ada@example..test":                            "email is not a valid address",
-        "<ada@example.test>":                           "email is not a valid address",
-        "Ada <ada@example.test>":                       "email is not a valid address",
+        "": "email is required",
+        strings.Repeat("a", 242) + "@example.test": "email must stay within 254 bytes",
+        "ada":               "email is not a valid address",
+        " ada@example.test": "email is not a valid address",
+        "ada@example.test\r\nBcc: eve@example.test": "email is not a valid address",
+        "<b>ada</b>@example.test":                   "email is not a valid address",
+        "ada..lovelace@example.test":                "email is not a valid address",
+        ".ada@example.test":                         "email is not a valid address",
+        "ada.@example.test":                         "email is not a valid address",
+        "ada@example..test":                         "email is not a valid address",
+        "<ada@example.test>":                        "email is not a valid address",
+        "Ada <ada@example.test>":                    "email is not a valid address",
     } {
         if refusal := EmailAddressRefusal(value); wanted != refusal {
             t.Fatalf("expected %q refused with %q, got %q", value, wanted, refusal)

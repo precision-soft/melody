@@ -55,4 +55,3 @@ func TestSessionLogoutHandlerAnswersTheErrorOfARequestCarryingNoSession(t *testi
         t.Fatalf("expected the read's error and no result, got %+v and %v", result, err)
     }
 }
-

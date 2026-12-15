@@ -74,7 +74,7 @@ type RunnerCommand struct {
     clockJumpResetThreshold time.Duration
     inFlight                sync.WaitGroup
     /* the scheduler loop hands each minute's wait to a goroutine of its own, so two minutes' documents can complete in any order: the writer is guarded to keep one document one line */
-    writeMutex          sync.Mutex
+    writeMutex sync.Mutex
     /* a scheduled dispatch runs on the process's context, under no tree, so Run hands its own tree's version on */
     applicationVersion atomic.Pointer[string]
     tickDedup          resolvedTickDedup
@@ -403,7 +403,7 @@ func (instance *RunnerCommand) Run(
         location,
         &runReporting{
             commandContext: commandContext,
-            options:         option,
+            options:        option,
             reportIdle:     commandContext.Bool(ReportIdleFlagName),
         },
     )

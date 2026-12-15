@@ -6,10 +6,11 @@ import (
     "encoding/json"
     "errors"
     "fmt"
-    "github.com/precision-soft/melody/v4/bound"
     "strings"
     "testing"
     "time"
+
+    "github.com/precision-soft/melody/v4/bound"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"

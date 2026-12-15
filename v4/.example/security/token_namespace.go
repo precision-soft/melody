@@ -9,9 +9,9 @@ import (
     "time"
 
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
-    "github.com/redis/rueidis"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/redis/rueidis"
 )
 
 /* ServiceTokenNamespace names the token store's namespace on the shared redis, registered only when the store lives there */

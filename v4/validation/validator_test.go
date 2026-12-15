@@ -3401,9 +3401,9 @@ type verifyTypeSoundPayload struct {
 type verifyTypeNestedPayload struct {
     verifyTypePromoted
     VerifyTypeTaggedEmbed `validate:"noSuchRule"`
-    Pointer  *verifyTypeLeaf                  `json:"pointer"`
-    Sequence []verifyTypeSequenceLeaf         `json:"sequence"`
-    Mapped   map[string]verifyTypeMapLeaf     `json:"mapped"`
+    Pointer               *verifyTypeLeaf              `json:"pointer"`
+    Sequence              []verifyTypeSequenceLeaf     `json:"sequence"`
+    Mapped                map[string]verifyTypeMapLeaf `json:"mapped"`
 }
 
 type verifyTypeNode struct {

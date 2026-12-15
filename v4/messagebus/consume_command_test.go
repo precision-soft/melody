@@ -1,8 +1,8 @@
 package messagebus
 
 import (
-    "errors"
     "context"
+    "errors"
     "io"
     "strings"
     "sync"
@@ -25,7 +25,7 @@ import (
 
 type closedQueueTransport struct {
     streamErr error
-    queue chan messagebuscontract.Envelope
+    queue     chan messagebuscontract.Envelope
 }
 
 func (instance *closedQueueTransport) Send(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
@@ -698,7 +698,7 @@ func TestConsumeFrom_ShutdownTimeoutTimesOutWedgedHandler(t *testing.T) {
 
 type contextAwareTransport struct {
     streamErr error
-    queue chan messagebuscontract.Envelope
+    queue     chan messagebuscontract.Envelope
 
     ackCalls     int
     ackErr       error

@@ -1,8 +1,9 @@
 package validation
 
 import (
-    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
     "testing"
+
+    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
 func TestRegex_PointerToStringMismatchIsRejected(t *testing.T) {

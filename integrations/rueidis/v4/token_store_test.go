@@ -1238,9 +1238,9 @@ func TestTokenStores_RefuseANilRuntimeAtEveryDoor(t *testing.T) {
 
     var typedNil *contextOnlyRuntime
     runtimes := map[string]containercontract.Runtime{
-        "nil":           nil,
-        "typed nil":     typedNil,
-        "nil context":   &contextOnlyRuntime{},
+        "nil":         nil,
+        "typed nil":   typedNil,
+        "nil context": &contextOnlyRuntime{},
     }
 
     for storeName, store := range stores {

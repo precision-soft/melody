@@ -7,8 +7,8 @@ import (
     "testing"
     "time"
 
-    outbox "github.com/precision-soft/melody/integrations/outbox/v4"
     _ "github.com/go-sql-driver/mysql"
+    outbox "github.com/precision-soft/melody/integrations/outbox/v4"
     "github.com/precision-soft/melody/v4/.example/message"
     "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"

@@ -44,16 +44,16 @@ type exampleMajor struct {
     /* the examples do not mirror each other, so each wiring is a per-major capability */
     showcaseProbes      exampleShowcaseProbes
     sessionRestartProbe bool
-    loginThrottleProbe bool
+    loginThrottleProbe  bool
     /* the v1 example keeps its journal on postgres beside a mysql catalogue */
-    journalOnPostgres bool
+    journalOnPostgres       bool
     processServiceInventory bool
-    requestSurfaceProbes bool
+    requestSurfaceProbes    bool
     /* the closing SIGINT is sent with a signed-in stream still open */
     shutdownStreamProbe bool
-    firewallDoors bool
+    firewallDoors       bool
     /* the probes speak through a client that states no origin, as a script would */
-    csrfProbe bool
+    csrfProbe            bool
     catalogueSliceProbes bool
     /* a file planted under public/ must not shadow this door */
     excludedStaticDoor string

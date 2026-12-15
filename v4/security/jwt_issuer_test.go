@@ -155,12 +155,12 @@ func TestNewJwtIssuer_RefusesANilSourceAndAnUnlimitedTtl(t *testing.T) {
 
 func TestJwtIssuer_RefusesAKeyItsSourceAnswersThatCannotSignAsAnError(t *testing.T) {
     for name, key := range map[string]securitycontract.JwtKey{
-        "a short secret":              {KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte("short")},
-        "mismatched halves":           {KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0), PublicKey: jwtTestRsaKey(t, 1).Public()},
-        "a public half alone":         {KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: jwtTestEcdsaKey(t, elliptic.P256()).Public()},
-        "a typed-nil rsa private key": {KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)},
-        "a typed-nil ec private key":  {KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: (*ecdsa.PrivateKey)(nil)},
-        "an ec private key without its scalar": {KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{PublicKey: jwtTestEcdsaKey(t, elliptic.P256()).PublicKey}},
+        "a short secret":                                  {KeyId: "k", Algorithm: JwtAlgorithmHs256, Secret: []byte("short")},
+        "mismatched halves":                               {KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: jwtTestRsaKey(t, 0), PublicKey: jwtTestRsaKey(t, 1).Public()},
+        "a public half alone":                             {KeyId: "k", Algorithm: JwtAlgorithmEs256, PublicKey: jwtTestEcdsaKey(t, elliptic.P256()).Public()},
+        "a typed-nil rsa private key":                     {KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: (*rsa.PrivateKey)(nil)},
+        "a typed-nil ec private key":                      {KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: (*ecdsa.PrivateKey)(nil)},
+        "an ec private key without its scalar":            {KeyId: "k", Algorithm: JwtAlgorithmEs256, PrivateKey: &ecdsa.PrivateKey{PublicKey: jwtTestEcdsaKey(t, elliptic.P256()).PublicKey}},
         "an rsa private key without its private exponent": {KeyId: "k", Algorithm: JwtAlgorithmRs256, PrivateKey: &rsa.PrivateKey{PublicKey: jwtTestRsaKey(t, 0).PublicKey}},
     } {
         t.Run(name, func(t *testing.T) {

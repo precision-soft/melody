@@ -208,7 +208,7 @@ func (instance *WelcomeResendCommand) Run(
             _, _ = fmt.Fprintf(writer, "consumed own messages: %d of %d; the rest were taken by another consumer or are still queued\n", consumed, len(messages))
 
             return exception.NewError(
-                WelcomeResendCommandName + " reached its timeout before its own messages were consumed",
+                WelcomeResendCommandName+" reached its timeout before its own messages were consumed",
                 exceptioncontract.Context{"timeout": timeout.String(), "consumed": consumed, "dispatched": len(messages)},
                 nil,
             )

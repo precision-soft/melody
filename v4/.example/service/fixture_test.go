@@ -402,7 +402,7 @@ func assertPaddedIdentifierAnsweredAbsent(t *testing.T, cacheInstance *ttlRecord
         }
     }
 
-    if cached, exists, _ := melodycache.Get[any](melodycache.For(exampleTestRuntime(), cacheInstance), cacheKey(id + " ")); true == exists && nil != cached {
+    if cached, exists, _ := melodycache.Get[any](melodycache.For(exampleTestRuntime(), cacheInstance), cacheKey(id+" ")); true == exists && nil != cached {
         t.Fatalf("the padded identifier holds a row in the cache: %+v", cached)
     }
 
@@ -459,10 +459,10 @@ func (instance *errorRecordingLogger) recorded() []melodyloggingcontract.Context
 }
 
 type catalogueUnderTest struct {
-    product   *ProductService
-    category  *CategoryService
-    currency  *CurrencyService
-    cache     melodycachecontract.Cache
+    product  *ProductService
+    category *CategoryService
+    currency *CurrencyService
+    cache    melodycachecontract.Cache
     /* the view counters sit in a store of their own, as in the application, so a test tells the two apart */
     viewCache melodycachecontract.Cache
     logger    *errorRecordingLogger

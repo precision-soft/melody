@@ -218,10 +218,10 @@ var resolvedDefaultOptions = CommandConfig{
 }
 
 type queryRecorder struct {
-    mutex     sync.Mutex
-    queries   []string
-    execHook  func(query string) error
-    queryHook func(query string) ([]string, [][]driver.Value, error)
+    mutex           sync.Mutex
+    queries         []string
+    execHook        func(query string) error
+    queryHook       func(query string) ([]string, [][]driver.Value, error)
     execContextHook func(ctx context.Context, query string)
 }
 

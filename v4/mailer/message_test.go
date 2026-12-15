@@ -1248,10 +1248,10 @@ func TestRenderMessage_AHeaderEndingInASpaceAtTheFoldColumnWritesNoWhiteSpaceOnl
 
 func TestRenderMessage_RefusesAnAttachmentContentTypeOutsidePrintableAsciiOrTooLong(t *testing.T) {
     for name, contentType := range map[string]string{
-        "non-ascii":    "text/plain; name=\"é\"",
-        "control":      "text/plain;\x01",
-        "line break":   "text/plain\r\nX-Injected: yes",
-        "overlong":     "application/x-" + strings.Repeat("a", 990),
+        "non-ascii":  "text/plain; name=\"é\"",
+        "control":    "text/plain;\x01",
+        "line break": "text/plain\r\nX-Injected: yes",
+        "overlong":   "application/x-" + strings.Repeat("a", 990),
     } {
         message := deliverableMessage("attachment")
         message.Attachments = []mailercontract.Attachment{{Filename: "a.bin", ContentType: contentType, Content: []byte("x")}}

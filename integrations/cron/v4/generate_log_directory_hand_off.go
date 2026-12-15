@@ -84,14 +84,14 @@ type logDirectoryHandOff struct {
     commandName       string
     owner             string
     judgementDisabled bool
-    resolved         bool
-    unknownOwner     bool
-    hands            bool
-    userId           int
-    groupId          int
-    account          *user.User
-    unownedDirectory string
-    handed           []string
+    resolved          bool
+    unknownOwner      bool
+    hands             bool
+    userId            int
+    groupId           int
+    account           *user.User
+    unownedDirectory  string
+    handed            []string
 }
 
 func (instance *logDirectoryHandOff) resolve(directory string) error {

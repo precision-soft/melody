@@ -3,9 +3,9 @@ package http
 import (
     "errors"
     "fmt"
-    "strings"
     nethttp "net/http"
     "net/http/httptest"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/container"
@@ -144,13 +144,13 @@ func TestKernelRequestEvent_ANilRefuseAfterAFailureStillPanics(t *testing.T) {
 }
 
 type doorKernelCase struct {
-    eventName string
-    tagged    func(eventValue eventcontract.Event)
-    replaces  bool
-    required  bool
-    standing httpcontract.Response
+    eventName    string
+    tagged       func(eventValue eventcontract.Event)
+    replaces     bool
+    required     bool
+    standing     httpcontract.Response
     failingWrite func(eventValue eventcontract.Event)
-    logger *afterFailureRecordingLogger
+    logger       *afterFailureRecordingLogger
 }
 
 func runDoorKernel(t *testing.T, testCase doorKernelCase) (*httptest.ResponseRecorder, *afterFailureRecordingLogger, *bool) {

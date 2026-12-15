@@ -774,7 +774,7 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
         t.Fatalf("register clock: %v", registerClockErr)
     }
 
-    var limiter melodyhttpcontract.RateLimiter = melodyhttpmiddleware.NewSlidingWindowLimiter("test", secondFactorTestAllowance, 15 * time.Minute, melodyhttpmiddleware.LimiterConfig{Clock: clockInstance})
+    var limiter melodyhttpcontract.RateLimiter = melodyhttpmiddleware.NewSlidingWindowLimiter("test", secondFactorTestAllowance, 15*time.Minute, melodyhttpmiddleware.LimiterConfig{Clock: clockInstance})
     if nil != options.limiter {
         limiter = options.limiter(clockInstance)
     }

@@ -282,7 +282,7 @@ func (instance *stubConfiguration) Names() []string {
 type stubKernelConfiguration struct {
     projectDirectory    string
     bootWarningsIgnored []string
-    namespace string
+    namespace           string
 }
 
 func (instance *stubKernelConfiguration) DefaultMode() string {
@@ -566,10 +566,10 @@ type recordingTickLocker struct {
     inner lockcontract.Locker
     /* holds every acquire open, so two acquires of one minute overlap */
     acquireDelay time.Duration
-    mutex    sync.Mutex
-    names    []string
-    ttls     []bound.Duration
-    releases atomic.Int32
+    mutex        sync.Mutex
+    names        []string
+    ttls         []bound.Duration
+    releases     atomic.Int32
 }
 
 func (instance *recordingTickLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
@@ -738,9 +738,9 @@ func (instance *sessionTickLock) Refresh(runtimeInstance containercontract.Runti
 
 type sharedLeaseTickLocker struct {
     recordingTickLocker
-    shared bool
-    err    error
-    panics bool
+    shared     bool
+    err        error
+    panics     bool
     failedAsks int64
     asks       atomic.Int64
 }

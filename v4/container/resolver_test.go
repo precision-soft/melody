@@ -1294,10 +1294,10 @@ func TestFromResolver_RefusesATypedNilAForeignResolverAnswers(t *testing.T) {
     resolver := &typedNilResolver{value: nilContract}
 
     refusals := map[string]func() error{
-        "pointer by name":   func() error { _, err := FromResolver[*typedNilService](t.Context(), resolver, "service.typed_nil"); return err },
-        "contract by name":  func() error { _, err := FromResolver[typedNilContract](t.Context(), resolver, "service.typed_nil"); return err },
-        "pointer by type":   func() error { _, err := FromResolverByType[*typedNilService](t.Context(), resolver); return err },
-        "contract by type":  func() error { _, err := FromResolverByType[typedNilContract](t.Context(), resolver); return err },
+        "pointer by name":  func() error { _, err := FromResolver[*typedNilService](t.Context(), resolver, "service.typed_nil"); return err },
+        "contract by name": func() error { _, err := FromResolver[typedNilContract](t.Context(), resolver, "service.typed_nil"); return err },
+        "pointer by type":  func() error { _, err := FromResolverByType[*typedNilService](t.Context(), resolver); return err },
+        "contract by type": func() error { _, err := FromResolverByType[typedNilContract](t.Context(), resolver); return err },
     }
     for name, refusal := range refusals {
         if err := refusal(); nil == err || false == strings.Contains(err.Error(), "resolver returned nil value") {

@@ -1158,15 +1158,15 @@ func TestIsConnectionFailure_ReadsTheShapesADeadReplicaAnswersAndNotACancel(t *t
         failure  error
         expected bool
     }{
-        "bad connection":       {failure: driver.ErrBadConn, expected: true},
-        "end of stream":        {failure: io.EOF, expected: true},
-        "unexpected end":       {failure: io.ErrUnexpectedEOF, expected: true},
-        "deadline":             {failure: context.DeadlineExceeded, expected: true},
-        "network":              {failure: &net.OpError{Op: "read", Err: errors.New("connection reset")}, expected: true},
-        "provider classified":  {failure: classified, expected: true},
-        "cancel":               {failure: context.Canceled, expected: false},
-        "no rows":              {failure: sql.ErrNoRows, expected: false},
-        "statement refused":    {failure: errors.New("syntax error"), expected: false},
+        "bad connection":      {failure: driver.ErrBadConn, expected: true},
+        "end of stream":       {failure: io.EOF, expected: true},
+        "unexpected end":      {failure: io.ErrUnexpectedEOF, expected: true},
+        "deadline":            {failure: context.DeadlineExceeded, expected: true},
+        "network":             {failure: &net.OpError{Op: "read", Err: errors.New("connection reset")}, expected: true},
+        "provider classified": {failure: classified, expected: true},
+        "cancel":              {failure: context.Canceled, expected: false},
+        "no rows":             {failure: sql.ErrNoRows, expected: false},
+        "statement refused":   {failure: errors.New("syntax error"), expected: false},
     } {
         if testCase.expected != isConnectionFailure(testCase.failure, provider) {
             t.Fatalf("%s: expected %v", name, testCase.expected)

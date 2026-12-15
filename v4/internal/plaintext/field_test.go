@@ -249,9 +249,9 @@ type fieldTestStaticOmissions struct {
 
 func TestJsonFields_OmitZeroDecidesByTheFieldsStaticTypeAsEncodingJsonDoes(t *testing.T) {
     for name, value := range map[string]any{
-        "zero":     fieldTestStaticOmissions{Dynamic: time.Time{}, ZeroerInterface: fieldTestZeroer{}, NilInside: (*fieldTestPointerZeroer)(nil)},
+        "zero":                       fieldTestStaticOmissions{Dynamic: time.Time{}, ZeroerInterface: fieldTestZeroer{}, NilInside: (*fieldTestPointerZeroer)(nil)},
         "zero by its pointer method": fieldTestStaticOmissions{PointerZeroer: fieldTestPointerZeroer{Noise: 1}},
-        "not zero": fieldTestStaticOmissions{PointerZeroer: fieldTestPointerZeroer{Set: true}, Dynamic: time.Now(), ZeroerInterface: fieldTestZeroer{Set: true}, NilInside: &fieldTestPointerZeroer{Set: true}},
+        "not zero":                   fieldTestStaticOmissions{PointerZeroer: fieldTestPointerZeroer{Set: true}, Dynamic: time.Now(), ZeroerInterface: fieldTestZeroer{Set: true}, NilInside: &fieldTestPointerZeroer{Set: true}},
     } {
         expected := jsonKeys(t, value)
         actual := renderedKeys(value)

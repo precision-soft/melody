@@ -140,13 +140,13 @@ func TestNewTracerProvider_JournalsAnInsecureExportOffThisMachine(t *testing.T) 
 
 func TestDiagnosticEndpoint_WritesTheUserInformationAsXxxxx(t *testing.T) {
     for endpoint, expected := range map[string]string{
-        "user:token@collector:4318":                 "xxxxx@collector:4318",
+        "user:token@collector:4318":                  "xxxxx@collector:4318",
         "https://user:p@ss@collector:4318/v1/traces": "https://xxxxx@collector:4318/v1/traces",
-        "collector:4318":                            "collector:4318",
-        "collector:4318/path@x":                     "xxxxx@x",
-        "user:to/ken@collector:4317":                "xxxxx@collector:4317",
-        "user:to?k#en@collector:4317":               "xxxxx@collector:4317",
-        "https://user:to/k?e#n@collector:4318/v1":   "https://xxxxx@collector:4318/v1",
+        "collector:4318":                             "collector:4318",
+        "collector:4318/path@x":                      "xxxxx@x",
+        "user:to/ken@collector:4317":                 "xxxxx@collector:4317",
+        "user:to?k#en@collector:4317":                "xxxxx@collector:4317",
+        "https://user:to/k?e#n@collector:4318/v1":    "https://xxxxx@collector:4318/v1",
     } {
         if diagnostic := diagnosticEndpoint(endpoint); expected != diagnostic {
             t.Fatalf("%s: expected %q, got %q", endpoint, expected, diagnostic)

@@ -273,15 +273,15 @@ func TestAffectsReadsTheRanges(t *testing.T) {
     }
 
     caseMap := map[string]string{
-        "v1.1.9":  "",
-        "v1.2.0":  "v1.3.0",
-        "v1.2.9":  "v1.3.0",
-        "v1.3.0":  "",
-        "v1.9.0":  "",
-        "v2.0.0":  "v2.0.5-0.20260101000000-abcdefabcdef",
-        "v2.0.4":  "v2.0.5-0.20260101000000-abcdefabcdef",
-        "v2.0.5":  "",
-        "v3.0.0":  "",
+        "v1.1.9": "",
+        "v1.2.0": "v1.3.0",
+        "v1.2.9": "v1.3.0",
+        "v1.3.0": "",
+        "v1.9.0": "",
+        "v2.0.0": "v2.0.5-0.20260101000000-abcdefabcdef",
+        "v2.0.4": "v2.0.5-0.20260101000000-abcdefabcdef",
+        "v2.0.5": "",
+        "v3.0.0": "",
 
         /* a pseudo-version sorts by its base and its timestamp */
         "v1.2.1-0.20250101000000-aaaaaaaaaaaa": "v1.3.0",
@@ -485,11 +485,11 @@ func TestScratchModuleLiftIsRefused(t *testing.T) {
 /* the list line names the replacement when a replace answers, skips a directory replacement and the main module */
 func TestParseListLine(t *testing.T) {
     caseMap := map[string]moduleVersion{
-        "example.com/a\tv1.0.0\t":                          {path: "example.com/a", version: "v1.0.0"},
-        "example.com/a\tv1.0.0\texample.com/b\tv1.2.0":     {path: "example.com/b", version: "v1.2.0"},
-        "example.com/a\tv1.0.0\t../local\t":               {},
-        "example.com/main\t\t":                              {},
-        "":                                                   {},
+        "example.com/a\tv1.0.0\t":                      {path: "example.com/a", version: "v1.0.0"},
+        "example.com/a\tv1.0.0\texample.com/b\tv1.2.0": {path: "example.com/b", version: "v1.2.0"},
+        "example.com/a\tv1.0.0\t../local\t":            {},
+        "example.com/main\t\t":                         {},
+        "":                                             {},
     }
     for line, want := range caseMap {
         module, built := parseListLine(line)

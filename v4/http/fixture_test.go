@@ -143,7 +143,7 @@ type closeRecordingScope struct {
     containercontract.Scope
     failOverride bool
     closed       bool
-    onClose func()
+    onClose      func()
 }
 
 func (instance *closeRecordingScope) OverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) error {
@@ -1255,18 +1255,18 @@ func (instance *stubSession) Snapshot() (map[string]any, bool, bool) {
 }
 
 type stubSessionManager struct {
-    saveCalled         int
-    deleteCalled       int
-    saveErr            error
-    deleteErr          error
-    storageTimeout     bound.Duration
-    saveContext        context.Context
-    saveRuntime        containercontract.Runtime
-    deleteContext      context.Context
-    saveDeadline       time.Duration
-    savePanic          any
-    deletePanic        any
-    timeoutAsked       int
+    saveCalled     int
+    deleteCalled   int
+    saveErr        error
+    deleteErr      error
+    storageTimeout bound.Duration
+    saveContext    context.Context
+    saveRuntime    containercontract.Runtime
+    deleteContext  context.Context
+    saveDeadline   time.Duration
+    savePanic      any
+    deletePanic    any
+    timeoutAsked   int
 }
 
 func (instance *stubSessionManager) Session(runtimeInstance containercontract.Runtime, sessionId string) (contract.Session, error) {

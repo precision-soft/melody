@@ -139,10 +139,10 @@ func TestStore_StaleResolveDoesNotClobberResolvedRow(t *testing.T) {
     }
 
     staleWrites := map[string]error{
-        "MarkSent":            store.MarkSent(outboxTestRuntime(ctx), id, "stale-claim-token", MarkSentOptions{}),
-        "Reschedule":          store.Reschedule(outboxTestRuntime(ctx), id, "stale-claim-token", RescheduleOptions{Attempts: 1, AvailableAt: time.Now(), LastError: "stale"}),
+        "MarkSent":             store.MarkSent(outboxTestRuntime(ctx), id, "stale-claim-token", MarkSentOptions{}),
+        "Reschedule":           store.Reschedule(outboxTestRuntime(ctx), id, "stale-claim-token", RescheduleOptions{Attempts: 1, AvailableAt: time.Now(), LastError: "stale"}),
         "Reschedule uncharged": store.Reschedule(outboxTestRuntime(ctx), id, "stale-claim-token", RescheduleOptions{AvailableAt: time.Now(), LastError: "stale", Uncharged: true}),
-        "MarkDead":            store.MarkDead(outboxTestRuntime(ctx), id, "stale-claim-token", MarkDeadOptions{Attempts: 1, LastError: "stale"}),
+        "MarkDead":             store.MarkDead(outboxTestRuntime(ctx), id, "stale-claim-token", MarkDeadOptions{Attempts: 1, LastError: "stale"}),
     }
     for name, staleErr := range staleWrites {
         if false == errors.Is(staleErr, ErrClaimLost) {
@@ -223,7 +223,7 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    firstClaim, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(1*time.Millisecond)})
+    firstClaim, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(1 * time.Millisecond)})
     if nil != firstErr || 1 != len(firstClaim) {
         t.Fatalf("first claim: %v (got %d)", firstErr, len(firstClaim))
     }
@@ -267,7 +267,7 @@ func TestStore_InFlightRowResurfacesAfterVisibility(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    first, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(50*time.Millisecond)})
+    first, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(50 * time.Millisecond)})
     if nil != firstErr {
         t.Fatalf("first claim: %v", firstErr)
     }

@@ -333,17 +333,17 @@ func enqueueOutboxRows(t *testing.T, store *Store, count int) {
 }
 
 type fakeRepository struct {
-    due           []Pending
-    calls         []repoCall
-    claimLimits   []int
-    claimOptions  []ClaimOptions
-    claimDelay    time.Duration
-    markDeadErr   error
-    rescheduleErr error
+    due              []Pending
+    calls            []repoCall
+    claimLimits      []int
+    claimOptions     []ClaimOptions
+    claimDelay       time.Duration
+    markDeadErr      error
+    rescheduleErr    error
     rescheduleErrFor map[int64]error
-    releasedTokens []string
-    releases       []releaseCall
-    releaseErr     error
+    releasedTokens   []string
+    releases         []releaseCall
+    releaseErr       error
 }
 
 func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
@@ -432,10 +432,10 @@ func (instance *fakeRepository) PruneSent(_ containercontract.Runtime, _ PruneSe
 }
 
 type fakeTransport struct {
-    sent        []any
-    envelopes   []messagebuscontract.Envelope
-    fail        bool
-    unavailable bool
+    sent           []any
+    envelopes      []messagebuscontract.Envelope
+    fail           bool
+    unavailable    bool
     unavailableFor map[any]bool
     failFor        map[any]bool
     panicMarked    bool

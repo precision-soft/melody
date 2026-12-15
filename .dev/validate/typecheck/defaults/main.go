@@ -120,14 +120,14 @@ type door struct {
 
 /* row is one data line of the document */
 type row struct {
-    key        string
-    kind       string
-    protects   string
+    key         string
+    kind        string
+    protects    string
     defaultCell string
-    doorList   []door
-    doorNone   bool
-    reason     string
-    lineNumber int
+    doorList    []door
+    doorNone    bool
+    reason      string
+    lineNumber  int
 }
 
 /* failure is one disagreement between the code and the document, keyed for the baseline */
@@ -147,19 +147,19 @@ type baselineLine struct {
 
 /* inventory is what the code of every v4-line module declares */
 type inventory struct {
-    itemMap         map[string]item
-    packageMap      map[string]*types.Package
+    itemMap    map[string]item
+    packageMap map[string]*types.Package
     /* the repository path of a package, by its import path */
     repositoryPathMap map[string]string
-    environmentMap  map[string]string
-    doorFieldMap    map[string]string
+    environmentMap    map[string]string
+    doorFieldMap      map[string]string
     /* the first sentence of a door field's comment, for a draft row */
     doorFieldTextMap map[string]string
     /* every comparison with the development environment's value, and every call of a kernel's DebugMode, by the declaration that holds it */
     developmentSiteMap map[string]string
     /* the exported constants of an enumeration-typed door field, which a not-doors line writing the field off names one by one */
     enumerationValueMap map[string][]string
-    packageErrorList []string
+    packageErrorList    []string
 }
 
 /* notDoorLine is one field of a configuration the band would read as a door, written off with the reason it turns nothing off */
@@ -251,13 +251,13 @@ func measure(root string, moduleList []string, environment []string) (*inventory
     }
 
     measured := &inventory{
-        itemMap:        map[string]item{},
-        packageMap:     map[string]*types.Package{},
-        repositoryPathMap: map[string]string{},
-        environmentMap: map[string]string{},
-        doorFieldMap:   map[string]string{},
-        doorFieldTextMap: map[string]string{},
-        developmentSiteMap: map[string]string{},
+        itemMap:             map[string]item{},
+        packageMap:          map[string]*types.Package{},
+        repositoryPathMap:   map[string]string{},
+        environmentMap:      map[string]string{},
+        doorFieldMap:        map[string]string{},
+        doorFieldTextMap:    map[string]string{},
+        developmentSiteMap:  map[string]string{},
         enumerationValueMap: map[string][]string{},
     }
 
@@ -955,12 +955,12 @@ func readDocument(documentPath string) ([]row, []failure, error) {
         }
 
         parsed := row{
-            key:        strings.Trim(cellList[0], "`"),
-            kind:       cellList[1],
-            protects:   cellList[2],
+            key:         strings.Trim(cellList[0], "`"),
+            kind:        cellList[1],
+            protects:    cellList[2],
             defaultCell: cellList[3],
-            reason:     cellList[5],
-            lineNumber: lineNumber,
+            reason:      cellList[5],
+            lineNumber:  lineNumber,
         }
         if "—" == parsed.reason {
             parsed.reason = ""
@@ -1510,7 +1510,7 @@ func (instance *inventory) suggestDoor(key string) string {
 
     packagePath := key[:lastSlash+1+firstDot]
     name := key[lastSlash+1+firstDot+1:]
-    if true == instance.resolveAnchor(packagePath + "." + name) {
+    if true == instance.resolveAnchor(packagePath+"."+name) {
         return packagePath + "." + name
     }
 

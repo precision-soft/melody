@@ -1,8 +1,9 @@
 package validation
 
 import (
-    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
     "testing"
+
+    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
 func TestNotEmpty_MeasuresThroughPointersAndInterfaces(t *testing.T) {

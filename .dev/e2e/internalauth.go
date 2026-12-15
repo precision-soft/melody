@@ -261,7 +261,6 @@ func assertInternalAuthRefusesAnEnvelopePastTheHorizon(target supervisedExample,
     pass("an envelope minted for four minutes is accepted and one minted for an hour is refused 401: the firewall bounds the expiry horizon")
 }
 
-
 /* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as the envelope lives */
 func assertInternalAuthNonceSharedInRedis(target supervisedExample, envelope string, redisAddress string) {
     if "" == redisAddress {

@@ -67,7 +67,7 @@ func TestSession_DeleteMarksModifiedOnlyWhenKeyExists(t *testing.T) {
 
 func TestSession_Clear_SetsClearedFlagAndClearsValues(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("a", "b")
@@ -89,7 +89,7 @@ func TestSession_Clear_SetsClearedFlagAndClearsValues(t *testing.T) {
 
 func TestSession_Delete_RemovesKey(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("a", "b")
@@ -103,7 +103,7 @@ func TestSession_Delete_RemovesKey(t *testing.T) {
 
 func TestSession_String_ReturnsEmptyWhenMissing(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
 
@@ -116,7 +116,7 @@ func TestSession_String_ReturnsEmptyForAValueThatIsNotAString(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("count", 12)
@@ -135,7 +135,7 @@ var _ sessioncontract.Session = (*Session)(nil)
 
 func TestSession_Clear_IsNotUndoneByALaterSet(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     clearedSession, ok := mustSession(manager.NewSession(sessionRuntime())).(*Session)
     if false == ok {
@@ -160,7 +160,7 @@ func TestSession_Clear_IsNotUndoneByALaterSet(t *testing.T) {
 
 func TestSession_ClearedSessionIsDeletedRatherThanSavedAfterALaterSet(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("userId", "u-1")

@@ -3,13 +3,13 @@ package http
 import (
     "io"
     nethttp "net/http"
+    "reflect"
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal/routeseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
-    "reflect"
 )
 
 func TestRouteRegistry_RefusesAnExactDispatchDuplicate(t *testing.T) {

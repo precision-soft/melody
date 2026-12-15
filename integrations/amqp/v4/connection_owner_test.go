@@ -163,9 +163,9 @@ func TestNewConnection_RefusesANilConnectionAndACloseTimeoutItsRuleRefuses(t *te
 
 func TestConnectionSource_ANilConnectionAndANilDialerAreRefusedAtTheDoor(t *testing.T) {
     for door, callback := range map[string]func(){
-        "amqp.FromConnection": func() { FromConnection(nil) },
+        "amqp.FromConnection":                    func() { FromConnection(nil) },
         "amqp.FromConnection with no connection": func() { FromConnection(&Connection{}) },
-        "amqp.FromDialer": func() { FromDialer(nil) },
+        "amqp.FromDialer":                        func() { FromDialer(nil) },
     } {
         t.Run(door, func(t *testing.T) {
             defer func() {

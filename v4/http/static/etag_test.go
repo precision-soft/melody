@@ -3,8 +3,8 @@ package static
 import (
     "bytes"
     "io/fs"
-    "runtime"
     "regexp"
+    "runtime"
     "strings"
     "sync"
     "testing"

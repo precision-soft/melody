@@ -917,8 +917,8 @@ func TestRunHttp_RefusesToReportACleanStopWhileAHijackedHandlerIsStillServed(t *
         context.Background(),
         &mapEnvironmentSource{
             values: map[string]string{
-                config.HttpAddressKey:         address,
-                config.HttpShutdownTimeoutKey: "200ms",
+                config.HttpAddressKey:          address,
+                config.HttpShutdownTimeoutKey:  "200ms",
                 config.ScopeTeardownTimeoutKey: "10ms",
             },
         },
@@ -963,7 +963,7 @@ func TestRunHttp_RefusesToReportACleanStopWhileAHijackedHandlerIsStillServed(t *
     kernelInstance.serviceContainer.MustRegister(
         session.ServiceSessionManager,
         func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
-            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30*time.Minute)}), nil
+            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}), nil
         },
         containercontract.RegisterOptions{},
     )
@@ -982,7 +982,7 @@ func TestRunHttp_RefusesToReportACleanStopWhileAHijackedHandlerIsStillServed(t *
     awaitServing(t, address)
 
     go func() {
-        response, requestErr := nethttp.Get("http://"+address+"/upgrade")
+        response, requestErr := nethttp.Get("http://" + address + "/upgrade")
         if nil == requestErr {
             _ = response.Body.Close()
         }
@@ -1046,7 +1046,7 @@ func newServedExceptionTestApplication(t *testing.T) *Application {
     kernelInstance.serviceContainer.MustRegister(
         session.ServiceSessionManager,
         func(resolver containercontract.Resolver) (sessioncontract.Manager, error) {
-            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30*time.Minute)}), nil
+            return session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}), nil
         },
         containercontract.RegisterOptions{},
     )
@@ -1202,7 +1202,7 @@ func TestRunHttp_ServesWithTheBuiltInExceptionListener(t *testing.T) {
     runtimeInstance := runtime.NewRequest(
         context.Background(),
         applicationInstance.kernel.ServiceContainer().NewScope(),
-)
+    )
 
     exceptionEvent := http.NewKernelExceptionEvent(
         runtimeInstance,
@@ -1448,7 +1448,7 @@ func TestRunHttp_ServesThroughTheRegisteredDecorators(t *testing.T) {
     var response *nethttp.Response
     var requestErr error
     for attempt := 0; attempt < 200; attempt++ {
-        response, requestErr = client.Get("http://"+address+"/probe")
+        response, requestErr = client.Get("http://" + address + "/probe")
         if nil == requestErr {
             break
         }

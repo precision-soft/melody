@@ -744,8 +744,8 @@ func TestApiErrorWithErrAnswersAMarkedServerFailureAsUnavailableWithTheDeploymen
     }
 
     configuredRuntime := runtimeForEnvironmentValues(t, map[string]string{
-        melodyconfig.EnvironmentNameKey:          melodyconfig.EnvironmentProduction,
-        melodyconfig.SecretKey:                   "example-test-framework-secret-0123456789",
+        melodyconfig.EnvironmentNameKey:           melodyconfig.EnvironmentProduction,
+        melodyconfig.SecretKey:                    "example-test-framework-secret-0123456789",
         melodyconfig.HttpUnavailableRetryAfterKey: "7s",
     })
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/reports/api/history/", nil)

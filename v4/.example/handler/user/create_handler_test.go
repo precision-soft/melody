@@ -281,8 +281,8 @@ func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
 
 func TestApiCreateHandlerRefusesAMissingOrMalformedAddressBeforeWriting(t *testing.T) {
     for body, refusal := range map[string]string{
-        `{"username":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:                              "email is required",
-        `{"username":"no-address","email":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:       "email is not a valid address",
+        `{"username":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:                           "email is required",
+        `{"username":"no-address","email":"no-address","password":"a-password","roles":["` + entity.RoleUser + `"]}`:      "email is not a valid address",
         `{"username":"no-address","email":" a@example.test","password":"a-password","roles":["` + entity.RoleUser + `"]}`: "email is not a valid address",
     } {
         userRepository := newRecordingUserRepository(administrator("admin-1"))

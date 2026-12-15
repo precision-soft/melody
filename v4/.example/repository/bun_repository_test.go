@@ -1389,16 +1389,16 @@ func TestInsertWithMintedIdentifier_RefusesOnlyWhenThePoolCapCannotGiveTheCreate
         refused      bool
         auditEntries int
     }{
-        "a category mint on a pool of one outside a unit":                {poolCap: 1, create: createCategory(""), auditEntries: 1},
-        "a user mint on a pool of one outside a unit":                    {poolCap: 1, create: createUser, auditEntries: 1},
-        "a product mint on a pool of one outside a unit":                 {poolCap: 1, create: createProduct, auditEntries: 1},
-        "a category mint on a pool of two inside a unit":                 {poolCap: 2, insideAUnit: true, create: createCategory(""), auditEntries: 1},
-        "a user mint on a pool of two inside a unit":                     {poolCap: 2, insideAUnit: true, create: createUser, auditEntries: 1},
-        "a supplied numeric tail on a pool of two inside a unit":         {poolCap: 2, insideAUnit: true, create: createCategory("cat-5"), auditEntries: 1},
-        "a category mint on a pool of one inside a unit":                 {poolCap: 1, insideAUnit: true, create: createCategory(""), refused: true},
-        "a user mint on a pool of one inside a unit":                     {poolCap: 1, insideAUnit: true, create: createUser, refused: true},
-        "a supplied numeric tail on a pool of one inside a unit":         {poolCap: 1, insideAUnit: true, create: createCategory("cat-5"), refused: true},
-        "a supplied identifier without one on a pool of one in a unit":   {poolCap: 1, insideAUnit: true, create: createCategory("cat-probe"), auditEntries: 1},
+        "a category mint on a pool of one outside a unit":              {poolCap: 1, create: createCategory(""), auditEntries: 1},
+        "a user mint on a pool of one outside a unit":                  {poolCap: 1, create: createUser, auditEntries: 1},
+        "a product mint on a pool of one outside a unit":               {poolCap: 1, create: createProduct, auditEntries: 1},
+        "a category mint on a pool of two inside a unit":               {poolCap: 2, insideAUnit: true, create: createCategory(""), auditEntries: 1},
+        "a user mint on a pool of two inside a unit":                   {poolCap: 2, insideAUnit: true, create: createUser, auditEntries: 1},
+        "a supplied numeric tail on a pool of two inside a unit":       {poolCap: 2, insideAUnit: true, create: createCategory("cat-5"), auditEntries: 1},
+        "a category mint on a pool of one inside a unit":               {poolCap: 1, insideAUnit: true, create: createCategory(""), refused: true},
+        "a user mint on a pool of one inside a unit":                   {poolCap: 1, insideAUnit: true, create: createUser, refused: true},
+        "a supplied numeric tail on a pool of one inside a unit":       {poolCap: 1, insideAUnit: true, create: createCategory("cat-5"), refused: true},
+        "a supplied identifier without one on a pool of one in a unit": {poolCap: 1, insideAUnit: true, create: createCategory("cat-probe"), auditEntries: 1},
     } {
         t.Run(name, func(t *testing.T) {
             database, recorder := newFakeBunDatabase()

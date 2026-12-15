@@ -883,12 +883,12 @@ type valueHeaderResponse struct {
     headers nethttp.Header
 }
 
-func (instance valueHeaderResponse) StatusCode() int                  { return 200 }
-func (instance valueHeaderResponse) SetStatusCode(statusCode int)     {}
-func (instance valueHeaderResponse) Headers() nethttp.Header          { return instance.headers }
+func (instance valueHeaderResponse) StatusCode() int                   { return 200 }
+func (instance valueHeaderResponse) SetStatusCode(statusCode int)      {}
+func (instance valueHeaderResponse) Headers() nethttp.Header           { return instance.headers }
 func (instance valueHeaderResponse) SetHeaders(headers nethttp.Header) {}
-func (instance valueHeaderResponse) BodyReader() io.Reader            { return nil }
-func (instance valueHeaderResponse) SetBodyReader(reader io.Reader)   {}
+func (instance valueHeaderResponse) BodyReader() io.Reader             { return nil }
+func (instance valueHeaderResponse) SetBodyReader(reader io.Reader)    {}
 
 func TestKernelEvent_ANonComparableResponseIsRefusedNamingItsType(t *testing.T) {
     response := valueHeaderResponse{headers: nethttp.Header{}}

@@ -13,7 +13,7 @@ import (
 type LazyService[T any] struct {
     resolve func(runtimeInstance containercontract.Runtime) (T, error)
     /* the captured resolver, kept so its liveness can be asked and dropped with the closure */
-    source       any
+    source any
     /* lookup names the service in a refusal of a runtime of another scope */
     lookup       string
     mutex        sync.Mutex

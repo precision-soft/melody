@@ -29,7 +29,7 @@ const (
 
     exampleEditorRole = "ROLE_EDITOR"
     /* granted on top of the editor's role: it moves the account's revision, and an account holding the admin's role could not be removed by the admin */
-    exampleUserRole   = "ROLE_USER"
+    exampleUserRole = "ROLE_USER"
 
     /* the workspace boots the application with this re-read interval, so a stream that must end does so within two of them */
     exampleStreamRevisionInterval = time.Second

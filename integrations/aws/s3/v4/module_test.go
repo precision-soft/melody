@@ -1,11 +1,11 @@
 package awss3
 
 import (
-    "reflect"
     "context"
     "io"
     nethttp "net/http"
     "net/http/httptest"
+    "reflect"
     "strings"
     "sync/atomic"
     "testing"

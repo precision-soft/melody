@@ -125,12 +125,12 @@ func NewInMemoryTokenStore(config InMemoryTokenStoreConfig) *InMemoryTokenStore 
         maxDeviceGenerations:      maxDeviceGenerations.Value,
         deviceRaiseSequenceByUser: make(map[string]map[string]uint64),
 
-        maxRevokedUsers:        maxRevokedUsers.Value,
-        revokedUserOrder:       list.New(),
-        revokedUserElements:    make(map[string]*list.Element),
-        incarnationByUser:      make(map[string]string),
-        foldEpochByBucket:      make(map[uint64]uint64),
-        foldBucketSeed:         maphash.MakeSeed(),
+        maxRevokedUsers:     maxRevokedUsers.Value,
+        revokedUserOrder:    list.New(),
+        revokedUserElements: make(map[string]*list.Element),
+        incarnationByUser:   make(map[string]string),
+        foldEpochByBucket:   make(map[uint64]uint64),
+        foldBucketSeed:      maphash.MakeSeed(),
 
         incarnation: rand.Text(),
     }

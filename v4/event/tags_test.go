@@ -74,7 +74,7 @@ func TestEventDispatcher_ASubscriberWithABadTagInstallsNoneOfItsListeners(t *tes
 
     subscriber := &testSubscriber{
         events: map[string][]eventcontract.SubscribedEvent{
-            "a.first": {NewSubscribedEvent(testNoopEventListener, eventcontract.ListenerConfig{Tags: []string{"cache"}})},
+            "a.first":  {NewSubscribedEvent(testNoopEventListener, eventcontract.ListenerConfig{Tags: []string{"cache"}})},
             "b.second": {NewSubscribedEvent(testNoopEventListener, eventcontract.ListenerConfig{Tags: []string{"bad tag"}})},
         },
     }

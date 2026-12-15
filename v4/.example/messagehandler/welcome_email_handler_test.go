@@ -58,8 +58,8 @@ func (instance *directoryUserRepository) FindById(_ melodycontainercontract.Runt
 }
 
 type welcomeFixture struct {
-    transport melodymailercontract.Transport
-    cache     melodycachecontract.Cache
+    transport        melodymailercontract.Transport
+    cache            melodycachecontract.Cache
     applicationCache melodycachecontract.Cache
     directory        *directoryUserRepository
     journal          *bytes.Buffer

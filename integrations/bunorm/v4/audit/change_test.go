@@ -1004,9 +1004,9 @@ func TestChangeSet_UnmaskedRecordsTheCompartmentBoundTypesAndKeepsANestedOneMask
         Email encrypt.EncryptedString `bun:"email"`
     }
     type document struct {
-        Id     int64                                               `bun:"id,pk"`
+        Id     int64                                                `bun:"id,pk"`
         Iban   encrypt.EncryptedStringFor[changeTestCompartmentRef] `bun:"iban"`
-        Holder holder                                              `bun:"holder"`
+        Holder holder                                               `bun:"holder"`
     }
 
     before := document{Id: 1, Iban: "iban-old", Holder: holder{Email: "nested-old"}}
@@ -1250,12 +1250,12 @@ func TestValuesEqual_APointerToATimeComparesItsInstant(t *testing.T) {
         right any
         equal bool
     }{
-        "the same instant in two zones":       {left: &instant, right: &sameInstantElsewhere, equal: true},
+        "the same instant in two zones":        {left: &instant, right: &sameInstantElsewhere, equal: true},
         "a value and a pointer to its instant": {left: instant, right: &sameInstantElsewhere, equal: true},
-        "two instants":                        {left: &instant, right: &later, equal: false},
-        "an unset pointer and a set one":      {left: unset, right: &instant, equal: false},
-        "a set pointer and an unset one":      {left: &instant, right: unset, equal: false},
-        "two unset pointers":                  {left: unset, right: (*time.Time)(nil), equal: true},
+        "two instants":                         {left: &instant, right: &later, equal: false},
+        "an unset pointer and a set one":       {left: unset, right: &instant, equal: false},
+        "a set pointer and an unset one":       {left: &instant, right: unset, equal: false},
+        "two unset pointers":                   {left: unset, right: (*time.Time)(nil), equal: true},
     } {
         if row.equal != valuesEqual(row.left, row.right) {
             t.Fatalf("%s: expected equal %v", name, row.equal)

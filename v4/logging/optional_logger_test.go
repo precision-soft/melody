@@ -68,9 +68,9 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
     var typedNil *typedNilLogger
 
     rows := []struct {
-        name    string
-        message string
-        field   string
+        name         string
+        message      string
+        field        string
         absentRecord string
         build        func(logger loggingcontract.Logger) error
     }{

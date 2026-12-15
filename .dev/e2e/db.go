@@ -61,11 +61,11 @@ func splitMysqlAddress(address string) (string, string) {
 
 /* the tables a supervised example owns, by the name its target prefixes: more than one section reads or cleans them, and a second spelling of a table name is a section that quietly asserts nothing */
 const (
-    exampleProductTableName = "product"
-    exampleUserTableName    = "user"
-    exampleJournalTableName = "catalog_journal"
-    exampleAuditTableName   = "audit"
-    exampleCurrencyTableName = "currency"
+    exampleProductTableName   = "product"
+    exampleUserTableName      = "user"
+    exampleJournalTableName   = "catalog_journal"
+    exampleAuditTableName     = "audit"
+    exampleCurrencyTableName  = "currency"
     exampleTwoFactorTableName = "two_factor"
 )
 

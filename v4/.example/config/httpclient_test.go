@@ -96,7 +96,7 @@ func TestRegisterRatesHttpClientService_ReachesTheProviderUnderItsBaseAndStaysOf
     moduleInstance := moduleWithEnvironment(t, map[string]string{
         environmentKeyRatesBaseUrl:         server.URL + "/v1/",
         environmentKeyReportExportEndpoint: server.URL + "/sink",
-        environmentKeyRatesApiKey:     "provider-key",
+        environmentKeyRatesApiKey:          "provider-key",
     })
     moduleInstance.registerRatesHttpClientService(containerRegistrar{Container: containerInstance})
     moduleInstance.registerReportExportHttpClientService(containerRegistrar{Container: containerInstance})

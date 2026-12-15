@@ -23,14 +23,14 @@ const serverSentEventBackplaneChannelSuffix = "sse"
 const defaultServerSentEventBackplaneCallTimeout = time.Second
 
 type ServerSentEventBackplane struct {
-    connection  *Connection
-    hub         *melodyhttp.ServerSentEventHub
-    channel     string
-    origin      string
-    logger      loggingcontract.Logger
+    connection              *Connection
+    hub                     *melodyhttp.ServerSentEventHub
+    channel                 string
+    origin                  string
+    logger                  loggingcontract.Logger
     supportedFormatVersions []serializercontract.FormatVersion
-    reconnect   bound.ResolvedBackoff
-    callTimeout time.Duration
+    reconnect               bound.ResolvedBackoff
+    callTimeout             time.Duration
 
     ctx    context.Context
     cancel context.CancelFunc
@@ -94,17 +94,17 @@ func NewServerSentEventBackplane(connection *Connection, hub *melodyhttp.ServerS
     ctx, cancel := context.WithCancel(context.Background())
 
     backplane := &ServerSentEventBackplane{
-        connection:   connection,
-        hub:          hub,
-        channel:      channel,
-        origin:       newBackplaneOrigin(),
-        logger:       logger,
+        connection:              connection,
+        hub:                     hub,
+        channel:                 channel,
+        origin:                  newBackplaneOrigin(),
+        logger:                  logger,
         supportedFormatVersions: supportedFormatVersions,
-        reconnect:    reconnect,
-        callTimeout:  callTimeout.Value,
-        ctx:          ctx,
-        cancel:       cancel,
-        listenerDone: make(chan struct{}),
+        reconnect:               reconnect,
+        callTimeout:             callTimeout.Value,
+        ctx:                     ctx,
+        cancel:                  cancel,
+        listenerDone:            make(chan struct{}),
     }
 
     hub.SetBackplane(backplane)

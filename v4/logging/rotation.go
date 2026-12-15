@@ -33,10 +33,10 @@ const (
     /* RotationCompressedSuffix is appended to the name of a generation the rotation gzipped. */
     RotationCompressedSuffix = ".gz"
 
-    rotationFollowInterval = time.Second
-    rotationCompressSettle = 2 * time.Second
-    rotationPartialSuffix  = ".partial"
-    rotationDroppingSuffix = ".dropping"
+    rotationFollowInterval  = time.Second
+    rotationCompressSettle  = 2 * time.Second
+    rotationPartialSuffix   = ".partial"
+    rotationDroppingSuffix  = ".dropping"
     rotationHeldReportAfter = time.Minute
 )
 

@@ -13,7 +13,7 @@ type builtRecord struct {
     unclaimed atomic.Int64
     mutex     sync.Mutex
     /* weak, so an application dropped without its close does not pin its container's graph for the process */
-    claims    []weak.Pointer[BuiltValueClaim]
+    claims []weak.Pointer[BuiltValueClaim]
 }
 
 /* BuiltValueClaim is one application's share of a kind of built value: the ones a creation of its own container built, and the hook it armed for one built after its boot warnings were written */

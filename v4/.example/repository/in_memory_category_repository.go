@@ -26,7 +26,7 @@ func newInMemoryCategoryRepository(seedsNomenclature bool) CategoryRepository {
 type inMemoryCategoryRepository struct {
     mutex      sync.RWMutex
     categories []*entity.Category
-    mintFloor string
+    mintFloor  string
 }
 
 /* a shallow copy: the entity pointers stay shared with the repository */

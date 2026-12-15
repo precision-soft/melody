@@ -181,7 +181,7 @@ func readEncryptMigrateProbe(database *bun.DB, table string) []string {
 type encryptMigrateRow struct {
     bun.BaseModel `bun:"table:e2e_v4_encrypt_migrate"`
 
-    Id     int64                                  `bun:"id,pk"`
+    Id     int64                                    `bun:"id,pk"`
     Secret encrypt.EncryptedStringFor[crmCipherRef] `bun:"secret"`
 }
 

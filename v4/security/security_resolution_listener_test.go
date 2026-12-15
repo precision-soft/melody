@@ -116,9 +116,9 @@ func TestSecurityResolutionListener_WhenFirewallRuleFails_SetsSecurityContextWit
             resolveToken: NewAnonymousToken(),
             resolveErr:   nil,
         },
-        LoginPath:  "/admin/login",
-        LoginHandler: &doorLoginHandler{},
-        LogoutPath: "/admin/logout",
+        LoginPath:     "/admin/login",
+        LoginHandler:  &doorLoginHandler{},
+        LogoutPath:    "/admin/logout",
         LogoutHandler: &doorLogoutHandler{},
     })
 
@@ -166,9 +166,9 @@ func TestSecurityResolutionListener_WhenTokenSourceErrors_SetsSecurityContextWit
             resolveToken: nil,
             resolveErr:   errors.New("token error"),
         },
-        LoginPath:  "/admin/login",
-        LoginHandler: &doorLoginHandler{},
-        LogoutPath: "/admin/logout",
+        LoginPath:     "/admin/login",
+        LoginHandler:  &doorLoginHandler{},
+        LogoutPath:    "/admin/logout",
         LogoutHandler: &doorLogoutHandler{},
     })
 
@@ -263,9 +263,9 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsNilToken_SetsAnonymous
             resolveToken: nil,
             resolveErr:   nil,
         },
-        LoginPath:  "/admin/login",
-        LoginHandler: &doorLoginHandler{},
-        LogoutPath: "/admin/logout",
+        LoginPath:     "/admin/login",
+        LoginHandler:  &doorLoginHandler{},
+        LogoutPath:    "/admin/logout",
         LogoutHandler: &doorLogoutHandler{},
     })
 
@@ -562,9 +562,9 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAno
             resolveToken: unassignedToken,
             resolveErr:   nil,
         },
-        LoginPath:  "/admin/login",
-        LoginHandler: &doorLoginHandler{},
-        LogoutPath: "/admin/logout",
+        LoginPath:     "/admin/login",
+        LoginHandler:  &doorLoginHandler{},
+        LogoutPath:    "/admin/logout",
         LogoutHandler: &doorLogoutHandler{},
     })
 
@@ -701,7 +701,7 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
 
         registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
-            RegisterKernelSecurityResolutionListener(kernel, registry)
+        RegisterKernelSecurityResolutionListener(kernel, registry)
 
         request := newSecurityTestRequest("GET", "", nil, runtimeInstance)
         request.HttpRequest().URL.Path = path
@@ -731,7 +731,9 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
 
 type resolutionListenerTestMarkedPanickingTokenSource struct{}
 
-func (instance *resolutionListenerTestMarkedPanickingTokenSource) Name() string { return "marked-panicking" }
+func (instance *resolutionListenerTestMarkedPanickingTokenSource) Name() string {
+    return "marked-panicking"
+}
 
 func (instance *resolutionListenerTestMarkedPanickingTokenSource) Stateless() bool { return false }
 
@@ -973,7 +975,9 @@ type privateMarkTestRule struct {
     applies bool
 }
 
-func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool { return instance.applies }
+func (instance *privateMarkTestRule) Applies(request httpcontract.Request) bool {
+    return instance.applies
+}
 
 func (instance *privateMarkTestRule) Check(runtimeInstance containercontract.Runtime, request httpcontract.Request) error {
     return nil

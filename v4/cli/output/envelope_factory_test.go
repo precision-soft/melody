@@ -58,7 +58,7 @@ func TestNewMeta_CopiesTheArguments(t *testing.T) {
 
 func TestNewMeta_TheJsonFlagsCarryTheLimitAndTheOffsetAsGiven(t *testing.T) {
     for _, testCase := range []struct {
-        options   Options
+        options  Options
         expected string
     }{
         {Options{}, `"limit":null,"offset":null`},

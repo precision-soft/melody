@@ -121,4 +121,3 @@ func TestHmacEnvelopeSigner_RefusesToSignWithAShortSecret(t *testing.T) {
         NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{MinimumSecretLength: bound.UnlimitedCount()})
     })
 }
-

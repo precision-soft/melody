@@ -1,9 +1,9 @@
 package encrypt
 
 import (
-    "errors"
     "bytes"
     "encoding/base64"
+    "errors"
     "reflect"
     "strings"
     "sync"

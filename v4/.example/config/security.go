@@ -1,7 +1,6 @@
 package config
 
 import (
-
     "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/route"
@@ -270,7 +269,7 @@ func (instance *Module) registerMetricsFirewall(builder *melodysecurityconfig.Bu
         melodysecurity.NewSegmentPrefixMatcher(metricsPath),
         melodysecurity.NewAuthenticatorTokenSource(
             melodysecurity.NewAuthenticatorManager([]melodysecuritycontract.Authenticator{
-                melodysecurity.NewApiKeyHeaderAuthenticator(metricsBearerPrefix + instance.metricsToken, melodysecurity.ApiKeyHeaderAuthenticatorConfig{
+                melodysecurity.NewApiKeyHeaderAuthenticator(metricsBearerPrefix+instance.metricsToken, melodysecurity.ApiKeyHeaderAuthenticatorConfig{
                     HeaderName:     "Authorization",
                     UserIdentifier: "prometheus",
                     Roles:          []string{metricsScraperRole},

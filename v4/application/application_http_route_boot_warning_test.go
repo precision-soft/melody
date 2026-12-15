@@ -30,14 +30,14 @@ const (
 
 type routeCoverageTestModule struct {
     fakeModule
-    firewallMatcher      securitycontract.Matcher
-    undeclared           bool
-    routesRegistered     bool
-    routesSeenAtLateHook bool
+    firewallMatcher           securitycontract.Matcher
+    undeclared                bool
+    routesRegistered          bool
+    routesSeenAtLateHook      bool
     cliCommandsRegistered     bool
     cliCommandsSeenAtLateHook bool
-    coverage             securitycontract.PathCoverage
-    keptRegistrar        applicationcontract.HttpRouteBootWarningRegistrar
+    coverage                  securitycontract.PathCoverage
+    keptRegistrar             applicationcontract.HttpRouteBootWarningRegistrar
 }
 
 func (instance *routeCoverageTestModule) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {

@@ -29,7 +29,7 @@ type inMemoryProductRepository struct {
     references sync.Mutex
     mutex      sync.RWMutex
     products   []*entity.Product
-    mintFloor string
+    mintFloor  string
 }
 
 /* a shallow copy: the entity pointers stay shared with the repository */

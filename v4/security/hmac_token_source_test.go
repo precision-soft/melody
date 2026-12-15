@@ -843,7 +843,7 @@ func TestHmacTokenSource_TimeWindowRunsOnTheInjectedClock(t *testing.T) {
     }
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        Clock:        frozen,
+        Clock: frozen,
     })
 
     token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))

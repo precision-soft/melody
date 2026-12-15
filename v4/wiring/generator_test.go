@@ -50,7 +50,7 @@ func generateFixture(t *testing.T, bindSet *BindSet) (string, *GenerateReport) {
     source, report, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: fixtureProjectDirectory,
         BindSet:          bindSet,
-        Config: GenerateConfig{PackageName: "wiring", FunctionName: "RegisterFixtureServices"},
+        Config:           GenerateConfig{PackageName: "wiring", FunctionName: "RegisterFixtureServices"},
     })
     if nil != generateErr {
         t.Fatalf("expected the fixture to generate, got %v", generateErr)
@@ -179,7 +179,7 @@ func TestGenerate_FailsWhenAScalarArgumentHasNoBind(t *testing.T) {
     _, _, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: fixtureProjectDirectory,
         BindSet:          bindSet,
-        Config: GenerateConfig{PackageName: "wiring"},
+        Config:           GenerateConfig{PackageName: "wiring"},
     })
     if nil == generateErr {
         t.Fatalf("expected generation to refuse an unbound scalar argument")
@@ -274,7 +274,7 @@ func TestGenerate_EmptyScanEmitsACompilableFile(t *testing.T) {
     source, report, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: fixtureProjectDirectory,
         BindSet:          bindSet,
-        Config: GenerateConfig{PackageName: "wiring", FunctionName: "RegisterNothing"},
+        Config:           GenerateConfig{PackageName: "wiring", FunctionName: "RegisterNothing"},
     })
     if nil != generateErr {
         t.Fatalf("expected the empty scan to generate, got %v", generateErr)
@@ -356,7 +356,7 @@ func TestGenerate_RejectsAFunctionNameTheGeneratedFileCannotCarry(t *testing.T) 
         _, _, generateErr := Generate(&GenerateRequest{
             ProjectDirectory: fixtureProjectDirectory,
             BindSet:          newFixtureBindSet(),
-            Config: GenerateConfig{PackageName: "wiring", FunctionName: functionName},
+            Config:           GenerateConfig{PackageName: "wiring", FunctionName: functionName},
         })
         if nil == generateErr {
             t.Fatalf("expected the function name %q to be rejected", functionName)
@@ -368,7 +368,7 @@ func TestGenerate_EmptyFunctionNameFallsBackToTheDefault(t *testing.T) {
     source, _, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: fixtureProjectDirectory,
         BindSet:          newFixtureBindSet(),
-        Config: GenerateConfig{PackageName: "wiring", FunctionName: ""},
+        Config:           GenerateConfig{PackageName: "wiring", FunctionName: ""},
     })
     if nil != generateErr {
         t.Fatalf("expected the empty function name to fall back to the default, got %v", generateErr)
@@ -384,7 +384,7 @@ func TestGenerate_RejectsAPackageNameTheGeneratedFileCannotCarry(t *testing.T) {
         _, _, generateErr := Generate(&GenerateRequest{
             ProjectDirectory: fixtureProjectDirectory,
             BindSet:          newFixtureBindSet(),
-            Config: GenerateConfig{PackageName: packageName, FunctionName: "RegisterFixtureServices"},
+            Config:           GenerateConfig{PackageName: packageName, FunctionName: "RegisterFixtureServices"},
         })
         if nil == generateErr {
             t.Fatalf("expected the package name %q to be rejected", packageName)
@@ -405,9 +405,9 @@ func generateScopedFixture(t *testing.T, functionName string, scopedFunctionName
     bindSet.Package(scopedFixtureImportPath, scopedFixtureDirectory)
 
     return Generate(&GenerateRequest{
-        ProjectDirectory:   fixtureProjectDirectory,
-        BindSet:            bindSet,
-        Config: GenerateConfig{PackageName: "wiringscoped", FunctionName: functionName, ScopedFunctionName: scopedFunctionName},
+        ProjectDirectory: fixtureProjectDirectory,
+        BindSet:          bindSet,
+        Config:           GenerateConfig{PackageName: "wiringscoped", FunctionName: functionName, ScopedFunctionName: scopedFunctionName},
     })
 }
 
@@ -517,7 +517,7 @@ type UserRepository struct {
     _, _, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: projectDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil == generateErr {
         t.Fatalf("expected the colliding registrations to be refused")
@@ -556,7 +556,7 @@ type BackupMailer struct {
     _, _, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: projectDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil == generateErr {
         t.Fatalf("expected the colliding named registrations to be refused")
@@ -588,7 +588,7 @@ type Clock struct {
     _, report, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: projectDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil != generateErr {
         t.Fatalf("expected the two lifetimes to coexist, got %v", generateErr)
@@ -620,7 +620,7 @@ type Clock struct {
     shadowSource, _, shadowErr := Generate(&GenerateRequest{
         ProjectDirectory: shadowDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil != shadowErr {
         t.Fatalf("expected the scoped shadow to generate, got %v", shadowErr)
@@ -646,7 +646,7 @@ type Clock struct {
     plainSource, _, plainErr := Generate(&GenerateRequest{
         ProjectDirectory: plainDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil != plainErr {
         t.Fatalf("expected the unshadowed scoped registration to generate, got %v", plainErr)
@@ -668,7 +668,7 @@ func TestGenerate_RefusesAPackageBindingWithAnEmptyHalf(t *testing.T) {
         _, _, generateErr := Generate(&GenerateRequest{
             ProjectDirectory: t.TempDir(),
             BindSet:          bindSetWithPackage(testCase.importPath, testCase.directory),
-            Config: GenerateConfig{PackageName: "config"},
+            Config:           GenerateConfig{PackageName: "config"},
         })
         if nil == generateErr {
             t.Fatalf("expected the binding %q/%q to be refused", testCase.importPath, testCase.directory)
@@ -699,7 +699,7 @@ type Repository struct {
     request := &GenerateRequest{
         ProjectDirectory: projectDirectory,
         BindSet:          bindSet,
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     }
 
     _, report, generateErr := Generate(request)
@@ -802,7 +802,7 @@ type Mailer struct {
     _, _, generateErr := Generate(&GenerateRequest{
         ProjectDirectory: projectDirectory,
         BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-        Config: GenerateConfig{PackageName: "config"},
+        Config:           GenerateConfig{PackageName: "config"},
     })
     if nil == generateErr {
         t.Fatalf("expected two named constructors returning one type to be refused")
@@ -901,7 +901,7 @@ type Clock struct {
             source, report, generateErr := Generate(&GenerateRequest{
                 ProjectDirectory: projectDirectory,
                 BindSet:          bindSetWithPackage("github.com/acme/app/domain", "domain"),
-                Config: GenerateConfig{PackageName: "config"},
+                Config:           GenerateConfig{PackageName: "config"},
             })
             if nil != generateErr {
                 t.Fatalf("expected the scoped shadow to generate, got %v", generateErr)
@@ -1391,7 +1391,7 @@ func TestResolveArguments_NamesTwoConstructorsOfOneNameByTheirPackage(t *testing
 func TestGenerate_RefusesAKeptContextInAStructAnotherBindingDeclares(t *testing.T) {
     projectDirectory := t.TempDir()
     for relativePath, content := range map[string]string{
-        "models/worker.go": "package models\n\nimport \"context\"\n\ntype Worker struct {\n    Kept context.Context\n}\n",
+        "models/worker.go":   "package models\n\nimport \"context\"\n\ntype Worker struct {\n    Kept context.Context\n}\n",
         "services/worker.go": "package services\n\nimport (\n    \"context\"\n\n    \"example.com/app/models\"\n)\n\nfunc NewWorker(ctx context.Context) *models.Worker {\n    return &models.Worker{Kept: ctx}\n}\n",
     } {
         path := filepath.Join(projectDirectory, relativePath)

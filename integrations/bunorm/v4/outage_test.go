@@ -87,12 +87,12 @@ func TestManagerRegistry_IsOutageLeavesTheCallersOwnEndAndEveryOtherFailureOut(t
     registry := newOutageRegistry(t)
 
     for label, failure := range map[string]error{
-        "no failure":           nil,
-        "a caller that left":   context.Canceled,
-        "a caller out of time": fmt.Errorf("query: %w", context.DeadlineExceeded),
+        "no failure":                           nil,
+        "a caller that left":                   context.Canceled,
+        "a caller out of time":                 fmt.Errorf("query: %w", context.DeadlineExceeded),
         "a cancel the provider would classify": fmt.Errorf("query: %w", context.Canceled),
-        "no row":                   sql.ErrNoRows,
-        "a refusal of the caller":  errors.New("name is required"),
+        "no row":                               sql.ErrNoRows,
+        "a refusal of the caller":              errors.New("name is required"),
     } {
         if true == registry.IsOutage("classifying", failure) {
             t.Fatalf("expected %s left out of the outage", label)

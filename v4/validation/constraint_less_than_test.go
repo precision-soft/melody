@@ -1,9 +1,10 @@
 package validation
 
 import (
-    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
     "math"
     "testing"
+
+    validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
 func TestLessThan_IntegerPassesWhenBelowMax(t *testing.T) {

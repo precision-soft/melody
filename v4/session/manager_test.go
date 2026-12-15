@@ -322,7 +322,7 @@ func TestManager_Session_NormalizesNilValuesMap(t *testing.T) {
 
 func TestManager_NewSession_HasId(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     if "" == sessionInstance.Id() {
@@ -347,7 +347,7 @@ func TestManager_NewSession_GeneratesUniqueId(t *testing.T) {
 
 func TestManager_SaveAndLoad_RoundTrip(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
 
@@ -409,7 +409,7 @@ func TestManager_SaveSession_RefusesAMalformedIdBeforeTheStorage(t *testing.T) {
 
 func TestManager_DeleteSession_RemovesSession(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("a", "b")
@@ -450,7 +450,7 @@ func TestManager_DeleteSession_ReturnsErrorWhenIdIsMalformed(t *testing.T) {
 
 func TestManager_RegenerateSession_MintsANewIdAndDropsTheOldEntry(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     original := mustSession(manager.NewSession(sessionRuntime()))
     original.Set("userId", "u-1")
@@ -485,7 +485,7 @@ func TestManager_RegenerateSession_MintsANewIdAndDropsTheOldEntry(t *testing.T) 
 }
 
 func TestManager_RegenerateSession_MarksTheAbandonedSessionCleared(t *testing.T) {
-    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     original := mustSession(manager.NewSession(sessionRuntime()))
     original.Set("userId", "u-1")
@@ -551,7 +551,7 @@ func TestManager_RegenerateSession_ReturnsErrorWhenIdIsMalformed(t *testing.T) {
 }
 
 func TestManager_RegenerateSession_AbandonmentSurvivesALaterWriteToTheOriginal(t *testing.T) {
-    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     original := mustSession(manager.NewSession(sessionRuntime()))
     original.Set("userId", "anonymous")
@@ -1333,7 +1333,7 @@ func TestNewManager_ANilClockIsTheSystemClock(t *testing.T) {
 }
 
 func TestManager_SaveSession_NamesARotationApartFromADeletion(t *testing.T) {
-    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     rotatedAway := mustSession(manager.NewSession(sessionRuntime()))
     rotatedAway.Set("userId", "u-1")
@@ -1767,7 +1767,7 @@ func TestManager_ALapsedRotationBurialLeavesNoRotationMarkBehind(t *testing.T) {
 }
 
 func TestManager_SaveSession_AnIdDeletedAfterItsRotationReadsAsDeleted(t *testing.T) {
-    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30*time.Minute)})
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{}), ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
 
     sessionId := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
     manager.buryRotationTombstoneAt(sessionId, time.Now().Add(-time.Second))

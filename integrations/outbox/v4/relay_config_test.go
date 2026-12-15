@@ -16,15 +16,15 @@ func TestResolveRelayConfig_AnEmptyConfigIsEveryRuleDefault(t *testing.T) {
     }
 
     expected := resolvedRelay{
-        LockName:              "",
-        LockTtl:               30 * time.Second,
-        VisibilityTimeout:     5 * time.Minute,
-        BatchSize:             100,
-        MaxAttempts:           12,
-        MaxDeliveryAttempts:   24,
-        Backoff:               bound.ResolvedBackoff{Initial: 15 * time.Second, Max: 10 * time.Minute, Factor: 2},
-        ResolutionTimeout:     5 * time.Second,
-        UnavailableBackoff:    bound.ResolvedBackoff{Initial: 15 * time.Second, Max: time.Minute, Factor: 2},
+        LockName:            "",
+        LockTtl:             30 * time.Second,
+        VisibilityTimeout:   5 * time.Minute,
+        BatchSize:           100,
+        MaxAttempts:         12,
+        MaxDeliveryAttempts: 24,
+        Backoff:             bound.ResolvedBackoff{Initial: 15 * time.Second, Max: 10 * time.Minute, Factor: 2},
+        ResolutionTimeout:   5 * time.Second,
+        UnavailableBackoff:  bound.ResolvedBackoff{Initial: 15 * time.Second, Max: time.Minute, Factor: 2},
     }
 
     if expected != resolved {
@@ -215,4 +215,3 @@ func TestNewRelay_RefusesLockerFailureOpenWithoutALocker(t *testing.T) {
         t.Fatalf("expected the refusal to name the locker it requires, got %v", resolveErr)
     }
 }
-

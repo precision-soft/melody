@@ -72,8 +72,8 @@ func TestRefuseForgedRequest_NoSessionCookie_StatedCrossSite_Refused403(t *testi
 
 func TestRefuseForgedRequest_StatelessSource_WithASessionCookieAndAForeignOrigin_Passes(t *testing.T) {
     for name, source := range map[string]securitycontract.TokenSource{
-        "stateless":                  &csrfStatelessTokenSource{},
-        "impersonation over bearer":  NewImpersonationTokenSource(NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{}), &mapUserResolver{}, ImpersonationTokenSourceConfig{}),
+        "stateless":                   &csrfStatelessTokenSource{},
+        "impersonation over bearer":   NewImpersonationTokenSource(NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{}), &mapUserResolver{}, ImpersonationTokenSourceConfig{}),
         "resolver declared stateless": NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) { return NewAnonymousToken(), nil }, ResolverTokenSourceConfig{Stateless: true}),
     } {
         t.Run(name, func(t *testing.T) {

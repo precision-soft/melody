@@ -13,7 +13,6 @@ import (
     "strings"
     "sync"
     "testing"
-
     "time"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -708,9 +707,9 @@ func TestNewLocalStorage_RefusesAFieldOutsideItsRuleByName(t *testing.T) {
         config LocalStorageConfig
         field  string
     }{
-        "stale age below 1s":    {LocalStorageConfig{TemporaryStaleAge: bound.Of(time.Millisecond)}, "LocalStorageConfig.TemporaryStaleAge"},
-        "sweep batch zero":      {LocalStorageConfig{SweepBatchSize: bound.Of(0)}, "LocalStorageConfig.SweepBatchSize"},
-        "sweep batch unlimited": {LocalStorageConfig{SweepBatchSize: bound.UnlimitedCount()}, "LocalStorageConfig.SweepBatchSize"},
+        "stale age below 1s":          {LocalStorageConfig{TemporaryStaleAge: bound.Of(time.Millisecond)}, "LocalStorageConfig.TemporaryStaleAge"},
+        "sweep batch zero":            {LocalStorageConfig{SweepBatchSize: bound.Of(0)}, "LocalStorageConfig.SweepBatchSize"},
+        "sweep batch unlimited":       {LocalStorageConfig{SweepBatchSize: bound.UnlimitedCount()}, "LocalStorageConfig.SweepBatchSize"},
         "swept directories zero":      {LocalStorageConfig{MaxSweptDirectories: bound.Of(0)}, "LocalStorageConfig.MaxSweptDirectories"},
         "swept directories unlimited": {LocalStorageConfig{MaxSweptDirectories: bound.UnlimitedCount()}, "LocalStorageConfig.MaxSweptDirectories"},
         "lock wait negative":          {LocalStorageConfig{LockWaitTimeout: bound.Of(-time.Second)}, "LocalStorageConfig.LockWaitTimeout"},

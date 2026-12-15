@@ -847,4 +847,3 @@ func TestEntryLogPath_ANameResolvingToTheLogsDirectoryItselfIsRefused(t *testing
         }
     }
 }
-

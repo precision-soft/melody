@@ -326,7 +326,7 @@ func Reset(ctx context.Context, database *bun.DB) error {
 }
 
 type ResetSteps struct {
-    BeforeDrop func() error
+    BeforeDrop   func() error
     AfterMigrate func() error
 }
 

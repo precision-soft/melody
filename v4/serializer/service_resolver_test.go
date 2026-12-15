@@ -1,8 +1,8 @@
 package serializer
 
 import (
-    "errors"
     "context"
+    "errors"
     "strings"
     "testing"
 
@@ -185,4 +185,3 @@ func TestSerializerFromRuntime_RefusesATypedNilSerializer(t *testing.T) {
         t.Fatalf("expected the typed-nil serializer to be refused, got %T", resolvedSerializer)
     }
 }
-

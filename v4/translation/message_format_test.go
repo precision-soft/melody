@@ -353,10 +353,10 @@ func TestValidatePattern_AdmitsTheQuotesAndAnApostropheOutsideAPlural(t *testing
 
 func TestInterpolate_TheQuoteEdgeCases(t *testing.T) {
     for pattern, expected := range map[string]string{
-        "{n, plural, other {''" + "'#'}}":                  "'#",
-        "{n, plural, other {{m, plural, other {'#'#}}}}":    "#2",
-        "{g, select, other {{n, plural, other {'#'#}}}}":    "#5",
-        "{n, plural, other {it's #}}":                       "it's 5",
+        "{n, plural, other {''" + "'#'}}":                "'#",
+        "{n, plural, other {{m, plural, other {'#'#}}}}": "#2",
+        "{g, select, other {{n, plural, other {'#'#}}}}": "#5",
+        "{n, plural, other {it's #}}":                    "it's 5",
     } {
         if result := formatMessage(pattern, map[string]any{"n": 5, "m": 2, "g": "x"}, "en"); expected != result {
             t.Fatalf("expected %q for %q, got %q", expected, pattern, result)

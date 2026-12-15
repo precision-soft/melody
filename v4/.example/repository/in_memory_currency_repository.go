@@ -26,7 +26,7 @@ func newInMemoryCurrencyRepository(seedsNomenclature bool) CurrencyRepository {
 type inMemoryCurrencyRepository struct {
     mutex      sync.RWMutex
     currencies []*entity.Currency
-    mintFloor string
+    mintFloor  string
 }
 
 /* a shallow copy: the entity pointers stay shared with the repository */

@@ -321,11 +321,11 @@ func TestRefuseScopeTeardownOutlastingHttpShutdown_AdmitsOnlyATermStrictlyUnderT
         values            map[string]string
         applicationConfig ApplicationConfig
     }{
-        "equal":                 {values: map[string]string{config.HttpShutdownTimeoutKey: "2s", config.ScopeTeardownTimeoutKey: "2s"}},
-        "above":                 {values: map[string]string{config.HttpShutdownTimeoutKey: "2s", config.ScopeTeardownTimeoutKey: "3s"}},
-        "the default above":     {values: map[string]string{config.HttpShutdownTimeoutKey: "2s"}},
-        "the default equal":     {values: map[string]string{config.HttpShutdownTimeoutKey: "3s"}},
-        "unlimited by the key":  {values: map[string]string{config.ScopeTeardownTimeoutKey: "unlimited"}},
+        "equal":                  {values: map[string]string{config.HttpShutdownTimeoutKey: "2s", config.ScopeTeardownTimeoutKey: "2s"}},
+        "above":                  {values: map[string]string{config.HttpShutdownTimeoutKey: "2s", config.ScopeTeardownTimeoutKey: "3s"}},
+        "the default above":      {values: map[string]string{config.HttpShutdownTimeoutKey: "2s"}},
+        "the default equal":      {values: map[string]string{config.HttpShutdownTimeoutKey: "3s"}},
+        "unlimited by the key":   {values: map[string]string{config.ScopeTeardownTimeoutKey: "unlimited"}},
         "unlimited by the field": {values: map[string]string{}, applicationConfig: ApplicationConfig{ScopeTeardownTimeout: bound.UnlimitedDuration()}},
     }
 

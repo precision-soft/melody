@@ -15,8 +15,8 @@ import (
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
-    redisclient "github.com/redis/rueidis"
     "github.com/redis/rueidis"
+    redisclient "github.com/redis/rueidis"
 )
 
 func TestServerSentEventBackplane_ReplicatesBroadcastToAnotherInstance(t *testing.T) {
@@ -242,7 +242,7 @@ func TestServerSentEventBackplane_PublishAppliesCallTimeout(t *testing.T) {
     client := newTokenStoreClient(t)
 
     backplane := &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:      logging.NewNopLogger(),
         connection:  newTestConnection(client),
         channel:     "melody:sse:test:timeout",
         origin:      "test-origin",
@@ -285,7 +285,7 @@ func newDeadlineRecordingBackplane(client *deadlineRecordingClient, callTimeout 
     lifetime, cancel := context.WithCancel(context.Background())
 
     return &ServerSentEventBackplane{
-        logger: logging.NewNopLogger(),
+        logger:      logging.NewNopLogger(),
         connection:  newTestConnection(client),
         channel:     "melody:sse:test:caller-context",
         origin:      "test-origin",

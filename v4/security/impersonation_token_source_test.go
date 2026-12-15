@@ -48,8 +48,8 @@ func switchRequest(target string) httpcontract.Request {
 
 func impersonationSource(adminToken securitycontract.Token) *ImpersonationTokenSource {
     return NewImpersonationTokenSource(&fixedTokenSource{token: adminToken}, &mapUserResolver{usersById: map[string]securitycontract.Token{
-            "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
-        }}, ImpersonationTokenSourceConfig{})
+        "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
+    }}, ImpersonationTokenSourceConfig{})
 }
 
 func TestImpersonation_AdminWithSwitchRoleImpersonates(t *testing.T) {
@@ -143,8 +143,8 @@ func TestImpersonation_RoleModeImpersonatorKeepsAdminRoles(t *testing.T) {
     admin := NewAuthenticatedToken("admin-1", []string{"ROLE_ADMIN", securitycontract.RoleAllowedToSwitch}, nil)
 
     source := NewImpersonationTokenSource(&fixedTokenSource{token: admin}, &mapUserResolver{usersById: map[string]securitycontract.Token{
-            "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
-        }}, ImpersonationTokenSourceConfig{
+        "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
+    }}, ImpersonationTokenSourceConfig{
         RoleMode: RoleModeImpersonator,
     })
 
@@ -368,8 +368,8 @@ func managerSwitchesThrough(t *testing.T, source *ImpersonationTokenSource) bool
 
 func managerSource(hierarchy *RoleHierarchy) *ImpersonationTokenSource {
     return NewImpersonationTokenSource(&fixedTokenSource{token: NewAuthenticatedToken("manager-1", []string{"ROLE_MANAGER"}, nil)}, &mapUserResolver{usersById: map[string]securitycontract.Token{
-            "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
-        }}, ImpersonationTokenSourceConfig{
+        "user-7": NewAuthenticatedToken("user-7", []string{"ROLE_BUYER"}, nil),
+    }}, ImpersonationTokenSourceConfig{
         RoleHierarchy: hierarchy,
     })
 }

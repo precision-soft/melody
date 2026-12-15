@@ -11,7 +11,7 @@ func k8sSampleEntry(name string) Entry {
         Name:      name,
         User:      "www-data",
         Arguments: []string{name},
-        Schedule:  &Schedule{
+        Schedule: &Schedule{
             Minute: "0",
             Hour:   "*/6",
         },

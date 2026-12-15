@@ -7,9 +7,9 @@ import (
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/exception"
     alpha "github.com/precision-soft/melody/v4/container/internal/collisionalpha/contract"
     beta "github.com/precision-soft/melody/v4/container/internal/collisionbeta/contract"
+    "github.com/precision-soft/melody/v4/exception"
 )
 
 func TestContainer_RegisterType_AndResolveByType(t *testing.T) {

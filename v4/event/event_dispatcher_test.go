@@ -736,7 +736,7 @@ func TestEventDispatcher_Dispatch_UsesListenerSnapshot(t *testing.T) {
     runtimeInstance := runtime.NewRun(
         context.Background(),
         scope,
-)
+    )
 
     dispatcher := NewEventDispatcher(EventDispatcherConfig{Clock: clock.NewSystemClock()})
 

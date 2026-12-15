@@ -157,10 +157,10 @@ func TestMigrationDialect_PgSqlSendsEveryStoredAndWrittenValueAsBytes(t *testing
 
 func TestNumberPlaceholders_NumbersQuestionMarksOutsideQuotedTextAndQuotedIdentifiers(t *testing.T) {
     for query, expected := range map[string]string{
-        "SELECT ? FROM t WHERE a = ? AND b LIKE ?":                 "SELECT $1 FROM t WHERE a = $2 AND b LIKE $3",
-        `SELECT "a?b" FROM "t" WHERE "c""?" = ?`:                   `SELECT "a?b" FROM "t" WHERE "c""?" = $1`,
+        "SELECT ? FROM t WHERE a = ? AND b LIKE ?":                  "SELECT $1 FROM t WHERE a = $2 AND b LIKE $3",
+        `SELECT "a?b" FROM "t" WHERE "c""?" = ?`:                    `SELECT "a?b" FROM "t" WHERE "c""?" = $1`,
         "SELECT current_setting('x?') WHERE y = ? AND z = 'it''s?'": "SELECT current_setting('x?') WHERE y = $1 AND z = 'it''s?'",
-        "SELECT 1":                                                  "SELECT 1",
+        "SELECT 1": "SELECT 1",
     } {
         if numbered := numberPlaceholders(query); expected != numbered {
             t.Fatalf("expected %q, got %q", expected, numbered)
@@ -259,13 +259,13 @@ func TestPgSqlMigrationDialect_JudgesThePagingKeyByItsIndexFlagsNotItsName(t *te
         nullable string
         refused  string
     }{
-        "the primary key under any name":        {rows: [][]driver.Value{{"accounts_identity", "id", true, true}}, nullable: "NO"},
-        "a unique not null index":               {rows: [][]driver.Value{{"accounts_code", "id", true, false}}, nullable: "NO"},
-        "a unique index that admits NULL":       {rows: [][]driver.Value{{"accounts_code", "id", true, false}}, nullable: "YES", refused: "admits NULL"},
-        "an index named PRIMARY that is not":    {rows: [][]driver.Value{{"PRIMARY", "id", true, false}}, nullable: "YES", refused: "admits NULL"},
-        "an index read as not unique":           {rows: [][]driver.Value{{"accounts_partial", "id", false, false}}, nullable: "NO", refused: "no unique index"},
-        "a part of a composite unique index":    {rows: [][]driver.Value{{"accounts_pair", "id", true, false}, {"accounts_pair", "tenant", true, false}}, nullable: "NO", refused: "composite"},
-        "an expression part":                    {rows: [][]driver.Value{{"accounts_expression", nil, true, false}}, nullable: "NO", refused: "no unique index"},
+        "the primary key under any name":     {rows: [][]driver.Value{{"accounts_identity", "id", true, true}}, nullable: "NO"},
+        "a unique not null index":            {rows: [][]driver.Value{{"accounts_code", "id", true, false}}, nullable: "NO"},
+        "a unique index that admits NULL":    {rows: [][]driver.Value{{"accounts_code", "id", true, false}}, nullable: "YES", refused: "admits NULL"},
+        "an index named PRIMARY that is not": {rows: [][]driver.Value{{"PRIMARY", "id", true, false}}, nullable: "YES", refused: "admits NULL"},
+        "an index read as not unique":        {rows: [][]driver.Value{{"accounts_partial", "id", false, false}}, nullable: "NO", refused: "no unique index"},
+        "a part of a composite unique index": {rows: [][]driver.Value{{"accounts_pair", "id", true, false}, {"accounts_pair", "tenant", true, false}}, nullable: "NO", refused: "composite"},
+        "an expression part":                 {rows: [][]driver.Value{{"accounts_expression", nil, true, false}}, nullable: "NO", refused: "no unique index"},
     } {
         migrator, stub := newScriptedMigrator(t, nil)
         onPgSql(migrator)

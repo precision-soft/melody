@@ -51,9 +51,9 @@ type ProductService struct {
     currencyService   *CurrencyService
     cache             melodycachecontract.Cache
     /* the view counters live in the product view store, whose keys carry no layout token */
-    viewCache         melodycachecontract.Cache
-    eventDispatcher   melodyeventcontract.EventDispatcher
-    clock             melodyclockcontract.Clock
+    viewCache       melodycachecontract.Cache
+    eventDispatcher melodyeventcontract.EventDispatcher
+    clock           melodyclockcontract.Clock
 
     productViewsWindow time.Duration
 }

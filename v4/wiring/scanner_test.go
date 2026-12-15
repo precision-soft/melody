@@ -829,9 +829,9 @@ func TestHasConstructorPrefix_ReadsNewAsAWord(t *testing.T) {
 
 func TestScan_RefusesADirectiveOnAFunctionTheScanDoesNotTakeAsAConstructor(t *testing.T) {
     for name, source := range map[string]string{
-        "a method":                "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc (instance *Named) NewCopy() *Named {\n    return instance\n}\n",
-        "an unexported function":  "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc newNamed() *Named {\n    return &Named{}\n}\n",
-        "a function without New":  "package domain\n\ntype Named struct {\n}\n\n//melody:service ServiceNamed\nfunc BuildNamed() *Named {\n    return &Named{}\n}\n",
+        "a method":               "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc (instance *Named) NewCopy() *Named {\n    return instance\n}\n",
+        "an unexported function": "package domain\n\ntype Named struct {\n}\n\n//melody:scoped\nfunc newNamed() *Named {\n    return &Named{}\n}\n",
+        "a function without New": "package domain\n\ntype Named struct {\n}\n\n//melody:service ServiceNamed\nfunc BuildNamed() *Named {\n    return &Named{}\n}\n",
     } {
         projectDirectory := t.TempDir()
 

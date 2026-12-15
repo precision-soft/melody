@@ -138,7 +138,7 @@ func TestTransport_SendReceiveAck(t *testing.T) {
     RegisterMessage[testMessage](registry, "amqp.test.message")
 
     transport := newTestTransport("melody.amqp.v4.test", registry, borrowedSource(connection), TransportConfig{
-        Prefetch:   bound.Of(10),
+        Prefetch: bound.Of(10),
     })
 
     ctx, cancel := context.WithCancel(context.Background())
@@ -314,7 +314,7 @@ func TestTransport_RequeuePersistsRedeliveryCountThenDeadLetters(t *testing.T) {
 
     queueName := "melody.amqp.v4.retry"
     transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
-        Prefetch:   bound.Of(1),
+        Prefetch: bound.Of(1),
     })
 
     ctx, cancel := context.WithCancel(context.Background())
@@ -377,7 +377,7 @@ func TestTransport_DelayStampRoutesThroughDelayQueue(t *testing.T) {
     RegisterMessage[testMessage](registry, "amqp.test.delay")
 
     transport := newTestTransport("melody.amqp.v4.delay", registry, borrowedSource(connection), TransportConfig{
-        Prefetch:   bound.Of(1),
+        Prefetch: bound.Of(1),
     })
 
     ctx, cancel := context.WithCancel(context.Background())
@@ -447,7 +447,7 @@ func TestTransport_ReconnectsAfterConnectionDrop(t *testing.T) {
 
     queueName := "melody.amqp.v4.reconnect"
     transport := newTestTransport(queueName, registry, connectionThenDialerSource(connection, provider.Dialer(dsn)), TransportConfig{
-        Prefetch:   bound.Of(1),
+        Prefetch: bound.Of(1),
     })
 
     ctx, cancel := context.WithCancel(context.Background())
@@ -1913,9 +1913,9 @@ func TestPublishRequeue_RetriesABoundedNumberOfTimesBeforeGivingUp(t *testing.T)
     dialCount := 0
 
     instance := &Transport{
-        queue:       "orders",
-        closeSignal: make(chan struct{}),
-        reconnect:   bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
+        queue:             "orders",
+        closeSignal:       make(chan struct{}),
+        reconnect:         bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
         republishAttempts: transportRepublishAttemptsRule.Default,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dialCount++
@@ -1943,11 +1943,11 @@ func TestPublishRequeue_ClosingTransportStopsWithoutRetrying(t *testing.T) {
     dialCount := 0
 
     instance := &Transport{
-        queue:       "orders",
-        closeSignal: make(chan struct{}),
-        reconnect:   bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
+        queue:             "orders",
+        closeSignal:       make(chan struct{}),
+        reconnect:         bound.ResolvedBackoff{Initial: time.Millisecond, Max: time.Millisecond, Factor: 1},
         republishAttempts: transportRepublishAttemptsRule.Default,
-        closing:     true,
+        closing:           true,
         dialer: func(dialContext context.Context) (*Connection, error) {
             dialCount++
 
@@ -1983,7 +1983,7 @@ func TestTransport_RequeueThatCannotCarryItsCountersDeadLettersInsteadOfLooping(
 
     queueName := "melody.amqp.v4.uncounted"
     transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
-        Prefetch:   bound.Of(1),
+        Prefetch: bound.Of(1),
     })
 
     ctx, cancel := context.WithCancel(context.Background())
@@ -2356,8 +2356,8 @@ func newWedgeTestTransport(t *testing.T, connection *amqp091.Connection, dialer 
     }
 
     transport := newTestTransport("melody.amqp.v4.test.wedge", registry, source, TransportConfig{
-        CallTimeout:    bound.Of(wedgeWarmupCallTimeout),
-        CloseTimeout:   bound.Of(wedgeCloseTimeout),
+        CallTimeout:  bound.Of(wedgeWarmupCallTimeout),
+        CloseTimeout: bound.Of(wedgeCloseTimeout),
     })
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -2490,11 +2490,11 @@ func TestTransport_CloseReturnsAndNamesTheBlockedWriteOnAWedgedCallerOwnedConnec
 
 func TestClose_WaitsForTheInFlightPublishBeforeClosingTheChannel(t *testing.T) {
     instance := &Transport{
-        queue:          "orders",
-        closeSignal:    make(chan struct{}),
-        reconnect:      defaultReconnect,
-        callTimeout:    2 * time.Second,
-        publishHalf:    publishHalf{joinBound: closeJoinTimeout},
+        queue:       "orders",
+        closeSignal: make(chan struct{}),
+        reconnect:   defaultReconnect,
+        callTimeout: 2 * time.Second,
+        publishHalf: publishHalf{joinBound: closeJoinTimeout},
     }
 
     releaseInstancePublish := holdPublishMutex(t, &instance.publishMutex)
@@ -2553,11 +2553,11 @@ func TestTransport_AnOwnedConnectionClosesUnderCloseTimeout(t *testing.T) {
 
 func TestTransport_ThePublishJoinStillFollowsCallTimeout(t *testing.T) {
     instance := &Transport{
-        queue:          "orders",
-        closeSignal:    make(chan struct{}),
-        reconnect:      defaultReconnect,
-        callTimeout:    100 * time.Millisecond,
-        publishHalf:    publishHalf{joinBound: time.Hour},
+        queue:       "orders",
+        closeSignal: make(chan struct{}),
+        reconnect:   defaultReconnect,
+        callTimeout: 100 * time.Millisecond,
+        publishHalf: publishHalf{joinBound: time.Hour},
     }
 
     releaseInstancePublish := holdPublishMutex(t, &instance.publishMutex)
@@ -3531,10 +3531,10 @@ func TestConnect_ADialThatLandsAfterCloseBeganIsClosedOffTheMutexUnderCloseTimeo
 
     var transport *Transport
     transport = &Transport{
-        queue:          "orders",
-        callTimeout:    time.Hour,
-        publishHalf:    publishHalf{joinBound: time.Second},
-        closeSignal:    make(chan struct{}),
+        queue:       "orders",
+        callTimeout: time.Hour,
+        publishHalf: publishHalf{joinBound: time.Second},
+        closeSignal: make(chan struct{}),
         dialer: func(dialContext context.Context) (*Connection, error) {
             transport.mutex.Lock()
             transport.closing = true
@@ -3578,10 +3578,10 @@ func TestTransport_AnAbandonedDialIsDrainedUnderCloseTimeout(t *testing.T) {
 
     release := make(chan struct{})
     transport := &Transport{
-        queue:          "orders",
-        callTimeout:    time.Hour,
-        publishHalf:    publishHalf{joinBound: 200 * time.Millisecond},
-        closeSignal:    make(chan struct{}),
+        queue:       "orders",
+        callTimeout: time.Hour,
+        publishHalf: publishHalf{joinBound: 200 * time.Millisecond},
+        closeSignal: make(chan struct{}),
         dialer: func(dialContext context.Context) (*Connection, error) {
             <-release
 
@@ -3623,11 +3623,11 @@ func TestTransport_ASendWhoseContextEndsWhileTheDialHangsIsAnsweredAtOnceAndTheD
     release := make(chan struct{})
     dialSawCancellation := make(chan struct{}, 1)
     transport := &Transport{
-        queue:          "orders",
-        callTimeout:    time.Hour,
-        dialTimeout:    time.Hour,
-        publishHalf:    publishHalf{joinBound: 200 * time.Millisecond},
-        closeSignal:    make(chan struct{}),
+        queue:       "orders",
+        callTimeout: time.Hour,
+        dialTimeout: time.Hour,
+        publishHalf: publishHalf{joinBound: 200 * time.Millisecond},
+        closeSignal: make(chan struct{}),
         dialer: func(dialContext context.Context) (*Connection, error) {
             <-release
 
@@ -3831,9 +3831,8 @@ func TestTransport_SendReturnsOnACyclicChainFromTheDialer(t *testing.T) {
     RegisterMessage[testMessage](registry, "test")
 
     transport := newTestTransport("q", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
-            return nil, newCyclicChainError()
-        }), TransportConfig{
-    })
+        return nil, newCyclicChainError()
+    }), TransportConfig{})
 
     assertReturnsOnACyclicChain(t, func() {
         if sendErr := transport.Send(newReconnectRuntime(context.Background()), melodymessagebus.NewEnvelope(testMessage{Id: 1}, nil)); nil == sendErr {
@@ -4134,10 +4133,10 @@ func TestConsumeLoop_AChannelLostAfterLivingTheInitialBackoffReopensAtOnce(t *te
     RegisterMessage[testMessage](registry, "amqp.test.reconnect.reset")
 
     transport := newTestTransport("melody.amqp.v4.reconnect.reset", registry, connectionThenDialerSource(connection, func(dialContext context.Context) (*Connection, error) {
-            dialedAt <- time.Now()
+        dialedAt <- time.Now()
 
-            return providerDialer(dialContext)
-        }), TransportConfig{
+        return providerDialer(dialContext)
+    }), TransportConfig{
         Prefetch:  bound.Of(1),
         Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(400 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
     })
@@ -4386,7 +4385,7 @@ func TestResolveDeadLetterQueueArguments_DeclaresOnlyTheCapsSetAndRefusesNamingT
         "TransportConfig.DeadLetterTtl ":       {DeadLetterTtl: bound.Of(time.Duration(maxDelayExpirationMilliseconds+1) * time.Millisecond)},
         "TransportConfig.DeadLetterTtl  ":      {DeadLetterTtl: bound.Of(time.Microsecond)},
         "TransportConfig.DeadLetterMaxLength ": {DeadLetterMaxLength: bound.Of(5), DeadLetterDisabled: true},
-        "TransportConfig.DeadLetterTtl   ":    {DeadLetterTtl: bound.Of(time.Second), DeadLetterDisabled: true},
+        "TransportConfig.DeadLetterTtl   ":     {DeadLetterTtl: bound.Of(time.Second), DeadLetterDisabled: true},
     } {
         _, resolveErr := resolveDeadLetterQueueArguments(config)
 
@@ -4727,10 +4726,10 @@ func TestTransport_APrefixedHeaderOfAnotherTypeIsSkippedWithAWarning(t *testing.
     deliveries := make(chan amqp091.Delivery, 1)
     deliveries <- amqp091.Delivery{
         Headers: amqp091.Table{
-            HeaderMessageType:             "amqp.test.headers.foreign",
-            "x-melody-header-request-id":  "request-7",
-            "x-melody-header-count":       secret,
-            "x-other":                     int64(1),
+            HeaderMessageType:            "amqp.test.headers.foreign",
+            "x-melody-header-request-id": "request-7",
+            "x-melody-header-count":      secret,
+            "x-other":                    int64(1),
         },
         Body: body,
     }
@@ -4772,9 +4771,9 @@ func TestTransport_APrefixedHeaderOfAnotherTypeIsSkippedWithAWarning(t *testing.
 
 func TestTransport_AReceivedHeaderTheWriteRuleRefusesIsSkippedSoTheRequeueCounts(t *testing.T) {
     expectARawDeliveryRequeuesCounted(t, "melody.amqp.v4.headers.unwritable", amqp091.Table{
-        "x-melody-header-bad name":  "spaced",
-        "x-melody-header-":          "empty name",
-        "x-melody-header-tabbed":    "a\tb",
+        "x-melody-header-bad name":   "spaced",
+        "x-melody-header-":           "empty name",
+        "x-melody-header-tabbed":     "a\tb",
         "x-melody-header-request-id": "request-7",
     }, map[string]string{"request-id": "request-7"}, nil)
 }

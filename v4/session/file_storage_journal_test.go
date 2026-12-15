@@ -729,8 +729,8 @@ func TestFileStorage_Journal_AJournalWithoutItsHeaderIsCutWhole(t *testing.T) {
 
 func TestReplaySessionJournal_RefusesARecordThatDecodesButIsNoWrite(t *testing.T) {
     for name, tail := range map[string]string{
-        "without its newline": "{\"_melody\":4,\"operation\":\"save\",\"id\":\"last\"}",
-        "an empty id":         "{\"_melody\":4,\"operation\":\"save\",\"id\":\"\"}\n",
+        "without its newline":  "{\"_melody\":4,\"operation\":\"save\",\"id\":\"last\"}",
+        "an empty id":          "{\"_melody\":4,\"operation\":\"save\",\"id\":\"\"}\n",
         "an unknown operation": "{\"_melody\":4,\"operation\":\"rename\",\"id\":\"x\"}\n",
     } {
         path := filepath.Join(t.TempDir(), "journal")

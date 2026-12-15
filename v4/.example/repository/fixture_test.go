@@ -78,12 +78,12 @@ func newRenderingDatabase() *bun.DB {
 }
 
 type queryRecorder struct {
-    mutex     sync.Mutex
-    queries   []string
-    queryHook func(query string) ([]string, [][]driver.Value, error)
+    mutex        sync.Mutex
+    queries      []string
+    queryHook    func(query string) ([]string, [][]driver.Value, error)
     rowsAffected func(query string) int64
-    execErr func(query string) error
-    commitErr error
+    execErr      func(query string) error
+    commitErr    error
 }
 
 func (instance *queryRecorder) record(query string) {

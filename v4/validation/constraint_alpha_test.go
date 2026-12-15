@@ -29,4 +29,3 @@ func TestAlpha_NonStringIsRejected(t *testing.T) {
 func TestAlpha_TheFourExitsTakenBeforeThePatternRuns(t *testing.T) {
     assertCharacterConstraintExits(t, &Alpha{}, "letters", ConstraintAlphaErrorNotAlpha)
 }
-

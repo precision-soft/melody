@@ -138,7 +138,6 @@ func TestNewKernel_ATypedNilCollaboratorIsRefusedByName(t *testing.T) {
     )
 }
 
-
 func TestKernel_BootRuntimeAnswersTheRuntimeTheApplicationInstalled(t *testing.T) {
     clockInstance := clock.NewSystemClock()
     serviceContainer := container.NewContainer(container.ContainerConfig{})

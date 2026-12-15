@@ -25,9 +25,9 @@ func newInMemoryUserRepository(seedsAccounts bool) UserRepository {
 }
 
 type inMemoryUserRepository struct {
-    mutex sync.RWMutex
-    users []*entity.User
-    mintFloor string
+    mutex      sync.RWMutex
+    users      []*entity.User
+    mintFloor  string
     deletedIds map[string]struct{}
 }
 

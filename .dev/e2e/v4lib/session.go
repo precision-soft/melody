@@ -31,12 +31,12 @@ import (
 )
 
 const (
-    sessionCartKey      = "cart"
-    sessionCartValue    = "SKU-1"
-    sessionIdentityKey  = "userId"
-    sessionIdentity     = "u-1"
-    sessionHandlerBody  = "handler-body"
-    sessionProbeJoin    = "|"
+    sessionCartKey     = "cart"
+    sessionCartValue   = "SKU-1"
+    sessionIdentityKey = "userId"
+    sessionIdentity    = "u-1"
+    sessionHandlerBody = "handler-body"
+    sessionProbeJoin   = "|"
 )
 
 type sessionHarness struct {

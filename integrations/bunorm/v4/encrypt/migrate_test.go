@@ -2757,7 +2757,7 @@ func TestMigrator_AChainMalformedAfterConstructionAnswersItsOwnRefusal(t *testin
     migrator := &Migrator{cipher: newUnwrappingChain(packageCipher, maxCipherUnwrapDepth+1)}
 
     for name, transform := range map[string]func(string) (string, error){
-        "rotation":                  migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"),
+        "rotation":                 migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"),
         "deterministic conversion": migrator.encryptTransform(TableSpecification{Deterministic: true}),
     } {
         if _, migrateErr := transform(stored); nil == migrateErr || false == strings.Contains(migrateErr.Error(), "encrypt cipher chain unwraps past the maximum depth") {
@@ -3052,10 +3052,10 @@ func TestMigrator_OnMySql_PagesADecimalKeyPastTheDoublePrecision(t *testing.T) {
         keys       []string
         dsn        string
     }{
-        "integral":                    {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn},
-        "fractional":                  {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn},
-        "integral_interpolated":       {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn + separator + "interpolateParams=true"},
-        "fractional_interpolated":     {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn + separator + "interpolateParams=true"},
+        "integral":                       {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn},
+        "fractional":                     {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn},
+        "integral_interpolated":          {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn + separator + "interpolateParams=true"},
+        "fractional_interpolated":        {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn + separator + "interpolateParams=true"},
         "unsigned_integral_interpolated": {columnType: "DECIMAL(30,0) UNSIGNED", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn + separator + "interpolateParams=true"},
     } {
         t.Run(name, func(t *testing.T) {

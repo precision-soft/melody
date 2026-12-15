@@ -114,7 +114,7 @@ func TestProvider_Open_EmptyAddressFails(t *testing.T) {
 func TestProvider_Open_UnreachableAddressFailsWithoutLeakingPassword(t *testing.T) {
     provider := NewProvider("melody", ProviderConfig{
         Client: ClientConfig{DialTimeout: bound.Of(250 * time.Millisecond), ConnectionWriteTimeout: bound.Of(250 * time.Millisecond), BootPingTimeout: bound.Of(500 * time.Millisecond)},
-        Retry:   RetryConfig{MaxAttempts: bound.Of(1)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
     })
 
     client, openErr := provider.Open(openRuntime(t), ConnectionParameters{Address: "127.0.0.1:1", User: "app-user", Password: "s3cret-value"})
@@ -235,8 +235,8 @@ func TestProvider_OpenWithRetry_ReportsEachRetryAndTheExhaustionOnTheLoggerItIsH
 
     provider := NewProvider("melody", ProviderConfig{
         Client: ClientConfig{DialTimeout: bound.Of(250 * time.Millisecond), ConnectionWriteTimeout: bound.Of(250 * time.Millisecond), BootPingTimeout: bound.Of(500 * time.Millisecond)},
-        Retry:   RetryConfig{MaxAttempts: bound.Of(2), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond), Max: bound.Of(time.Millisecond), Factor: 1}},
-        Logger:  logger,
+        Retry:  RetryConfig{MaxAttempts: bound.Of(2), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond), Max: bound.Of(time.Millisecond), Factor: 1}},
+        Logger: logger,
     })
 
     client, openErr := provider.Open(openRuntime(t), ConnectionParameters{Address: "127.0.0.1:1", User: "app-user", Password: "s3cret-value"})
@@ -324,9 +324,9 @@ func TestProvider_Open_TheZeroClientPingsOnStartAndBootPingDisabledSkipsIt(t *te
     address := pingSwallowingProxy(t)
 
     pinging := NewProvider("melody", ProviderConfig{
-        Client:  ClientConfig{BootPingTimeout: bound.Of(200 * time.Millisecond)},
-        Retry:   RetryConfig{MaxAttempts: bound.Of(1)},
-        Logger:  &capturingLogger{},
+        Client: ClientConfig{BootPingTimeout: bound.Of(200 * time.Millisecond)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
+        Logger: &capturingLogger{},
     })
 
     client, openErr := pinging.Open(openRuntime(t), ConnectionParameters{Address: address})
@@ -340,8 +340,8 @@ func TestProvider_Open_TheZeroClientPingsOnStartAndBootPingDisabledSkipsIt(t *te
     }
 
     silent := NewProvider("melody", ProviderConfig{
-        Client:  ClientConfig{BootPingDisabled: true, BootPingTimeout: bound.Of(200 * time.Millisecond)},
-        Retry:   RetryConfig{MaxAttempts: bound.Of(1)},
+        Client: ClientConfig{BootPingDisabled: true, BootPingTimeout: bound.Of(200 * time.Millisecond)},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(1)},
     })
 
     client, openErr = silent.Open(openRuntime(t), ConnectionParameters{Address: address})

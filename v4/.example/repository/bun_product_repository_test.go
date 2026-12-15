@@ -85,9 +85,9 @@ func TestBunProductRepository_ReplacePictureMarksOnlyAFailureKnownToPrecedeTheCo
         commitErr   error
         notRecorded bool
     }{
-        "the update refused":                    {execErr: func(query string) error { return errors.New("refused") }, notRecorded: true},
+        "the update refused":                     {execErr: func(query string) error { return errors.New("refused") }, notRecorded: true},
         "the commit refused on an ended context": {commitErr: context.Canceled, notRecorded: true},
-        "the commit's answer lost":              {commitErr: errors.New("the connection dropped at COMMIT"), notRecorded: false},
+        "the commit's answer lost":               {commitErr: errors.New("the connection dropped at COMMIT"), notRecorded: false},
     } {
         database, recorder := newFakeBunDatabase()
         recorder.queryHook = picturedProductRowAnswering(true, "product/70726f642d37/old")

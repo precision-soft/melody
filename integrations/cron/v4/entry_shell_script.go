@@ -48,15 +48,15 @@ type commandWrapper struct {
 
 /* the wrappers judged before the shell, each with its own option parsing; a wrapper not listed hides the shell behind it */
 var shellCommandWrappers = map[string]commandWrapper{
-    "env":    {shortOptionsWithValue: "uCS", longOptionsWithValue: []string{"--unset", "--chdir", "--split-string", "--default-signal", "--ignore-signal", "--block-signal"}, assignments: true},
-    "nice":   {shortOptionsWithValue: "n", longOptionsWithValue: []string{"--adjustment"}},
-    "flock":  {shortOptionsWithValue: "wEcC", longOptionsWithValue: []string{"--timeout", "--wait", "--conflict-exit-code", "--command"}, operands: 1, shortScriptOptions: "c", longScriptOptions: []string{"--command"}},
+    "env":     {shortOptionsWithValue: "uCS", longOptionsWithValue: []string{"--unset", "--chdir", "--split-string", "--default-signal", "--ignore-signal", "--block-signal"}, assignments: true},
+    "nice":    {shortOptionsWithValue: "n", longOptionsWithValue: []string{"--adjustment"}},
+    "flock":   {shortOptionsWithValue: "wEcC", longOptionsWithValue: []string{"--timeout", "--wait", "--conflict-exit-code", "--command"}, operands: 1, shortScriptOptions: "c", longScriptOptions: []string{"--command"}},
     "timeout": {shortOptionsWithValue: "ks", longOptionsWithValue: []string{"--kill-after", "--signal"}, operands: 1},
-    "nohup":  {},
-    "ionice": {shortOptionsWithValue: "cnp", longOptionsWithValue: []string{"--class", "--classdata", "--pid", "--pgid", "--uid"}},
-    "stdbuf": {shortOptionsWithValue: "ioe", longOptionsWithValue: []string{"--input", "--output", "--error"}},
-    "chrt":   {shortOptionsWithValue: "TPD", longOptionsWithValue: []string{"--sched-runtime", "--sched-period", "--sched-deadline"}, operands: 1},
-    "setsid": {},
+    "nohup":   {},
+    "ionice":  {shortOptionsWithValue: "cnp", longOptionsWithValue: []string{"--class", "--classdata", "--pid", "--pgid", "--uid"}},
+    "stdbuf":  {shortOptionsWithValue: "ioe", longOptionsWithValue: []string{"--input", "--output", "--error"}},
+    "chrt":    {shortOptionsWithValue: "TPD", longOptionsWithValue: []string{"--sched-runtime", "--sched-period", "--sched-deadline"}, operands: 1},
+    "setsid":  {},
 }
 
 /* the shell's options that take the next word as their value */

@@ -226,7 +226,7 @@ type scriptedSqlResponse struct {
     columnTypes []string
     rows        [][]driver.Value
     err         error
-    nextErr error
+    nextErr     error
 }
 
 type recordedScriptedQuery struct {

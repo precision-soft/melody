@@ -139,11 +139,11 @@ func NewSmtpTransport(address string, config SmtpConfig) *SmtpTransport {
 }
 
 type SmtpConfig struct {
-    Host                  string
-    Username              string
-    Password              string
+    Host     string
+    Username string
+    Password string
     /* AllowPlaintext lets a relay that does not offer STARTTLS receive the message in clear; left out, such a relay refuses the send. */
-    AllowPlaintext        bool
+    AllowPlaintext bool
     /* RequireAuthentication refuses at construction a config without a Username or a Password. */
     RequireAuthentication bool
     ImplicitTls           bool

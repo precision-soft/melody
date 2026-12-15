@@ -47,13 +47,13 @@ func TestInMemoryLocker_ExpiryReleasesLock(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{Clock: frozen})
     runtimeInstance := testRuntime()
 
-    held := mustCreateLock(locker.CreateLock("picking:2", lockcontract.CreateLockOptions{Ttl: bound.Of(5*time.Second)}))
+    held := mustCreateLock(locker.CreateLock("picking:2", lockcontract.CreateLockOptions{Ttl: bound.Of(5 * time.Second)}))
     acquired, _ := held.Acquire(runtimeInstance)
     if false == acquired {
         t.Fatalf("expected initial acquire to succeed")
     }
 
-    contender := mustCreateLock(locker.CreateLock("picking:2", lockcontract.CreateLockOptions{Ttl: bound.Of(5*time.Second)}))
+    contender := mustCreateLock(locker.CreateLock("picking:2", lockcontract.CreateLockOptions{Ttl: bound.Of(5 * time.Second)}))
     stillHeld, _ := contender.Acquire(runtimeInstance)
     if true == stillHeld {
         t.Fatalf("expected contender to fail before expiry")
@@ -72,20 +72,20 @@ func TestInMemoryLocker_RefreshFailsWhenLockIsNoLongerHeld(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{Clock: frozen})
     runtimeInstance := testRuntime()
 
-    held := mustCreateLock(locker.CreateLock("picking:4", lockcontract.CreateLockOptions{Ttl: bound.Of(5*time.Second)}))
+    held := mustCreateLock(locker.CreateLock("picking:4", lockcontract.CreateLockOptions{Ttl: bound.Of(5 * time.Second)}))
 
     acquired, _ := held.Acquire(runtimeInstance)
     if false == acquired {
         t.Fatalf("expected initial acquire to succeed")
     }
 
-    if refreshErr := held.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(5*time.Second)}); nil != refreshErr {
+    if refreshErr := held.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(5 * time.Second)}); nil != refreshErr {
         t.Fatalf("expected refresh while held to succeed: %v", refreshErr)
     }
 
     frozen.Advance(30 * time.Second)
 
-    if refreshErr := held.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(5*time.Second)}); nil == refreshErr {
+    if refreshErr := held.Refresh(runtimeInstance, lockcontract.RefreshOptions{Ttl: bound.Of(5 * time.Second)}); nil == refreshErr {
         t.Fatalf("expected refresh to fail once the lock has expired")
     }
 }
@@ -115,7 +115,7 @@ func TestInMemoryLocker_PurgeExpiredDropsElapsedHolders(t *testing.T) {
     locker := NewInMemoryLocker(InMemoryLockerConfig{Clock: frozen})
     runtimeInstance := testRuntime()
 
-    short := mustCreateLock(locker.CreateLock("picking:short", lockcontract.CreateLockOptions{Ttl: bound.Of(5*time.Second)}))
+    short := mustCreateLock(locker.CreateLock("picking:short", lockcontract.CreateLockOptions{Ttl: bound.Of(5 * time.Second)}))
     long := mustCreateLock(locker.CreateLock("picking:long", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Hour)}))
 
     if acquired, _ := short.Acquire(runtimeInstance); false == acquired {

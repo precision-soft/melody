@@ -570,13 +570,19 @@ func (instance *testScope) Runtime() containercontract.Runtime {
     return nil
 }
 
-func (instance *testScope) OverrideInstance(serviceName string, value any, options containercontract.OverrideOptions) error { return nil }
+func (instance *testScope) OverrideInstance(serviceName string, value any, options containercontract.OverrideOptions) error {
+    return nil
+}
 
-func (instance *testScope) MustOverrideInstance(serviceName string, value any, options containercontract.OverrideOptions) {}
+func (instance *testScope) MustOverrideInstance(serviceName string, value any, options containercontract.OverrideOptions) {
+}
 
-func (instance *testScope) OverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) error { return nil }
+func (instance *testScope) OverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) error {
+    return nil
+}
 
-func (instance *testScope) MustOverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) {}
+func (instance *testScope) MustOverrideProtectedInstance(serviceName string, value any, options containercontract.OverrideOptions) {
+}
 
 func (instance *testScope) RegisterScoped(serviceName string, provider any, options containercontract.RegisterOptions) error {
     return nil
@@ -3089,9 +3095,9 @@ func TestWriteResponse_ASaveRefusedForAReasonThatIsNoOutageAnswers500WithoutRetr
 
 func TestWriteResponse_ASessionPersistenceFailureAnswersTheNegotiatedErrorEnvelope(t *testing.T) {
     for name, testCase := range map[string]struct {
-        sessionManager *stubSessionManager
+        sessionManager  *stubSessionManager
         sessionInstance *stubSession
-        status         int
+        status          int
     }{
         "save failure":   {sessionManager: &stubSessionManager{saveErr: errors.New("session id is invalid in save session")}, sessionInstance: &stubSession{id: "session-1", isModified: true}, status: nethttp.StatusInternalServerError},
         "save outage":    {sessionManager: &stubSessionManager{saveErr: exception.MarkInfrastructureFailure(errors.New("connection refused"))}, sessionInstance: &stubSession{id: "session-1", isModified: true}, status: nethttp.StatusServiceUnavailable},

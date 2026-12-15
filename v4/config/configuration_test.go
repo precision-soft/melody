@@ -8,6 +8,7 @@ import (
     "log"
     "os"
     "path/filepath"
+    "reflect"
     "slices"
     "strings"
     "sync"
@@ -19,7 +20,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/configseam"
     "github.com/precision-soft/melody/v4/logging"
-    "reflect"
 )
 
 func TestConfigurationDefaultsAndTemplateResolution(t *testing.T) {

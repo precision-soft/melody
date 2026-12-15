@@ -195,7 +195,6 @@ func ArchivedInstantOf(recordedAt time.Time) time.Time {
     return recordedAt.UTC().Truncate(time.Second)
 }
 
-
 func (instance *CatalogReportService) RecentReadings(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*repository.CatalogReadingRecord, error) {
     readingRepository, resolveErr := instance.readingRepositoryOf(runtimeInstance)
     if nil != resolveErr {
@@ -258,7 +257,6 @@ func (instance *CatalogReportService) Headline(productCount int) string {
 func (instance *CatalogReportService) PageSize() int {
     return instance.maxItemsPerPage
 }
-
 
 func (instance *CatalogReportService) RefreshInterval() time.Duration {
     return instance.refreshInterval

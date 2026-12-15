@@ -649,8 +649,8 @@ func TestJwtTokenValidator_UnderAStoreAnAbsentOrMalformedGenerationClaimIsRefuse
     validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     for name, generation := range map[string]any{
-        "absent":           nil,
-        "a string":         "0",
+        "absent":                 nil,
+        "a string":               "0",
         "no device":              map[string]any{"user": 0, "incarnation": "stub-incarnation"},
         "no incarnation":         map[string]any{"user": 0, "device": 0},
         "an extra member":        map[string]any{"user": 0, "device": 0, "incarnation": "stub-incarnation", "other": 0},

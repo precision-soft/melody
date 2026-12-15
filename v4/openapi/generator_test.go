@@ -11,9 +11,9 @@ import (
 )
 
 type fakeRoute struct {
-    name        string
-    pattern     string
-    methods     []string
+    name         string
+    pattern      string
+    methods      []string
     priority     int
     requestType  reflect.Type
     requirements map[string]string
@@ -29,7 +29,7 @@ func (instance fakeRoute) Defaults() map[string]string     { return nil }
 func (instance fakeRoute) Locales() []string               { return nil }
 func (instance fakeRoute) Priority() int                   { return instance.priority }
 func (instance fakeRoute) Attributes() map[string]any      { return nil }
-func (instance fakeRoute) RequestType() reflect.Type        { return instance.requestType }
+func (instance fakeRoute) RequestType() reflect.Type       { return instance.requestType }
 
 func keysOf(paths map[string]PathItem) []string {
     keys := make([]string, 0, len(paths))
@@ -112,7 +112,7 @@ func TestGenerate_BuildsPathsParametersAndSchemas(t *testing.T) {
         Summary:     "Create a product",
         Tags:        []string{"products"},
         RequestType: TypeOf[createProductRequest](),
-        Responses: []ResponseDescription{Response[productResponse](201)},
+        Responses:   []ResponseDescription{Response[productResponse](201)},
     })
 
     routes := []httpcontract.RouteDefinition{
@@ -923,7 +923,7 @@ func TestGenerate_AnUnregisteredStatusCodeKeepsADescription(t *testing.T) {
 func TestGenerate_TheDocumentDoesNotAliasTheRegistryTags(t *testing.T) {
     registry := NewRegistry()
     registry.Describe("products.read", Descriptor{
-        Tags: []string{"products"},
+        Tags:      []string{"products"},
         Responses: []ResponseDescription{Response[productResponse](200)},
     })
 
@@ -1400,11 +1400,11 @@ func TestGenerate_ATrailingCatchAllIsMirroredAtItsParentPath(t *testing.T) {
     document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for path, operationId := range map[string]string{
-        "/files":          "files.read.without.path",
-        "/files/{path}":   "files.read",
-        "/assets":         "assets.read.without.rest",
-        "/assets/{rest}":  "assets.read",
-        "/images/{name}":  "images.read",
+        "/files":         "files.read.without.path",
+        "/files/{path}":  "files.read",
+        "/assets":        "assets.read.without.rest",
+        "/assets/{rest}": "assets.read",
+        "/images/{name}": "images.read",
     } {
         operation := document.Paths[path].Get
         if nil == operation || operationId != operation.OperationId {

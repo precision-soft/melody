@@ -2449,10 +2449,10 @@ func TestCreationGuard_ARingIsAnsweredAsCircularEvenWithTheWaiterCapReached(t *t
 
 func TestCreationGuard_ALiveWaiterBuildsAgainWhenTheOwnersContextEndedWhateverTheOwnersFailureCarries(t *testing.T) {
     for name, failure := range map[string]func(ctx context.Context) error{
-        "the context's error":  func(ctx context.Context) error { return ctx.Err() },
-        "a driver error":       func(ctx context.Context) error { return errors.New("driver: bad connection") },
-        "a custom cause":       func(ctx context.Context) error { return context.Cause(ctx) },
-        "a panic":              func(ctx context.Context) error { panic("the provider panicked") },
+        "the context's error": func(ctx context.Context) error { return ctx.Err() },
+        "a driver error":      func(ctx context.Context) error { return errors.New("driver: bad connection") },
+        "a custom cause":      func(ctx context.Context) error { return context.Cause(ctx) },
+        "a panic":             func(ctx context.Context) error { panic("the provider panicked") },
     } {
         t.Run(name, func(t *testing.T) {
             serviceContainer := NewContainer(ContainerConfig{}).(*container)
