@@ -21,7 +21,13 @@ import (
 )
 
 /* RegisterCliCommands contributes the application's own commands; the framework and the outbox and amqp modules register theirs. */
-func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.Kernel) []melodyclicontract.Command {
+func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.Kernel, registrar melodyapplicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance melodykernelcontract.Kernel) []melodyclicontract.Command {
     commands := []melodyclicontract.Command{
         cli.NewApplicationInformationCommand(),
         cli.NewCatalogReportRefreshCommand(),
@@ -80,7 +86,7 @@ func recordTwoFactorRemoval(transactionRuntime melodycontainercontract.Runtime, 
         return resolveErr
     }
 
-    return storage.RecordTwoFactorRemoval(transactionRuntime.Context(), actor, userId)
+    return storage.RecordTwoFactorRemoval(transactionRuntime, actor, userId)
 }
 
 func welcomeAccountLookup(userService *melodycontainer.LazyService[*service.UserService]) cli.WelcomeAccountLookup {

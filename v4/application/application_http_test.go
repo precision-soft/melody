@@ -27,7 +27,6 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
-    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/event"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -36,6 +35,7 @@ import (
     "github.com/precision-soft/melody/v4/http/middleware"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/debugcommand"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -407,11 +407,11 @@ func TestRegisterHttpSession_TheDefaultStorageHoldsTheConfiguredCount(t *testing
 
     storage := container.MustFromResolver[sessioncontract.Storage](context.Background(), applicationInstance.kernel.ServiceContainer(), session.ServiceSessionStorage)
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"a": 1}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"a": 1}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected first save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{"a": 1}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{"a": 1}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the second session refused at a ceiling of one")
     }
 }
@@ -769,7 +769,7 @@ func TestRunHttp_ServesTheListenerSetAConsoleInspectsPlusTheDeclaredBuiltIn(t *t
         t.Fatalf("expected the built-in exception listener to be the one the kernel adds, got %v", builtIn)
     }
 
-    declared := make([]debug.DeferredListener, 0, 1)
+    declared := make([]debugcommand.DeferredListener, 0, 1)
     for _, deferredListener := range consoleApplication.servingProcessListeners() {
         if kernelcontract.EventKernelException == deferredListener.EventName {
             declared = append(declared, deferredListener)
@@ -1511,9 +1511,7 @@ func TestServeHttp_AnAsteriskFormTargetAnswersTheRootFirewallsRefusal(t *testing
         AccessControlSource:         security.SourceFirewall,
     })
 
-    registry := security.NewFirewallRegistry(
-        security.NewCompiledConfiguration([]*security.CompiledFirewall{firewall}, nil),
-    )
+    registry := security.NewCompiledConfiguration([]*security.CompiledFirewall{firewall}, nil)
 
     security.RegisterKernelSecurityResolutionListener(applicationInstance.kernel, registry)
     security.RegisterKernelAccessControlListener(applicationInstance.kernel, registry)
@@ -1588,9 +1586,7 @@ func TestServeHttp_ASlashLessPathThatFoldsIsRefusedBeforeTheFirewallAndTheRouter
         AccessControlSource:         security.SourceFirewall,
     })
 
-    registry := security.NewFirewallRegistry(
-        security.NewCompiledConfiguration([]*security.CompiledFirewall{firewall}, nil),
-    )
+    registry := security.NewCompiledConfiguration([]*security.CompiledFirewall{firewall}, nil)
 
     security.RegisterKernelSecurityResolutionListener(applicationInstance.kernel, registry)
     security.RegisterKernelAccessControlListener(applicationInstance.kernel, registry)
@@ -1801,11 +1797,11 @@ func TestBootHttpPipeline_RefusesAManagerDeclaringAStorageTimeoutTheRuleRefusesI
 
 type loadFailingApplicationSessionStorage struct{}
 
-func (instance *loadFailingApplicationSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.MarkInfrastructureFailure(errors.New("session store is down"))
+func (instance *loadFailingApplicationSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, exception.MarkInfrastructureFailure(errors.New("session store is down"))
 }
 
-func (instance *loadFailingApplicationSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *loadFailingApplicationSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     return nil
 }
 
@@ -2128,7 +2124,7 @@ func TestApplication_SecurityHeadersDisabledByField_NoneSentAndNoListener(t *tes
 }
 
 func TestApplication_StrictTransportSecurity_BehindATrustedProxy_Sent(t *testing.T) {
-    applicationInstance := bootHeadersTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"192.0.2.0/24"}}}})
+    applicationInstance := bootHeadersTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"192.0.2.0/24"}}}})
 
     request := httptest.NewRequest(nethttp.MethodGet, "/json", nil)
     request.Header.Set("X-Forwarded-Proto", "https")
@@ -2140,7 +2136,7 @@ func TestApplication_StrictTransportSecurity_BehindATrustedProxy_Sent(t *testing
 }
 
 func TestApplication_StrictTransportSecurity_BehindAnUntrustedPeer_NotSent(t *testing.T) {
-    applicationInstance := bootHeadersTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}}})
+    applicationInstance := bootHeadersTestApplication(t, config.EnvironmentDevelopment, ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}}})
 
     request := httptest.NewRequest(nethttp.MethodGet, "/json", nil)
     request.Header.Set("X-Forwarded-Proto", "https")
@@ -2436,7 +2432,7 @@ func TestApplicationHttpHandler_ADecoratorReadsTheTrustOfTheKernelItWraps(t *tes
     } {
         var trusted atomic.Bool
 
-        applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, "", ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: currentCase.trustedProxyList}}}, func(applicationInstance *Application) {
+        applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, "", ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: currentCase.trustedProxyList}}}, func(applicationInstance *Application) {
             applicationInstance.RegisterHttpHandlerDecorator(func(next nethttp.Handler) nethttp.Handler {
                 return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
                     trusted.Store(http.RequestFromTrustedProxy(request))
@@ -3411,7 +3407,7 @@ func TestApplicationClose_HandedOut_WaitsForAHookWithinTheShutdownTimeout(t *tes
     }
 }
 
-func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 

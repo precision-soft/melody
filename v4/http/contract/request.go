@@ -30,7 +30,7 @@ type Request interface {
 
     RoutePattern() string
 
-    RuntimeInstance() containercontract.Runtime
+    Runtime() containercontract.Runtime
 
     RequestContext() RequestContext
 }

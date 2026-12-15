@@ -104,11 +104,6 @@ type ServerSentEventBackplaneConfig struct {
     SupportedFormatVersions []serializercontract.FormatVersion
 }
 
-/* NewServerSentEventBackplane fans hub's broadcasts out across instances over the connection source handed. */
-func NewServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source ConnectionSource, config ServerSentEventBackplaneConfig) *ServerSentEventBackplane {
-    return newServerSentEventBackplane(hub, source, config, defaultComponentParent)
-}
-
 func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source ConnectionSource, config ServerSentEventBackplaneConfig, parent componentParent) *ServerSentEventBackplane {
     if nil == hub {
         exception.Panic(exception.NewError("amqp sse backplane hub is nil", exceptioncontract.Context{"argument": "hub"}, nil))

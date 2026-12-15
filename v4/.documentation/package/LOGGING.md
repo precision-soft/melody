@@ -237,6 +237,6 @@ Implemented in:
 
 - [`const ServiceLogger`](../../logging/service_resolver.go)
 - [`LoggerMustFromRuntime(runtimeInstance containercontract.Runtime)`](../../logging/service_resolver.go)
-- [`LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontract.Logger`](../../logging/service_resolver.go)
+- [`LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontract.Logger`](../../logging/service_resolver.go) — never nil: a logger that cannot be resolved, a typed nil included, is reported through the emergency logger and answered as the emergency logger, so no line is dropped
 - [`LoggerMustFromResolver(ctx context.Context, resolver containercontract.Resolver)`](../../logging/service_resolver.go)
 - [`LoggerFromResolver(ctx context.Context, resolver containercontract.Resolver) (loggingcontract.Logger, error)`](../../logging/service_resolver.go)

@@ -70,12 +70,15 @@ The first release candidate of this integration's fourth major, built against `g
 - `plaintext_dsn.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
 - `server_sent_event_backplane.go`: the logger guards that could never fire are removed, the logger being resolved to the emergency one at construction.
 - **Behavioural change**: `RegisterMessage` refuses a nil registry (`amqp message registry is nil`), an empty name (`amqp message name is empty`) and an interface type (`amqp message type is an interface…`) by panic naming them, where the nil registry panicked as a runtime fault and the other two were admitted and failed at the first decode.
+- **Breaking** — `plaintext_dsn.go`: the boot warning name constant is `BootWarningNamePlaintextDsn`, where it was `PlaintextDsnBootWarningName`, the prefix form the core uses; its value `amqp.plaintextDsn` does not change. See the core `UPGRADE.md`.
+- `module.go`: **Breaking**: `Module.RegisterCliCommands(kernelInstance, registrar)` adds the dead-letter replay command through the `applicationcontract.CliCommandRegistrar` it is handed and answers nothing, following the fourth major's `CliModule`.
 
 ### Removed
 
 - **Breaking** — `service_resolver.go`: `ConnectionMustFromContainer` is removed, `ConnectionMustFromResolver` taking the container as it takes a scope.
 - **Breaking** — `parameter.go`, `module.go`: `ParameterDsn`, `ParameterExchange`, `ParameterPrefetch`, `ParameterRegistrar`, `RegisterDefaultParameters` and `ModuleConfig.WithDefaultParameters`; the module no longer implements `ParameterModule`. Nothing of the module read the three parameters, and the default dsn was a credential registered in clear; the application reads its own key for the dsn, as the example does.
 - **Breaking** — `connection.go`, `reconnect_config.go`: `ProviderOption`, `WithHeartbeat`, `WithReconnectConfig`, `DefaultReconnectConfig` and `NewReconnectConfig`.
+- **Breaking** — `transport.go`, `server_sent_event_backplane.go`: the package functions `NewTransport` and `NewServerSentEventBackplane`, twins of the provider methods of the same names with the same parameters; `Provider.NewTransport` and `Provider.NewServerSentEventBackplane` are the one door, and a component built through it takes the provider's namespace, reconnect backoff and close timeout, which a component built by the functions did not. See the core `UPGRADE.md`.
 
 ### Fixed
 

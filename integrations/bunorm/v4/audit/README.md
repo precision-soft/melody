@@ -19,15 +19,15 @@ Additional fields can be dropped globally or per entity via the `Registry` (see 
 
 ### Automatic capture (recommended)
 
-`Tracker` runs the bun write and records the matching entry in one call. Its doors, the recorder's, the storages' and `BeginTransaction` take the context of the operation, not a runtime: the audited write runs inside a bun transaction whose handle is that context (`audit.WithDatabase(ctx, tx)`), and a runtime captured outside the transaction would record outside it; code holding a runtime passes `runtimeInstance.Context()` where no transaction is open yet. An **update** loads the current row by primary key first (`SELECT ... FOR UPDATE`), so the recorded before-image is the row as the database held it, never the model the caller happened to pass:
+`Tracker` runs the bun write and records the matching entry in one call. Its doors, the recorder's, the storages' and `BeginTransaction` take the runtime of the operation: the transaction an entry rides, the actor and the audit transaction id travel on the runtime's context, so code inside a unit of `bunorm.RunInTransaction` hands the unit's runtime, and code holding a bare bun transaction re-bases its runtime over it, `runtime.WithContext(runtimeInstance, audit.WithDatabase(ctx, tx))`. `WithActor`, `ActorFromContext` and `WithDatabase` stay context helpers: they only put a value on, or read one off, the context the runtime is then re-based over. An **update** loads the current row by primary key first (`SELECT ... FOR UPDATE`), so the recorded before-image is the row as the database held it, never the model the caller happened to pass:
 
 ```go
 recorder := audit.NewRecorder(audit.NewBunStorage(appDb), audit.RecorderConfig{})
 tracker := audit.NewTracker(appDb, recorder)
 
-ctx := audit.WithActor(ctx, "user-42")
-tracker.Update(ctx, "user", "42", &user)              /* SELECT old, UPDATE, record diff — all in one transaction */
-tracker.Delete(ctx, "user", "42", &User{Id: 42})      /* DELETE, record the identifier — no before-image unless the entity opted in */
+actorRuntime := runtime.WithContext(runtimeInstance, audit.WithActor(runtimeInstance.Context(), "user-42"))
+tracker.Update(actorRuntime, "user", "42", &user)          /* SELECT old, UPDATE, record diff — all in one transaction */
+tracker.Delete(actorRuntime, "user", "42", &User{Id: 42})  /* DELETE, record the identifier — no before-image unless the entity opted in */
 ```
 
 The entry rides the write's transaction only when the storage writes over the tracker's connection pool, the same `*bun.DB` or another over its `*sql.DB`; a `BunStorage` over another database writes the entry on its own database before the write commits, so a refused entry still rolls the write back, but an entry stays when the write's commit then fails.
@@ -44,24 +44,24 @@ Pass `""` as the id to let the `Tracker` derive it from the model's bun primary 
 > with a primary key). Each `Tracker` operation runs the data write and the audit-entry insert in a single
 > transaction (`RunInTx`): if the audit row fails to persist, the data change is rolled back, so a mutation
 > is never committed without its audit record. The lower-level `Recorder.Record{Insert,Update,Delete}` API
-> is available when you already hold before/after yourself; wrap the context in `audit.WithDatabase(ctx, tx)`
+> is available when you already hold before/after yourself; hand it a runtime re-based over `audit.WithDatabase(ctx, tx)`
 > to have those calls write the audit entry through your own unit-of-work transaction, keeping it atomic
-> with the data change. The two doors are **alternatives**: a `Tracker` refuses a context that carries a
-> caller-made `WithDatabase` binding anywhere in the context, a unit of another database on top of it
+> with the data change. The two doors are **alternatives**: a `Tracker` refuses a runtime whose context carries a
+> caller-made `WithDatabase` binding anywhere in it, a unit of another database on top of it
 > included, because running its own transaction inside yours does not compose — it deadlocks the pool —
 > and the refusal names the `Recorder` path to take instead.
 > Inside a unit of `bunorm.RunInTransaction` neither binding is needed: a `Tracker` over the unit's
 > database, recognised by its connection pool, joins the unit's transaction, the unit deciding the commit,
 > and a `Recorder` writes through it. A `Tracker` joined to a unit commits or rolls back with that unit:
 > its own failure does not undo the unit unless the unit returns it, so a unit that swallows the
-> `Tracker`'s error commits the data change without its audit entry. A `BunStorage` whose context carries
+> `Tracker`'s error commits the data change without its audit entry. A `BunStorage` whose runtime's context carries
 > both a unit over its own database and a `WithDatabase` binding of another one writes through the unit,
 > whichever of the two is nested inside the other; the caller-made binding is ridden only when no unit
 > over the storage's own database is carried.
 
 ### Actor
 
-The actor is read from context: `ctx = audit.WithActor(ctx, "user-42")`.
+The actor is read from the runtime's context: `runtime.WithContext(runtimeInstance, audit.WithActor(runtimeInstance.Context(), "user-42"))`.
 
 ## Storage backends
 
@@ -76,12 +76,12 @@ recorder := audit.NewRecorder(audit.NewBunStorage(auditDb), audit.RecorderConfig
 
 Left out, `Logger` is the emergency logger, standard error, shared with an `AsyncStorage` left without one, so an entry both would dead-letter is journaled once; a typed nil is refused naming `RecorderConfig.Logger`. The failed save's error is answered to the caller either way. A `Recorder` that reads an `ErrAsyncStorageQueueFull` or `ErrAsyncStorageClosed` journals the entry itself unless the storage journaled it through the recorder's own logger, so a lost entry reaches one journal in every assembly; a logger whose dynamic type cannot be compared is read as two journals, the entry journaled by both rather than by neither.
 
-`Storage.Save(ctx, table, entries []Entry)` takes the entries as a slice; a nil or empty slice is a no-op on every storage of this package, and a storage of your own answers the same.
+`Storage.Save(runtimeInstance, table, entries []Entry, SaveOptions{})` takes the entries as a slice; a nil or empty slice is a no-op on every storage of this package, and a storage of your own answers the same. Every storage of the package refuses a nil runtime, a typed-nil one and one carrying no context with `the runtime is nil or carries no context`; `SaveOptions` is empty today.
 
 - `NewBunStorage(db)` — rows in an audit table (default).
-- `NewFileStorage(path, FileStorageConfig{})` — JSON-lines append, the file created at `FileStorageConfig.FileMode`, `DefaultFileStorageFileMode` (`0640`) when left out, a mode with a bit outside `0777` or without the owner's read and write refused with a panic naming the field (fsynced per batch); a context already cancelled is refused before the file is opened. A line is `{"table":…,"entry":{"id","transactionId","entity","entityId","operation","changes","actor","createdAt"}}`, every key in camelCase, `changes` the JSON array the entry holds, or a JSON string when the entry's `Changes` is not a JSON array. The `id` key is optional: a line carries none for an entry no storage numbered, the only kind the file storage writes. An open or a write already parked in the kernel is not interrupted by a cancellation.
-- `NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize, Logger, BatchSize})` — wraps any of the above to persist on a background worker so an audited write never waits for the delegate. `BufferSize` is 1024 when left out, at least 1, unlimited refused, `Logger` the dead-letter logger, `BatchSize` the most entries of one table the worker hands the delegate in one `Save`, taken from what the queue already holds so a lone entry is never held back, 100 when left out, at least 1, unlimited refused, a refused batch dead-lettering every entry it carried, and a field outside its rule or a typed-nil logger panics naming the field. An entry the queue cannot take — the buffer is full, or the storage is closed — is dead-lettered and reported to the caller as `ErrAsyncStorageQueueFull` or `ErrAsyncStorageClosed`, the refusal naming each entry it dropped under `refused` — its position in the call beside its identity, since two entries of one call can carry the same one — so a caller retries
-  those alone; a save the worker could not complete is dead-lettered on the worker. Dead-letters go to the emergency logger when the config names none, so a lost entry is journaled in every assembly; the `Dropped()`/`Failed()` counters keep the tally. A `Save` calls the dead-letter logger after it has released the storage, so a logger that closes the storage from its own failure handling does not wait on the call that journals through it. A save whose context carries a database binding — a `Tracker`'s unit of work, or a `WithDatabase` caller — goes through the delegate **synchronously** where the delegate can ride that transaction, a `BunStorage` over the transaction's own database or under a caller's binding, so the atomicity promise above survives the async wrapper; a delegate that cannot ride it, a `FileStorage` or a `BunStorage` over another database, gains nothing from an inline write, and its entries are queued like an unbound save. The question is `TransactionRider`, which
+- `NewFileStorage(path, FileStorageConfig{})` — JSON-lines append, the file created at `FileStorageConfig.FileMode`, `DefaultFileStorageFileMode` (`0640`) when left out, a mode with a bit outside `0777` or without the owner's read and write refused with a panic naming the field (fsynced per batch); a runtime whose context is already cancelled is refused before the file is opened. A line is `{"table":…,"entry":{"id","transactionId","entity","entityId","operation","changes","actor","createdAt"}}`, every key in camelCase, `changes` the JSON array the entry holds, or a JSON string when the entry's `Changes` is not a JSON array. The `id` key is optional: a line carries none for an entry no storage numbered, the only kind the file storage writes. An open or a write already parked in the kernel is not interrupted by a cancellation.
+- `NewAsyncStorage(delegate, serviceContainer, AsyncStorageConfig{BufferSize, Logger, BatchSize})` — wraps any of the above to persist on a background worker so an audited write never waits for the delegate. The container is required, a nil one panics naming the argument: the worker hands the delegate a run runtime of its own, `runtime.NewRun` over a fresh scope of that container closed after the flush, under the worker's context, never the runtime that queued the entry, whose request may be over by then. `BufferSize` is 1024 when left out, at least 1, unlimited refused, `Logger` the dead-letter logger, `BatchSize` the most entries of one table the worker hands the delegate in one `Save`, taken from what the queue already holds so a lone entry is never held back, 100 when left out, at least 1, unlimited refused, a refused batch dead-lettering every entry it carried, and a field outside its rule or a typed-nil logger panics naming the field. An entry the queue cannot take — the buffer is full, or the storage is closed — is dead-lettered and reported to the caller as `ErrAsyncStorageQueueFull` or `ErrAsyncStorageClosed`, the refusal naming each entry it dropped under `refused` — its position in the call beside its identity, since two entries of one call can carry the same one — so a caller retries
+  those alone; a save the worker could not complete is dead-lettered on the worker. Dead-letters go to the emergency logger when the config names none, so a lost entry is journaled in every assembly; the `Dropped()`/`Failed()` counters keep the tally. A `Save` calls the dead-letter logger after it has released the storage, so a logger that closes the storage from its own failure handling does not wait on the call that journals through it. A save whose runtime's context carries a database binding — a `Tracker`'s unit of work, or a `WithDatabase` caller — goes through the delegate **synchronously**, under the caller's runtime, where the delegate can ride that transaction, a `BunStorage` over the transaction's own database or under a caller's binding, so the atomicity promise above survives the async wrapper; a delegate that cannot ride it, a `FileStorage` or a `BunStorage` over another database, gains nothing from an inline write, and its entries are queued like an unbound save. The question is `TransactionRider`, which
   `BunStorage` answers; a `Storage` the application wraps around a `BunStorage` forwards it to the storage it wraps, or its entries are queued. `CloseWithContext` splits a deadline its caller declares into two stretches: it drains the queue during the first, then cancels the worker's context: a delegate that reads it aborts the wedged save and the remainder is dead-lettered; one that does not read it but finishes inside the second stretch has stored what it held, and the close counts the dead-lettered and the stored apart instead of calling them all dead-lettered; one still parked after the second stretch — a write parked in a syscall, a custom `Storage` that ignores its context — is abandoned, with `CloseWithContext` reporting how many entries stayed behind it. With no deadline the close drains the queue and joins the worker however long it takes, the application's `MELODY_TEARDOWN_TIMEOUT` being the bound a teardown hands it. A cancellation of the caller's context landing during either stretch
   ends it, the way a spent deadline does, and the answer carries the context's error as its cause, so `errors.Is(closeErr, context.Canceled)` holds; the entries still outstanding stay unconfirmed. A deadline already passed when the close begins cancels the worker at once, and the answer counts what was outstanding. The close never closes the delegate, which its owner closes; a close with nothing outstanding, or a second close while the first drains, answers nil at once.
 - any custom `Storage` implementation.
@@ -96,7 +96,7 @@ A recorder built by hand over an `AsyncStorage` sets `RecorderConfig.OwnsStorage
 
 A dead-letter records an audit entry that was attempted, not one that was committed. Its change-set masks every encrypted column whatever `RegistryConfig.EncryptedColumnsUnmasked` says: the door unmasks the trail, which is kept where the column's plaintext may be, never the journal. On a `Tracker` path the save error is returned into the transaction and rolls the data change back, so the dead-letter can describe a change that never committed; confirm the transaction's outcome before replaying one.
 
-`Storage.Save` promises no atomic batch. An unbound `AsyncStorage.Save` attempts every entry and can queue some while refusing the rest; the refusal names the refused entries under `refused`, so retry those alone, never the whole batch, which would store the queued ones twice. `FileStorage.Save` can fail after it appended the entries before the failing one, so a failed batch is not retried whole there either. An unbound async save confirms the entry was queued, not that it was stored; for a transactional outcome save through a database-bound context.
+`Storage.Save` promises no atomic batch. An unbound `AsyncStorage.Save` attempts every entry and can queue some while refusing the rest; the refusal names the refused entries under `refused`, so retry those alone, never the whole batch, which would store the queued ones twice. `FileStorage.Save` can fail after it appended the entries before the failing one, so a failed batch is not retried whole there either. An unbound async save confirms the entry was queued, not that it was stored; for a transactional outcome save under a database-bound runtime.
 
 ## Per-entity tables, ignored fields & transaction grouping
 
@@ -118,9 +118,11 @@ under the boot runtime, a failure failing the boot, or from a command under its 
 Group one unit of work's entries under a shared transaction row; `TransactionOptions.Actor` is who the row is recorded for and `Extras` are encoded as JSON into it, an empty actor and no extras when left out. `audit.BeginTransaction` writes to `melody_audit_transaction`; `registry.BeginTransaction` writes to the registry's `RegistryConfig.TransactionTable`, `melody_audit_transaction` when left out and refused when it is not a plain SQL identifier, a `DefaultTable` or an `EntityOptions.Table` equal to it, letter case aside, refused naming the field, named unquoted as the audit tables are, so PostgreSQL folds a mixed-case name to lower case for both, the table `EnsureSchema` creates:
 
 ```go
-ctx, txId, _ := audit.BeginTransaction(ctx, auditDb, audit.TransactionOptions{Actor: "user-42", Extras: map[string]any{"request": reqId}})
-/* every entry recorded with ctx now carries transaction_id = txId */
+transactionRuntime, txId, _ := audit.BeginTransaction(runtimeInstance, auditDb, audit.TransactionOptions{Actor: "user-42", Extras: map[string]any{"request": reqId}})
+/* every entry recorded under transactionRuntime now carries transaction_id = txId */
 ```
+
+`BeginTransaction` answers the caller's runtime re-based through `runtime.WithContext` over a context carrying the id, the same scope and kind; on a refusal it answers the caller's runtime untouched.
 
 ### Deletes
 

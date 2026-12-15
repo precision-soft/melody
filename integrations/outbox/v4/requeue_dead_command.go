@@ -6,6 +6,8 @@ import (
     "strconv"
     "syscall"
 
+    "github.com/precision-soft/melody/v4/bound"
+
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -57,7 +59,7 @@ func (instance *RequeueDeadCommand) Flags() []clicontract.Flag {
             Name:      RequeueDeadLimitFlagName,
             Usage:     "the rows of one batch under --all, and the most ids --id may name; at least 1 and at most 100000",
             Value:     DefaultMaintenanceBatchSize,
-            Config:    output.DecimalIntegerConfig,
+            Config:    output.DecimalIntegerConfig(),
             Validator: batchSizeFlag(RequeueDeadLimitFlagName),
         },
         maintenanceStoreFlag(),
@@ -101,7 +103,7 @@ func (instance *RequeueDeadCommand) Run(
     runContext, stop := signal.NotifyContext(runtimeInstance.Context(), os.Interrupt, syscall.SIGTERM)
     defer stop()
 
-    requeued, requeueErr := repository.RequeueDead(runtime.WithContext(runtimeInstance, runContext), RequeueDeadOptions{Ids: ids, Limit: commandContext.Int(RequeueDeadLimitFlagName)})
+    requeued, requeueErr := repository.RequeueDead(runtime.WithContext(runtimeInstance, runContext), RequeueDeadOptions{Ids: ids, Limit: bound.Of(commandContext.Int(RequeueDeadLimitFlagName))})
 
     return reportPass(commandContext, runContext, "requeued %d dead outbox rows", requeued, requeueErr, "outbox requeue-dead interrupted")
 }

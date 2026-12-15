@@ -371,24 +371,22 @@ func (instance *SmtpTransport) deliver(runtimeInstance containercontract.Runtime
 
     /* the message is accepted from here, so a later failure is only logged, never returned as an invitation to retry; a deadline that cannot be re-armed skips the quit and lets the deferred close drop the connection */
     if deadlineErr := instance.resetSessionDeadline(connection); nil != deadlineErr {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-            logger.Warning(
-                "smtp session deadline reset failed after the message was accepted; skipping quit",
-                exception.LogContext(deadlineErr, exception.LogContextOptions{Extra: map[string]any{"address": instance.address}}),
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Warning(
+            "smtp session deadline reset failed after the message was accepted; skipping quit",
+            exception.LogContext(deadlineErr, exception.LogContextOptions{Extra: map[string]any{"address": instance.address}}),
+        )
 
         return nil
     }
 
     if quitErr := client.Quit(); nil != quitErr {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-            /* log-only, since the message is accepted, and the record carries the cause */
-            logger.Warning(
-                "smtp quit failed after the message was accepted",
-                exception.LogContext(quitErr, exception.LogContextOptions{Extra: map[string]any{"address": instance.address}}),
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        /* log-only, since the message is accepted, and the record carries the cause */
+        logger.Warning(
+            "smtp quit failed after the message was accepted",
+            exception.LogContext(quitErr, exception.LogContextOptions{Extra: map[string]any{"address": instance.address}}),
+        )
     }
 
     return nil

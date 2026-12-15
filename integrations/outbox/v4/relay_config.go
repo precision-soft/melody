@@ -30,15 +30,29 @@ var relayLockTtlRule = bound.Rule[time.Duration]{
 
 var relayVisibilityTimeoutRule = bound.Rule[time.Duration]{
     Name:    "RelayConfig.VisibilityTimeout",
-    Default: 5 * time.Minute,
+    Default: DefaultClaimVisibility,
     Minimum: bound.TtlMinimum,
 }
 
 var relayBatchSizeRule = bound.Rule[int]{
     Name:    "RelayConfig.BatchSize",
-    Default: 100,
+    Default: DefaultClaimLimit,
     Minimum: 1,
     Maximum: maximumBatchSize,
+}
+
+var claimLimitRule = bound.Rule[int]{
+    Name:    "ClaimOptions.Limit",
+    Default: DefaultClaimLimit,
+    Minimum: 1,
+    Maximum: maximumBatchSize,
+}
+
+/* below the relay's own floor, as the store door took any positive visibility before it was a bound value */
+var claimVisibilityRule = bound.Rule[time.Duration]{
+    Name:    "ClaimOptions.Visibility",
+    Default: DefaultClaimVisibility,
+    Minimum: bound.TimeoutMinimum,
 }
 
 var relayMaxAttemptsRule = bound.Rule[int]{

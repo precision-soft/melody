@@ -55,7 +55,13 @@ func (instance *Module) RegisterEnvironmentKeys(registrar applicationcontract.En
     }
 }
 
-func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     /* the hook runs at every boot, after every parameter hook, whatever the process shape */
     if nil != kernelInstance {
         refuseRetiredParameters(kernelInstance.Config())
@@ -127,9 +133,9 @@ func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootW
 
 /* DeclareRunnerBootWarnings declares the codes of the warnings the runner's Run writes; the module calls it, and an application that registers NewRunnerCommand without the module calls it from its own BootWarningModule, so MELODY_BOOT_WARNINGS_IGNORED may name them. */
 func DeclareRunnerBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(TickDedupNoLockerBootWarningName, applicationcontract.BootWarningConfig{})
-    registrar.DeclareBootWarning(TickDedupLockerNotSharedLeaseBootWarningName, applicationcontract.BootWarningConfig{})
-    registrar.DeclareBootWarning(TickDedupLockerAskFailedBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameTickDedupNoLocker, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameTickDedupLockerNotSharedLease, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameTickDedupLockerAskFailed, applicationcontract.BootWarningConfig{})
 }
 
 var (

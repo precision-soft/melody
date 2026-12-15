@@ -37,7 +37,7 @@ func NewModule(config ModuleConfig) *Module {
 }
 
 /* ModuleName is the name the module registers under, the one a boot report and a module lookup carry */
-const ModuleName = "opentelemetry-otlp"
+const ModuleName = "opentelemetry.otlp"
 
 type Module struct {
     config ModuleConfig
@@ -114,8 +114,8 @@ func (instance *TracerProviderHandle) CloseWithContext(closeContext context.Cont
 
 /* the codes are declared whether or not they are written, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(InsecureCollectorBootWarningName, applicationcontract.BootWarningConfig{})
-    registrar.DeclareBootWarning(IgnoredEnvironmentBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameInsecureCollector, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameIgnoredEnvironment, applicationcontract.BootWarningConfig{})
 
     if warning, warns := insecureCollectorWarningOf(instance.config.Endpoint, instance.config.Config); true == warns {
         registrar.AddBootWarning(warning)

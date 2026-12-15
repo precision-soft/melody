@@ -498,7 +498,7 @@ func TestDatabaseResetCommandHonoursTheRuntimeContext(t *testing.T) {
 
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
-    cancelledRuntime, childErr := melodyruntime.NewChildRun(runtimeInstance, ctx)
+    cancelledRuntime, childErr := melodyruntime.NewChildRun(ctx, runtimeInstance)
     if nil != childErr {
         t.Fatalf("expected the cancelled child run, got %v", childErr)
     }
@@ -712,7 +712,7 @@ func TestDatabaseResetCommandWithForceReadsThePicturesUnderTheLockBeforeTheDropA
     }
 
     for pictureKey, expected := range map[string]bool{"product/first/0001": false, "product/second/0002": false, "product/unnamed/0004": true} {
-        if exists, _ := melodystorage.Exists(pictureStorage, pictureKey); expected != exists {
+        if exists, _ := pictureStorage.Exists(pictureKey); expected != exists {
             t.Fatalf("expected %s held %t after the reset, got %t", pictureKey, expected, exists)
         }
     }

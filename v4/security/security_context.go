@@ -24,16 +24,14 @@ func NewSecurityContext(
         )
     }
 
-    roleHierarchySource, accessDecisionManagerSource, accessControlSource, entryPointSource, accessDeniedHandlerSource := firewall.Sources()
-
     return &SecurityContext{
         firewall:                    firewall,
         token:                       token,
-        roleHierarchySource:         roleHierarchySource,
-        accessDecisionManagerSource: accessDecisionManagerSource,
-        accessControlSource:         accessControlSource,
-        entryPointSource:            entryPointSource,
-        accessDeniedHandlerSource:   accessDeniedHandlerSource,
+        roleHierarchySource:         firewall.roleHierarchySource,
+        accessDecisionManagerSource: firewall.accessDecisionManagerSource,
+        accessControlSource:         firewall.accessControlSource,
+        entryPointSource:            firewall.entryPointSource,
+        accessDeniedHandlerSource:   firewall.accessDeniedHandlerSource,
         matchedFirewallMatcher:      firewall.MatcherDescription(),
     }
 }

@@ -181,7 +181,7 @@ func withItsRuntime(request melodyhttpcontract.Request) (melodycontainercontract
         return nil, nil
     }
 
-    return request.RuntimeInstance(), request
+    return request.Runtime(), request
 }
 
 func resolveToken(resolver melodysecuritycontract.TokenResolver, request melodyhttpcontract.Request) melodysecuritycontract.Token {

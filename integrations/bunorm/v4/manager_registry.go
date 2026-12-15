@@ -25,6 +25,9 @@ type ManagerRegistryConfig struct {
     Logger loggingcontract.Logger
 }
 
+/* ServiceManagerRegistry is the service name an application registers its manager registry under unless it picks its own; the migrate commands resolve this name when CommandConfig.ManagerRegistryServiceName is left out. */
+const ServiceManagerRegistry = "service.bunorm.manager_registry"
+
 type ManagerRegistry struct {
     /* written once by the constructor and read without the lock */
     logger *registryLogger

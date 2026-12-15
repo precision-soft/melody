@@ -41,3 +41,26 @@ func TestResolveTtl_RefusesBelowTheMinimumAndAdmitsIt(t *testing.T) {
         t.Fatalf("expected the minimum ttl to be applied as it is, got %s and %v", admitted, admittedErr)
     }
 }
+
+func TestResolveTouchInterval_AnswersZeroForAnAbsentInterval(t *testing.T) {
+    interval, err := ResolveTouchInterval(bound.Duration{})
+    if nil != err || 0 != interval {
+        t.Fatalf("expected an absent interval to answer zero, got %s and %v", interval, err)
+    }
+}
+
+func TestResolveTouchInterval_AnswersASetInterval(t *testing.T) {
+    interval, err := ResolveTouchInterval(bound.Of(30 * time.Minute))
+    if nil != err || 30*time.Minute != interval {
+        t.Fatalf("expected the set interval answered, got %s and %v", interval, err)
+    }
+}
+
+func TestResolveTouchInterval_RefusesANegativeAndAnUnlimitedInterval(t *testing.T) {
+    for _, interval := range []bound.Duration{bound.Of(-time.Second), bound.UnlimitedDuration()} {
+        _, err := ResolveTouchInterval(interval)
+        if nil == err || "TouchOptions.Interval" != exception.LogContext(err, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected the interval %s refused naming the field, got %v", interval, err)
+        }
+    }
+}

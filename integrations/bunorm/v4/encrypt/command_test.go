@@ -8,7 +8,7 @@ import (
 )
 
 func commandProbeCipher() Cipher {
-    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 }
 
 func TestCommands_ExposesTheEncryptDatabaseCommand(t *testing.T) {
@@ -27,7 +27,7 @@ func TestCommands_DoesNotResolveTheDatabaseWhileBuildingTheList(t *testing.T) {
     resolved := false
 
     commands := Commands(commandProbeCipher(), EncryptDatabaseCommandConfig{
-        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             resolved = true
 
             return newMysqlDatabase(), nil

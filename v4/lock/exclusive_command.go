@@ -150,21 +150,19 @@ func (instance *ExclusiveCommand) Run(
 
     if false == ran {
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if false == exception.IsNil(logger) {
-            /* RunExclusive answers (false, nil) both for a lock held elsewhere and for a shutdown during the acquire, and this log line is the one record of "did not run", so the two get distinct messages */
-            skipMessage := "command skipped: an exclusive run is already in progress on another instance"
-            if nil != runtimeInstance.Context().Err() {
-                skipMessage = "command skipped: shutdown was requested before the lock was acquired"
-            }
-
-            logger.Info(
-                skipMessage,
-                loggingcontract.Context{
-                    "command": instance.command.Name(),
-                    "lock":    lockName,
-                },
-            )
+        /* RunExclusive answers (false, nil) both for a lock held elsewhere and for a shutdown during the acquire, and this log line is the one record of "did not run", so the two get distinct messages */
+        skipMessage := "command skipped: an exclusive run is already in progress on another instance"
+        if nil != runtimeInstance.Context().Err() {
+            skipMessage = "command skipped: shutdown was requested before the lock was acquired"
         }
+
+        logger.Info(
+            skipMessage,
+            loggingcontract.Context{
+                "command": instance.command.Name(),
+                "lock":    lockName,
+            },
+        )
     }
 
     return nil

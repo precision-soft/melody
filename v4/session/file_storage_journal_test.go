@@ -72,7 +72,7 @@ func TestFileStorage_Journal_ASaveAppendsOneRecordAndLeavesTheSnapshotUntouched(
     storage := newJournalStorage(t, path, FileStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "third"); false == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "third", sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected the snapshot to be read as is")
     }
 
@@ -120,7 +120,7 @@ func TestFileStorage_Journal_ARecordWrittenBeforeACrashIsReplayed(t *testing.T) 
     mustSave(t, storage, "kept", map[string]any{"k": "kept"})
 
     crashAt(t, storage, journalPointRecordWritten, func() {
-        _ = storage.Save(sessionRuntime(), "last", map[string]any{"k": "last"}, bound.Of(time.Hour))
+        _ = storage.Save(sessionRuntime(), "last", map[string]any{"k": "last"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     })
 
     abandonFileStorage(storage)
@@ -128,7 +128,7 @@ func TestFileStorage_Journal_ARecordWrittenBeforeACrashIsReplayed(t *testing.T) 
     defer reopened.CloseWithContext(context.Background())
 
     for _, sessionId := range []string{"kept", "last"} {
-        if _, exists, _ := reopened.Load(sessionRuntime(), sessionId); false == exists {
+        if loadResult, _ := reopened.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{}); false == loadResult.Found {
             t.Fatalf("expected %s replayed from the journal", sessionId)
         }
     }
@@ -162,11 +162,11 @@ func TestFileStorage_Journal_ATornLastRecordIsCutAndReported(t *testing.T) {
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer reopened.CloseWithContext(context.Background())
 
-    if _, exists, _ := reopened.Load(sessionRuntime(), "whole"); false == exists {
+    if loadResult, _ := reopened.Load(sessionRuntime(), "whole", sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected the whole record before the torn one replayed")
     }
 
-    if _, exists, _ := reopened.Load(sessionRuntime(), "torn"); true == exists {
+    if loadResult, _ := reopened.Load(sessionRuntime(), "torn", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the torn record dropped")
     }
 
@@ -269,12 +269,12 @@ func TestFileStorage_Journal_ACrashBetweenTheSnapshotRenameAndTheJournalCutRepla
     reopened := newJournalStorage(t, path, FileStorageConfig{})
     defer reopened.CloseWithContext(context.Background())
 
-    if _, exists, _ := reopened.Load(sessionRuntime(), "a"); true == exists {
+    if loadResult, _ := reopened.Load(sessionRuntime(), "a", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the deleted session to stay deleted after the replay")
     }
 
-    if data, exists, _ := reopened.Load(sessionRuntime(), "b"); false == exists || "b" != data["k"] {
-        t.Fatalf("expected the saved session replayed, got %v %v", exists, data)
+    if loadResult, _ := reopened.Load(sessionRuntime(), "b", sessioncontract.LoadOptions{}); false == loadResult.Found || "b" != loadResult.Values["k"] {
+        t.Fatalf("expected the saved session replayed, got %v %v", loadResult.Found, loadResult.Values)
     }
 }
 
@@ -316,8 +316,8 @@ func TestFileStorage_Journal_ACloseWhoseContextEndedSkipsTheCompactionAndTheJour
     reopened := newJournalStorage(t, path, FileStorageConfig{})
     defer reopened.CloseWithContext(context.Background())
 
-    if data, exists, _ := reopened.Load(sessionRuntime(), "a"); false == exists || "a" != data["k"] {
-        t.Fatalf("expected the journaled session replayed, got %v %v", exists, data)
+    if loadResult, _ := reopened.Load(sessionRuntime(), "a", sessioncontract.LoadOptions{}); false == loadResult.Found || "a" != loadResult.Values["k"] {
+        t.Fatalf("expected the journaled session replayed, got %v %v", loadResult.Found, loadResult.Values)
     }
 }
 
@@ -420,7 +420,7 @@ func TestFileStorage_Journal_TheDoorOffWritesTheSnapshotAndRetiresALeftJournal(t
         t.Fatalf("expected the journal left at the path removed, stat answered %v", statErr)
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "left"); false == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "left", sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected the journal left at the path replayed before its removal")
     }
 
@@ -456,8 +456,8 @@ func TestFileStorage_Journal_ADeleteWhoseAppendFailsRestoresTheSession(t *testin
         t.Fatalf("expected the refused append of the delete reported")
     }
 
-    if data, exists, _ := storage.Load(sessionRuntime(), "kept"); false == exists || "old" != data["k"] {
-        t.Fatalf("expected the failed delete rolled back, got %v %v", exists, data)
+    if loadResult, _ := storage.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{}); false == loadResult.Found || "old" != loadResult.Values["k"] {
+        t.Fatalf("expected the failed delete rolled back, got %v %v", loadResult.Found, loadResult.Values)
     }
 
     _ = readOnly.Close()
@@ -481,7 +481,7 @@ func TestFileStorage_Journal_AFailedAppendRollsBackAndAFailedCutCompactsBeforeTh
 
     storage.journal = readOnly
 
-    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "new"}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "new"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the refused append reported")
     }
 
@@ -489,8 +489,8 @@ func TestFileStorage_Journal_AFailedAppendRollsBackAndAFailedCutCompactsBeforeTh
         t.Fatalf("expected the refused append of the delete reported")
     }
 
-    if data, exists, _ := storage.Load(sessionRuntime(), "kept"); false == exists || "old" != data["k"] {
-        t.Fatalf("expected both failed writes rolled back, got %v %v", exists, data)
+    if loadResult, _ := storage.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{}); false == loadResult.Found || "old" != loadResult.Values["k"] {
+        t.Fatalf("expected both failed writes rolled back, got %v %v", loadResult.Found, loadResult.Values)
     }
 
     if false == storage.journalNeedsCompaction {
@@ -522,12 +522,12 @@ func TestFileStorage_Journal_ARecordWhoseSyncFailsIsReportedAndRolledBack(t *tes
 
     storage.journal = characterDevice
 
-    saveErr := storage.Save(sessionRuntime(), "unsynced", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "unsynced", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == saveErr || "failed to sync session storage journal record" != saveErr.Error() {
         t.Fatalf("expected the refused fsync reported, got %v", saveErr)
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "unsynced"); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "unsynced", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the save whose record never synced rolled back")
     }
 
@@ -551,7 +551,7 @@ func TestFileStorage_Journal_ALapsedSessionIsDroppedWithoutARecordAndAtTheReplay
     frozenClock := clock.NewFrozenClock(time.Unix(1_000_000, 0))
 
     storage := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
-    if saveErr := storage.Save(sessionRuntime(), "lapsing", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "lapsing", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
     mustSave(t, storage, "keeper", map[string]any{"k": "keeper"})
@@ -567,7 +567,7 @@ func TestFileStorage_Journal_ALapsedSessionIsDroppedWithoutARecordAndAtTheReplay
 
     storage.sessionById["lapsing"] = fileSessionEntry{Data: map[string]any{}, ExpiresAt: frozenClock.Now().Add(-time.Second).UnixNano()}
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "lapsing"); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "lapsing", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the lapsed session absent")
     }
 
@@ -608,7 +608,7 @@ func TestFileStorage_Journal_ConcurrentWritesReplayWhole(t *testing.T) {
 
             for index := 0; index < 25; index++ {
                 sessionId := "w" + strconv.Itoa(worker) + "-" + strconv.Itoa(index)
-                if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"index": index}, bound.Of(time.Hour)); nil != saveErr {
+                if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"index": index}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
                     t.Errorf("unexpected save error: %v", saveErr)
                 }
             }
@@ -645,7 +645,7 @@ func TestFileStorage_Journal_AWriteRefusedByAPendingCompactionLeavesTheDiskAsThe
     storage.journal = readOnly
     storage.journalNeedsCompaction = true
 
-    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "new"}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "new"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the pending compaction's refusal reported")
     }
 
@@ -653,8 +653,8 @@ func TestFileStorage_Journal_AWriteRefusedByAPendingCompactionLeavesTheDiskAsThe
         t.Fatalf("expected the pending compaction's refusal reported on the delete")
     }
 
-    if data, exists, _ := storage.Load(sessionRuntime(), "kept"); false == exists || "old" != data["k"] {
-        t.Fatalf("expected the map untouched, got %v %v", exists, data)
+    if loadResult, _ := storage.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{}); false == loadResult.Found || "old" != loadResult.Values["k"] {
+        t.Fatalf("expected the map untouched, got %v %v", loadResult.Found, loadResult.Values)
     }
 
     if snapshot := readSnapshot(t, path); "old" != snapshot["kept"].Data["k"] {
@@ -682,7 +682,7 @@ func TestFileStorage_Journal_AJournalBehindASnapshotAnotherBuildRewroteIsDiscard
     reopened := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer reopened.CloseWithContext(context.Background())
 
-    if _, exists, _ := reopened.Load(sessionRuntime(), "resurrected"); true == exists {
+    if loadResult, _ := reopened.Load(sessionRuntime(), "resurrected", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the stale journal not replayed over the newer snapshot")
     }
 
@@ -718,7 +718,7 @@ func TestFileStorage_Journal_AJournalWithoutItsHeaderIsCutWhole(t *testing.T) {
     storage := newJournalStorage(t, path, FileStorageConfig{Logger: logger})
     defer storage.CloseWithContext(context.Background())
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "headless"); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "headless", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected a record under no header dropped")
     }
 
@@ -760,7 +760,7 @@ func TestFileStorage_Journal_ADeleteAlsoPurgesTheLapsedAndCompactsPastTheThresho
     storage := newJournalStorage(t, path, FileStorageConfig{Clock: frozenClock})
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "lapsing", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "lapsing", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
     mustSave(t, storage, "deleted", map[string]any{"k": "v"})
@@ -953,7 +953,7 @@ func TestFileStorage_Journal_AThresholdCompactionWhoseDirectoryFlushFailsKeepsTh
     defer reopened.CloseWithContext(context.Background())
 
     for _, sessionId := range []string{"first", "second", "third"} {
-        if _, exists, _ := reopened.Load(sessionRuntime(), sessionId); false == exists {
+        if loadResult, _ := reopened.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{}); false == loadResult.Found {
             t.Fatalf("expected %q to survive the kill after the failed directory flush", sessionId)
         }
     }
@@ -1008,7 +1008,9 @@ func TestFileStorage_Journal_AWriteAfterAFailedResetLandsUnderTheNewSnapshotsHea
 
         abandonFileStorage(storage)
         reopened := newJournalStorage(t, path, FileStorageConfig{})
-        data, exists, _ := reopened.Load(sessionRuntime(), "target")
+        loadResult, _ := reopened.Load(sessionRuntime(), "target", sessioncontract.LoadOptions{})
+        exists := loadResult.Found
+        data := loadResult.Values
         _ = reopened.CloseWithContext(context.Background())
 
         if ("save" == operation && (false == exists || "new" != data["k"])) || ("delete" == operation && true == exists) {
@@ -1027,7 +1029,7 @@ func TestFileStorage_Touch_AppendsOneJournalRecordAndTheReplayKeepsTheLaterExpir
     recordsBefore := journalRecordCount(t, path)
     frozenClock.Advance(40 * time.Minute)
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(30 * time.Minute)}); nil != touchErr || false == touched {
         t.Fatalf("expected the touch to write, got %t %v", touched, touchErr)
     }
 
@@ -1113,7 +1115,7 @@ func TestFileStorage_Journal_AFailedTouchAppendRestoresTheExpiry(t *testing.T) {
     frozenClock.Advance(40 * time.Minute)
     previousExpiresAt := storage.sessionById["first"].ExpiresAt
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{}); nil == touchErr || true == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(10 * time.Minute)}); nil == touchErr || true == touched {
         t.Fatalf("expected the refused append reported, got %t %v", touched, touchErr)
     }
 
@@ -1160,7 +1162,7 @@ func TestFileStorage_AFailedJournalWriteIsAnInfrastructureFailureAndAValueThatDo
     storage := newJournalStorage(t, path, FileStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    encodeErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"k": make(chan int)}, bound.Of(time.Hour))
+    encodeErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"k": make(chan int)}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == encodeErr || true == exception.IsInfrastructureFailure(encodeErr) {
         t.Fatalf("expected a value that does not encode refused unmarked, got %v", encodeErr)
     }
@@ -1174,7 +1176,7 @@ func TestFileStorage_AFailedJournalWriteIsAnInfrastructureFailureAndAValueThatDo
 
     storage.journal = readOnly
 
-    writeErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    writeErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == writeErr || false == exception.IsInfrastructureFailure(writeErr) {
         t.Fatalf("expected the failed journal write marked as an infrastructure failure, got %v", writeErr)
     }
@@ -1259,7 +1261,7 @@ func TestFileStorage_Journal_TheShortenedTtlAndTheSettledAdmissionSurviveTheRepl
         }
 
         storage := open()
-        if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"id": "held", SessionKeyTtl: "720h0m0s", SessionKeyAccount: "account", SessionKeyAdmissionPending: true}, bound.Of(720*time.Hour)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"id": "held", SessionKeyTtl: "720h0m0s", SessionKeyAccount: "account", SessionKeyAdmissionPending: true}, bound.Of(720*time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
 
@@ -1272,7 +1274,9 @@ func TestFileStorage_Journal_TheShortenedTtlAndTheSettledAdmissionSurviveTheRepl
         abandonFileStorage(storage)
         replayed := open()
 
-        data, exists, loadErr := replayed.Load(sessionRuntime(), "held")
+        loadResult, loadErr := replayed.Load(sessionRuntime(), "held", sessioncontract.LoadOptions{})
+        exists := loadResult.Found
+        data := loadResult.Values
         if _, marked := data[SessionKeyAdmissionPending]; nil != loadErr || false == exists || true == marked || "48h0m0s" != data[SessionKeyTtl] || "held" != data["id"] {
             t.Fatalf("journaled %t: expected the replay to keep the settled admission and the recorded ttl, got %v %t %v", journaled, data, exists, loadErr)
         }

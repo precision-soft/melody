@@ -10,7 +10,7 @@ import (
 
 func TestDatabaseUnreachable_AnswersTheClassAndKeepsTheDriverFailureReachable(t *testing.T) {
     driverErr := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
-    openErr := exception.NewError("database connection failed", map[string]any{"host": "replica.internal"}, DatabaseUnreachable(driverErr))
+    openErr := exception.NewError("database connection failed", map[string]any{"host": "replica.internal"}, MarkDatabaseUnreachable(driverErr))
 
     if false == errors.Is(openErr, ErrDatabaseUnreachable) {
         t.Fatalf("expected the class to answer through the exception, got %v", openErr)

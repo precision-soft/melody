@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "encoding/json"
@@ -23,7 +23,7 @@ type middlewareCommandTestEnvelope struct {
             Index int    `json:"index"`
             Name  string `json:"name"`
         } `json:"items"`
-        Total  int `json:"total"`
+        Total  int         `json:"total"`
         Limit  bound.Count `json:"limit"`
         Offset bound.Count `json:"offset"`
     } `json:"data"`

@@ -135,7 +135,7 @@ func (instance *CrontabTemplate) Render(entries []Entry, options RenderOptions) 
             return "", userColumnErr
         }
 
-        if validationErr := ValidateNoForbiddenCharacters(options.HeartbeatCommand, CrontabForbiddenCharacters, "heartbeat command"); nil != validationErr {
+        if validationErr := ValidateNoForbiddenCharacters(options.HeartbeatCommand, crontabForbiddenCharacters, "heartbeat command"); nil != validationErr {
             return "", validationErr
         }
 
@@ -165,7 +165,7 @@ func (instance *CrontabTemplate) Render(entries []Entry, options RenderOptions) 
             return "", userColumnErr
         }
 
-        if validationErr := ValidateNoForbiddenCharacters([]string{options.HeartbeatPath}, CrontabForbiddenCharacters, "heartbeat path"); nil != validationErr {
+        if validationErr := ValidateNoForbiddenCharacters([]string{options.HeartbeatPath}, crontabForbiddenCharacters, "heartbeat path"); nil != validationErr {
             return "", validationErr
         }
 
@@ -223,7 +223,7 @@ func buildCrontabLine(entry Entry, includeUserColumn bool) (string, error) {
         }
     }
 
-    if scheduleValidationErr := ValidateScheduleFields(entry, CrontabForbiddenCharacters, RunnerDialectCrontab); nil != scheduleValidationErr {
+    if scheduleValidationErr := ValidateScheduleFields(entry, crontabForbiddenCharacters, RunnerDialectCrontab); nil != scheduleValidationErr {
         return "", scheduleValidationErr
     }
 
@@ -269,7 +269,7 @@ func buildCrontabLine(entry Entry, includeUserColumn bool) (string, error) {
             )
         }
 
-        if validationErr := ValidateNoForbiddenCharacters(entry.Command, CrontabForbiddenCharacters, fmt.Sprintf("entry %q", entry.Name)); nil != validationErr {
+        if validationErr := ValidateNoForbiddenCharacters(entry.Command, crontabForbiddenCharacters, fmt.Sprintf("entry %q", entry.Name)); nil != validationErr {
             return "", validationErr
         }
 
@@ -284,7 +284,7 @@ func buildCrontabLine(entry Entry, includeUserColumn bool) (string, error) {
         }
 
         tokens := append([]string{entry.Binary}, entry.Arguments...)
-        if validationErr := ValidateNoForbiddenCharacters(tokens, CrontabForbiddenCharacters, fmt.Sprintf("entry %q", entry.Name)); nil != validationErr {
+        if validationErr := ValidateNoForbiddenCharacters(tokens, crontabForbiddenCharacters, fmt.Sprintf("entry %q", entry.Name)); nil != validationErr {
             return "", validationErr
         }
 
@@ -293,7 +293,7 @@ func buildCrontabLine(entry Entry, includeUserColumn bool) (string, error) {
 
     logRedirect := ""
     if "" != entry.LogPath {
-        if validationErr := ValidateNoForbiddenCharacters([]string{entry.LogPath}, CrontabForbiddenCharacters, fmt.Sprintf("entry %q log path", entry.Name)); nil != validationErr {
+        if validationErr := ValidateNoForbiddenCharacters([]string{entry.LogPath}, crontabForbiddenCharacters, fmt.Sprintf("entry %q log path", entry.Name)); nil != validationErr {
             return "", validationErr
         }
 

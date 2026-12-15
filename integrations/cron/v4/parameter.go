@@ -21,16 +21,16 @@ const (
 )
 
 const (
-    KeyUser             = "MELODY_CRON_USER"
-    KeyLogsDirectory    = "MELODY_CRON_LOGS_DIRECTORY"
-    KeyBinary           = "MELODY_CRON_BINARY"
-    KeyDestinationFile  = "MELODY_CRON_DESTINATION_FILE"
-    KeyHeartbeatPath    = "MELODY_CRON_HEARTBEAT_PATH"
-    KeyHeartbeatEnabled = "MELODY_CRON_HEARTBEAT_ENABLED"
-    KeyTemplate         = "MELODY_CRON_TEMPLATE"
-    KeyImage            = "MELODY_CRON_K8S_IMAGE"
-    KeyNamespace        = "MELODY_CRON_K8S_NAMESPACE"
-    KeyRestartPolicy    = "MELODY_CRON_K8S_RESTART_POLICY"
+    UserKey             = "MELODY_CRON_USER"
+    LogsDirectoryKey    = "MELODY_CRON_LOGS_DIRECTORY"
+    BinaryKey           = "MELODY_CRON_BINARY"
+    DestinationFileKey  = "MELODY_CRON_DESTINATION_FILE"
+    HeartbeatPathKey    = "MELODY_CRON_HEARTBEAT_PATH"
+    HeartbeatEnabledKey = "MELODY_CRON_HEARTBEAT_ENABLED"
+    TemplateKey         = "MELODY_CRON_TEMPLATE"
+    ImageKey            = "MELODY_CRON_K8S_IMAGE"
+    NamespaceKey        = "MELODY_CRON_K8S_NAMESPACE"
+    RestartPolicyKey    = "MELODY_CRON_K8S_RESTART_POLICY"
 )
 
 const (
@@ -77,16 +77,16 @@ func environmentKeys(defaults KeyDefaults) []configcontract.EnvironmentKey {
     }
 
     return []configcontract.EnvironmentKey{
-        {Key: KeyUser, Parameter: ParameterUser, Field: "cron.KeyDefaults.User", Default: defaults.User},
-        {Key: KeyLogsDirectory, Parameter: ParameterLogsDirectory, Field: "cron.KeyDefaults.LogsDirectory", Default: textOrDefault(defaults.LogsDirectory, defaultLogsDirectory)},
-        {Key: KeyBinary, Parameter: ParameterBinary, Field: "cron.KeyDefaults.Binary", Default: defaults.Binary},
-        {Key: KeyDestinationFile, Parameter: ParameterDestinationFile, Field: "cron.KeyDefaults.DestinationFile", Default: textOrDefault(defaults.DestinationFile, defaultDestinationFile)},
-        {Key: KeyHeartbeatPath, Parameter: ParameterHeartbeatPath, Field: "cron.KeyDefaults.HeartbeatPath", Default: defaults.HeartbeatPath},
-        {Key: KeyHeartbeatEnabled, Parameter: ParameterHeartbeatEnabled, Field: "cron.KeyDefaults.HeartbeatEnabled", Default: heartbeatEnabled, Rule: melodyconfig.SwitchKeyRule()},
-        {Key: KeyTemplate, Parameter: ParameterTemplate, Field: "cron.KeyDefaults.Template", Default: textOrDefault(defaults.Template, TemplateNameCrontab)},
-        {Key: KeyImage, Parameter: ParameterImage, Field: "cron.KeyDefaults.Image", Default: defaults.Image},
-        {Key: KeyNamespace, Parameter: ParameterNamespace, Field: "cron.KeyDefaults.Namespace", Default: defaults.Namespace, Rule: namespaceKeyRule{}},
-        {Key: KeyRestartPolicy, Parameter: ParameterRestartPolicy, Field: "cron.KeyDefaults.RestartPolicy", Default: defaults.RestartPolicy, Rule: melodyconfig.ChoiceKeyRule([]string{"OnFailure", "Never"})},
+        {Key: UserKey, Parameter: ParameterUser, Field: "cron.KeyDefaults.User", Default: defaults.User},
+        {Key: LogsDirectoryKey, Parameter: ParameterLogsDirectory, Field: "cron.KeyDefaults.LogsDirectory", Default: textOrDefault(defaults.LogsDirectory, defaultLogsDirectory)},
+        {Key: BinaryKey, Parameter: ParameterBinary, Field: "cron.KeyDefaults.Binary", Default: defaults.Binary},
+        {Key: DestinationFileKey, Parameter: ParameterDestinationFile, Field: "cron.KeyDefaults.DestinationFile", Default: textOrDefault(defaults.DestinationFile, defaultDestinationFile)},
+        {Key: HeartbeatPathKey, Parameter: ParameterHeartbeatPath, Field: "cron.KeyDefaults.HeartbeatPath", Default: defaults.HeartbeatPath},
+        {Key: HeartbeatEnabledKey, Parameter: ParameterHeartbeatEnabled, Field: "cron.KeyDefaults.HeartbeatEnabled", Default: heartbeatEnabled, Rule: melodyconfig.SwitchKeyRule()},
+        {Key: TemplateKey, Parameter: ParameterTemplate, Field: "cron.KeyDefaults.Template", Default: textOrDefault(defaults.Template, TemplateNameCrontab)},
+        {Key: ImageKey, Parameter: ParameterImage, Field: "cron.KeyDefaults.Image", Default: defaults.Image},
+        {Key: NamespaceKey, Parameter: ParameterNamespace, Field: "cron.KeyDefaults.Namespace", Default: defaults.Namespace, Rule: namespaceKeyRule{}},
+        {Key: RestartPolicyKey, Parameter: ParameterRestartPolicy, Field: "cron.KeyDefaults.RestartPolicy", Default: defaults.RestartPolicy, Rule: melodyconfig.ChoiceKeyRule([]string{"OnFailure", "Never"})},
     }
 }
 

@@ -117,7 +117,13 @@ func refuseABootModeWithoutAStoreBuiltAtBoot(config ModuleConfig) {
     }
 }
 
-func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     var commands []clicontract.Command
 
     if nil != instance.config.Relay {

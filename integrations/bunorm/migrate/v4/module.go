@@ -47,7 +47,13 @@ func (instance *Module) RegisterEnvironmentKeys(registrar applicationcontract.En
     }
 }
 
-func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     /* a configuration with neither Migrations nor Contexts is refused by name at registration, since registering the commands is this module's only purpose */
     if nil == instance.config.Migrations && 0 == len(instance.config.Contexts) {
         exception.Panic(
@@ -58,11 +64,11 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
     commands := make([]clicontract.Command, 0)
 
     if nil != instance.config.Migrations {
-        commands = append(commands, RegisterCommands(instance.config.Migrations, instance.config.Command)...)
+        commands = append(commands, Commands(instance.config.Migrations, instance.config.Command)...)
     }
 
     if 0 < len(instance.config.Contexts) {
-        commands = append(commands, RegisterContextCommands(instance.config.Contexts, instance.config.Command)...)
+        commands = append(commands, ContextCommands(instance.config.Contexts, instance.config.Command)...)
     }
 
     return commands

@@ -226,8 +226,8 @@ return {values[1], deviceGeneration, values[2]}
 
 /* TokenStoreConfig declares the store's tunables, read once at NewTokenStore. */
 type TokenStoreConfig struct {
-    /* Prefix opens every token, index set and revocation generation hash, used verbatim, inside one hash tag so every key of the store shares a slot: <namespace>:token when empty, the connection's namespace. */
-    Prefix string
+    /* KeyPrefix opens every token, index set and revocation generation hash, used verbatim, inside one hash tag so every key of the store shares a slot: <namespace>:token when empty, the connection's namespace. */
+    KeyPrefix string
 
     /* ScanCount is the COUNT hint and the batch of the SSCAN and SCAN walks: 256 by default, at least 1, unlimited refused. */
     ScanCount bound.Count
@@ -320,7 +320,7 @@ func resolveTokenStoreConfig(config TokenStoreConfig) (resolvedTokenStore, error
     }
 
     /* empty is the connection's default, filled at construction */
-    prefix := config.Prefix
+    prefix := config.KeyPrefix
 
     return resolvedTokenStore{
         prefix:             prefix,
@@ -335,7 +335,7 @@ func resolveTokenStoreConfig(config TokenStoreConfig) (resolvedTokenStore, error
 }
 
 /* NewTokenStore resolves the configuration once; a nil connection or a limit outside its rule panics naming it. */
-func NewTokenStore(connection *Connection, config TokenStoreConfig) *RedisTokenStore {
+func NewTokenStore(connection *Connection, config TokenStoreConfig) *TokenStore {
     refuseNilConnection(connection)
 
     resolved, resolveErr := resolveTokenStoreConfig(config)
@@ -346,7 +346,7 @@ func NewTokenStore(connection *Connection, config TokenStoreConfig) *RedisTokenS
     return newTokenStoreFromResolved(connection, resolved)
 }
 
-func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenStore) *RedisTokenStore {
+func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenStore) *TokenStore {
     prefix := resolved.prefix
     if "" == prefix {
         prefix = connection.namespacedName(tokenStorePrefixSuffix)
@@ -357,7 +357,7 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
         clockInstance = melodyclock.NewSystemClock()
     }
 
-    return &RedisTokenStore{
+    return &TokenStore{
         connection:         connection,
         prefix:             prefix,
         scanCount:          resolved.scanCount,
@@ -370,8 +370,8 @@ func newTokenStoreFromResolved(connection *Connection, resolved resolvedTokenSto
     }
 }
 
-/* RedisTokenStore keeps its state in redis, so one store serves concurrent callers without a lock. */
-type RedisTokenStore struct {
+/* TokenStore keeps its state in redis, so one store serves concurrent callers without a lock. */
+type TokenStore struct {
     connection         *Connection
     prefix             string
     scanCount          int
@@ -386,12 +386,12 @@ type RedisTokenStore struct {
     readNodeRole func(ctx context.Context, node rueidis.Client) (redisnode.Role, error)
 }
 
-func (instance *RedisTokenStore) runtimeCallContext(parentContext context.Context) (context.Context, context.CancelFunc) {
+func (instance *TokenStore) runtimeCallContext(parentContext context.Context) (context.Context, context.CancelFunc) {
     return context.WithTimeout(parentContext, instance.callTimeout)
 }
 
 /* a nil call context and a nil cause are a call refused before its round trip because the caller's context had already ended; the caller's own end stays marked, and past it only a store that could not answer is, as storeCouldNotAnswer tells it */
-func (instance *RedisTokenStore) storeFailure(message string, errorContext map[string]any, parentContext context.Context, callContext context.Context, cause error) error {
+func (instance *TokenStore) storeFailure(message string, errorContext map[string]any, parentContext context.Context, callContext context.Context, cause error) error {
     if nil == errorContext {
         errorContext = map[string]any{}
     }
@@ -432,13 +432,13 @@ func deadlinePassed(ctx context.Context) bool {
 }
 
 /* Put stores the token under the ttl, read against TokenTtlRule; the identifiers must be valid UTF-8; the key is the token's SHA-256 digest, safe only for a token of at least 128 bits of entropy. */
-func (instance *RedisTokenStore) Put(
+func (instance *TokenStore) Put(
     runtimeInstance containercontract.Runtime,
     tokenString string,
     claims securitycontract.Claims,
     ttl bound.Duration,
 ) error {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.Put"); nil != runtimeErr {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.Put"); nil != runtimeErr {
         return runtimeErr
     }
 
@@ -450,8 +450,8 @@ func (instance *RedisTokenStore) Put(
     return instance.put(runtimeInstance, tokenString, claims, expiry)
 }
 
-func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtime, tokenString string) error {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.Delete"); nil != runtimeErr {
+func (instance *TokenStore) Delete(runtimeInstance containercontract.Runtime, tokenString string) error {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.Delete"); nil != runtimeErr {
         return runtimeErr
     }
 
@@ -482,8 +482,8 @@ func (instance *RedisTokenStore) Delete(runtimeInstance containercontract.Runtim
 }
 
 /* DeleteByUser reclaims what a revocation made unusable; RevokeAll is the revocation; see the README. */
-func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.Runtime, userIdentifier string) (int, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.DeleteByUser"); nil != runtimeErr {
+func (instance *TokenStore) DeleteByUser(runtimeInstance containercontract.Runtime, userIdentifier string) (int, error) {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.DeleteByUser"); nil != runtimeErr {
         return 0, runtimeErr
     }
 
@@ -542,7 +542,7 @@ func (instance *RedisTokenStore) DeleteByUser(runtimeInstance containercontract.
     return removed, nil
 }
 
-func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, userIdentifier string, members []string) (int, error) {
+func (instance *TokenStore) deleteTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, userIdentifier string, members []string) (int, error) {
     if nil != parentContext.Err() {
         return 0, instance.storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, nil, nil)
     }
@@ -565,8 +565,8 @@ func (instance *RedisTokenStore) deleteTokenBatch(parentContext context.Context,
 }
 
 /* PurgeExpired drops the index entries of expired tokens in bounded batches, a live token keeping its entry; a walk cut by the store or the context answers what it pruned beside the error. */
-func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.Runtime) (int, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.PurgeExpired"); nil != runtimeErr {
+func (instance *TokenStore) PurgeExpired(runtimeInstance containercontract.Runtime) (int, error) {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.PurgeExpired"); nil != runtimeErr {
         return 0, runtimeErr
     }
 
@@ -629,7 +629,7 @@ func (instance *RedisTokenStore) PurgeExpired(runtimeInstance containercontract.
 }
 
 /* walkedNodes asks every node rueidis knows its ROLE and answers the masters, plus a node whose role the server would not tell; a replica is skipped, and one that does not answer is skipped when a master names it */
-func (instance *RedisTokenStore) walkedNodes(parentContext context.Context, client rueidis.Client) ([]rueidis.Client, error) {
+func (instance *TokenStore) walkedNodes(parentContext context.Context, client rueidis.Client) ([]rueidis.Client, error) {
     readNodeRole := instance.readNodeRole
     if nil == readNodeRole {
         readNodeRole = redisnode.ReadRole
@@ -648,7 +648,7 @@ func (instance *RedisTokenStore) walkedNodes(parentContext context.Context, clie
     return walkedNodes, nil
 }
 
-func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, client rueidis.Client, indexKey string) (int, error) {
+func (instance *TokenStore) purgeUserIndex(parentContext context.Context, client rueidis.Client, indexKey string) (int, error) {
     pruned := 0
     cursor := uint64(0)
 
@@ -689,7 +689,7 @@ func (instance *RedisTokenStore) purgeUserIndex(parentContext context.Context, c
     return pruned, nil
 }
 
-func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, members []string) (int, error) {
+func (instance *TokenStore) pruneTokenBatch(parentContext context.Context, client rueidis.Client, indexKey string, members []string) (int, error) {
     if nil != parentContext.Err() {
         return 0, instance.storeFailure("redis token store purge failed", instance.userIndexContext(indexKey), parentContext, nil, nil)
     }
@@ -711,11 +711,11 @@ func (instance *RedisTokenStore) pruneTokenBatch(parentContext context.Context, 
     return int(pruned), nil
 }
 
-func (instance *RedisTokenStore) Lookup(
+func (instance *TokenStore) Lookup(
     runtimeInstance containercontract.Runtime,
     tokenString string,
 ) (securitycontract.Claims, bool, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.Lookup"); nil != runtimeErr {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.Lookup"); nil != runtimeErr {
         return securitycontract.Claims{}, false, runtimeErr
     }
 
@@ -801,12 +801,12 @@ func (instance *RedisTokenStore) Lookup(
 }
 
 /* RevokeAll raises the user's generation, or the device's alone, revoking every token stamped before it. */
-func (instance *RedisTokenStore) RevokeAll(
+func (instance *TokenStore) RevokeAll(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,
     options securitycontract.RevocationOptions,
 ) (securitycontract.RevocationGeneration, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevokeAll"); nil != runtimeErr {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.RevokeAll"); nil != runtimeErr {
         return securitycontract.RevocationGeneration{}, runtimeErr
     }
 
@@ -872,12 +872,12 @@ func (instance *RedisTokenStore) RevokeAll(
 }
 
 /* RevocationGeneration reads the user's or the device's counter and the hash's incarnation; see the README. */
-func (instance *RedisTokenStore) RevocationGeneration(
+func (instance *TokenStore) RevocationGeneration(
     runtimeInstance containercontract.Runtime,
     userIdentifier string,
     options securitycontract.RevocationOptions,
 ) (securitycontract.RevocationGeneration, error) {
-    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.RedisTokenStore.RevocationGeneration"); nil != runtimeErr {
+    if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.TokenStore.RevocationGeneration"); nil != runtimeErr {
         return securitycontract.RevocationGeneration{}, runtimeErr
     }
 
@@ -936,7 +936,7 @@ func (instance *RedisTokenStore) RevocationGeneration(
 }
 
 /* the identifiers Put and RevokeAll accept: valid UTF-8 within MaxIdentifierBytes */
-func (instance *RedisTokenStore) identifierWritable(identifier string) bool {
+func (instance *TokenStore) identifierWritable(identifier string) bool {
     return true == utf8.ValidString(identifier) && nil == refuseOversizedIdentifier(identifier, revocationUserArgument, instance.maxIdentifierBytes)
 }
 
@@ -1049,7 +1049,7 @@ func refuseNonUtf8DeviceIdentifier(deviceIdentifier string, field string) error 
     return nil
 }
 
-func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, tokenString string, claims securitycontract.Claims, ttl time.Duration) error {
+func (instance *TokenStore) put(runtimeInstance containercontract.Runtime, tokenString string, claims securitycontract.Claims, ttl time.Duration) error {
     if utf8Err := refuseNonUtf8UserIdentifier(claims.UserIdentifier); nil != utf8Err {
         return utf8Err
     }
@@ -1114,39 +1114,39 @@ func (instance *RedisTokenStore) put(runtimeInstance containercontract.Runtime, 
     return nil
 }
 
-func (instance *RedisTokenStore) keyspace() string {
+func (instance *TokenStore) keyspace() string {
     return "{" + instance.prefix + "}"
 }
 
-func (instance *RedisTokenStore) tokenKey(tokenString string) string {
+func (instance *TokenStore) tokenKey(tokenString string) string {
     digest := sha256.Sum256([]byte(tokenString))
 
     return instance.keyspace() + ":token:" + hex.EncodeToString(digest[:])
 }
 
-func (instance *RedisTokenStore) userKey(userIdentifier string) string {
+func (instance *TokenStore) userKey(userIdentifier string) string {
     return instance.keyspace() + ":user:" + userIdentifier
 }
 
 /* the user's index key carries the raw identifier, so a failure names its length alone, as every other door does */
-func (instance *RedisTokenStore) userIndexContext(indexKey string) map[string]any {
+func (instance *TokenStore) userIndexContext(indexKey string) map[string]any {
     return map[string]any{"userLength": len(strings.TrimPrefix(indexKey, instance.userKeyPrefix()))}
 }
 
-func (instance *RedisTokenStore) userKeyPrefix() string {
+func (instance *TokenStore) userKeyPrefix() string {
     return instance.keyspace() + ":user:"
 }
 
-func (instance *RedisTokenStore) generationKey(userIdentifier string) string {
+func (instance *TokenStore) generationKey(userIdentifier string) string {
     return instance.keyspace() + ":generation:" + userIdentifier
 }
 
-func (instance *RedisTokenStore) generationKeyPrefix() string {
+func (instance *TokenStore) generationKeyPrefix() string {
     return instance.keyspace() + ":generation:"
 }
 
 /* the devices set orders a user's device counters by their last raise, so the bound drops the oldest */
-func (instance *RedisTokenStore) deviceOrderKey(userIdentifier string) string {
+func (instance *TokenStore) deviceOrderKey(userIdentifier string) string {
     return instance.keyspace() + ":devices:" + userIdentifier
 }
 
@@ -1160,5 +1160,5 @@ func newGenerationIncarnation() (string, error) {
     return hex.EncodeToString(randomBytes), nil
 }
 
-var _ securitycontract.RevocableTokenStore = (*RedisTokenStore)(nil)
-var _ securitycontract.GenerationRevocableTokenStore = (*RedisTokenStore)(nil)
+var _ securitycontract.RevocableTokenStore = (*TokenStore)(nil)
+var _ securitycontract.GenerationRevocableTokenStore = (*TokenStore)(nil)

@@ -5,13 +5,13 @@ import (
     "time"
 )
 
-/* ItemConfig is what an item carries beside its key and payload; no ExpiresAt is an item that does not expire. */
-type ItemConfig struct {
+/* memoryEntryConfig is what an item carries beside its key and payload; no ExpiresAt is an item that does not expire. */
+type memoryEntryConfig struct {
     CreatedAt time.Time
     ExpiresAt *time.Time
 }
 
-func NewItem(key string, payload []byte, config ItemConfig) *Item {
+func newMemoryEntry(key string, payload []byte, config memoryEntryConfig) *memoryEntry {
     var expiresAtCopy *time.Time
     if nil != config.ExpiresAt {
         value := *config.ExpiresAt
@@ -23,7 +23,7 @@ func NewItem(key string, payload []byte, config ItemConfig) *Item {
         payloadCopy = append([]byte{}, payload...)
     }
 
-    item := &Item{
+    item := &memoryEntry{
         key:       key,
         payload:   payloadCopy,
         createdAt: config.CreatedAt,
@@ -35,7 +35,7 @@ func NewItem(key string, payload []byte, config ItemConfig) *Item {
     return item
 }
 
-type Item struct {
+type memoryEntry struct {
     key                string
     payload            []byte
     createdAt          time.Time
@@ -44,11 +44,11 @@ type Item struct {
     hitCount           atomic.Uint64
 }
 
-func (instance *Item) Key() string {
+func (instance *memoryEntry) Key() string {
     return instance.key
 }
 
-func (instance *Item) Payload() []byte {
+func (instance *memoryEntry) Payload() []byte {
     if nil == instance.payload {
         return nil
     }
@@ -56,11 +56,11 @@ func (instance *Item) Payload() []byte {
     return append([]byte{}, instance.payload...)
 }
 
-func (instance *Item) CreatedAt() time.Time {
+func (instance *memoryEntry) CreatedAt() time.Time {
     return instance.createdAt
 }
 
-func (instance *Item) ExpiresAt() *time.Time {
+func (instance *memoryEntry) ExpiresAt() *time.Time {
     if nil == instance.expiresAt {
         return nil
     }
@@ -70,15 +70,15 @@ func (instance *Item) ExpiresAt() *time.Time {
     return &value
 }
 
-func (instance *Item) Touch(accessTime time.Time) {
+func (instance *memoryEntry) Touch(accessTime time.Time) {
     instance.lastAccessedAtNano.Store(accessTime.UnixNano())
     instance.hitCount.Add(1)
 }
 
-func (instance *Item) LastAccessedAt() time.Time {
+func (instance *memoryEntry) LastAccessedAt() time.Time {
     return time.Unix(0, instance.lastAccessedAtNano.Load())
 }
 
-func (instance *Item) HitCount() uint64 {
+func (instance *memoryEntry) HitCount() uint64 {
     return instance.hitCount.Load()
 }

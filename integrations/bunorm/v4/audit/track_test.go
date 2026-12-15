@@ -190,7 +190,7 @@ func TestTracker_DeleteClaimsNothingItDidNotRead(t *testing.T) {
 
     model := &auditedAccount{Id: 42, Name: "FABRICATED", Email: "fake@example.com", Balance: 1}
 
-    if deleteErr := tracker.Delete(context.Background(), "user", "", model); nil != deleteErr {
+    if deleteErr := tracker.Delete(auditTestRuntime(context.Background()), "user", "", model); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 
@@ -223,7 +223,7 @@ func TestTracker_DeleteClaimsNothingItDidNotRead(t *testing.T) {
 func TestTracker_DeleteRecordsNothingWhenNoRowMatched(t *testing.T) {
     tracker, _, storage := newScriptedTracker(nil)
 
-    if deleteErr := tracker.Delete(context.Background(), "user", "", &auditedAccount{Id: 42}); nil != deleteErr {
+    if deleteErr := tracker.Delete(auditTestRuntime(context.Background()), "user", "", &auditedAccount{Id: 42}); nil != deleteErr {
         t.Fatalf("a delete that matched no row must not fail: %v", deleteErr)
     }
 
@@ -240,7 +240,7 @@ func TestTracker_DeleteCapturesTheStoredRowWhenTheEntityOptsIn(t *testing.T) {
 
     model := &auditedAccount{Id: 42, Name: "FABRICATED", Email: "fake@example.com", Balance: 1}
 
-    if deleteErr := tracker.Delete(context.Background(), "user", "", model); nil != deleteErr {
+    if deleteErr := tracker.Delete(auditTestRuntime(context.Background()), "user", "", model); nil != deleteErr {
         t.Fatalf("delete: %v", deleteErr)
     }
 
@@ -269,7 +269,7 @@ func TestTracker_DeleteCapturesTheStoredRowWhenTheEntityOptsIn(t *testing.T) {
 func TestTracker_DeleteFailsWhenAnOptedInRowIsAlreadyAbsent(t *testing.T) {
     tracker, scripted, storage := newScriptedTracker(nil, EntityOptions{CaptureDeleteBeforeImage: true})
 
-    deleteErr := tracker.Delete(context.Background(), "user", "", &auditedAccount{Id: 42})
+    deleteErr := tracker.Delete(auditTestRuntime(context.Background()), "user", "", &auditedAccount{Id: 42})
     if nil == deleteErr {
         t.Fatalf("an opted-in delete must fail when the row it must capture is gone")
     }
@@ -308,7 +308,7 @@ func TestTracker_RefusesACallerBoundContext(t *testing.T) {
 
     boundCtx := WithDatabase(context.Background(), database)
 
-    insertErr := tracker.Insert(boundCtx, "parityAccount", "1", &parityAccount{Id: 1})
+    insertErr := tracker.Insert(auditTestRuntime(boundCtx), "parityAccount", "1", &parityAccount{Id: 1})
     if nil == insertErr {
         t.Fatalf("expected the caller-bound context to be refused")
     }
@@ -324,7 +324,7 @@ func TestTracker_WrapsTheCommitMarginWithTheEntity(t *testing.T) {
     database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
     tracker := NewTracker(database, NewRecorder(&fakeStorage{}, RecorderConfig{}))
 
-    insertErr := tracker.Insert(context.Background(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+    insertErr := tracker.Insert(auditTestRuntime(context.Background()), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
     if nil == insertErr {
         t.Fatalf("expected the commit failure to surface")
     }
@@ -344,7 +344,7 @@ func TestTracker_LeavesTheUnitOfWorkErrorUnwrapped(t *testing.T) {
     saveErr := errors.New("storage refused")
     tracker := NewTracker(database, NewRecorder(&fakeStorage{failWith: saveErr}, RecorderConfig{}))
 
-    insertErr := tracker.Insert(context.Background(), "parityAccount", "1", &parityAccount{Id: 1})
+    insertErr := tracker.Insert(auditTestRuntime(context.Background()), "parityAccount", "1", &parityAccount{Id: 1})
     if saveErr != insertErr {
         t.Fatalf("expected the unit-of-work error to keep its identity, got: %v", insertErr)
     }
@@ -409,7 +409,7 @@ func TestTracker_AStorageErrorOfANonComparableTypeIsReportedNotPanicked(t *testi
         }
     }()
 
-    insertErr := tracker.Insert(context.Background(), "parityAccount", "1", &parityAccount{Id: 1})
+    insertErr := tracker.Insert(auditTestRuntime(context.Background()), "parityAccount", "1", &parityAccount{Id: 1})
 
     var storageErr nonComparableStorageError
     if false == errors.As(insertErr, &storageErr) {
@@ -436,7 +436,7 @@ func TestTracker_AStorageErrorOnACyclicChainIsReported(t *testing.T) {
 
     insertReturned := make(chan error, 1)
     go func() {
-        insertReturned <- tracker.Insert(context.Background(), "parityAccount", "1", &parityAccount{Id: 1})
+        insertReturned <- tracker.Insert(auditTestRuntime(context.Background()), "parityAccount", "1", &parityAccount{Id: 1})
     }()
 
     select {
@@ -464,7 +464,7 @@ func TestTracker_UpdateReadsTheBeforeImageIntoAModelHoldingNothingOfTheNewOne(t 
 
     model := &auditedLabelled{Id: 42, Labels: map[string]string{"tier": "gold", "region": "eu"}}
 
-    if updateErr := tracker.Update(context.Background(), "labelled", "", model); nil != updateErr {
+    if updateErr := tracker.Update(auditTestRuntime(context.Background()), "labelled", "", model); nil != updateErr {
         t.Fatalf("update: %v", updateErr)
     }
 
@@ -482,7 +482,7 @@ func TestTracker_InsertOfASliceRecordsOneEntryPerRow(t *testing.T) {
     tracker, _, storage := newScriptedTracker(nil)
 
     rows := []*auditedAccount{{Id: 41, Name: "first"}, {Id: 42, Name: "second"}}
-    if insertErr := tracker.Insert(context.Background(), "user", "", &rows); nil != insertErr {
+    if insertErr := tracker.Insert(auditTestRuntime(context.Background()), "user", "", &rows); nil != insertErr {
         t.Fatalf("insert: %v", insertErr)
     }
 
@@ -501,7 +501,7 @@ func TestTracker_InsertOfASliceRecordsOneEntryPerRow(t *testing.T) {
     }
 
     values := []auditedAccount{{Id: 43, Name: "third"}}
-    if insertErr := tracker.Insert(context.Background(), "user", "", &values); nil != insertErr || 3 != len(storage.saves) || "43" != storage.saves[2].entries[0].EntityId {
+    if insertErr := tracker.Insert(auditTestRuntime(context.Background()), "user", "", &values); nil != insertErr || 3 != len(storage.saves) || "43" != storage.saves[2].entries[0].EntityId {
         t.Fatalf("expected a slice of values recorded per row, got %v", insertErr)
     }
 }
@@ -510,7 +510,7 @@ func TestTracker_InsertOfASliceRefusesACallerSuppliedIdentifier(t *testing.T) {
     tracker, scripted, storage := newScriptedTracker(nil)
 
     rows := []*auditedAccount{{Id: 41, Name: "first"}}
-    if insertErr := tracker.Insert(context.Background(), "user", "41", &rows); nil == insertErr {
+    if insertErr := tracker.Insert(auditTestRuntime(context.Background()), "user", "41", &rows); nil == insertErr {
         t.Fatal("expected one identifier for several rows refused")
     }
 
@@ -523,7 +523,9 @@ type contextCapturingStorage struct {
     contexts []context.Context
 }
 
-func (instance *contextCapturingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *contextCapturingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    ctx := runtimeInstance.Context()
+
     instance.contexts = append(instance.contexts, ctx)
 
     return nil
@@ -536,7 +538,7 @@ func TestAuditTracker_StillWritesInsideTheCallersUnit(t *testing.T) {
     tracker := NewTracker(database, NewRecorder(storage, RecorderConfig{}))
 
     runErr := bunorm.RunInTransaction(melodyruntime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
-        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+        return tracker.Insert(auditTestRuntime(transactionRuntime.Context()), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
     })
     if nil != runErr {
         t.Fatalf("run: %v", runErr)
@@ -559,7 +561,7 @@ func TestAuditTracker_StillWritesInsideTheCallersUnit(t *testing.T) {
     }
 
     boundCtx := WithDatabase(context.Background(), database)
-    if insertErr := tracker.Insert(boundCtx, "parityAccount", "1", &parityAccount{Id: 1}); nil == insertErr || false == strings.Contains(insertErr.Error(), "refuses a context bound with WithDatabase") {
+    if insertErr := tracker.Insert(auditTestRuntime(boundCtx), "parityAccount", "1", &parityAccount{Id: 1}); nil == insertErr || false == strings.Contains(insertErr.Error(), "refuses a context bound with WithDatabase") {
         t.Fatalf("expected a caller-made binding still refused, got: %v", insertErr)
     }
 }
@@ -583,7 +585,7 @@ func TestAuditTracker_RefusesAHandBindingBehindAUnitOfAnotherDatabase(t *testing
 
     var insertErr error
     runErr := bunorm.RunInTransaction(handBound, other, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
-        insertErr = tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+        insertErr = tracker.Insert(auditTestRuntime(transactionRuntime.Context()), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
 
         return nil
     })
@@ -607,7 +609,7 @@ func TestAuditTracker_OverASecondDatabaseOfThePoolJoinsTheUnit(t *testing.T) {
     tracker := NewTracker(twin, NewRecorder(&contextCapturingStorage{}, RecorderConfig{}))
 
     runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
-        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+        return tracker.Insert(auditTestRuntime(transactionRuntime.Context()), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
     })
     if nil != runErr {
         t.Fatalf("run: %v", runErr)
@@ -631,7 +633,7 @@ func TestAuditTracker_OverATwinInsideAUnitBuildsItsStatementsThroughTheTwin(t *t
     tracker := NewTracker(twin, NewRecorder(&contextCapturingStorage{}, RecorderConfig{}))
 
     runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
-        return tracker.Insert(transactionRuntime.Context(), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
+        return tracker.Insert(auditTestRuntime(transactionRuntime.Context()), "parityAccount", "1", &parityAccount{Id: 1, Email: "a@example.com"})
     })
     if nil != runErr {
         t.Fatalf("run: %v", runErr)

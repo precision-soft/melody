@@ -50,7 +50,7 @@ func TestSessionServiceResolvers_ResolveTheDeclaredServiceNames(t *testing.T) {
         t.Fatalf("unexpected manager register error: %v", registerErr)
     }
 
-    if managerInstance != SessionMustFromResolver(t.Context(), serviceContainer) {
+    if managerInstance != SessionManagerMustFromResolver(t.Context(), serviceContainer) {
         t.Fatalf("expected the manager door to resolve the declared service")
     }
 
@@ -58,7 +58,7 @@ func TestSessionServiceResolvers_ResolveTheDeclaredServiceNames(t *testing.T) {
         t.Fatalf("expected the storage resolver door to resolve the declared service")
     }
 
-    if managerInstance != SessionMustFromRuntime(runtime.NewRequest(t.Context(), serviceContainer.NewScope())) {
+    if managerInstance != SessionManagerMustFromRuntime(runtime.NewRequest(t.Context(), serviceContainer.NewScope())) {
         t.Fatalf("expected the manager runtime door to resolve the declared service")
     }
 }

@@ -27,6 +27,21 @@ func main() {
         os.Exit(2)
     }
 
+    /* -seam-doors prints the doors a seam token guards instead, one object per line, for the apidiff band to leave out */
+    if 2 == len(os.Args) && "-seam-doors" == os.Args[1] {
+        doorList, doorErr := listSeamDoors(workingDirectory, os.Environ())
+        if nil != doorErr {
+            fmt.Fprintf(os.Stderr, "%v\n", doorErr)
+            os.Exit(1)
+        }
+
+        for _, door := range doorList {
+            fmt.Println(door)
+        }
+
+        return
+    }
+
     entryList, listErr := listInterfaces(workingDirectory, os.Environ())
     if nil != listErr {
         fmt.Fprintf(os.Stderr, "%v\n", listErr)

@@ -7,6 +7,8 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
@@ -23,29 +25,33 @@ func NewTracker(database *bun.DB, recorder *Recorder) *Tracker {
     return &Tracker{database: database, recorder: recorder}
 }
 
-/* Tracker runs a bun write and records it in one transaction, its doors on the caller's context for the reason Recorder gives. */
+/* Tracker runs a bun write and records it in one transaction, its doors on the caller's runtime for the reason Recorder gives. */
 type Tracker struct {
     database *bun.DB
     recorder *Recorder
 }
 
 /* Insert runs the insert and records it; a model that is a pointer to a slice records one entry per row with the row's own identifier, so a caller-supplied identifier, which cannot name several rows, is refused beside it before anything is written. */
-func (instance *Tracker) Insert(ctx context.Context, entity string, entityId string, model any) error {
+func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Insert"); nil != nilErr {
+        return nilErr
+    }
+
     rows, isSlice := sliceRowsOf(model)
     if true == isSlice && "" != entityId {
         return exception.NewError("audited insert of several rows takes no caller-supplied identifier; each row records its own primary key", map[string]any{"entity": entity, "entityId": entityId}, nil)
     }
 
-    return instance.runInTransaction(ctx, entity, OperationInsert, func(ctx context.Context, transaction bun.IDB) error {
+    return instance.runInTransaction(runtimeInstance, entity, OperationInsert, func(ctx context.Context, transaction bun.IDB) error {
         if _, insertErr := transaction.NewInsert().Model(model).Exec(ctx); nil != insertErr {
             return exception.NewError("audited insert failed", map[string]any{"entity": entity}, insertErr)
         }
 
-        recordContext := withTransactionForDatabase(ctx, transaction, instance.database)
+        recordRuntime := runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database))
 
         if false == isSlice {
             /* an autoincrement key is known only after the insert */
-            return instance.recorder.RecordInsert(recordContext, entity, instance.resolveEntityId(entityId, model), model)
+            return instance.recorder.RecordInsert(recordRuntime, entity, instance.resolveEntityId(entityId, model), model)
         }
 
         for index := 0; index < rows.Len(); index++ {
@@ -54,7 +60,7 @@ func (instance *Tracker) Insert(ctx context.Context, entity string, entityId str
                 row = row.Addr()
             }
 
-            if recordErr := instance.recorder.RecordInsert(recordContext, entity, entityIdFromModel(instance.database, row.Interface()), row.Interface()); nil != recordErr {
+            if recordErr := instance.recorder.RecordInsert(recordRuntime, entity, entityIdFromModel(instance.database, row.Interface()), row.Interface()); nil != recordErr {
                 return recordErr
             }
         }
@@ -73,7 +79,9 @@ func sliceRowsOf(model any) (reflect.Value, bool) {
 }
 
 /* joins a unit's transaction on the Tracker's database through the rule of bunorm.Executor and refuses a caller-made WithDatabase binding, which would deadlock on the pool */
-func (instance *Tracker) runInTransaction(ctx context.Context, entity string, operation string, unitOfWork func(ctx context.Context, transaction bun.IDB) error) error {
+func (instance *Tracker) runInTransaction(runtimeInstance containercontract.Runtime, entity string, operation string, unitOfWork func(ctx context.Context, transaction bun.IDB) error) error {
+    ctx := runtimeInstance.Context()
+
     if true == transactioncontext.BoundByHand(ctx) {
         return exception.NewError(
             "audit tracker refuses a context bound with WithDatabase: the tracker owns its own transaction, and running it inside the caller's would deadlock the pool — record through Recorder.Record* to join an existing transaction",
@@ -106,8 +114,12 @@ func (instance *Tracker) runInTransaction(ctx context.Context, entity string, op
     return exception.NewError("audited write transaction failed", map[string]any{"entity": entity, "operation": operation}, transactionErr)
 }
 
-func (instance *Tracker) Update(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTransaction(ctx, entity, OperationUpdate, func(ctx context.Context, transaction bun.IDB) error {
+func (instance *Tracker) Update(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Update"); nil != nilErr {
+        return nilErr
+    }
+
+    return instance.runInTransaction(runtimeInstance, entity, OperationUpdate, func(ctx context.Context, transaction bun.IDB) error {
         before, cloneErr := beforeImageModel(instance.database, model)
         if nil != cloneErr {
             return cloneErr
@@ -121,13 +133,17 @@ func (instance *Tracker) Update(ctx context.Context, entity string, entityId str
             return exception.NewError("audited update failed", map[string]any{"entity": entity}, updateErr)
         }
 
-        return instance.recorder.RecordUpdate(withTransactionForDatabase(ctx, transaction, instance.database), entity, instance.resolveEntityId(entityId, model), before, model)
+        return instance.recorder.RecordUpdate(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before, model)
     })
 }
 
 /* Delete records the identifier, the actor and the time of a delete, never the passed model's other fields, which the caller usually leaves zero. An entity whose deleted contents must be recoverable opts into CaptureDeleteBeforeImage. */
-func (instance *Tracker) Delete(ctx context.Context, entity string, entityId string, model any) error {
-    return instance.runInTransaction(ctx, entity, OperationDelete, func(ctx context.Context, transaction bun.IDB) error {
+func (instance *Tracker) Delete(runtimeInstance containercontract.Runtime, entity string, entityId string, model any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Tracker.Delete"); nil != nilErr {
+        return nilErr
+    }
+
+    return instance.runInTransaction(runtimeInstance, entity, OperationDelete, func(ctx context.Context, transaction bun.IDB) error {
         var before any
 
         if true == instance.recorder.registry.capturesDeleteBeforeImageFor(entity) {
@@ -153,7 +169,7 @@ func (instance *Tracker) Delete(ctx context.Context, entity string, entityId str
             return nil
         }
 
-        return instance.recorder.RecordDelete(withTransactionForDatabase(ctx, transaction, instance.database), entity, instance.resolveEntityId(entityId, model), before)
+        return instance.recorder.RecordDelete(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before)
     })
 }
 

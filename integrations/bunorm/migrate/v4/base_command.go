@@ -65,8 +65,8 @@ func newBaseCommand(migrations *migrate.Migrations, config CommandConfig) baseCo
         config.CommandPrefix = DefaultCommandPrefix
     }
 
-    if "" == config.ManagerRegistryServiceId {
-        config.ManagerRegistryServiceId = DefaultManagerRegistryServiceId
+    if "" == config.ManagerRegistryServiceName {
+        config.ManagerRegistryServiceName = DefaultManagerRegistryServiceName
     }
 
     return baseCommand{migrations: migrations, config: config, unlockTimeout: mustResolveUnlockTimeout(config)}
@@ -171,7 +171,7 @@ func (instance *baseCommand) optionFromCommand(commandContext *clicontract.Comma
 }
 
 func (instance *baseCommand) resolveRegistry(runtimeInstance containercontract.Runtime) (*bunorm.ManagerRegistry, error) {
-    return runtime.FromRuntime[*bunorm.ManagerRegistry](runtimeInstance, instance.config.ManagerRegistryServiceId)
+    return runtime.FromRuntime[*bunorm.ManagerRegistry](runtimeInstance, instance.config.ManagerRegistryServiceName)
 }
 
 /* the migration connection lifts the driver deadlines and recycles nothing, so its release must not outlive the run */

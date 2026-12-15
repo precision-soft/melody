@@ -10,7 +10,7 @@ import (
 )
 
 func TestRouteGroup_PanicsWhenRouterIsNil(t *testing.T) {
-    group := NewRouteGroup(nil, GroupConfig{PathPrefix: "/api"})
+    group := newRouteGroup(nil, GroupConfig{PathPrefix: "/api"})
 
     testhelper.AssertPanicsWithError(t, func() {
         group.Handle(

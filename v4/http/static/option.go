@@ -20,7 +20,7 @@ const (
 /* DefaultAllowedDotPrefix is the one dot-prefixed element a file server retrieves by default: RFC 8615 publishes an ACME http-01 challenge, security.txt and assetlinks.json under it. */
 const DefaultAllowedDotPrefix = ".well-known"
 
-/* AllowedDotPrefixAll is the AllowedDotPrefixList entry that admits every dot-prefixed element at any depth, for a deployment serving a tree whose dot directories it means to publish. */
+/* AllowedDotPrefixAll is the AllowedDotPrefixes entry that admits every dot-prefixed element at any depth, for a deployment serving a tree whose dot directories it means to publish. */
 const AllowedDotPrefixAll = "*"
 
 /* Config is what a file server serves and how; see .documentation/package/HTTP.md. */
@@ -48,11 +48,11 @@ type Config struct {
 
     WeakEtag bool
 
-    /* AllowedDotPrefixList names the dot-prefixed first path elements the file server may retrieve. */
-    AllowedDotPrefixList []string
+    /* AllowedDotPrefixes names the dot-prefixed first path elements the file server may retrieve. */
+    AllowedDotPrefixes []string
 
-    /* ExcludedPathList names the path prefixes the file server declines without looking at the disk. */
-    ExcludedPathList []string
+    /* ExcludedPaths names the path prefixes the file server declines without looking at the disk. */
+    ExcludedPaths []string
 
     /* Root is the directory PublicDirectory is joined to in the filesystem mode; "" reads as ".". */
     Root string
@@ -99,8 +99,8 @@ type PrecompressedConfig struct {
     /* Disabled serves the file alone and sends no Vary: Accept-Encoding for siblings. */
     Disabled bool
 
-    /* EncodingList is the codings looked for, in the server's order of preference, a client's quality weighing first: nil reads as [EncodingBrotli, EncodingGzip]; an empty list, an unknown coding and one listed twice are refused naming the field. */
-    EncodingList []Encoding
+    /* Encodings is the codings looked for, in the server's order of preference, a client's quality weighing first: nil reads as [EncodingBrotli, EncodingGzip]; an empty list, an unknown coding and one listed twice are refused naming the field. */
+    Encodings []Encoding
 }
 
 var cacheMaxAgeRule = bound.Rule[int]{
@@ -121,7 +121,7 @@ var rangeCoalesceGapRule = bound.Rule[int]{
     Minimum: 0,
 }
 
-const precompressedEncodingListField = "Config.Precompressed.EncodingList"
+const precompressedEncodingListField = "Config.Precompressed.Encodings"
 
 /* siblingExtensionByEncoding is the file name extension of each coding's sibling */
 var siblingExtensionByEncoding = map[Encoding]string{
@@ -139,11 +139,11 @@ func resolveEncodingList(config PrecompressedConfig) []Encoding {
         return nil
     }
 
-    if nil == config.EncodingList {
+    if nil == config.Encodings {
         return defaultEncodingList()
     }
 
-    if 0 == len(config.EncodingList) {
+    if 0 == len(config.Encodings) {
         exception.Panic(
             exception.NewError(
                 "the precompressed encoding list is empty",
@@ -156,8 +156,8 @@ func resolveEncodingList(config PrecompressedConfig) []Encoding {
         )
     }
 
-    resolved := make([]Encoding, 0, len(config.EncodingList))
-    for _, encoding := range config.EncodingList {
+    resolved := make([]Encoding, 0, len(config.Encodings))
+    for _, encoding := range config.Encodings {
         if _, known := siblingExtensionByEncoding[encoding]; false == known {
             exception.Panic(
                 exception.NewError(
@@ -311,7 +311,7 @@ func resolveFileServerConfig(config Config) *fileServerConfig {
         cacheMaxAge:          cacheMaxAge.Value,
         weakEtag:             config.WeakEtag,
         privateMarkIgnored:   config.PrivateMarkIgnored,
-        allowedDotPrefixList: copyAllowedDotPrefixList(config.AllowedDotPrefixList),
-        excludedPathList:     copyExcludedPathList(config.ExcludedPathList),
+        allowedDotPrefixList: copyAllowedDotPrefixList(config.AllowedDotPrefixes),
+        excludedPathList:     copyExcludedPathList(config.ExcludedPaths),
     }
 }

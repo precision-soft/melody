@@ -439,7 +439,7 @@ func TestRateLimiter_ACallCutByTheCallTimeoutNamesTheBound(t *testing.T) {
 }
 
 func TestRateLimiter_AStoreFailureIsReturnedMarked(t *testing.T) {
-    for _, failureMode := range []RateLimiterFailureMode{FailureModeClosed, FailureModeOpen} {
+    for _, failureMode := range []RateLimiterFailureMode{RateLimiterFailureClosed, RateLimiterFailureOpen} {
         limiter := NewRateLimiter(newTestConnection(closedTestClient(t)), "failure", 100, time.Minute, RateLimiterConfig{FailureMode: failureMode})
 
         decision, allowErr := limiter.Allow(rateLimiterTestRuntime(), "failure:marked", httpcontract.AllowOptions{})
@@ -447,7 +447,7 @@ func TestRateLimiter_AStoreFailureIsReturnedMarked(t *testing.T) {
             t.Fatalf("%s: expected the store failure marked, got %v", failureMode, allowErr)
         }
 
-        if (FailureModeOpen == failureMode) != decision.Allowed || 100 != decision.Limit {
+        if (RateLimiterFailureOpen == failureMode) != decision.Allowed || 100 != decision.Limit {
             t.Fatalf("%s: expected the failure-mode answer, got %+v", failureMode, decision)
         }
 
@@ -485,7 +485,7 @@ func TestRateLimiter_ResetIsCancelledWithTheRuntimesContext(t *testing.T) {
 }
 
 func TestRateLimiter_AllowRefusesANilRuntime(t *testing.T) {
-    limiter := NewRateLimiter(newTestConnection(&stubClient{}), "nil", 1, time.Minute, RateLimiterConfig{FailureMode: FailureModeOpen})
+    limiter := NewRateLimiter(newTestConnection(&stubClient{}), "nil", 1, time.Minute, RateLimiterConfig{FailureMode: RateLimiterFailureOpen})
 
     var typedNil *contextOnlyRuntime
     for name, runtimeInstance := range map[string]containercontract.Runtime{
@@ -507,7 +507,7 @@ func TestRateLimiter_AllowRefusesANilRuntime(t *testing.T) {
 func TestNewRateLimiter_AnAbsentConfigTakesTheDefaults(t *testing.T) {
     limiter := NewRateLimiter(newTestConnection(&stubClient{}), "defaults", 1, time.Second, RateLimiterConfig{})
 
-    if "melody:rate_limiter:" != limiter.prefix || FailureModeClosed != limiter.failureMode || 250*time.Millisecond != limiter.callTimeout {
+    if "melody:rate_limiter:" != limiter.prefix || RateLimiterFailureClosed != limiter.failureMode || 250*time.Millisecond != limiter.callTimeout {
         t.Fatalf("expected the default prefix, failure mode and 250ms budget, got %q, %q, %v", limiter.prefix, limiter.failureMode, limiter.callTimeout)
     }
 
@@ -603,7 +603,7 @@ func TestRateLimiter_TheCallersCancellationIsNotAStoreFailureAndTakesTheFailureM
         t.Fatalf("expected the default limiter to refuse a cancelled call unmarked, got %+v %v", decision, allowErr)
     }
 
-    openLimiter := NewRateLimiter(newTestConnection(client), "cancel", 5, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix, FailureMode: FailureModeOpen})
+    openLimiter := NewRateLimiter(newTestConnection(client), "cancel", 5, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix, FailureMode: RateLimiterFailureOpen})
 
     openDecision, openErr := openLimiter.Allow(rateLimiterTestRuntimeWith(cancelledContext), "cancel-classification", httpcontract.AllowOptions{})
     if nil == openErr || false == openDecision.Allowed {
@@ -636,7 +636,7 @@ func TestRateLimiter_FailureReturnsOnACyclicChainAsAStoreFailure(t *testing.T) {
     endedContext, cancel := context.WithCancel(context.Background())
     cancel()
 
-    limiter := &RateLimiter{failureMode: FailureModeClosed}
+    limiter := &RateLimiter{failureMode: RateLimiterFailureClosed}
 
     done := make(chan struct{})
     go func() {
@@ -658,7 +658,7 @@ func TestRateLimiter_FailureReturnsOnACyclicChainAsAStoreFailure(t *testing.T) {
 }
 
 func TestRateLimiter_TheCallersOwnEndIsNotMarked(t *testing.T) {
-    limiter := &RateLimiter{failureMode: FailureModeClosed}
+    limiter := &RateLimiter{failureMode: RateLimiterFailureClosed}
 
     cancelled := limiter.failure(context.Background(), context.Background(), "key", context.Canceled, "cancelled", "deadline", "store")
     if nil == cancelled || true == exception.IsInfrastructureFailure(cancelled) {
@@ -687,7 +687,7 @@ func TestRateLimiter_TheCallersOwnEndIsNotMarked(t *testing.T) {
 }
 
 func TestRateLimiter_AFailureNamesTheKeyByItsLengthAlone(t *testing.T) {
-    limiter := &RateLimiter{failureMode: FailureModeClosed}
+    limiter := &RateLimiter{failureMode: RateLimiterFailureClosed}
 
     failure := limiter.failure(context.Background(), context.Background(), "alice@example.com", context.DeadlineExceeded, "cancelled", "deadline", "store")
 

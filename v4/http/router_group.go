@@ -5,10 +5,10 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-/* GroupConfig is the contract's type under this package's name, the one Router.Group and NewRouteGroup take. */
+/* GroupConfig is the contract's type under this package's name, the one Router.Group and newRouteGroup take. */
 type GroupConfig = httpcontract.GroupConfig
 
-func NewRouteGroup(router httpcontract.Router, groupConfig httpcontract.GroupConfig) httpcontract.RouteGroup {
+func newRouteGroup(router httpcontract.Router, groupConfig httpcontract.GroupConfig) httpcontract.RouteGroup {
     return &RouteGroup{
         router:       router,
         pathPrefix:   groupConfig.PathPrefix,
@@ -42,7 +42,7 @@ func (instance *RouteGroup) Handle(pattern string, handler httpcontract.Handler,
         )
     }
 
-    groupedPattern := JoinPaths(instance.pathPrefix, pattern)
+    groupedPattern := joinPaths(instance.pathPrefix, pattern)
 
     groupedName := options.Name
     if "" != instance.namePrefix && "" != groupedName {
@@ -90,5 +90,5 @@ func (instance *RouteGroup) Handle(pattern string, handler httpcontract.Handler,
 var _ httpcontract.RouteGroup = (*RouteGroup)(nil)
 
 func (instance *Router) Group(groupConfig httpcontract.GroupConfig) httpcontract.RouteGroup {
-    return NewRouteGroup(instance, groupConfig)
+    return newRouteGroup(instance, groupConfig)
 }

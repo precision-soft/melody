@@ -1,20 +1,17 @@
-package debug
+package debugcommand
 
 import (
-
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
 )
 
 /* VersionCommand answers three rows: the application's version, melody's and the Go runtime's. The application row reads ApplicationConfig.Version, declared on the root of the command tree. */
 type VersionCommand struct{}
 
-/* VersionCommandName is the name the command registers under */
-const VersionCommandName = "debug:version"
-
 func (instance *VersionCommand) Name() string {
-    return VersionCommandName
+    return debug.VersionCommandName
 }
 
 func (instance *VersionCommand) Description() string {
@@ -41,7 +38,7 @@ func (instance *VersionCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )

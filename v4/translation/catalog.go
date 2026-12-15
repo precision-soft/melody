@@ -24,7 +24,8 @@ func (instance *MapCatalog) Locale() string {
     return instance.locale
 }
 
-func (instance *MapCatalog) Add(domain string, messageId string, message string) *MapCatalog {
+/* Add files message under messageId in domain, the order Get and Translate read them in; an empty domain is DefaultDomain, and a malformed pattern panics. */
+func (instance *MapCatalog) Add(messageId string, domain string, message string) *MapCatalog {
     if "" == domain {
         domain = DefaultDomain
     }

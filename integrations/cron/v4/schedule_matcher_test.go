@@ -520,7 +520,7 @@ func TestScheduleMatcher_AcceptedFieldsAreAlwaysGeneratable(t *testing.T) {
                 t.Fatalf("expected the matcher to accept %q, the premise of this row: %v", field, matcherErr)
             }
 
-            generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab)
+            generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, crontabForbiddenCharacters, RunnerDialectCrontab)
             if nil != generatorErr {
                 t.Fatalf("the matcher accepts %q but the generator rejects it, so a schedule that runs in-process cannot be generated: %v", field, generatorErr)
             }
@@ -544,7 +544,7 @@ func TestScheduleMatcher_SteppedSingleValueIsRejectedByBothHalves(t *testing.T) 
                 t.Fatal("the matcher accepted a step on a single value")
             }
 
-            generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: testCase.schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab)
+            generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: testCase.schedule}, crontabForbiddenCharacters, RunnerDialectCrontab)
             if nil == generatorErr {
                 t.Fatal("the generator accepted a step on a single value, so it would emit a schedule the runner refuses to boot on")
             }
@@ -568,7 +568,7 @@ func TestScheduleMatcher_TheSuggestedExplicitRangeIsAccepted(t *testing.T) {
         t.Fatalf("expected the explicit range to be accepted by the matcher, got %v", matcherErr)
     }
 
-    if generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab); nil != generatorErr {
+    if generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, crontabForbiddenCharacters, RunnerDialectCrontab); nil != generatorErr {
         t.Fatalf("expected the explicit range to be accepted by the generator, got %v", generatorErr)
     }
 
@@ -594,7 +594,7 @@ func TestScheduleMatcher_WhitespaceIsRejectedByBothHalves(t *testing.T) {
                 t.Fatalf("the matcher accepted a field carrying whitespace: %q", field)
             }
 
-            if generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab); nil == generatorErr {
+            if generatorErr := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, crontabForbiddenCharacters, RunnerDialectCrontab); nil == generatorErr {
                 t.Fatalf("the generator accepted a field carrying whitespace, so it would render a crontab crond refuses to parse: %q", field)
             }
         })

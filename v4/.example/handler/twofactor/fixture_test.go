@@ -36,7 +36,7 @@ func useFixtureCipher() melodyencrypt.Cipher {
     cipher := melodyencrypt.NewCipher(melodyencrypt.NewStaticKeyProvider(melodyencrypt.KeyRing{
         CurrentKeyId: fixtureCipherKeyId,
         Keys:         map[string][]byte{fixtureCipherKeyId: []byte("two-factor-handler-test-key-32by")},
-    }))
+    }), melodyencrypt.CipherConfig{})
     melodyencrypt.NewModule(melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: store2fa.SealBindings()}).RegisterServices(fixtureServiceRegistrar{Container: melodycontainer.NewContainer(melodycontainer.ContainerConfig{})})
 
     return cipher

@@ -185,7 +185,7 @@ func TestFirewallManagerFromResolver_AnswersTheErrorWhenUnregistered(t *testing.
 func TestFirewallManagerFromResolver_AnswersTheRegisteredManager(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    manager := NewFirewallManager(NewCompiledConfiguration(nil, nil))
+    manager := newFirewallManager(NewCompiledConfiguration(nil, nil))
 
     registerErr := serviceContainer.Register(
         ServiceFirewallManager,
@@ -226,7 +226,7 @@ func TestFirewallManagerFromResolver_AnswersTheErrorWhenUnregisteredThroughAScop
 func TestFirewallManagerFromResolver_AnswersTheRegisteredManagerThroughAScope(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    manager := NewFirewallManager(NewCompiledConfiguration(nil, nil))
+    manager := newFirewallManager(NewCompiledConfiguration(nil, nil))
 
     registerErr := serviceContainer.Register(
         ServiceFirewallManager,

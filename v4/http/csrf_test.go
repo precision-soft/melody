@@ -240,7 +240,7 @@ func TestCsrfToken_TheFirstSecretIsTheFrameworkSecretsHmacOfTheSessionId(t *test
     }
 
     /* a concurrent request of the same session, whose copy holds no secret yet */
-    sameSession := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), request.RuntimeInstance(), RequestConfig{})
+    sameSession := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/", nil), request.Runtime(), RequestConfig{})
     copyOfTheSession := mustSession(newCountingSessionManager().NewSession(sessionRuntime()))
     _ = SetRequestSession(sameSession, &idOverridingSession{Session: copyOfTheSession, id: sessionInstance.Id()})
 

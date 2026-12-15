@@ -14,7 +14,7 @@ func TestRouting_RouteTypeDispatchesToTransport(t *testing.T) {
     routing := NewRouting()
     RouteType[taskCreated](routing, "async", transport)
 
-    dispatchBus := NewManager("default", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)})
+    dispatchBus := NewManager("default", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)}, ManagerConfig{})
 
     sentEnvelope, dispatchErr := dispatchBus.Dispatch(newTestRuntime(), taskCreated{TaskId: 9}, messagebuscontract.DispatchOptions{})
     if nil != dispatchErr {
@@ -35,7 +35,7 @@ func TestRouting_BuildSnapshotIgnoresRoutesAddedAfterBuild(t *testing.T) {
 
     RouteType[taskCreated](routing, "async", lateTransport)
 
-    dispatchBus := NewManager("default", []messagebuscontract.Middleware{middleware})
+    dispatchBus := NewManager("default", []messagebuscontract.Middleware{middleware}, ManagerConfig{})
 
     sentEnvelope, dispatchErr := dispatchBus.Dispatch(newTestRuntime(), taskCreated{TaskId: 7}, messagebuscontract.DispatchOptions{})
     if nil != dispatchErr {

@@ -48,6 +48,9 @@ The first release candidate of this integration's fourth major, built against `g
 - `output.go`: the log records are built through `exception.LogContext(err, exception.LogContextOptions{...})`, the fourth major's form, which takes the extra context in a struct; nothing of this module's own surface changes.
 - **Breaking** — `migrate.go`: `Query.SQL` is renamed `Query.Sql`; nothing else changes.
 - **Breaking** — `command_init.go`: `InitCommand` and `NewInitCommand` are renamed `InitializeCommand` and `NewInitializeCommand`; the command keeps its name.
+- **Breaking** — `parameter.go`, `option.go`: the environment key constants are `MigrationsTableKey` and `LocksTableKey` (were `KeyMigrationsTable`, `KeyLocksTable`), and `CommandConfig.ManagerRegistryServiceName` and `DefaultManagerRegistryServiceName` name the registry's service (were `ManagerRegistryServiceId`, `DefaultManagerRegistryServiceId`), the default now defined from `bunorm.ServiceManagerRegistry`, its value `service.bunorm.manager_registry` unchanged; the `MELODY_BUNORM_MIGRATE_*` keys do not change. See the core `UPGRADE.md`.
+- **Breaking** — `register.go`: `Commands(migrations, config)` and `ContextCommands(contexts, config)` build and answer the command families, where they were `RegisterCommands` and `RegisterContextCommands`, names that registered nothing; the sibling in `encrypt` is `Commands`. See the core `UPGRADE.md`.
+- **Breaking** — `module.go`: `Module.RegisterCliCommands(kernelInstance, registrar)` adds the migrate commands through the `applicationcontract.CliCommandRegistrar` it is handed and answers nothing, following the fourth major's `CliModule`; a hand-wired hook adds each command of `Commands` or `ContextCommands`.
 
 ### Fixed
 

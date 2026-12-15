@@ -22,7 +22,7 @@ import (
 func exampleForwardedHeadersPolicy() melodyhttpcontract.ForwardedHeadersPolicy {
     return melodyhttpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList: []string{
+        TrustedProxies: []string{
             "127.0.0.0/8",
             "::1/128",
             "10.0.0.0/8",
@@ -131,12 +131,12 @@ func (instance *trustedProxyResolver) Resolve(request melodyhttpcontract.Request
     }
 
     clientIp := instance.current(
-        request.RuntimeInstance(),
+        request.Runtime(),
         func() melodyloggingcontract.Logger {
-            return examplejournal.LoggerOr(request.RuntimeInstance(), trustedProxyWarningLogger())
+            return examplejournal.LoggerOr(request.Runtime(), trustedProxyWarningLogger())
         },
         func() melodyloggingcontract.Logger {
-            return applicationLoggerOr(request.RuntimeInstance(), trustedProxyWarningLogger())
+            return applicationLoggerOr(request.Runtime(), trustedProxyWarningLogger())
         },
     )(request)
 
@@ -316,7 +316,7 @@ func (instance *Module) trustedProxyList() []string {
 func forwardedClientIpResolver(trustedProxyList []string) melodyhttpmiddleware.ClientIpResolver {
     return melodyhttpmiddleware.NewForwardedClientIpResolver(melodyhttpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: 0 < len(trustedProxyList),
-        TrustedProxyList:      trustedProxyList,
+        TrustedProxies:        trustedProxyList,
     })
 }
 

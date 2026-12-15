@@ -14,7 +14,7 @@ import (
 
 func TestCipher_EncryptDecryptRoundTrip(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     encoded, encryptErr := cipher.Encrypt("top secret", EncryptOptions{})
     if nil != encryptErr {
@@ -41,10 +41,10 @@ func TestCipher_EncryptDecryptRoundTrip(t *testing.T) {
 
 func TestCipher_DecryptFailsWithUnknownKeyId(t *testing.T) {
     encryptingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    encoded, _ := NewCipher(encryptingProvider).Encrypt("secret", EncryptOptions{})
+    encoded, _ := NewCipher(encryptingProvider, CipherConfig{}).Encrypt("secret", EncryptOptions{})
 
     decryptingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2)}})
-    _, decryptErr := NewCipher(decryptingProvider).Decrypt(encoded)
+    _, decryptErr := NewCipher(decryptingProvider, CipherConfig{}).Decrypt(encoded)
     if nil == decryptErr {
         t.Fatalf("expected decrypt to fail without the original key")
     }
@@ -52,7 +52,7 @@ func TestCipher_DecryptFailsWithUnknownKeyId(t *testing.T) {
 
 func TestCipher_EncryptDeterministicUnderANamedKeyStaysSearchableAcrossRotation(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     rotated, rotateErr := cipher.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v2"})
     if nil != rotateErr {
@@ -82,7 +82,7 @@ func TestCipher_EncryptDeterministicUnderANamedKeyStaysSearchableAcrossRotation(
 
 func TestCipher_DecryptPassesThroughLegacyPlaintext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     decrypted, decryptErr := cipher.Decrypt("legacy plaintext value")
     if nil != decryptErr {
@@ -96,7 +96,7 @@ func TestCipher_DecryptPassesThroughLegacyPlaintext(t *testing.T) {
 
 func TestCipher_EncryptIsIdempotentOnAlreadyEncrypted(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     once, _ := cipher.Encrypt("value", EncryptOptions{})
     twice, encryptErr := cipher.Encrypt(once, EncryptOptions{})
@@ -111,7 +111,7 @@ func TestCipher_EncryptIsIdempotentOnAlreadyEncrypted(t *testing.T) {
 
 func TestCipher_EncryptSealsMarkerShapedPlaintextInsteadOfStoringItRaw(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     forged := "<ENC>\x00gcm1\x00v1:" + base64.RawStdEncoding.EncodeToString([]byte("forged payload bytes"))
 
@@ -140,7 +140,7 @@ func TestCipher_EncryptSealsMarkerShapedPlaintextInsteadOfStoringItRaw(t *testin
 
 func TestCipher_EncryptDeterministicSealsMarkerShapedPlaintext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     forged := "<ENC>\x00gcm1\x00v1:" + base64.RawStdEncoding.EncodeToString([]byte("forged payload bytes"))
 
@@ -171,13 +171,13 @@ func TestCipher_EncryptDeterministicSealsMarkerShapedPlaintext(t *testing.T) {
 
 func TestCipher_EncryptPassesThroughCiphertextSealedUnderRetiredKey(t *testing.T) {
     sealingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    sealed, sealErr := NewCipher(sealingProvider).Encrypt("secret", EncryptOptions{})
+    sealed, sealErr := NewCipher(sealingProvider, CipherConfig{}).Encrypt("secret", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
     }
 
     rotatedProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}})
-    rotatedCipher := NewCipher(rotatedProvider)
+    rotatedCipher := NewCipher(rotatedProvider, CipherConfig{})
 
     encoded, encryptErr := rotatedCipher.Encrypt(sealed, EncryptOptions{})
     if nil != encryptErr {
@@ -191,7 +191,7 @@ func TestCipher_EncryptPassesThroughCiphertextSealedUnderRetiredKey(t *testing.T
 
 func TestCipher_EncryptSealsMarkerShapedPlaintextWithUnknownKeyId(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     forged := "<ENC>\x00gcm1\x00rogue:" + base64.RawStdEncoding.EncodeToString([]byte("forged payload bytes"))
 
@@ -220,7 +220,7 @@ func TestCipher_EncryptSealsMarkerShapedPlaintextWithUnknownKeyId(t *testing.T) 
 
 func TestCipher_DeterministicProducesStableCiphertext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     first, _ := cipher.EncryptDeterministic("lookup@example.com", EncryptOptions{})
     second, _ := cipher.EncryptDeterministic("lookup@example.com", EncryptOptions{})
@@ -246,7 +246,7 @@ func TestCipher_DeterministicProducesStableCiphertext(t *testing.T) {
 
 func TestCipher_CiphertextCandidatesCoverAllActiveKeys(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     candidates, candidatesErr := cipher.CiphertextCandidates("user@example.com")
     if nil != candidatesErr {
@@ -265,7 +265,7 @@ func TestCipher_CiphertextCandidatesCoverAllActiveKeys(t *testing.T) {
 
 func TestMigrator_EncryptThenReencryptRoundTripValues(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     encrypted, _ := cipher.Encrypt("secret", EncryptOptions{KeyId: "v1"})
     plaintext, _ := cipher.Decrypt(encrypted)
@@ -283,7 +283,7 @@ func TestMigrator_EncryptThenReencryptRoundTripValues(t *testing.T) {
 
 func TestKeyIdOf_ReportsKeyForEncryptedValue(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     encrypted, encryptErr := cipher.Encrypt("secret", EncryptOptions{KeyId: "v1"})
     if nil != encryptErr {
@@ -306,7 +306,7 @@ func TestKeyIdOf_ReportsKeyForEncryptedValue(t *testing.T) {
 
 func TestReencryptSkipAvoidsNonceRewrite(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     underTarget, _ := cipher.Encrypt("secret", EncryptOptions{KeyId: "v2"})
 
@@ -324,7 +324,7 @@ func TestReencryptSkipAvoidsNonceRewrite(t *testing.T) {
 
 func TestCipher_DecryptReportsATruncatedCiphertextInsteadOfPassingItThrough(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     sealed, encryptErr := cipher.Encrypt("alice@example.com", EncryptOptions{})
     if nil != encryptErr {
@@ -348,7 +348,7 @@ func TestCipher_DecryptReportsATruncatedCiphertextInsteadOfPassingItThrough(t *t
 
 func TestCipher_DecryptReportsAMarkerWithNoKeyId(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     for _, damaged := range []string{markerPrefix, markerPrefix + "v1", markerPrefix + ":" + base64.RawStdEncoding.EncodeToString(make([]byte, 32))} {
         if _, decryptErr := cipher.Decrypt(damaged); nil == decryptErr {
@@ -359,7 +359,7 @@ func TestCipher_DecryptReportsAMarkerWithNoKeyId(t *testing.T) {
 
 func TestCipher_DecryptStillPassesGenuinePlaintextThrough(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     for _, plaintext := range []string{"", "alice@example.com", "<ENC>", "<ENC>gcm1v1:zzz", "not encrypted at all"} {
         decrypted, decryptErr := cipher.Decrypt(plaintext)
@@ -374,7 +374,7 @@ func TestCipher_DecryptStillPassesGenuinePlaintextThrough(t *testing.T) {
 }
 
 func TestCipher_DecryptRefusesAnUnknownSealFormat(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     body := "c2VhbGVkLXBheWxvYWQtb2YtZW5vdWdoLWxlbmd0aA"
     _, decryptErr := cipherInstance.Decrypt("<ENC>\x00gcm9\x00v1:" + body)
@@ -397,7 +397,7 @@ func TestCipher_DecryptRefusesAnUnknownSealFormat(t *testing.T) {
 }
 
 func TestCipher_DecryptRefusesAMarkerFamilyValueOfNoFormat(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     for _, stored := range []string{"<ENC>\x00", "<ENC>\x00zzz", "<ENC>\x00\x00", "<ENC>\x00GCM1\x00v1:x", "<ENC>\x00" + strings.Repeat("a", 17) + "\x00v1:x"} {
         _, decryptErr := cipherInstance.Decrypt(stored)
@@ -412,7 +412,7 @@ func TestCipher_DecryptRefusesAMarkerFamilyValueOfNoFormat(t *testing.T) {
 }
 
 func TestCipher_EncryptSealsAnUnknownFormatValueAsData(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     applicationValue := "<ENC>\x00gcm9\x00v1:zzz"
@@ -445,7 +445,7 @@ func TestKeyIdOf_ReportsAnUnknownSealFormatAsAnError(t *testing.T) {
 }
 
 func TestEncryptedString_AMarkerFamilyValueThroughAWrappedCipherIsRefused(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, wrappedCipher{Cipher: packageCipher})
 
     if stored, valueErr := EncryptedString("<ENC>\x00gcm9\x00v1:zzz").Value(); nil == valueErr || false == strings.Contains(valueErr.Error(), "encryption marker") {
@@ -455,7 +455,7 @@ func TestEncryptedString_AMarkerFamilyValueThroughAWrappedCipherIsRefused(t *tes
 
 func TestKeyIdOf_ReportsATruncatedCiphertextAsAnError(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     sealed, _ := cipher.Encrypt("alice@example.com", EncryptOptions{})
     truncated := truncateSealed(t, sealed, 8)
@@ -472,7 +472,7 @@ func TestKeyIdOf_ReportsATruncatedCiphertextAsAnError(t *testing.T) {
 
 func TestCipher_EncryptSealsAMarkerShapedPlaintextThatDoesNotDecode(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     sealed, _ := cipher.Encrypt("alice@example.com", EncryptOptions{})
     truncated := truncateSealed(t, sealed, 8)
@@ -530,7 +530,7 @@ func (instance *lengthKeyProvider) Key(keyId string) ([]byte, error) {
 
 func TestCipher_RefusesAKeyOfAProviderOfItsOwnThatIsNotThirtyTwoBytes(t *testing.T) {
     for _, length := range []int{16, 24} {
-        _, encryptErr := NewCipher(&lengthKeyProvider{length: length}).Encrypt("plaintext", EncryptOptions{})
+        _, encryptErr := NewCipher(&lengthKeyProvider{length: length}, CipherConfig{}).Encrypt("plaintext", EncryptOptions{})
         if false == errors.Is(encryptErr, ErrEncryptionKeyLengthInvalid) {
             t.Fatalf("expected a %d-byte key refused with ErrEncryptionKeyLengthInvalid, got %v", length, encryptErr)
         }
@@ -544,7 +544,7 @@ func TestCipher_RefusesAKeyOfAProviderOfItsOwnThatIsNotThirtyTwoBytes(t *testing
 
 func TestCipher_SealRefusesAKeyIdTheWireFormatCannotCarry(t *testing.T) {
     for _, keyId := range []string{"", "v1:extra", "id with spaces"} {
-        cipher := NewCipher(&invalidIdKeyProvider{keyId: keyId})
+        cipher := NewCipher(&invalidIdKeyProvider{keyId: keyId}, CipherConfig{})
 
         _, encryptErr := cipher.Encrypt("plaintext", EncryptOptions{})
         if nil == encryptErr {
@@ -559,7 +559,7 @@ func TestCipher_SealRefusesAKeyIdTheWireFormatCannotCarry(t *testing.T) {
 
 func TestCipher_DecryptRefusesANonCanonicalBase64Spelling(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     sealed, sealErr := cipher.Encrypt("", EncryptOptions{})
     if nil != sealErr {
@@ -581,7 +581,7 @@ func TestCipher_DecryptRefusesANonCanonicalBase64Spelling(t *testing.T) {
 
 func TestCipher_DecryptReportsAStructurallyShortPayloadAsDamage(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
 
     shortPayload := markerPrefix + "v1:" + base64.RawStdEncoding.EncodeToString(make([]byte, 20))
 
@@ -596,7 +596,7 @@ func TestCipher_DecryptReportsAStructurallyShortPayloadAsDamage(t *testing.T) {
 }
 
 func TestCipher_EncryptDeterministicConvertsARandomSealInPlace(t *testing.T) {
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     sealed, sealErr := cipher.Encrypt("alice", EncryptOptions{})
     if nil != sealErr {
@@ -623,13 +623,13 @@ func TestCipher_EncryptDeterministicConvertsARandomSealInPlace(t *testing.T) {
 }
 
 func TestCipher_EncryptDeterministicKeepsTheKeyARandomSealCarries(t *testing.T) {
-    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     sealedUnderRetired, sealErr := retiredCipher.Encrypt("alice", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
     }
 
-    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}))
+    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}), CipherConfig{})
 
     stored, encryptErr := rotated.EncryptDeterministic(sealedUnderRetired, EncryptOptions{})
     if nil != encryptErr {
@@ -648,13 +648,13 @@ func TestCipher_EncryptDeterministicKeepsTheKeyARandomSealCarries(t *testing.T) 
 }
 
 func TestCipher_EncryptDeterministicUnderANamedKeyKeepsTheKeyARandomSealCarries(t *testing.T) {
-    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     sealedUnderRetired, sealErr := retiredCipher.Encrypt("alice", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
     }
 
-    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}))
+    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}), CipherConfig{})
 
     stored, encryptErr := rotated.EncryptDeterministic(sealedUnderRetired, EncryptOptions{KeyId: "v2"})
     if nil != encryptErr {
@@ -672,13 +672,13 @@ func TestCipher_EncryptDeterministicUnderANamedKeyKeepsTheKeyARandomSealCarries(
 }
 
 func TestCipher_EncryptDeterministicPassesThroughADeterministicSealUnderARetiredKey(t *testing.T) {
-    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    retiredCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     sealedUnderRetired, sealErr := retiredCipher.EncryptDeterministic("alice", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
     }
 
-    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}))
+    rotated := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2), "v1": newKey(1)}}), CipherConfig{})
 
     stored, encryptErr := rotated.EncryptDeterministic(sealedUnderRetired, EncryptOptions{})
     if nil != encryptErr {
@@ -691,7 +691,7 @@ func TestCipher_EncryptDeterministicPassesThroughADeterministicSealUnderARetired
 }
 
 func TestCipher_EncryptPassesThroughADeterministicSeal(t *testing.T) {
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     deterministic, sealErr := cipher.EncryptDeterministic("alice", EncryptOptions{})
     if nil != sealErr {
@@ -741,7 +741,7 @@ func (instance *rotatingKeyProvider) rotate(key []byte) {
 
 func TestCipher_SealsUnderTheRotatedKeyWhenTheProviderChangesTheBytesUnderOneId(t *testing.T) {
     provider := &rotatingKeyProvider{key: newKey(1)}
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
 
     if _, warmErr := cipherInstance.Encrypt("secret", EncryptOptions{}); nil != warmErr {
         t.Fatalf("warm-up encrypt: %v", warmErr)
@@ -754,7 +754,7 @@ func TestCipher_SealsUnderTheRotatedKeyWhenTheProviderChangesTheBytesUnderOneId(
         t.Fatalf("encrypt after rotation: %v", encryptErr)
     }
 
-    rotatedReader := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(2)}}))
+    rotatedReader := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(2)}}), CipherConfig{})
 
     decrypted, decryptErr := rotatedReader.Decrypt(sealedAfterRotation)
     if nil != decryptErr {
@@ -765,7 +765,7 @@ func TestCipher_SealsUnderTheRotatedKeyWhenTheProviderChangesTheBytesUnderOneId(
         t.Fatalf("round-trip mismatch under the rotated key: %q", decrypted)
     }
 
-    retiredReader := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    retiredReader := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     if _, retiredErr := retiredReader.Decrypt(sealedAfterRotation); nil == retiredErr {
         t.Fatalf("expected the seal not to open under the key the provider retired")
     }
@@ -774,13 +774,14 @@ func TestCipher_SealsUnderTheRotatedKeyWhenTheProviderChangesTheBytesUnderOneId(
 func TestCipher_OpensUnderTheRotatedKeyWhenTheProviderChangesTheBytesUnderOneId(t *testing.T) {
     sealedUnderTheRotatedKey, encryptErr := NewCipher(
         NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(2)}}),
+        CipherConfig{},
     ).Encrypt("secret", EncryptOptions{})
     if nil != encryptErr {
         t.Fatalf("encrypt: %v", encryptErr)
     }
 
     provider := &rotatingKeyProvider{key: newKey(1)}
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
 
     if _, warmErr := cipherInstance.Encrypt("warm the memo", EncryptOptions{}); nil != warmErr {
         t.Fatalf("warm-up encrypt: %v", warmErr)
@@ -806,7 +807,7 @@ func TestCipher_ConcurrentSealsAndOpensShareTheKeyMaterial(t *testing.T) {
             "v2": newKey(2),
             "v3": newKey(3),
         },
-    }))
+    }), CipherConfig{})
 
     const workers = 8
 
@@ -862,7 +863,7 @@ func TestCipher_ConcurrentSealsAndOpensShareTheKeyMaterial(t *testing.T) {
 }
 
 func BenchmarkCipher_Decrypt(b *testing.B) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     encoded, encryptErr := cipherInstance.Encrypt("a value of the size a column holds", EncryptOptions{})
     if nil != encryptErr {
@@ -880,7 +881,7 @@ func BenchmarkCipher_Decrypt(b *testing.B) {
 }
 
 func BenchmarkCipher_EncryptDeterministic(b *testing.B) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     b.ReportAllocs()
     b.ResetTimer()
@@ -893,7 +894,7 @@ func BenchmarkCipher_EncryptDeterministic(b *testing.B) {
 }
 
 func BenchmarkCipher_EncryptDeterministicConvertsARandomNonceSeal(b *testing.B) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     randomNonceSeal, encryptErr := cipherInstance.Encrypt("a value of the size a column holds", EncryptOptions{})
     if nil != encryptErr {
@@ -918,7 +919,7 @@ func BenchmarkCipher_CiphertextCandidates(b *testing.B) {
             "v2": newKey(2),
             "v3": newKey(3),
         },
-    }))
+    }), CipherConfig{})
 
     b.ReportAllocs()
     b.ResetTimer()
@@ -966,7 +967,7 @@ func BenchmarkDeterministicNonceFrom(b *testing.B) {
 }
 
 func TestEncryptedString_ASealWrittenAsDataThroughAWrappedCipherIsRefused(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, wrappedCipher{Cipher: packageCipher})
 
     otherRowsSeal, sealErr := packageCipher.Encrypt("another account's iban", EncryptOptions{})
@@ -985,7 +986,7 @@ func TestEncryptedString_ASealWrittenAsDataThroughAWrappedCipherIsRefused(t *tes
 }
 
 func TestEncryptedDeterministicString_ASealWrittenAsDataThroughAWrappedCipherIsRefused(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, wrappedCipher{Cipher: packageCipher})
 
     otherRowsSeal, sealErr := packageCipher.EncryptDeterministic("another account's iban", EncryptOptions{})
@@ -999,7 +1000,7 @@ func TestEncryptedDeterministicString_ASealWrittenAsDataThroughAWrappedCipherIsR
 }
 
 func TestEncryptedStringFor_ASealWrittenAsDataThroughAWrappedNamedCipherIsRefused(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}), CipherConfig{})
     installCipher(t, crmCipherReference{}.CipherName(), wrappedCipher{Cipher: packageCipher})
 
     otherRowsSeal, sealErr := packageCipher.Encrypt("another customer's iban", EncryptOptions{})
@@ -1017,7 +1018,7 @@ func TestEncryptedStringFor_ASealWrittenAsDataThroughAWrappedNamedCipherIsRefuse
 }
 
 func TestEncryptedString_APlaintextThroughAWrappedCipherIsSealed(t *testing.T) {
-    installCipher(t, defaultCipherName, wrappedCipher{Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))})
+    installCipher(t, defaultCipherName, wrappedCipher{Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})})
 
     stored, valueErr := EncryptedString("an ordinary iban").Value()
     if nil != valueErr {
@@ -1036,7 +1037,7 @@ func TestEncryptedString_APlaintextThroughAWrappedCipherIsSealed(t *testing.T) {
 
 func TestCipher_DecryptRefusesAKeyIdOutsideTheGrammarWithoutAskingTheProvider(t *testing.T) {
     provider := &countingKeyProvider{KeyProvider: NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})}
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
 
     for _, keyId := range []string{strings.Repeat("k", 4000), "key id", ""} {
         _, decryptErr := cipherInstance.Decrypt(markerPrefix + keyId + ":c2VhbGVkLXBheWxvYWQtb2YtZW5vdWdoLWxlbmd0aA")
@@ -1063,7 +1064,7 @@ func TestCipher_DecryptRefusesAKeyIdOutsideTheGrammarWithoutAskingTheProvider(t 
 func newBindingCipher(t *testing.T) *aes256Cipher {
     t.Helper()
 
-    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})).(*aes256Cipher)
+    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{}).(*aes256Cipher)
 }
 
 func TestSealAssociatedData_Layout(t *testing.T) {
@@ -1138,7 +1139,7 @@ func TestCipher_BoundSealOpensUnderItsBindingAlone(t *testing.T) {
 }
 
 func TestCipher_BoundSealAuthenticatesItsKeyId(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v1copy": newKey(1)}})).(*aes256Cipher)
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v1copy": newKey(1)}}), CipherConfig{}).(*aes256Cipher)
 
     bound, _ := cipherInstance.sealBoundValue("alice@example.com", sealBinding{label: "users.email"}, false)
     unbound, _ := cipherInstance.sealValue("alice@example.com", false)
@@ -1313,7 +1314,7 @@ func sealedKeyId(t *testing.T, cipherInstance Cipher, sealed string) string {
 }
 
 func TestCipher_EncryptUnderANamedKeySealsUnderIt(t *testing.T) {
-    cipherInstance := NewCipher(newMovingCurrentKeyProvider("v2"))
+    cipherInstance := NewCipher(newMovingCurrentKeyProvider("v2"), CipherConfig{})
 
     sealed, sealErr := cipherInstance.Encrypt("secret", EncryptOptions{KeyId: "v1"})
     if nil != sealErr {
@@ -1327,7 +1328,7 @@ func TestCipher_EncryptUnderANamedKeySealsUnderIt(t *testing.T) {
 
 func TestCipher_EncryptWithoutAKeyIdSealsUnderTheCurrentKey(t *testing.T) {
     provider := newMovingCurrentKeyProvider("v1")
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
 
     for _, currentKeyId := range []string{"v1", "v2"} {
         provider.currentKeyId = currentKeyId
@@ -1350,7 +1351,7 @@ func TestCipher_EncryptWithoutAKeyIdSealsUnderTheCurrentKey(t *testing.T) {
 }
 
 func TestCipher_EncryptDeterministicUnderANamedKeyIsStableAndUnderIt(t *testing.T) {
-    cipherInstance := NewCipher(newMovingCurrentKeyProvider("v2"))
+    cipherInstance := NewCipher(newMovingCurrentKeyProvider("v2"), CipherConfig{})
 
     first, firstErr := cipherInstance.EncryptDeterministic("secret", EncryptOptions{KeyId: "v1"})
     second, secondErr := cipherInstance.EncryptDeterministic("secret", EncryptOptions{KeyId: "v1"})

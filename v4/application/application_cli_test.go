@@ -580,12 +580,10 @@ func TestBootCli_TheRegisteredContainerCommandDescribesTheApplicationsContainer(
 
     buffer := &bytes.Buffer{}
     dispatchErr := cli.DispatchCommand(
-        context.Background(),
-        containerCommand,
         runtime.NewRun(context.Background(), scope),
+        containerCommand,
         []string{"debug:container", "--format=json"},
-        buffer,
-        cli.DispatchOptions{},
+        cli.DispatchOptions{Writer: buffer},
     )
     if nil != dispatchErr {
         t.Fatalf("expected the registered command to run, got %v", dispatchErr)

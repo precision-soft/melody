@@ -22,6 +22,7 @@ import (
     "github.com/precision-soft/melody/v4/http/middleware"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/httpkernelseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -139,14 +140,14 @@ func (instance *Application) registerKernelHttpListeners() {
     eventDispatcher := instance.kernel.EventDispatcher()
 
     if true == instance.kernel.DebugMode() {
-        http.RegisterKernelHttpProfilerListener(eventDispatcher)
+        http.RegisterKernelHttpProfilerListener(bootseam.NewToken(), eventDispatcher)
     }
 
-    http.RegisterKernelResponseNormalizerListener(eventDispatcher)
-    http.RegisterKernelTerminateAccessLogListener(eventDispatcher, instance.applicationConfig.AccessLog)
+    http.RegisterKernelResponseNormalizerListener(bootseam.NewToken(), eventDispatcher)
+    http.RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), eventDispatcher, instance.applicationConfig.AccessLog)
 
     if nil != instance.httpMiddlewares && nil != instance.httpMiddlewares.securityHeaders {
-        middleware.RegisterSecurityHeadersResponseListener(eventDispatcher, instance.httpMiddlewares.securityHeaders)
+        middleware.RegisterSecurityHeadersResponseListener(bootseam.NewToken(), eventDispatcher, instance.httpMiddlewares.securityHeaders)
     }
 }
 

@@ -59,7 +59,7 @@ func TestSecondFactorBudget_ReleaseGivesTheAccountItsBudgetBack(t *testing.T) {
         _, _ = budget.Authenticate(withItsRuntime(budgetRequestWithHeader(t, "secret", melodysecurity.DefaultTotpCodeHeaderName)))
     }
 
-    if releaseErr := budget.Release(plainRequest(t).RuntimeInstance(), "user-editor"); nil != releaseErr {
+    if releaseErr := budget.Release(plainRequest(t).Runtime(), "user-editor"); nil != releaseErr {
         t.Fatalf("unexpected release failure: %v", releaseErr)
     }
 
@@ -78,7 +78,7 @@ func TestSecondFactorBudget_KeepsOneBudgetPerAccount(t *testing.T) {
     other := passwordRequest(t, "admin", "secret")
     other.HttpRequest().Header.Set(melodysecurity.DefaultTotpCodeHeaderName, "123456")
 
-    if _, authenticateErr := budget.Authenticate(other.RuntimeInstance(), other); nil != authenticateErr {
+    if _, authenticateErr := budget.Authenticate(other.Runtime(), other); nil != authenticateErr {
         t.Fatalf("expected another account's code read while the editor's budget is spent, got %v", authenticateErr)
     }
 }
@@ -114,7 +114,7 @@ func TestSecondFactorBudget_AFailedReleaseIsReturned(t *testing.T) {
     resetErr := melodyexception.MarkInfrastructureFailure(errors.New("connection refused"))
     limiter := &scriptedRuntimeLimiter{t: t, allowed: true, resetErr: resetErr}
 
-    releaseErr := budgetOverPasswordWithLimiter(limiter).Release(plainRequest(t).RuntimeInstance(), "user-editor")
+    releaseErr := budgetOverPasswordWithLimiter(limiter).Release(plainRequest(t).Runtime(), "user-editor")
     if false == errors.Is(releaseErr, resetErr) {
         t.Fatalf("expected the limiter's reset failure returned, got %v", releaseErr)
     }
@@ -127,10 +127,10 @@ func TestSecondFactorBudget_AFailedReleaseIsReturned(t *testing.T) {
 func TestSecondFactorBudget_AnOpenLimiterThatCannotBeReadIsJournaled(t *testing.T) {
     journal := &budgetJournalLogger{Logger: melodylogging.NewNopLogger()}
     request := budgetRequestWithHeader(t, "secret", melodysecurity.DefaultTotpCodeHeaderName)
-    request.RuntimeInstance().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
+    request.Runtime().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
 
     limiter := &scriptedRuntimeLimiter{t: t, allowed: true, allowErr: errors.New("connection refused")}
-    if _, authenticateErr := budgetOverPasswordWithLimiter(limiter).Authenticate(request.RuntimeInstance(), request); nil != authenticateErr {
+    if _, authenticateErr := budgetOverPasswordWithLimiter(limiter).Authenticate(request.Runtime(), request); nil != authenticateErr {
         t.Fatalf("expected the fail-open budget to let the code be read, got %v", authenticateErr)
     }
 

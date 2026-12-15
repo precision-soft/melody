@@ -6,7 +6,10 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-func NewOpaqueTokenValidator(store securitycontract.TokenStore) *OpaqueTokenValidator {
+/* OpaqueTokenValidatorConfig is empty; it keeps the constructor open to a later option. */
+type OpaqueTokenValidatorConfig struct{}
+
+func NewOpaqueTokenValidator(store securitycontract.TokenStore, config OpaqueTokenValidatorConfig) *OpaqueTokenValidator {
     if true == exception.IsNil(store) {
         exception.Panic(exception.NewError("token store is nil", nil, nil))
     }

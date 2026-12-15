@@ -71,10 +71,15 @@ type ForbiddenCharacter struct {
     Reason    string
 }
 
-var CrontabForbiddenCharacters = []ForbiddenCharacter{
+var crontabForbiddenCharacters = []ForbiddenCharacter{
     {Character: '%', Reason: "reserved by crontab as a line-continuation character (translated to a newline before the shell sees it); remove it at the source"},
     {Character: '\n', Reason: "terminates the crontab line; a literal newline inside a token splits one entry into multiple invalid lines"},
     {Character: '\r', Reason: "terminates the crontab line on many cron daemons; remove it before passing the token to the generator"},
+}
+
+/* CrontabForbiddenCharacters answers a copy of the characters a crontab line refuses, so no caller can shorten the list the generator checks. */
+func CrontabForbiddenCharacters() []ForbiddenCharacter {
+    return append(make([]ForbiddenCharacter, 0, len(crontabForbiddenCharacters)), crontabForbiddenCharacters...)
 }
 
 func ValidateNoForbiddenCharacters(tokens []string, forbidden []ForbiddenCharacter, context string) error {
@@ -115,7 +120,7 @@ func ValidateUserField(label string, value string) error {
 
     return ValidateNoForbiddenCharacters(
         []string{value},
-        CrontabForbiddenCharacters,
+        crontabForbiddenCharacters,
         label,
     )
 }

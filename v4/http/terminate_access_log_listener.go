@@ -8,6 +8,7 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -38,7 +39,9 @@ func AccessLogMaxFieldBytesRule() bound.Rule[int] {
 }
 
 /* RegisterKernelTerminateAccessLogListener adds the access log listener under the config, none under Disabled; a MaxFieldBytes outside its rule panics naming the field. */
-func RegisterKernelTerminateAccessLogListener(eventDispatcher eventcontract.EventDispatcher, config AccessLogConfig) {
+func RegisterKernelTerminateAccessLogListener(token bootseam.Token, eventDispatcher eventcontract.EventDispatcher, config AccessLogConfig) {
+    token.MustBeValid("http.RegisterKernelTerminateAccessLogListener")
+
     maxFieldBytes, maxFieldBytesErr := bound.Resolve(config.MaxFieldBytes, accessLogMaxFieldBytesRule)
     if nil != maxFieldBytesErr {
         exception.Panic(exception.FromError(maxFieldBytesErr))

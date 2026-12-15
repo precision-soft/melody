@@ -23,7 +23,7 @@ type failingClaimRepository struct {
     claims       int
 }
 
-func (instance *failingClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *failingClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     instance.claims++
 
     if 0 < instance.failuresLeft {
@@ -32,7 +32,7 @@ func (instance *failingClaimRepository) ClaimDueMessages(runtimeInstance contain
         return nil, errors.New("repository down")
     }
 
-    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, limit, visibility, options)
+    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, options)
 }
 
 func runRelayCommand(t *testing.T, runtimeInstance containercontract.Runtime, relay *Relay, arguments []string) error {
@@ -50,7 +50,7 @@ func runRelayCommandWith(t *testing.T, runtimeInstance containercontract.Runtime
 
     capturing := &capturingCommand{Command: relayCommand, runtimeInstance: runtimeInstance}
 
-    if commandErr := melodycli.DispatchCommand(context.Background(), capturing, runtimeInstance, append([]string{relayCommand.Name()}, arguments...), io.Discard, melodycli.DispatchOptions{}); nil != commandErr {
+    if commandErr := melodycli.DispatchCommand(runtimeInstance, capturing, append([]string{relayCommand.Name()}, arguments...), melodycli.DispatchOptions{Writer: io.Discard}); nil != commandErr {
         t.Fatalf("unexpected command run error: %v", commandErr)
     }
 
@@ -174,7 +174,7 @@ func TestRelayCommand_RetriesRelayResolutionWithBackoff(t *testing.T) {
 
     capturing := &capturingCommand{Command: relayCommand, runtimeInstance: runtimeInstance}
 
-    if commandErr := melodycli.DispatchCommand(context.Background(), capturing, runtimeInstance, []string{relayCommand.Name(), "--limit", "3", "--interval", "1ms"}, io.Discard, melodycli.DispatchOptions{}); nil != commandErr {
+    if commandErr := melodycli.DispatchCommand(runtimeInstance, capturing, []string{relayCommand.Name(), "--limit", "3", "--interval", "1ms"}, melodycli.DispatchOptions{Writer: io.Discard}); nil != commandErr {
         t.Fatalf("unexpected command run error: %v", commandErr)
     }
 
@@ -230,7 +230,7 @@ func TestRelayCommand_RefusesADurationFlagThatIsNotAPositiveDurationAtTheParse(t
             relayCommand := NewRelayCommand(RelayCommandConfig{})
             capturing := &capturingCommand{Command: relayCommand, runtimeInstance: relayTestRuntime()}
 
-            commandErr := melodycli.DispatchCommand(context.Background(), capturing, capturing.runtimeInstance, []string{relayCommand.Name(), "--" + flagName, value, "--limit", "1"}, io.Discard, melodycli.DispatchOptions{})
+            commandErr := melodycli.DispatchCommand(capturing.runtimeInstance, capturing, []string{relayCommand.Name(), "--" + flagName, value, "--limit", "1"}, melodycli.DispatchOptions{Writer: io.Discard})
             if nil == commandErr || false == strings.Contains(commandErr.Error(), expected) || false == strings.Contains(commandErr.Error(), "-"+flagName) {
                 t.Fatalf("expected --%s %q refused at the parse with %q, got %v", flagName, value, expected, commandErr)
             }
@@ -304,7 +304,7 @@ func TestRelayCommand_RefusesADurationFlagWithNothingAfterTheSign(t *testing.T) 
         relayCommand := NewRelayCommand(RelayCommandConfig{})
         capturing := &capturingCommand{Command: relayCommand, runtimeInstance: relayTestRuntime()}
 
-        commandErr := melodycli.DispatchCommand(context.Background(), capturing, capturing.runtimeInstance, []string{relayCommand.Name(), "--" + flagName + "=", "--" + RelayLimitFlagName, "1"}, io.Discard, melodycli.DispatchOptions{})
+        commandErr := melodycli.DispatchCommand(capturing.runtimeInstance, capturing, []string{relayCommand.Name(), "--" + flagName + "=", "--" + RelayLimitFlagName, "1"}, melodycli.DispatchOptions{Writer: io.Discard})
         if nil == commandErr || false == strings.Contains(commandErr.Error(), "flag needs an argument: --"+flagName+"=") {
             t.Fatalf("expected --%s= refused at the parse naming the flag, got %v", flagName, commandErr)
         }
@@ -433,12 +433,12 @@ type cancellationEchoRepository struct {
     fakeRepository
 }
 
-func (instance *cancellationEchoRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *cancellationEchoRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     if nil != runtimeInstance.Context().Err() {
         return nil, fmt.Errorf("claim aborted: %w", runtimeInstance.Context().Err())
     }
 
-    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, limit, visibility, options)
+    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, options)
 }
 
 var _ clicontract.Command = (*capturingCommand)(nil)
@@ -549,7 +549,7 @@ type cyclicClaimRepository struct {
     fakeRepository
 }
 
-func (instance *cyclicClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *cyclicClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     return nil, newCyclicChainError()
 }
 
@@ -585,7 +585,7 @@ func TestRelayCommand_ResolvesTheLazyRelayUnderTheRelayRuntime(t *testing.T) {
     relayCommand := NewRelayCommand(RelayCommandConfig{})
     capturing := &capturingCommand{Command: relayCommand, runtimeInstance: runtimeInstance}
 
-    if commandErr := melodycli.DispatchCommand(context.Background(), capturing, runtimeInstance, []string{relayCommand.Name(), "--limit", "1", "--interval", "1ms"}, io.Discard, melodycli.DispatchOptions{}); nil != commandErr {
+    if commandErr := melodycli.DispatchCommand(runtimeInstance, capturing, []string{relayCommand.Name(), "--limit", "1", "--interval", "1ms"}, melodycli.DispatchOptions{Writer: io.Discard}); nil != commandErr {
         t.Fatalf("unexpected command run error: %v", commandErr)
     }
 
@@ -619,7 +619,7 @@ type scriptedClaimRepository struct {
     claimedAt []time.Time
 }
 
-func (instance *scriptedClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *scriptedClaimRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     index := len(instance.claimedAt)
     instance.claimedAt = append(instance.claimedAt, time.Now())
 
@@ -627,7 +627,7 @@ func (instance *scriptedClaimRepository) ClaimDueMessages(runtimeInstance contai
         return nil, errors.New("repository down")
     }
 
-    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, limit, visibility, options)
+    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, options)
 }
 
 func TestRelayCommand_TheErrorBackoffGrowsOverConsecutiveFailuresAndASuccessResetsIt(t *testing.T) {

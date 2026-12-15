@@ -20,8 +20,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* SplitterConfig declares the replicas a splitter reads from and how it judges them; see the README. */
-type SplitterConfig struct {
+/* ReadWriteSplitterConfig declares the replicas a splitter reads from and how it judges them; see the README. */
+type ReadWriteSplitterConfig struct {
     ReplicaNames         []string
     ReplicaRetryInterval bound.Duration
 
@@ -40,20 +40,20 @@ type SplitterConfig struct {
 
 /* long enough that a dead replica does not cost every read a connect timeout, short enough that a recovered one takes reads back promptly */
 var splitterReplicaRetryIntervalRule = bound.Rule[time.Duration]{
-    Name:    "SplitterConfig.ReplicaRetryInterval",
+    Name:    "ReadWriteSplitterConfig.ReplicaRetryInterval",
     Default: 5 * time.Second,
     Minimum: bound.TimeoutMinimum,
 }
 
 /* a healthy replica answers a ping in milliseconds, so a second tells a dead one apart without holding the probe on the driver's timeouts */
 var splitterProbeTimeoutRule = bound.Rule[time.Duration]{
-    Name:    "SplitterConfig.ProbeTimeout",
+    Name:    "ReadWriteSplitterConfig.ProbeTimeout",
     Default: time.Second,
     Minimum: bound.TimeoutMinimum,
 }
 
 /* NewReadWriteSplitter routes writes to the primary and reads round-robin over the replicas; see the README. */
-func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config SplitterConfig) *ReadWriteSplitter {
+func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config ReadWriteSplitterConfig) *ReadWriteSplitter {
     if nil == registry {
         exception.Panic(exception.NewError("read/write splitter registry is nil", nil, nil))
     }
@@ -73,7 +73,7 @@ func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config 
         }
 
         if false == registry.HasProviderDefinition(replicaName) {
-            exception.Panic(exception.NewError("read/write splitter replica names no provider definition of the registry", map[string]any{"replica": replicaName, "index": index, "field": "SplitterConfig.ReplicaNames"}, ErrProviderDefinitionNotFound))
+            exception.Panic(exception.NewError("read/write splitter replica names no provider definition of the registry", map[string]any{"replica": replicaName, "index": index, "field": "ReadWriteSplitterConfig.ReplicaNames"}, ErrProviderDefinitionNotFound))
         }
     }
 
@@ -105,7 +105,7 @@ func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config 
 
     for _, replicaName := range replicaNames {
         if _, isProber := registry.providerOf(replicaName).(ConnectionProber); false == isProber {
-            exception.Panic(exception.NewError(ErrReplicaProviderCannotProbe.Error(), map[string]any{"replica": replicaName, "field": "SplitterConfig.ReplicaNames"}, ErrReplicaProviderCannotProbe))
+            exception.Panic(exception.NewError(ErrReplicaProviderCannotProbe.Error(), map[string]any{"replica": replicaName, "field": "ReadWriteSplitterConfig.ReplicaNames"}, ErrReplicaProviderCannotProbe))
         }
     }
 
@@ -288,7 +288,7 @@ func (instance *ReadWriteSplitter) dialReplica(runtimeInstance containercontract
 func backgroundDialRuntime(runtimeInstance containercontract.Runtime) (containercontract.Runtime, func()) {
     dialContext := context.WithoutCancel(runtimeInstance.Context())
 
-    childRuntime, childErr := runtime.NewChildRun(runtimeInstance, dialContext)
+    childRuntime, childErr := runtime.NewChildRun(dialContext, runtimeInstance)
     if nil != childErr {
         return runtime.WithContext(runtimeInstance, dialContext), func() {}
     }
@@ -356,7 +356,7 @@ func (instance *ReadWriteSplitter) primaryInPlaceOf(runtimeInstance containercon
             map[string]any{
                 "replica": readerName,
                 "primary": instance.primaryName,
-                "field":   "SplitterConfig.PrimaryFallbackDisabled",
+                "field":   "ReadWriteSplitterConfig.PrimaryFallbackDisabled",
             },
             replicaErr,
         ), replicaErr)
@@ -665,9 +665,9 @@ func (instance *ReadWriteSplitter) pingReplica(replicaName string, database *bun
         return
     }
 
-    instance.rememberUnreachable(replicaName, DatabaseUnreachable(exception.NewError(
+    instance.rememberUnreachable(replicaName, MarkDatabaseUnreachable(exception.NewError(
         "read replica did not answer its probe",
-        map[string]any{"replica": replicaName, "probeTimeout": instance.probeTimeout.String(), "field": "SplitterConfig.ProbeTimeout"},
+        map[string]any{"replica": replicaName, "probeTimeout": instance.probeTimeout.String(), "field": "ReadWriteSplitterConfig.ProbeTimeout"},
         pingErr,
     )), false)
 }

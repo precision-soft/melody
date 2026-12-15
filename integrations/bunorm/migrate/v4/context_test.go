@@ -33,8 +33,8 @@ func TestEffectiveConfig_DerivesPrefixAndManagerFromTheContextName(t *testing.T)
     }
 
     defaults := resolvedDefaultOptions
-    if defaults.ManagerRegistryServiceId != resolved.ManagerRegistryServiceId {
-        t.Fatalf("expected the default registry service id, got: %s", resolved.ManagerRegistryServiceId)
+    if defaults.ManagerRegistryServiceName != resolved.ManagerRegistryServiceName {
+        t.Fatalf("expected the default registry service id, got: %s", resolved.ManagerRegistryServiceName)
     }
 
     if defaults.ManagerFlagName != resolved.ManagerFlagName {
@@ -44,15 +44,15 @@ func TestEffectiveConfig_DerivesPrefixAndManagerFromTheContextName(t *testing.T)
 
 func TestEffectiveConfig_InheritsFromBaseOptions(t *testing.T) {
     base := CommandConfig{
-        ManagerRegistryServiceId: "service.database.registry.custom",
-        ManagerFlagName:          "database",
-        CommandPrefix:            "orm",
+        ManagerRegistryServiceName: "service.database.registry.custom",
+        ManagerFlagName:            "database",
+        CommandPrefix:              "orm",
     }
 
     resolved := effectiveConfig(ContextConfig{Name: "apiaccess"}, base)
 
-    if "service.database.registry.custom" != resolved.ManagerRegistryServiceId {
-        t.Fatalf("expected the base registry service id, got: %s", resolved.ManagerRegistryServiceId)
+    if "service.database.registry.custom" != resolved.ManagerRegistryServiceName {
+        t.Fatalf("expected the base registry service id, got: %s", resolved.ManagerRegistryServiceName)
     }
 
     if "database" != resolved.ManagerFlagName {
@@ -68,16 +68,16 @@ func TestEffectiveConfig_ExplicitContextOptionsWin(t *testing.T) {
     contextConfig := ContextConfig{
         Name: "platform",
         Command: CommandConfig{
-            ManagerRegistryServiceId: "service.database.registry.platform",
-            CommandPrefix:            "platform-db",
-            ManagerName:              "platform-primary",
+            ManagerRegistryServiceName: "service.database.registry.platform",
+            CommandPrefix:              "platform-db",
+            ManagerName:                "platform-primary",
         },
     }
 
     resolved := effectiveConfig(contextConfig, CommandConfig{CommandPrefix: "orm"})
 
-    if "service.database.registry.platform" != resolved.ManagerRegistryServiceId {
-        t.Fatalf("expected the explicit registry service id, got: %s", resolved.ManagerRegistryServiceId)
+    if "service.database.registry.platform" != resolved.ManagerRegistryServiceName {
+        t.Fatalf("expected the explicit registry service id, got: %s", resolved.ManagerRegistryServiceName)
     }
 
     if "platform-db" != resolved.CommandPrefix {

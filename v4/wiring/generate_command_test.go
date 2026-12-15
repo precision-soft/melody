@@ -140,12 +140,10 @@ func runGenerateCommand(
     }
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        command,
         runtimeInstance,
+        command,
         append([]string{command.Name()}, arguments...),
-        output,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: output},
     )
 
     written := output.String()
@@ -574,12 +572,10 @@ func TestGenerateCommand_TheStdoutModeJournalsTheReportAndPrintsTheSourceAlone(t
     output := &bytes.Buffer{}
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        command,
         runtimeInstance,
+        command,
         []string{command.Name(), "--report-excluded"},
-        output,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: output},
     )
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)
@@ -618,12 +614,10 @@ func TestGenerateCommand_TheStdoutModeJournalsTheCoverageLossesAboveAWarningThre
     )
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        command,
         runtimeInstance,
+        command,
         []string{command.Name(), "--report-excluded"},
-        &bytes.Buffer{},
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: &bytes.Buffer{}},
     )
     if nil != runErr {
         t.Fatalf("expected the generation to succeed, got %v", runErr)

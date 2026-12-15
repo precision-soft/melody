@@ -57,7 +57,7 @@ func TestNewJwtSecretKeySet_CopiesTheSecret(t *testing.T) {
     })
 
     keySet := NewJwtSecretKeySet(secret, JwtSecretKeySetConfig{})
-    validator := NewJwtTokenValidator(keySet, JwtConfig{})
+    validator := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{})
 
     for index := range secret {
         secret[index] = 0
@@ -93,7 +93,7 @@ func TestJwtSecretKeySet_AnswersItsKeyWhateverTheKeyId(t *testing.T) {
         "sub": "user-1",
         "exp": time.Now().Add(time.Hour).Unix(),
     })
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), tokenString); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString); nil != validateErr {
         t.Fatalf("expected a token naming a kid verified against the one secret, got %v", validateErr)
     }
 }

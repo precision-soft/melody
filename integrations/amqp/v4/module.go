@@ -103,10 +103,16 @@ func refuseABootModeWithoutAConnectionBuiltAtBoot(config ModuleConfig) {
 
 /* declared whatever the dsn, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(PlaintextDsnBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNamePlaintextDsn, applicationcontract.BootWarningConfig{})
 }
 
-func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     if true == instance.config.DeadLetterReplayCommand.Disabled {
         return nil
     }

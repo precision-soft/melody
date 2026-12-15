@@ -19,6 +19,7 @@ import (
     "github.com/precision-soft/melody/v4/event"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -87,7 +88,7 @@ func TestRegisterKernelTerminateAccessLogListener_RecordsTheRequestItCompleted(t
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodPost, "/articles?draft=1&token=super-secret", nil)
     httpRequest.Host = "api.example.com"
@@ -155,7 +156,7 @@ func TestRegisterKernelTerminateAccessLogListener_PrefersTheSchemeTheKernelResol
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/articles", nil)
     httpRequest.Header.Set("X-Forwarded-Proto", "https")
@@ -188,7 +189,7 @@ func TestRegisterKernelTerminateAccessLogListener_FallsBackToTheUntrustedSchemeD
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/articles", nil)
     httpRequest.Header.Set("X-Forwarded-Proto", "https")
@@ -218,7 +219,7 @@ func TestRegisterKernelTerminateAccessLogListener_DetectsTlsFromTheConnection(t 
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/articles", nil)
     httpRequest.TLS = &tls.ConnectionState{}
@@ -248,7 +249,7 @@ func TestRegisterKernelTerminateAccessLogListener_IgnoresAForeignPayload(t *test
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     if _, dispatchErr := dispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelTerminate, "not a terminate event"); nil != dispatchErr {
         t.Fatalf("expected a foreign payload to be ignored, got: %v", dispatchErr)
@@ -264,7 +265,7 @@ func TestRegisterKernelTerminateAccessLogListener_RecordsAZeroStatusWithoutAResp
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     terminateEvent := NewKernelTerminateEvent(
         runtimeInstance,
@@ -301,7 +302,7 @@ func TestRegisterKernelTerminateAccessLogListener_RecordsARequestWhoseAttributes
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     var typedNilResponse *Response
     terminateEvent := NewKernelTerminateEvent(
@@ -325,7 +326,7 @@ func TestRegisterKernelTerminateAccessLogListener_RedactsEveryQueryValue(t *test
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/reset?apiKey=live-credential&next=/home", nil)
     melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(httpRequest)
@@ -367,7 +368,7 @@ func TestRegisterKernelTerminateAccessLogListener_RedactsTheQueryOfTheReferer(t 
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/articles", nil)
     httpRequest.Header.Set("Referer", "https://example.com/reset?token=super-secret#state=other-secret")
@@ -398,7 +399,7 @@ func TestRegisterKernelTerminateAccessLogListener_BoundsEveryRequestSuppliedFiel
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
     longText := strings.Repeat("a", 4096)
 
@@ -439,7 +440,7 @@ func dispatchLongAccessLogRequest(t *testing.T, config AccessLogConfig) (logging
     runtimeInstance := newAccessLogRuntime(recordingLogger)
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, config)
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, config)
 
     longText := strings.Repeat("a", 4096)
 
@@ -506,7 +507,7 @@ func TestRegisterKernelTerminateAccessLogListener_DisabledRegistersNoListener(t 
     }
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{Disabled: true})
+    RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{Disabled: true})
     if registeredEvents := dispatcher.RegisteredEvents(); 0 != len(registeredEvents) {
         t.Fatalf("expected no listener under Disabled, got %v", registeredEvents)
     }
@@ -522,7 +523,7 @@ func TestRegisterKernelTerminateAccessLogListener_RefusesAMaxFieldBytesBelowOneN
                 }
             }()
 
-            RegisterKernelTerminateAccessLogListener(event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), AccessLogConfig{Disabled: disabled, MaxFieldBytes: bound.Of(0)})
+            RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), AccessLogConfig{Disabled: disabled, MaxFieldBytes: bound.Of(0)})
         }()
     }
 

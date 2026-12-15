@@ -63,9 +63,7 @@ func (instance *BearerTokenSource) Resolve(
         }
 
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
-            logger.Info("bearer token rejected", exception.LogContext(validateErr, exception.LogContextOptions{}))
-        }
+        logger.Info("bearer token rejected", exception.LogContext(validateErr, exception.LogContextOptions{}))
 
         return NewRefusedCredentialToken(), nil
     }
@@ -78,9 +76,7 @@ func (instance *BearerTokenSource) Resolve(
             }
 
             logger := logging.LoggerFromRuntime(runtimeInstance)
-            if nil != logger {
-                logger.Info("bearer token enrichment failed", exception.LogContext(enrichErr, exception.LogContextOptions{}))
-            }
+            logger.Info("bearer token enrichment failed", exception.LogContext(enrichErr, exception.LogContextOptions{}))
 
             return NewAnonymousToken(), nil
         }

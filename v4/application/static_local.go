@@ -23,12 +23,12 @@ func newStaticFileServerConfig(
     _ = embeddedPublicFiles
 
     staticConfig := static.Config{
-        Mode:             static.ModeFilesystem,
-        PublicDirectory:  configuration.Http().PublicDirectory(),
-        IndexFile:        configuration.Http().StaticIndexFile(),
-        CacheDisabled:    configuration.Http().StaticCacheDisabled(),
-        ExcludedPathList: configuration.Http().StaticExcludedPaths(),
-        Root:             configuration.Kernel().ProjectDirectory(),
+        Mode:            static.ModeFilesystem,
+        PublicDirectory: configuration.Http().PublicDirectory(),
+        IndexFile:       configuration.Http().StaticIndexFile(),
+        CacheDisabled:   configuration.Http().StaticCacheDisabled(),
+        ExcludedPaths:   configuration.Http().StaticExcludedPaths(),
+        Root:            configuration.Kernel().ProjectDirectory(),
     }
 
     /* the file server refuses a max age beside CacheDisabled */

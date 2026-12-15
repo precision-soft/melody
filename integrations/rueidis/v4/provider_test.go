@@ -578,7 +578,7 @@ func TestProviderPing_RunsUnderTheCallersContextAlone(t *testing.T) {
     recording := &contextRecordingClient{Client: opened.client}
     pingContext := context.WithValue(t.Context(), doneContextCause{}, "the caller's")
 
-    if pingErr := provider.Ping(runtimeOver(pingContext), NewConnection(recording, "melody")); nil != pingErr {
+    if pingErr := provider.Ping(runtimeOver(pingContext), NewConnection(recording, "melody", ConnectionConfig{})); nil != pingErr {
         t.Fatalf("ping: %v", pingErr)
     }
 
@@ -599,7 +599,7 @@ func TestProviderOpen_ANilRuntimeIsRefusedNamingTheDoor(t *testing.T) {
         t.Fatalf("expected the open door named, got %v", openErr)
     }
 
-    pingErr := provider.Ping(nil, NewConnection(&stubClient{}, "melody"))
+    pingErr := provider.Ping(nil, NewConnection(&stubClient{}, "melody", ConnectionConfig{}))
     if nil == pingErr || "rueidis.Provider.Ping" != exceptionContextOf(pingErr)["door"] {
         t.Fatalf("expected the ping door named, got %v", pingErr)
     }

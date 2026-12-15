@@ -28,7 +28,7 @@ func runAmqpCheck(dsn string) {
 
     provider := amqp.NewProvider("melody-e2e-v4", amqp.ProviderConfig{})
     queueName := "melody-e2e-v4-" + strconv.FormatInt(time.Now().UnixNano(), 10)
-    transport := amqp.NewTransport(queueName, registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{DelayBuckets: []time.Duration{amqpRedeliveryDelay}})
+    transport := provider.NewTransport(queueName, registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{DelayBuckets: []time.Duration{amqpRedeliveryDelay}})
 
     teardown := amqpProbeTeardown(dsn, transport, []string{queueName, queueName + ".delay", queueName + ".delay." + strconv.FormatInt(amqpRedeliveryDelay.Milliseconds(), 10) + "ms", queueName + ".dlq"}, []string{queueName + ".dlx"})
     defer teardown()
@@ -113,7 +113,7 @@ func runAmqpCheck(dsn string) {
 }
 
 func replayAmqpDeadLetter(runtimeInstance containercontract.Runtime, provider *amqp.Provider, dsn string, queueName string, registry *amqp.MessageRegistry, teardown func()) {
-    replaying := amqp.NewTransport(queueName, registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{DelayBuckets: []time.Duration{amqpRedeliveryDelay}})
+    replaying := provider.NewTransport(queueName, registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{DelayBuckets: []time.Duration{amqpRedeliveryDelay}})
     defer replaying.CloseWithContext(context.Background())
 
     dryRun, dryRunErr := replaying.ReplayDeadLetters(runtimeInstance, amqp.ReplayDeadLettersOptions{DryRun: true})

@@ -95,7 +95,7 @@ func TestInMemoryStorage_CloseWithContextClosesTheStorage(t *testing.T) {
         t.Fatalf("unexpected close error: %v", closeErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "0123456789abcdef0123456789abcdef", map[string]any{"a": "b"}, bound.Of(time.Minute)); false == errors.Is(saveErr, ErrStorageClosed) {
+    if saveErr := storage.Save(sessionRuntime(), "0123456789abcdef0123456789abcdef", map[string]any{"a": "b"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); false == errors.Is(saveErr, ErrStorageClosed) {
         t.Fatalf("expected a closed storage to refuse a save, got %v", saveErr)
     }
 }
@@ -108,7 +108,7 @@ func TestInMemoryStorage_ANilCloseContextWaitsWithoutADeadline(t *testing.T) {
         t.Fatalf("expected a nil context to close without a deadline, got %v", closeErr)
     }
 
-    if _, _, loadErr := storage.Load(sessionRuntime(), "session"); nil == loadErr {
+    if _, loadErr := storage.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{}); nil == loadErr {
         t.Fatal("expected the storage closed")
     }
 }
@@ -171,7 +171,7 @@ func TestInMemoryStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
     initialData := map[string]any{
         "counter": 0,
     }
-    if saveErr := storage.Save(sessionRuntime(), sessionId, initialData, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), sessionId, initialData, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -191,6 +191,7 @@ func TestInMemoryStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
                         "worker":  strconv.Itoa(writerId),
                     },
                     bound.Of(time.Minute),
+                    sessioncontract.SaveOptions{},
                 )
             }
         }(writerIndex)
@@ -201,7 +202,8 @@ func TestInMemoryStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
         go func() {
             defer waitGroup.Done()
             for index := 0; index < iterations; index++ {
-                loaded, _, loadErr := storage.Load(sessionRuntime(), sessionId)
+                loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+                loaded := loadResult.Values
                 if nil != loadErr {
                     t.Errorf("load error: %v", loadErr)
                     return
@@ -221,13 +223,14 @@ func TestInMemoryStorage_SaveDeepCopiesNestedMaps(t *testing.T) {
     defer storage.CloseWithContext(context.Background())
 
     input := map[string]any{"profile": map[string]any{"name": "original"}}
-    if saveErr := storage.Save(sessionRuntime(), "session", input, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session", input, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save failed: %v", saveErr)
     }
 
     input["profile"].(map[string]any)["name"] = "mutated"
 
-    loaded, _, loadErr := storage.Load(sessionRuntime(), "session")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{})
+    loaded := loadResult.Values
     if nil != loadErr {
         t.Fatalf("load failed: %v", loadErr)
     }
@@ -241,11 +244,12 @@ func TestInMemoryStorage_LoadDeepCopiesNestedMaps(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "session", map[string]any{"profile": map[string]any{"name": "original"}}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session", map[string]any{"profile": map[string]any{"name": "original"}}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save failed: %v", saveErr)
     }
 
-    loaded, _, loadErr := storage.Load(sessionRuntime(), "session")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{})
+    loaded := loadResult.Values
     if nil != loadErr {
         t.Fatalf("load failed: %v", loadErr)
     }
@@ -256,7 +260,8 @@ func TestInMemoryStorage_LoadDeepCopiesNestedMaps(t *testing.T) {
     }
     nested["name"] = "mutated"
 
-    reloaded, _, reloadErr := storage.Load(sessionRuntime(), "session")
+    loadResult, reloadErr := storage.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{})
+    reloaded := loadResult.Values
     if nil != reloadErr {
         t.Fatalf("reload failed: %v", reloadErr)
     }
@@ -270,18 +275,20 @@ func TestInMemoryStorage_LoadDeepCopiesSlicesOfMaps(t *testing.T) {
     store := NewInMemoryStorage(InMemoryStorageConfig{})
     defer store.CloseWithContext(context.Background())
 
-    if saveErr := store.Save(sessionRuntime(), "session", map[string]any{"permissions": []any{map[string]any{"action": "read"}}}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := store.Save(sessionRuntime(), "session", map[string]any{"permissions": []any{map[string]any{"action": "read"}}}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save failed: %v", saveErr)
     }
 
-    loaded, _, loadErr := store.Load(sessionRuntime(), "session")
+    loadResult, loadErr := store.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{})
+    loaded := loadResult.Values
     if nil != loadErr {
         t.Fatalf("load failed: %v", loadErr)
     }
 
     loaded["permissions"].([]any)[0].(map[string]any)["action"] = "write"
 
-    reloaded, _, reloadErr := store.Load(sessionRuntime(), "session")
+    loadResult, reloadErr := store.Load(sessionRuntime(), "session", sessioncontract.LoadOptions{})
+    reloaded := loadResult.Values
     if nil != reloadErr {
         t.Fatalf("reload failed: %v", reloadErr)
     }
@@ -300,7 +307,7 @@ func TestInMemoryStorage_LoadDoesNotDeleteConcurrentlySavedEntry(t *testing.T) {
     const loaders = 6
 
     for iteration := 0; iteration < 20000; iteration++ {
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"v": "expired"}, bound.Of(time.Second)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"v": "expired"}, bound.Of(time.Second), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("seed save failed: %v", saveErr)
         }
 
@@ -314,19 +321,21 @@ func TestInMemoryStorage_LoadDoesNotDeleteConcurrentlySavedEntry(t *testing.T) {
             go func() {
                 defer wait.Done()
                 <-start
-                storage.Load(sessionRuntime(), sessionId)
+                storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
             }()
         }
         go func() {
             defer wait.Done()
             <-start
-            storage.Save(sessionRuntime(), sessionId, map[string]any{"v": "fresh"}, bound.Of(time.Hour))
+            storage.Save(sessionRuntime(), sessionId, map[string]any{"v": "fresh"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
         }()
 
         close(start)
         wait.Wait()
 
-        data, found, loadErr := storage.Load(sessionRuntime(), sessionId)
+        loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+        found := loadResult.Found
+        data := loadResult.Values
         if nil != loadErr {
             t.Fatalf("iteration %d: final load failed: %v", iteration, loadErr)
         }
@@ -346,11 +355,11 @@ func TestInMemoryStorage_RefusesEveryOperationAfterClose(t *testing.T) {
         t.Fatalf("unexpected error closing the storage: %v", err)
     }
 
-    if _, _, err := storage.Load(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); nil == err {
+    if _, err := storage.Load(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sessioncontract.LoadOptions{}); nil == err {
         t.Fatalf("expected Load to refuse a closed storage")
     }
 
-    if err := storage.Save(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil == err {
+    if err := storage.Save(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil == err {
         t.Fatalf("expected Save to refuse a closed storage")
     }
 
@@ -367,7 +376,8 @@ func TestInMemoryStorage_RefusesAnEmptySessionIdOnEveryOperation(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil == loadErr {
         t.Fatalf("expected Load to refuse an empty id")
     }
@@ -378,7 +388,7 @@ func TestInMemoryStorage_RefusesAnEmptySessionIdOnEveryOperation(t *testing.T) {
         t.Fatalf("expected the load refusal, got %q", loadErr.Error())
     }
 
-    saveErr := storage.Save(sessionRuntime(), "", map[string]any{"k": "v"}, bound.Of(time.Minute))
+    saveErr := storage.Save(sessionRuntime(), "", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{})
     if nil == saveErr || "session id is required in save session" != saveErr.Error() {
         t.Fatalf("expected Save to refuse an empty id, got %v", saveErr)
     }
@@ -393,10 +403,10 @@ func TestInMemoryStorage_Clear_DropsEverySessionAndLeavesTheStorageUsable(t *tes
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
-    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -405,7 +415,8 @@ func TestInMemoryStorage_Clear_DropsEverySessionAndLeavesTheStorageUsable(t *tes
     }
 
     for _, sessionId := range []string{"first", "second"} {
-        _, exists, loadErr := storage.Load(sessionRuntime(), sessionId)
+        loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+        exists := loadResult.Found
         if nil != loadErr {
             t.Fatalf("unexpected load error: %v", loadErr)
         }
@@ -414,11 +425,11 @@ func TestInMemoryStorage_Clear_DropsEverySessionAndLeavesTheStorageUsable(t *tes
         }
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{"k": "v"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{"k": "v"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the storage to stay usable after Clear, got %v", saveErr)
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "after"); false == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "after", sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected a session saved after Clear to be readable")
     }
 }
@@ -477,7 +488,7 @@ func TestInMemoryStorage_TheSweepDoesNotDropASessionRefreshedSinceTheIdsWereRead
     }
     storage.mutex.Unlock()
 
-    if saveErr := storage.Save(sessionRuntime(), "refreshed", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "refreshed", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected error refreshing the session: %v", saveErr)
     }
 
@@ -569,19 +580,22 @@ func TestInMemoryStorage_ExpiryFollowsTheInjectedClock(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{CleanupInterval: bound.Of(time.Minute), Clock: frozenClock})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr || false == exists {
         t.Fatalf("expected the fresh session, got exists=%v err=%v", exists, loadErr)
     }
 
     frozenClock.Advance(2 * time.Hour)
 
-    _, exists, loadErr = storage.Load(sessionRuntime(), "session-1")
+    var loadResult2 sessioncontract.LoadResult
+    loadResult2, loadErr = storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists = loadResult2.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -596,13 +610,14 @@ func TestInMemoryStorage_TheSweepReadsTheInjectedClockNotTheWallClock(t *testing
     storage := NewInMemoryStorage(InMemoryStorageConfig{CleanupInterval: bound.Of(time.Minute), Clock: frozenClock})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
     storage.cleanupExpired()
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -619,13 +634,14 @@ func TestInMemoryStorage_TreatsTheExpiryInstantItselfAsLapsedAtTheDoor(t *testin
     storage := NewInMemoryStorage(InMemoryStorageConfig{CleanupInterval: bound.Of(time.Minute), Clock: frozenClock})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
     frozenClock.TravelTo(frozenTime.Add(time.Hour).Add(-time.Nanosecond))
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -636,7 +652,9 @@ func TestInMemoryStorage_TreatsTheExpiryInstantItselfAsLapsedAtTheDoor(t *testin
 
     frozenClock.TravelTo(frozenTime.Add(time.Hour))
 
-    _, exists, loadErr = storage.Load(sessionRuntime(), "session-1")
+    var loadResult2 sessioncontract.LoadResult
+    loadResult2, loadErr = storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists = loadResult2.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -741,12 +759,12 @@ func TestInMemoryStorage_MaxSessionsRefusesANewIdAtTheCeilingAndKeepsTheStoredOn
     }()
 
     for _, sessionId := range []string{"first", "second"} {
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"key": "value"}, bound.Of(time.Hour)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"key": "value"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
 
-    saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == saveErr || "the in-memory session storage is full" != saveErr.Error() {
         t.Fatalf("expected the new id refused, got %v", saveErr)
     }
@@ -755,11 +773,11 @@ func TestInMemoryStorage_MaxSessionsRefusesANewIdAtTheCeilingAndKeepsTheStoredOn
         t.Fatalf("expected the refusal to name the field, got %v", exception.LogContext(saveErr, exception.LogContextOptions{}))
     }
 
-    if _, found, _ := storage.Load(sessionRuntime(), "third"); true == found {
+    if loadResult, _ := storage.Load(sessionRuntime(), "third", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the refused id not stored")
     }
 
-    if resaveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "other"}, bound.Of(time.Hour)); nil != resaveErr {
+    if resaveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "other"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != resaveErr {
         t.Fatalf("expected a stored id saved at the ceiling, got %v", resaveErr)
     }
 }
@@ -771,31 +789,31 @@ func TestInMemoryStorage_ALapsedSessionFreesItsSlotAtTheCeiling(t *testing.T) {
         _ = storage.CloseWithContext(context.Background())
     }()
 
-    if saveErr := storage.Save(sessionRuntime(), "short", map[string]any{}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "short", map[string]any{}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "long", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "long", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "early", map[string]any{}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "early", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the id refused while nothing lapsed")
     }
 
     frozenClock.Advance(time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "late", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "late", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the lapsed session's slot freed, got %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "fuller", map[string]any{}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "fuller", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the id refused with the table full again")
     }
 
     frozenClock.Advance(59 * time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the sweep's next earliest expiry honoured, got %v", saveErr)
     }
 }
@@ -820,7 +838,7 @@ func TestInMemoryStorage_MaxSessionsResolves(t *testing.T) {
     }
 
     for index := 0; index < 3; index++ {
-        if saveErr := unlimited.Save(sessionRuntime(), fmt.Sprintf("id-%d", index), map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+        if saveErr := unlimited.Save(sessionRuntime(), fmt.Sprintf("id-%d", index), map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -843,7 +861,7 @@ func TestInMemoryStorage_ARefusedFloodDoesNotSweepBeforeAnEntryCanHaveLapsed(t *
     }()
 
     for sessionId, ttl := range map[string]time.Duration{"short": time.Minute, "long": time.Hour} {
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(ttl)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(ttl), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -851,7 +869,7 @@ func TestInMemoryStorage_ARefusedFloodDoesNotSweepBeforeAnEntryCanHaveLapsed(t *
     lapsedBefore := frozenClock.Now().Add(-time.Second)
     storage.sessions["planted"] = inMemorySessionEntry{data: map[string]any{}, expiresAt: &lapsedBefore}
 
-    if saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the id refused")
     }
 
@@ -861,7 +879,7 @@ func TestInMemoryStorage_ARefusedFloodDoesNotSweepBeforeAnEntryCanHaveLapsed(t *
 
     frozenClock.Advance(time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the sweep to free the slots, got %v", saveErr)
     }
 
@@ -876,11 +894,11 @@ func TestInMemoryStorage_ADeletedSessionFreesItsSlotAndAClearEmptiesTheTable(t *
         _ = storage.CloseWithContext(context.Background())
     }()
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{}, bound.UnlimitedDuration()); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the id refused beside a session that never lapses")
     }
 
@@ -888,7 +906,7 @@ func TestInMemoryStorage_ADeletedSessionFreesItsSlotAndAClearEmptiesTheTable(t *
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the deleted session's slot freed, got %v", saveErr)
     }
 
@@ -896,7 +914,7 @@ func TestInMemoryStorage_ADeletedSessionFreesItsSlotAndAClearEmptiesTheTable(t *
         t.Fatalf("unexpected clear error: %v", clearErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the cleared table to admit a session, got %v", saveErr)
     }
 }
@@ -908,19 +926,19 @@ func TestInMemoryStorage_TheSweepKeepsTheEarliestOfManyThatStayed(t *testing.T) 
         _ = storage.CloseWithContext(context.Background())
     }()
 
-    if saveErr := storage.Save(sessionRuntime(), "short", map[string]any{}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "short", map[string]any{}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
     for index := 0; index < 40; index++ {
-        if saveErr := storage.Save(sessionRuntime(), strconv.Itoa(index), map[string]any{}, bound.Of(time.Hour+time.Duration(index)*time.Minute)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), strconv.Itoa(index), map[string]any{}, bound.Of(time.Hour+time.Duration(index)*time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
 
     frozenClock.Advance(time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(24*time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(24*time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the lapsed session's slot freed, got %v", saveErr)
     }
 
@@ -939,11 +957,11 @@ func TestInMemoryStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T
         _ = storage.CloseWithContext(context.Background())
     }()
 
-    if seedErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
-    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour)); false == errors.Is(saveErr, context.Canceled) {
+    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the done context answered before the ceiling, got %v", saveErr)
     }
 }
@@ -952,7 +970,7 @@ func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T)
     storage := NewInMemoryStorage(InMemoryStorageConfig{})
     defer storage.CloseWithContext(context.Background())
 
-    if seedErr := storage.Save(sessionRuntime(), contractTestSessionId, map[string]any{"a": 1}, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Save(sessionRuntime(), contractTestSessionId, map[string]any{"a": 1}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
@@ -964,7 +982,7 @@ func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T)
         t.Fatalf("expected a done context to be answered, got %v", clearErr)
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), contractTestSessionId); false == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), contractTestSessionId, sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected a clear under a done context to leave the sessions")
     }
 
@@ -972,7 +990,7 @@ func TestInMemoryStorage_ClearJudgesItsRuntimeAsTheContractDoorsDo(t *testing.T)
         t.Fatalf("unexpected clear error: %v", clearErr)
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), contractTestSessionId); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), contractTestSessionId, sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the clear to remove the sessions")
     }
 
@@ -1027,11 +1045,11 @@ func TestInMemoryStorage_AFullStorageAnswersErrStorageFullMarked(t *testing.T) {
     storage := NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1)})
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(saveErr, ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
         t.Fatalf("expected ErrStorageFull marked as an infrastructure failure, got %v", saveErr)
     }
@@ -1042,7 +1060,7 @@ func TestInMemoryStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testi
     storage := NewInMemoryStorage(InMemoryStorageConfig{MaxSessions: bound.Of(1), Clock: frozenClock})
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "shortened", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "shortened", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -1052,7 +1070,7 @@ func TestInMemoryStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testi
 
     frozenClock.Advance(2 * time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the lapsed shortened entry swept for the visitor, got %v", saveErr)
     }
 }

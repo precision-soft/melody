@@ -49,9 +49,24 @@ func TestNewClientAcceptsCompleteCredentials(t *testing.T) {
         t.Fatalf("expected complete credentials to build a client, got %v", clientErr)
     }
 
-    if nil == client {
-        t.Fatal("expected a client")
+    if nil == client || nil == client.Raw() || "localhost:9000" != client.Raw().EndpointURL().Host {
+        t.Fatalf("expected a client whose Raw answers the minio client of the endpoint, got %v", client)
     }
+}
+
+func TestAZeroClientIsRefusedAsNoClient(t *testing.T) {
+    if ensureErr := EnsureBucket(bucketTestRuntime(), &Client{}, "any-bucket", EnsureBucketOptions{}); nil == ensureErr || "client" != exception.LogContext(ensureErr, exception.LogContextOptions{})["argument"] {
+        t.Fatalf("expected a zero client refused naming the argument, got %v", ensureErr)
+    }
+
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "client" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["argument"] {
+            t.Fatalf("expected a zero client refused by NewStorage naming the argument, got %v", recoveredErr)
+        }
+    }()
+
+    NewStorage(&Client{}, "bucket", StorageConfig{})
 }
 
 type bucketRaceServer struct {

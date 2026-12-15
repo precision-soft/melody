@@ -12,14 +12,14 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-func scanFixture(t *testing.T) *ScanResult {
+func scanFixture(t *testing.T) *scanOutcome {
     t.Helper()
 
     bindSet := NewBindSet()
 
     packageBinding := bindSet.Package(fixtureImportPath, fixtureDirectory)
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: packageBinding})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: packageBinding})
     if nil != scanErr {
         t.Fatalf("expected the fixture to scan, got %v", scanErr)
     }
@@ -27,7 +27,7 @@ func scanFixture(t *testing.T) *ScanResult {
     return scanResult
 }
 
-func constructorByName(scanResult *ScanResult, name string) *Constructor {
+func constructorByName(scanResult *scanOutcome, name string) *scannedConstructor {
     for _, constructor := range scanResult.Constructors {
         if name == constructor.Name {
             return constructor
@@ -174,7 +174,7 @@ func TestScan_ReportsUnwireableShapesWithTheirLocation(t *testing.T) {
 func TestScan_ReportsAMissingDirectory(t *testing.T) {
     bindSet := NewBindSet()
 
-    _, scanErr := Scan(ScanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: bindSet.Package("github.com/acme/missing", "wiring/internal/fixture/missing")})
+    _, scanErr := scanBinding(scanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: bindSet.Package("github.com/acme/missing", "wiring/internal/fixture/missing")})
     if nil == scanErr {
         t.Fatalf("expected a missing directory to be reported")
     }
@@ -293,7 +293,7 @@ func TestScan_SkipsVendorDirectoriesAndMainPackages(t *testing.T) {
     bindSet := NewBindSet()
     binding := bindSet.Package("example.com/proj/app", "app")
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding})
     if nil != scanErr {
         t.Fatalf("scan: %v", scanErr)
     }
@@ -352,7 +352,7 @@ func TestScan_BuildTaggedConstructorIsExcludedUntilTagIsPassed(t *testing.T) {
     bindSet := NewBindSet()
     binding := bindSet.Package("example.com/proj/app", "app")
 
-    withoutTag, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding})
+    withoutTag, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding})
     if nil != scanErr {
         t.Fatalf("scan without tag: %v", scanErr)
     }
@@ -365,7 +365,7 @@ func TestScan_BuildTaggedConstructorIsExcludedUntilTagIsPassed(t *testing.T) {
         t.Fatalf("expected the tagged file named as excluded, got %v", withoutTag.ExcludedFiles)
     }
 
-    withTag, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding, BuildTags: []string{"with_postgres"}})
+    withTag, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding, BuildTags: []string{"with_postgres"}})
     if nil != scanErr {
         t.Fatalf("scan with tag: %v", scanErr)
     }
@@ -378,7 +378,7 @@ func TestScan_BuildTaggedConstructorIsExcludedUntilTagIsPassed(t *testing.T) {
         t.Fatalf("expected no excluded files once the tag is passed, got %v", withTag.ExcludedFiles)
     }
 
-    withoutTags, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding, BuildTags: []string{}})
+    withoutTags, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: binding, BuildTags: []string{}})
     if nil != scanErr {
         t.Fatalf("scan with no tags: %v", scanErr)
     }
@@ -395,7 +395,7 @@ func TestScan_AFileTheGoToolIgnoresIsNotReportedAsExcluded(t *testing.T) {
     writeFixtureFile(t, projectDirectory, "app/_draft.go", "package app\n\ntype Draft struct{}\n\nfunc NewDraft() *Draft {\n    return &Draft{}\n}\n")
     writeFixtureFile(t, projectDirectory, "app/.hidden.go", "package app\n\ntype Hidden struct{}\n\nfunc NewHidden() *Hidden {\n    return &Hidden{}\n}\n")
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("example.com/proj/app", "app"), BuildTags: []string{"draft"}})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("example.com/proj/app", "app"), BuildTags: []string{"draft"}})
     if nil != scanErr {
         t.Fatalf("scan: %v", scanErr)
     }
@@ -407,10 +407,10 @@ func TestScan_AFileTheGoToolIgnoresIsNotReportedAsExcluded(t *testing.T) {
 
 const scopedScanFixtureDirectory = "wiring/internal/fixture/scoped"
 
-func scanScopedFixture(t *testing.T) *ScanResult {
+func scanScopedFixture(t *testing.T) *scanOutcome {
     t.Helper()
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: NewBindSet().Package(scopedFixtureImportPath, scopedScanFixtureDirectory)})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: fixtureProjectDirectory, PackageBinding: NewBindSet().Package(scopedFixtureImportPath, scopedScanFixtureDirectory)})
     if nil != scanErr {
         t.Fatalf("expected the scoped fixture to scan, got %v", scanErr)
     }
@@ -458,7 +458,7 @@ type NearlyScoped struct {
 }
 `)
 
-    _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
     if nil == scanErr {
         t.Fatalf("expected the unknown directive to be refused")
     }
@@ -484,7 +484,7 @@ type Repository struct {
 }
 `)
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
         if nil == scanErr {
             t.Fatalf("expected the malformed bind %q to be refused", malformed)
         }
@@ -510,7 +510,7 @@ type Double struct {
 }
 `)
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
     if nil != scanErr {
         t.Fatalf("scan: %v", scanErr)
     }
@@ -541,7 +541,7 @@ type Thing struct {
         t.Fatalf("symlink: %v", symlinkErr)
     }
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/real", "domain")})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/real", "domain")})
     if nil != scanErr {
         t.Fatalf("scan: %v", scanErr)
     }
@@ -569,7 +569,7 @@ type Repository struct {
 }
 `)
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
         if nil == scanErr {
             t.Fatalf("expected the empty directive %q to be refused", directive)
         }
@@ -595,7 +595,7 @@ func TestScan_RefusesADirectiveWrittenWithABlankAfterTheSlashes(t *testing.T) {
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+spelling+"\nfunc NewSpaced() *Spaced {\n    return &Spaced{}\n}\n\ntype Spaced struct {\n}\n")
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "no blank after the slashes") || expected != directiveErr.Context()["expected"] {
@@ -606,13 +606,13 @@ func TestScan_RefusesADirectiveWrittenWithABlankAfterTheSlashes(t *testing.T) {
     projectDirectory := t.TempDir()
     writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n//melody:ignore not a service\nfunc NewIgnored() *Ignored {\n    return &Ignored{}\n}\n\ntype Ignored struct {\n}\n")
 
-    if _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")}); nil != scanErr {
+    if _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")}); nil != scanErr {
         t.Fatalf("expected the directive written without a blank accepted, got %v", scanErr)
     }
 }
 
 func TestScan_RefusesANilPackageBinding(t *testing.T) {
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: fixtureProjectDirectory})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: fixtureProjectDirectory})
     if nil == scanErr || nil != scanResult {
         t.Fatalf("expected a nil package binding refused, got %v (%v)", scanResult, scanErr)
     }
@@ -632,7 +632,7 @@ func TestScan_RefusesADirectiveDetachedFromItsConstructor(t *testing.T) {
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", source)
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "attached to no function") {
@@ -648,7 +648,7 @@ func TestScan_SkipsANestedModule(t *testing.T) {
     writeFixtureFile(t, projectDirectory, "domain/tool/go.mod", "module github.com/acme/tool\n")
     writeFixtureFile(t, projectDirectory, "domain/tool/service.go", "package tool\n\nfunc NewForeign() *Foreign {\n    return &Foreign{}\n}\n\ntype Foreign struct {\n}\n")
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
     if nil != scanErr {
         t.Fatalf("unexpected scan error: %v", scanErr)
     }
@@ -664,7 +664,7 @@ func TestScan_RefusesAServiceDirectiveThatIsNotOneIdentifier(t *testing.T) {
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+directive+"\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "names exactly one exported constant") || "NewNamed" != directiveErr.Context()["constructor"] {
@@ -684,7 +684,7 @@ func TestScan_RefusesADirectiveWrittenAsABlockComment(t *testing.T) {
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+spelling+"\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "written as a block comment") || expected != directiveErr.Context()["expected"] {
@@ -695,7 +695,7 @@ func TestScan_RefusesADirectiveWrittenAsABlockComment(t *testing.T) {
     projectDirectory := t.TempDir()
     writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n/* melody:scoped */\n\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
 
-    _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
     var directiveErr *exception.Error
     if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "written as a block comment") {
@@ -837,7 +837,7 @@ func TestScan_RefusesADirectiveOnAFunctionTheScanDoesNotTakeAsAConstructor(t *te
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", source)
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "does not take as a constructor") {
@@ -852,7 +852,7 @@ func TestScan_RefusesADirectiveOnANonConstructorOfAMainPackage(t *testing.T) {
     writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\ntype Named struct {\n}\n")
     writeFixtureFile(t, projectDirectory, "domain/cmd/main.go", "package main\n\ntype Program struct {\n}\n\n//melody:scoped\nfunc buildProgram() *Program {\n    return &Program{}\n}\n\nfunc main() {\n}\n")
 
-    _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
     var directiveErr *exception.Error
     if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), "does not take as a constructor") {
@@ -870,7 +870,7 @@ func TestScan_RefusesASecondServiceDirectiveAndASecondBindOfOneArgument(t *testi
 
         writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+directives+"\nfunc NewNamed(name string) *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n")
 
-        _, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
 
         var directiveErr *exception.Error
         if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), expected) || "NewNamed" != directiveErr.Context()["constructor"] {

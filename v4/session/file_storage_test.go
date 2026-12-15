@@ -72,6 +72,7 @@ func TestFileStorage_Close_ClosesOwnedFile(t *testing.T) {
         "abc",
         map[string]any{"k": "v"},
         bound.Of(2*time.Second),
+        sessioncontract.SaveOptions{},
     )
     if nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
@@ -88,8 +89,8 @@ func TestFileStorage_Close_ClosesOwnedFile(t *testing.T) {
         t.Fatalf("expected the path released by the close, got %v", reopenErr)
     }
 
-    if _, exists, loadErr := reopened.Load(sessionRuntime(), "abc"); nil != loadErr || false == exists {
-        t.Fatalf("expected the session persisted before the close, got %t %v", exists, loadErr)
+    if loadResult, loadErr := reopened.Load(sessionRuntime(), "abc", sessioncontract.LoadOptions{}); nil != loadErr || false == loadResult.Found {
+        t.Fatalf("expected the session persisted before the close, got %t %v", loadResult.Found, loadErr)
     }
 
     _ = reopened.CloseWithContext(t.Context())
@@ -118,12 +119,15 @@ func TestFileStorage_Save_PersistsAcrossInstances_ByPath(t *testing.T) {
         "abc",
         map[string]any{"k": "v"},
         bound.UnlimitedDuration(),
+        sessioncontract.SaveOptions{},
     )
     if nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    loadAfterSaveData, loadAfterSaveExists, loadAfterSaveErr := storage1.Load(sessionRuntime(), "abc")
+    loadResult, loadAfterSaveErr := storage1.Load(sessionRuntime(), "abc", sessioncontract.LoadOptions{})
+    loadAfterSaveExists := loadResult.Found
+    loadAfterSaveData := loadResult.Values
     if nil != loadAfterSaveErr {
         t.Fatalf("unexpected load error: %s", loadAfterSaveErr.Error())
     }
@@ -146,7 +150,9 @@ func TestFileStorage_Save_PersistsAcrossInstances_ByPath(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    data, exists, loadErr := storage2.Load(sessionRuntime(), "abc")
+    loadResult, loadErr := storage2.Load(sessionRuntime(), "abc", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -184,6 +190,7 @@ func TestFileStorage_Save_PersistsAcrossInstances_ByInjectedFile(t *testing.T) {
         "abc",
         map[string]any{"k": "v"},
         bound.UnlimitedDuration(),
+        sessioncontract.SaveOptions{},
     )
     if nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
@@ -194,7 +201,9 @@ func TestFileStorage_Save_PersistsAcrossInstances_ByInjectedFile(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    data, exists, loadErr := storage2.Load(sessionRuntime(), "abc")
+    loadResult, loadErr := storage2.Load(sessionRuntime(), "abc", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -233,17 +242,19 @@ func TestFileStorage_Load_ExpiredEntryIsDeleted(t *testing.T) {
     }
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "expired", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "expired", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "live", map[string]any{"k": "live"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "live", map[string]any{"k": "live"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
     expireStoredEntry(t, storage, "expired")
 
-    data, exists, loadErr := storage.Load(sessionRuntime(), "expired")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "expired", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -260,7 +271,9 @@ func TestFileStorage_Load_ExpiredEntryIsDeleted(t *testing.T) {
         t.Fatalf("expected the expired entry to be dropped from the in-memory state")
     }
 
-    liveData, liveExists, liveErr := storage.Load(sessionRuntime(), "live")
+    loadResult, liveErr := storage.Load(sessionRuntime(), "live", sessioncontract.LoadOptions{})
+    liveExists := loadResult.Found
+    liveData := loadResult.Values
     if nil != liveErr {
         t.Fatalf("unexpected live load error: %s", liveErr.Error())
     }
@@ -275,7 +288,8 @@ func TestFileStorage_Load_ExpiredEntryIsDeleted(t *testing.T) {
     }
     defer storage2.CloseWithContext(context.Background())
 
-    _, existsAfterReload, loadAfterReloadErr := storage2.Load(sessionRuntime(), "expired")
+    loadResult, loadAfterReloadErr := storage2.Load(sessionRuntime(), "expired", sessioncontract.LoadOptions{})
+    existsAfterReload := loadResult.Found
     if nil != loadAfterReloadErr {
         t.Fatalf("unexpected reload error: %s", loadAfterReloadErr.Error())
     }
@@ -284,7 +298,8 @@ func TestFileStorage_Load_ExpiredEntryIsDeleted(t *testing.T) {
         t.Fatalf("expected expired entry to be persisted as removed")
     }
 
-    _, liveExistsAfterReload, liveReloadErr := storage2.Load(sessionRuntime(), "live")
+    loadResult, liveReloadErr := storage2.Load(sessionRuntime(), "live", sessioncontract.LoadOptions{})
+    liveExistsAfterReload := loadResult.Found
     if nil != liveReloadErr {
         t.Fatalf("unexpected live reload error: %s", liveReloadErr.Error())
     }
@@ -304,17 +319,17 @@ func TestFileStorage_Save_PurgesEntriesThatLapsedWithoutBeingLoaded(t *testing.T
     }
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "lapsed", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "lapsed", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "keeper", map[string]any{"k": "keeper"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "keeper", map[string]any{"k": "keeper"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
     expireStoredEntry(t, storage, "lapsed")
 
-    if saveErr := storage.Save(sessionRuntime(), "keeper", map[string]any{"k": "keeper"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "keeper", map[string]any{"k": "keeper"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -367,7 +382,7 @@ func TestFileStorage_Delete_AfterCloseReturnsError(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -392,11 +407,11 @@ func TestFileStorage_Delete_RemovesTheEntryAndSkipsTheFlushForAnAbsentId(t *test
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "deleted", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "deleted", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "kept"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"k": "kept"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -408,7 +423,8 @@ func TestFileStorage_Delete_RemovesTheEntryAndSkipsTheFlushForAnAbsentId(t *test
         t.Fatalf("expected the deleted entry to be gone from the in-memory state")
     }
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "deleted")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "deleted", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -461,7 +477,7 @@ func TestFileStorage_Delete_RestoresTheEntryWhenTheFlushFails(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "doomed", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "doomed", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -528,13 +544,14 @@ func TestFileStorage_Load_AfterCloseReturnsError(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
     _ = storage.CloseWithContext(t.Context())
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "abc")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "abc", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil == loadErr {
         t.Fatalf("expected load after close to error")
     }
@@ -596,7 +613,7 @@ func TestFileStorage_FlushLocked_RefusesWhenTheInjectedHandleIsGone(t *testing.T
 
     storage.file = nil
 
-    saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == saveErr {
         t.Fatalf("expected the flush to refuse when there is no handle to write through")
     }
@@ -647,7 +664,7 @@ func TestFileStorage_Save_AfterCloseReturnsError(t *testing.T) {
 
     _ = storage.CloseWithContext(t.Context())
 
-    saveErr := storage.Save(sessionRuntime(), "k", map[string]any{"v": 1}, bound.Of(time.Minute))
+    saveErr := storage.Save(sessionRuntime(), "k", map[string]any{"v": 1}, bound.Of(time.Minute), sessioncontract.SaveOptions{})
     if nil == saveErr {
         t.Fatalf("expected save after close to error")
     }
@@ -669,6 +686,7 @@ func TestFileStorage_AtomicWrite_DoesNotLeaveTempFiles(t *testing.T) {
             "s"+strconv.Itoa(iteration),
             map[string]any{"iteration": iteration},
             bound.Of(time.Minute),
+            sessioncontract.SaveOptions{},
         )
         if nil != saveErr {
             t.Fatalf("unexpected save error: %s", saveErr.Error())
@@ -976,7 +994,7 @@ func TestNewFileStorage_AcceptsAReadWriteHandleAndSaves(t *testing.T) {
         t.Fatalf("unexpected error over a read-write handle: %s", storageErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "sid-1", map[string]any{"key": "value"}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "sid-1", map[string]any{"key": "value"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error over a read-write handle: %s", saveErr.Error())
     }
 
@@ -990,7 +1008,9 @@ func TestNewFileStorage_AcceptsAReadWriteHandleAndSaves(t *testing.T) {
         _ = reloaded.CloseWithContext(t.Context())
     }()
 
-    values, exists, loadErr := reloaded.Load(sessionRuntime(), "sid-1")
+    loadResult, loadErr := reloaded.Load(sessionRuntime(), "sid-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    values := loadResult.Values
     if nil != loadErr || false == exists || "value" != values["key"] {
         t.Fatalf("expected the save over the handle persisted, got %v %t %v", values, exists, loadErr)
     }
@@ -1037,7 +1057,7 @@ func TestFileStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
 
     sessionId := "concurrent-session"
 
-    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"counter": 0}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"counter": 0}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -1060,6 +1080,7 @@ func TestFileStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
                         },
                     },
                     bound.Of(time.Minute),
+                    sessioncontract.SaveOptions{},
                 )
             }
         }(writerIndex)
@@ -1070,7 +1091,8 @@ func TestFileStorage_ConcurrentLoadSaveIsRaceFree(t *testing.T) {
         go func() {
             defer waitGroup.Done()
             for index := 0; index < iterations; index++ {
-                loaded, _, loadErr := storage.Load(sessionRuntime(), sessionId)
+                loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+                loaded := loadResult.Values
                 if nil != loadErr {
                     t.Errorf("load error: %v", loadErr)
                     return
@@ -1101,7 +1123,7 @@ func TestFileStorage_Save_FailedEncodeDoesNotDestroyPersistedSessions(t *testing
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    saveErr := storage.Save(sessionRuntime(), "keep", map[string]any{"k": "v"}, bound.UnlimitedDuration())
+    saveErr := storage.Save(sessionRuntime(), "keep", map[string]any{"k": "v"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{})
     if nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
@@ -1114,7 +1136,7 @@ func TestFileStorage_Save_FailedEncodeDoesNotDestroyPersistedSessions(t *testing
         t.Fatalf("expected the persisted session file to be non-empty after a successful save")
     }
 
-    badSaveErr := storage.Save(sessionRuntime(), "bad", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration())
+    badSaveErr := storage.Save(sessionRuntime(), "bad", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{})
     if nil == badSaveErr {
         t.Fatalf("expected a non-marshalable session value to fail the save")
     }
@@ -1132,7 +1154,9 @@ func TestFileStorage_Save_FailedEncodeDoesNotDestroyPersistedSessions(t *testing
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    data, exists, loadErr := reader.Load(sessionRuntime(), "keep")
+    loadResult, loadErr := reader.Load(sessionRuntime(), "keep", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -1160,23 +1184,25 @@ func TestFileStorage_Save_RollsBackInMemoryEntryWhenFlushFails(t *testing.T) {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "existing", map[string]any{"v": "old"}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "existing", map[string]any{"v": "old"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    if newErr := storage.Save(sessionRuntime(), "fresh", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration()); nil == newErr {
+    if newErr := storage.Save(sessionRuntime(), "fresh", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil == newErr {
         t.Fatalf("expected the non-marshalable save to fail")
     }
-    if _, exists, loadErr := storage.Load(sessionRuntime(), "fresh"); nil != loadErr {
+    if loadResult, loadErr := storage.Load(sessionRuntime(), "fresh", sessioncontract.LoadOptions{}); nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
-    } else if true == exists {
+    } else if true == loadResult.Found {
         t.Fatalf("a failed Save of a new id must not be observable via Load")
     }
 
-    if updErr := storage.Save(sessionRuntime(), "existing", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration()); nil == updErr {
+    if updErr := storage.Save(sessionRuntime(), "existing", map[string]any{"ch": make(chan int)}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil == updErr {
         t.Fatalf("expected the non-marshalable update to fail")
     }
-    data, exists, loadErr := storage.Load(sessionRuntime(), "existing")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "existing", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -1200,7 +1226,7 @@ func TestFileStorage_Save_KeepsTheNewEntryWhenTheFlushFailsAfterThePersist(t *te
         t.Fatalf("unexpected storage error: %s", storageErr.Error())
     }
 
-    saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"v": "new"}, bound.UnlimitedDuration())
+    saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"v": "new"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{})
     if nil == saveErr {
         t.Fatalf("expected the truncation refusal to be reported")
     }
@@ -1209,7 +1235,9 @@ func TestFileStorage_Save_KeepsTheNewEntryWhenTheFlushFailsAfterThePersist(t *te
         t.Fatalf("expected the failure to carry the persisted-despite-flush mark, got %s", saveErr.Error())
     }
 
-    data, exists, loadErr := storage.Load(sessionRuntime(), "kept")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -1234,7 +1262,7 @@ func TestFileStorage_Delete_KeepsTheEntryDeletedWhenTheFlushFailsAfterThePersist
         t.Fatalf("unexpected storage error: %s", storageErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "gone", map[string]any{"v": "old"}, bound.UnlimitedDuration()); false == errors.Is(saveErr, errSessionStoragePersistedDespiteFlushFailure) {
+    if saveErr := storage.Save(sessionRuntime(), "gone", map[string]any{"v": "old"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); false == errors.Is(saveErr, errSessionStoragePersistedDespiteFlushFailure) {
         t.Fatalf("expected the seeding save to fail only past the persist, got %v", saveErr)
     }
 
@@ -1247,9 +1275,9 @@ func TestFileStorage_Delete_KeepsTheEntryDeletedWhenTheFlushFailsAfterThePersist
         t.Fatalf("expected the failure to carry the persisted-despite-flush mark, got %s", deleteErr.Error())
     }
 
-    if _, exists, loadErr := storage.Load(sessionRuntime(), "gone"); nil != loadErr {
+    if loadResult, loadErr := storage.Load(sessionRuntime(), "gone", sessioncontract.LoadOptions{}); nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
-    } else if true == exists {
+    } else if true == loadResult.Found {
         t.Fatalf("expected the entry deleted before the failed flush to stay deleted")
     }
 }
@@ -1277,9 +1305,9 @@ func TestFileStorage_TouchShortenAndAdmit_KeepTheirWriteWhenTheFlushFailsAfterTh
         }
     }
 
-    requirePersisted("seeding save", storage.Save(sessionRuntime(), "touched", map[string]any{"v": "kept"}, bound.Of(time.Minute)))
+    requirePersisted("seeding save", storage.Save(sessionRuntime(), "touched", map[string]any{"v": "kept"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}))
 
-    wrote, touchErr := storage.Touch(sessionRuntime(), "touched", bound.Of(time.Hour), 0, sessioncontract.TouchOptions{})
+    wrote, touchErr := storage.Touch(sessionRuntime(), "touched", bound.Of(time.Hour), sessioncontract.TouchOptions{})
     requirePersisted("touch", touchErr)
 
     if false == wrote || storage.sessionById["touched"].ExpiresAt < time.Now().Add(30*time.Minute).UnixNano() {
@@ -1293,12 +1321,12 @@ func TestFileStorage_TouchShortenAndAdmit_KeepTheirWriteWhenTheFlushFailsAfterTh
         t.Fatalf("expected the shorten persisted before the failed flush to stand, got %v %d", wrote, storage.sessionById["touched"].ExpiresAt)
     }
 
-    requirePersisted("seeding save", storage.Save(sessionRuntime(), "older", map[string]any{"v": "older"}, bound.Of(time.Hour)))
+    requirePersisted("seeding save", storage.Save(sessionRuntime(), "older", map[string]any{"v": "older"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}))
 
     _, firstAdmitErr := storage.Admit(sessionRuntime(), "older", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
     requirePersisted("first admit", firstAdmitErr)
 
-    requirePersisted("seeding save", storage.Save(sessionRuntime(), "newer", map[string]any{"v": "newer"}, bound.Of(time.Hour)))
+    requirePersisted("seeding save", storage.Save(sessionRuntime(), "newer", map[string]any{"v": "newer"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}))
 
     admission, admitErr := storage.Admit(sessionRuntime(), "newer", "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
     requirePersisted("admit", admitErr)
@@ -1320,7 +1348,7 @@ func TestFileStorage_CloseWithContext_AnswersAFailedCompactionAndAFailedJournalC
         t.Fatalf("unexpected storage error: %v", storageErr)
     }
 
-    if saveErr := compacting.Save(sessionRuntime(), "kept", map[string]any{"v": "kept"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := compacting.Save(sessionRuntime(), "kept", map[string]any{"v": "kept"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -1358,11 +1386,13 @@ func TestFileStorage_Save_TtlBeyondYear2262IsKeptNotPurged(t *testing.T) {
     }
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "forever", map[string]any{"k": "v"}, bound.Of(time.Duration(math.MaxInt64))); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "forever", map[string]any{"k": "v"}, bound.Of(time.Duration(math.MaxInt64)), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
-    data, exists, loadErr := storage.Load(sessionRuntime(), "forever")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "forever", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("unexpected load error: %s", loadErr.Error())
     }
@@ -1380,7 +1410,9 @@ func TestFileStorage_Save_TtlBeyondYear2262IsKeptNotPurged(t *testing.T) {
     }
     defer reader.CloseWithContext(context.Background())
 
-    reloadData, reloadExists, reloadErr := reader.Load(sessionRuntime(), "forever")
+    loadResult, reloadErr := reader.Load(sessionRuntime(), "forever", sessioncontract.LoadOptions{})
+    reloadExists := loadResult.Found
+    reloadData := loadResult.Values
     if nil != reloadErr {
         t.Fatalf("unexpected reload error: %s", reloadErr.Error())
     }
@@ -1398,12 +1430,12 @@ func TestFileStorage_LoadingAnExpiredSessionRemovesItFromTheFile(t *testing.T) {
         t.Fatalf("unexpected storage error: %v", newErr)
     }
 
-    saveErr := storage.Save(sessionRuntime(), "expired", map[string]any{"user": "alice"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "expired", map[string]any{"user": "alice"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    saveErr = storage.Save(sessionRuntime(), "live", map[string]any{"user": "bob"}, bound.Of(time.Hour))
+    saveErr = storage.Save(sessionRuntime(), "live", map[string]any{"user": "bob"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
@@ -1412,7 +1444,8 @@ func TestFileStorage_LoadingAnExpiredSessionRemovesItFromTheFile(t *testing.T) {
     agedEntry.ExpiresAt = time.Now().Add(-time.Hour).UnixNano()
     storage.sessionById["expired"] = agedEntry
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "expired")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "expired", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("unexpected load error: %v", loadErr)
     }
@@ -1457,7 +1490,9 @@ func TestFileStorage_LoadOfALapsedEntryAnswersAbsentWhenTheFlushCannotWrite(t *t
         ExpiresAt: time.Now().Add(-time.Hour).UnixNano(),
     }
 
-    data, exists, loadErr := storage.Load(sessionRuntime(), sessionId)
+    loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr {
         t.Fatalf("expected a lapsed entry to answer absent rather than surface the housekeeping failure, got %v", loadErr)
     }
@@ -1490,7 +1525,7 @@ func TestFileStorage_InPlaceWrite_AShrinkingSnapshotLeavesNoTailBehind(t *testin
     for index := 0; index < 12; index++ {
         sessionId := strings.Repeat(strconv.Itoa(index%10), 32)
 
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"padding": strings.Repeat("x", 64)}, bound.UnlimitedDuration()); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"padding": strings.Repeat("x", 64)}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -1613,19 +1648,22 @@ func TestFileStorage_ExpiryFollowsTheInjectedClock(t *testing.T) {
     }
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr || false == exists {
         t.Fatalf("expected the fresh session, got exists=%v err=%v", exists, loadErr)
     }
 
     frozenClock.Advance(2 * time.Hour)
 
-    _, exists, loadErr = storage.Load(sessionRuntime(), "session-1")
+    var loadResult2 sessioncontract.LoadResult
+    loadResult2, loadErr = storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists = loadResult2.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -1645,15 +1683,16 @@ func TestFileStorage_ThePurgeReadsTheInjectedClockNotTheWallClock(t *testing.T) 
     }
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "session-2", map[string]any{"user": "admin"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-2", map[string]any{"user": "admin"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -1675,13 +1714,14 @@ func TestFileStorage_TreatsTheExpiryInstantItselfAsLapsedAtTheDoor(t *testing.T)
     }
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
-    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-1", map[string]any{"user": "editor"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("save error: %v", saveErr)
     }
 
     frozenClock.TravelTo(frozenTime.Add(time.Hour).Add(-time.Nanosecond))
 
-    _, exists, loadErr := storage.Load(sessionRuntime(), "session-1")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -1692,7 +1732,9 @@ func TestFileStorage_TreatsTheExpiryInstantItselfAsLapsedAtTheDoor(t *testing.T)
 
     frozenClock.TravelTo(frozenTime.Add(time.Hour))
 
-    _, exists, loadErr = storage.Load(sessionRuntime(), "session-1")
+    var loadResult2 sessioncontract.LoadResult
+    loadResult2, loadErr = storage.Load(sessionRuntime(), "session-1", sessioncontract.LoadOptions{})
+    exists = loadResult2.Found
     if nil != loadErr {
         t.Fatalf("load error: %v", loadErr)
     }
@@ -1761,7 +1803,7 @@ func TestFileStorage_SavesUnderABasenameThatFillsTheFilesystemComponent(t *testi
         t.Fatalf("expected the orphan of the long basename swept away, stat answered %v", statErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "session-id", map[string]any{"user": "u"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-id", map[string]any{"user": "u"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected a save under a basename of 255 bytes, got %v", saveErr)
     }
 
@@ -1786,12 +1828,12 @@ func TestFileStorage_MaxSessionsRefusesANewIdAtTheCeilingAndKeepsTheStoredOnes(t
     }
 
     for _, sessionId := range []string{"first", "second"} {
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"key": "value"}, bound.Of(time.Hour)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"key": "value"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
 
-    saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "third", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == saveErr || "the session file storage is full" != saveErr.Error() {
         t.Fatalf("expected the new id refused, got %v", saveErr)
     }
@@ -1800,11 +1842,11 @@ func TestFileStorage_MaxSessionsRefusesANewIdAtTheCeilingAndKeepsTheStoredOnes(t
         t.Fatalf("expected the refusal to name the field, got %v", exception.LogContext(saveErr, exception.LogContextOptions{}))
     }
 
-    if _, found, _ := storage.Load(sessionRuntime(), "third"); true == found {
+    if loadResult, _ := storage.Load(sessionRuntime(), "third", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the refused id not stored")
     }
 
-    if resaveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "other"}, bound.Of(time.Hour)); nil != resaveErr {
+    if resaveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "other"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != resaveErr {
         t.Fatalf("expected a stored id saved at the ceiling, got %v", resaveErr)
     }
 }
@@ -1819,7 +1861,7 @@ func TestFileStorage_ASessionLapsedInALoadedFileFreesItsSlotAtTheCeiling(t *test
     }
 
     for sessionId, ttl := range map[string]time.Duration{"short": time.Minute, "long": 2 * time.Hour} {
-        if saveErr := writer.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(ttl)); nil != saveErr {
+        if saveErr := writer.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(ttl), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -1832,11 +1874,11 @@ func TestFileStorage_ASessionLapsedInALoadedFileFreesItsSlotAtTheCeiling(t *test
         t.Fatalf("unexpected storage error: %v", storageErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "late", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "late", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the lapsed session's slot freed, got %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "fuller", map[string]any{}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "fuller", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected the id refused with the table full again")
     }
 
@@ -1846,7 +1888,7 @@ func TestFileStorage_ASessionLapsedInALoadedFileFreesItsSlotAtTheCeiling(t *test
 
     frozenClock.Advance(time.Hour)
 
-    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "after", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the sweep's next earliest expiry honoured, got %v", saveErr)
     }
 }
@@ -1884,17 +1926,17 @@ func TestFileStorage_ASessionPastOneMebibyteIsRefusedByDefaultAndAdmittedUnlimit
     large := map[string]any{"blob": strings.Repeat("x", 1<<20)}
 
     defaulted, _ := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{})
-    saveErr := defaulted.Save(sessionRuntime(), "large", large, bound.Of(time.Hour))
+    saveErr := defaulted.Save(sessionRuntime(), "large", large, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(saveErr, ErrSessionValueTooLarge) || false == strings.Contains(fmt.Sprint(exception.LogContext(saveErr, exception.LogContextOptions{})), "FileStorageConfig.MaxValueBytes") {
         t.Fatalf("expected a session past 1 MiB refused naming the field, got %v", saveErr)
     }
 
-    if fitting := defaulted.Save(sessionRuntime(), "fitting", map[string]any{"blob": strings.Repeat("x", 1<<20-64)}, bound.Of(time.Hour)); nil != fitting {
+    if fitting := defaulted.Save(sessionRuntime(), "fitting", map[string]any{"blob": strings.Repeat("x", 1<<20-64)}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != fitting {
         t.Fatalf("expected a session under 1 MiB stored, got %v", fitting)
     }
 
     unlimited, _ := NewFileStorage(filepath.Join(t.TempDir(), "sessions.json"), FileStorageConfig{MaxValueBytes: bound.UnlimitedCount()})
-    if unlimitedErr := unlimited.Save(sessionRuntime(), "large", large, bound.Of(time.Hour)); nil != unlimitedErr {
+    if unlimitedErr := unlimited.Save(sessionRuntime(), "large", large, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != unlimitedErr {
         t.Fatalf("expected the unlimited door to store the session, got %v", unlimitedErr)
     }
 }
@@ -1908,7 +1950,7 @@ func TestFileStorage_AFileHoldingMoreThanTheCeilingKeepsThemAndRefusesANewId(t *
     }
 
     for _, sessionId := range []string{"first", "second", "third"} {
-        if saveErr := writer.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+        if saveErr := writer.Save(sessionRuntime(), sessionId, map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -1920,16 +1962,16 @@ func TestFileStorage_AFileHoldingMoreThanTheCeilingKeepsThemAndRefusesANewId(t *
     }
 
     for _, sessionId := range []string{"first", "second", "third"} {
-        if _, found, _ := storage.Load(sessionRuntime(), sessionId); false == found {
+        if loadResult, _ := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{}); false == loadResult.Found {
             t.Fatalf("expected %q kept", sessionId)
         }
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "fourth", map[string]any{}, bound.Of(time.Hour)); nil == saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "fourth", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil == saveErr {
         t.Fatalf("expected a new id refused")
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected a stored id saved, got %v", saveErr)
     }
 }
@@ -1948,11 +1990,11 @@ func TestFileStorage_TheHandleFormCarriesTheCeiling(t *testing.T) {
         t.Fatalf("unexpected storage error: %v", storageErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.UnlimitedDuration()); nil == saveErr || "the session file storage is full" != saveErr.Error() {
+    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil == saveErr || "the session file storage is full" != saveErr.Error() {
         t.Fatalf("expected the new id refused, got %v", saveErr)
     }
 
@@ -1960,7 +2002,7 @@ func TestFileStorage_TheHandleFormCarriesTheCeiling(t *testing.T) {
         t.Fatalf("unexpected delete error: %v", deleteErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the deleted session's slot freed, got %v", saveErr)
     }
 }
@@ -2027,7 +2069,7 @@ func TestFileStorage_SaveAndDeleteReturnOnACyclicChainFromAValue(t *testing.T) {
     value := map[string]any{"custom": failingMarshalValue{failure: &failure}}
 
     for _, sessionId := range []string{"kept", "deleted"} {
-        if saveErr := storage.Save(sessionRuntime(), sessionId, value, bound.Of(time.Minute)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, value, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %s", saveErr.Error())
         }
     }
@@ -2035,7 +2077,7 @@ func TestFileStorage_SaveAndDeleteReturnOnACyclicChainFromAValue(t *testing.T) {
     failure = newCyclicChainError()
 
     assertReturnsOnACyclicChain(t, func() {
-        if saveErr := storage.Save(sessionRuntime(), "refused", value, bound.Of(time.Minute)); nil == saveErr {
+        if saveErr := storage.Save(sessionRuntime(), "refused", value, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil == saveErr {
             t.Error("expected the save to carry the value's failure")
         }
 
@@ -2087,11 +2129,11 @@ func TestFileStorage_ADoneContextIsAnsweredBeforeTheFullStorage(t *testing.T) {
         _ = storage.CloseWithContext(context.Background())
     }()
 
-    if seedErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Save(sessionRuntime(), "first", map[string]any{"key": "value"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
-    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour)); false == errors.Is(saveErr, context.Canceled) {
+    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "second", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the done context answered before the ceiling, got %v", saveErr)
     }
 }
@@ -2100,7 +2142,7 @@ func TestFileStorage_AnUnlimitedTtlIsPersistedAsNoExpiry(t *testing.T) {
     path := filepath.Join(t.TempDir(), "sessions.json")
     storage := newJournalStorage(t, path, FileStorageConfig{})
 
-    if saveErr := storage.Save(sessionRuntime(), contractTestSessionId, map[string]any{"a": 1}, bound.UnlimitedDuration()); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), contractTestSessionId, map[string]any{"a": 1}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2128,7 +2170,7 @@ func TestFileStorage_ADoneContextPaysForNoPendingCompaction(t *testing.T) {
     snapshotBefore, _ := os.ReadFile(path)
     journalBefore := journalSize(t, path)
 
-    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "other", map[string]any{"k": "v"}, bound.Of(time.Hour)); false == errors.Is(saveErr, context.Canceled) {
+    if saveErr := storage.Save(sessionRuntimeUnder(cancelledContext()), "other", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the context error, got %v", saveErr)
     }
 
@@ -2162,7 +2204,7 @@ func TestFileStorage_AContextThatEndsDuringTheWriteDoesNotTearIt(t *testing.T) {
         }
     }
 
-    if saveErr := storage.Save(sessionRuntimeUnder(writeContext), contractTestSessionId, map[string]any{"k": "whole"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntimeUnder(writeContext), contractTestSessionId, map[string]any{"k": "whole"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected a write that began to finish, got %v", saveErr)
     }
 
@@ -2177,7 +2219,9 @@ func TestFileStorage_AContextThatEndsDuringTheWriteDoesNotTearIt(t *testing.T) {
     reopened := newJournalStorage(t, path, FileStorageConfig{})
     defer reopened.CloseWithContext(context.Background())
 
-    data, exists, loadErr := reopened.Load(sessionRuntime(), contractTestSessionId)
+    loadResult, loadErr := reopened.Load(sessionRuntime(), contractTestSessionId, sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr || false == exists || "whole" != data["k"] {
         t.Fatalf("expected the replay to read the record whole, got %v, %v and %v", data, exists, loadErr)
     }
@@ -2192,7 +2236,7 @@ func savedAndClosedSessionStorage(t *testing.T, path string, config FileStorageC
         t.Fatalf("unexpected construction error: %s", storageErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntimeUnder(context.Background()), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntimeUnder(context.Background()), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -2291,7 +2335,7 @@ func TestFileStorage_SaveRecreatesARemovedDirectoryAtTheConfiguredMode(t *testin
         t.Fatalf("unexpected remove error: %s", removeErr.Error())
     }
 
-    if saveErr := storage.Save(sessionRuntimeUnder(context.Background()), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntimeUnder(context.Background()), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %s", saveErr.Error())
     }
 
@@ -2414,7 +2458,7 @@ func TestFileStorage_Touch_RestoresTheExpiryWhenTheFlushFails(t *testing.T) {
     frozenClock.Advance(40 * time.Minute)
     previousExpiresAt := storage.sessionById["first"].ExpiresAt
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{}); nil == touchErr || true == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(10 * time.Minute)}); nil == touchErr || true == touched {
         t.Fatalf("expected the failed flush reported, got %t %v", touched, touchErr)
     }
 
@@ -2473,7 +2517,7 @@ func TestFileStorage_Admit_AStorageOverAFileIndexesTheSessionsItReads(t *testing
         t.Fatalf("unexpected storage error: %v", storageErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "held", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2514,7 +2558,7 @@ func TestFileStorage_Admit_TheAccountIndexFollowsEveryWriteAndTheReopen(t *testi
 
     for index, account := range []string{"a", "a", "a", "b", "b"} {
         sessionId := fmt.Sprintf("%s-%d", account, index)
-        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"k": index}, bound.Of(time.Hour)); nil != saveErr {
+        if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"k": index}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
 
@@ -2575,7 +2619,7 @@ func TestFileStorage_AFailedSnapshotReplaceIsAnInfrastructureFailure(t *testing.
         t.Fatalf("unexpected mkdir error: %v", mkdirErr)
     }
 
-    saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "refused", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if nil == saveErr || false == exception.IsInfrastructureFailure(saveErr) {
         t.Fatalf("expected the failed snapshot replace marked as an infrastructure failure, got %v", saveErr)
     }
@@ -2588,11 +2632,11 @@ func TestFileStorage_AFullStorageAnswersErrStorageFullMarked(t *testing.T) {
     }
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "first", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour))
+    saveErr := storage.Save(sessionRuntime(), "second", map[string]any{}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(saveErr, ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
         t.Fatalf("expected ErrStorageFull marked as an infrastructure failure, got %v", saveErr)
     }
@@ -2632,7 +2676,7 @@ func TestFileStorage_AValueThatDoesNotEncodeFailsAlikeUnderEveryBound(t *testing
                 t.Fatalf("unexpected storage error: %v", storageErr)
             }
 
-            saveErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"channel": make(chan int)}, bound.Of(time.Hour))
+            saveErr := storage.Save(sessionRuntime(), "unencodable", map[string]any{"channel": make(chan int)}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
             refusal, isRefusal := saveErr.(*exception.Error)
             if false == isRefusal {
                 t.Fatalf("%s %s: expected a refusal, got %v", name, form, saveErr)
@@ -2657,7 +2701,7 @@ func TestFileStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testing.T
     }
     defer storage.CloseWithContext(context.Background())
 
-    if saveErr := storage.Save(sessionRuntime(), "shortened", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "shortened", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2667,7 +2711,7 @@ func TestFileStorage_AShortenedEntryIsSweptAtTheCeilingOnceItLapses(t *testing.T
 
     frozenClock.Advance(2 * time.Minute)
 
-    if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("expected the lapsed shortened entry swept for the visitor, got %v", saveErr)
     }
 }
@@ -2713,7 +2757,7 @@ func TestFileStorage_APathReachedThroughASymlinkTakesTheSameLock(t *testing.T) {
         _ = first.CloseWithContext(context.Background())
     }()
 
-    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2740,7 +2784,7 @@ func TestFileStorage_ASecondStorageWaitsForAHolderThatReleasesWithinLockWaitTime
         t.Fatalf("unexpected storage error: %v", firstErr)
     }
 
-    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := first.Save(sessionRuntime(), "visitor", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2769,8 +2813,8 @@ func TestFileStorage_ASecondStorageWaitsForAHolderThatReleasesWithinLockWaitTime
         t.Fatalf("expected the second storage to wait for the holder, it answered after %s", elapsed)
     }
 
-    if _, found, loadErr := second.Load(sessionRuntime(), "visitor"); nil != loadErr || false == found {
-        t.Fatalf("expected the second storage to read what the first wrote, got %t %v", found, loadErr)
+    if loadResult, loadErr := second.Load(sessionRuntime(), "visitor", sessioncontract.LoadOptions{}); nil != loadErr || false == loadResult.Found {
+        t.Fatalf("expected the second storage to read what the first wrote, got %t %v", loadResult.Found, loadErr)
     }
 }
 
@@ -2840,7 +2884,9 @@ func TestFileStorage_ReadsAThirdMajorSnapshotWarnsAndWritesItBackMarked(t *testi
         t.Fatalf("expected the snapshot rewritten marked at construction, got %s", constructed)
     }
 
-    data, exists, loadErr := storage.Load(sessionRuntime(), "session-a")
+    loadResult, loadErr := storage.Load(sessionRuntime(), "session-a", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr || false == exists || "three items" != data["cart"] {
         t.Fatalf("expected the third major's session read, got %v %t %v", data, exists, loadErr)
     }
@@ -2855,7 +2901,7 @@ func TestFileStorage_ReadsAThirdMajorSnapshotWarnsAndWritesItBackMarked(t *testi
         t.Fatalf("expected the legacy read warning on the storage's logger, got %+v", logger.records)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "session-b", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "session-b", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
@@ -2895,11 +2941,11 @@ func TestFileStorage_AMarkedSnapshotReadsNoKeySpelledInAnotherCase(t *testing.T)
     }
     t.Cleanup(func() { _ = storage.CloseWithContext(context.Background()) })
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "intruder"); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "intruder", sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the sessions under another case left out")
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), "kept"); false == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected the session under the exact key read, its expiry spelled in another case left out so it never expires")
     }
 }
@@ -2937,7 +2983,7 @@ func TestFileStorage_OverAHandleWritesTheSnapshotMarked(t *testing.T) {
         t.Fatalf("unexpected construction error: %v", storageErr)
     }
 
-    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), "abc", map[string]any{"k": "v"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 

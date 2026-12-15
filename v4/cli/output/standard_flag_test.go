@@ -33,7 +33,7 @@ func findStringFlagValidator(t *testing.T, flagName string) func(value string) e
 }
 
 func TestStandardFlags_RejectAnUnsupportedFormat(t *testing.T) {
-    validator := findStringFlagValidator(t, FlagNameFormat)
+    validator := findStringFlagValidator(t, FormatFlagName)
 
     for _, value := range []string{"JSON", "Table", "yaml", "jsonl", "text"} {
         t.Run(value, func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestStandardFlags_RejectAnUnsupportedFormat(t *testing.T) {
 }
 
 func TestStandardFlags_RejectAnUnsupportedOrder(t *testing.T) {
-    validator := findStringFlagValidator(t, FlagNameOrder)
+    validator := findStringFlagValidator(t, OrderFlagName)
 
     for _, value := range []string{"ASC", "ascending", "descending", "sideways"} {
         t.Run(value, func(t *testing.T) {
@@ -65,8 +65,8 @@ func TestStandardFlags_RejectAnUnsupportedOrder(t *testing.T) {
 }
 
 func TestStandardFlags_AcceptTheSupportedFormatAndOrderValues(t *testing.T) {
-    formatValidator := findStringFlagValidator(t, FlagNameFormat)
-    orderValidator := findStringFlagValidator(t, FlagNameOrder)
+    formatValidator := findStringFlagValidator(t, FormatFlagName)
+    orderValidator := findStringFlagValidator(t, OrderFlagName)
 
     for _, value := range []string{string(FormatTable), string(FormatJson), string(FormatJsonPretty)} {
         t.Run("format="+value, func(t *testing.T) {
@@ -92,15 +92,15 @@ func TestStandardFlags_DeclareTheReleasedFlagSetInOrder(t *testing.T) {
     }
 
     expected := []string{
-        FlagNameFormat,
-        FlagNameNoColor,
-        FlagNameVerbose,
-        FlagNameVerbosity,
-        FlagNameQuiet,
-        FlagNameOrder,
-        FlagNameLimit,
-        FlagNameOffset,
-        FlagNameTableMaxWidth,
+        FormatFlagName,
+        NoColorFlagName,
+        VerboseFlagName,
+        VerbosityFlagName,
+        QuietFlagName,
+        OrderFlagName,
+        LimitFlagName,
+        OffsetFlagName,
+        TableMaxWidthFlagName,
     }
 
     if strings.Join(expected, ",") != strings.Join(declared, ",") {
@@ -113,14 +113,14 @@ func TestStandardFlags_RefuseANegativeIntegerOnTheCommandLine(t *testing.T) {
     if nil == runErr {
         t.Fatalf("expected a negative limit to be refused")
     }
-    if false == strings.Contains(runErr.Error(), FlagNameLimit) {
-        t.Fatalf("expected the refusal to name the flag %q, got %q", FlagNameLimit, runErr.Error())
+    if false == strings.Contains(runErr.Error(), LimitFlagName) {
+        t.Fatalf("expected the refusal to name the flag %q, got %q", LimitFlagName, runErr.Error())
     }
 }
 
 /* with the engine's inferred base a zero-padded value would read as octal */
 func TestStandardFlags_ReadAZeroPaddedIntegerAsDecimal(t *testing.T) {
-    for _, flagName := range []string{FlagNameVerbosity, FlagNameLimit, FlagNameOffset, FlagNameTableMaxWidth} {
+    for _, flagName := range []string{VerbosityFlagName, LimitFlagName, OffsetFlagName, TableMaxWidthFlagName} {
         parsedCommand, runErr := runStandardFlags(t, "--"+flagName+"=010")
         if nil != runErr {
             t.Fatalf("expected --%s=010 to parse, got %v", flagName, runErr)
@@ -153,7 +153,7 @@ func TestDebugFlags_DefaultQuietToFalse(t *testing.T) {
             continue
         }
 
-        if FlagNameQuiet != boolFlag.Name {
+        if QuietFlagName != boolFlag.Name {
             continue
         }
 
@@ -168,7 +168,7 @@ func TestDebugFlags_DefaultQuietToFalse(t *testing.T) {
 }
 
 func TestStandardFlags_RefuseNegativeIntegerValues(t *testing.T) {
-    for _, flagName := range []string{FlagNameVerbosity, FlagNameLimit, FlagNameOffset, FlagNameTableMaxWidth} {
+    for _, flagName := range []string{VerbosityFlagName, LimitFlagName, OffsetFlagName, TableMaxWidthFlagName} {
         validator := findIntFlagValidator(t, flagName)
 
         validationErr := validator(-1)
@@ -182,10 +182,10 @@ func TestStandardFlags_RefuseNegativeIntegerValues(t *testing.T) {
 }
 
 func TestStandardFlags_RefuseAZeroTableWidth(t *testing.T) {
-    validator := findIntFlagValidator(t, FlagNameTableMaxWidth)
+    validator := findIntFlagValidator(t, TableMaxWidthFlagName)
 
     validationErr := validator(0)
-    if nil == validationErr || false == strings.Contains(validationErr.Error(), FlagNameTableMaxWidth) {
+    if nil == validationErr || false == strings.Contains(validationErr.Error(), TableMaxWidthFlagName) {
         t.Fatalf("expected a zero table width refused naming the flag, got %v", validationErr)
     }
 
@@ -195,7 +195,7 @@ func TestStandardFlags_RefuseAZeroTableWidth(t *testing.T) {
 }
 
 func TestStandardFlags_AcceptZeroAndPositiveIntegerValues(t *testing.T) {
-    for _, flagName := range []string{FlagNameVerbosity, FlagNameLimit, FlagNameOffset} {
+    for _, flagName := range []string{VerbosityFlagName, LimitFlagName, OffsetFlagName} {
         validator := findIntFlagValidator(t, flagName)
 
         if nil != validator(0) {

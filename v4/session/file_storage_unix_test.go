@@ -13,6 +13,7 @@ import (
     "testing"
 
     "github.com/precision-soft/melody/v4/bound"
+    sessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 const fileStorageWriteWindowProbeMarker = "MELODY_SESSION_WRITE_WINDOW_PROBE"
@@ -72,7 +73,7 @@ func runFileStorageWriteWindowChild() {
         return
     }
 
-    if nil != seed.Save(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", map[string]any{"userId": "u-1"}, bound.UnlimitedDuration()) {
+    if nil != seed.Save(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", map[string]any{"userId": "u-1"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{}) {
         _, _ = os.Stdout.WriteString("seed-save-failed\n")
 
         return
@@ -108,7 +109,7 @@ func runFileStorageWriteWindowChild() {
         return
     }
 
-    saveErr := storage.Save(sessionRuntime(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", map[string]any{"userId": "u-2"}, bound.UnlimitedDuration())
+    saveErr := storage.Save(sessionRuntime(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", map[string]any{"userId": "u-2"}, bound.UnlimitedDuration(), sessioncontract.SaveOptions{})
 
     _ = syscall.Setrlimit(syscall.RLIMIT_FSIZE, &previous)
 
@@ -143,7 +144,9 @@ func runFileStorageWriteWindowChild() {
         _ = reloaded.CloseWithContext(context.Background())
     }()
 
-    values, exists, loadErr := reloaded.Load(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    loadResult, loadErr := reloaded.Load(sessionRuntime(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    values := loadResult.Values
     if nil != loadErr || false == exists || "u-1" != values["userId"] {
         _, _ = os.Stdout.WriteString("seeded-session-lost\n")
 

@@ -412,9 +412,6 @@ func (instance *RunnerCommand) Run(
 /* declareSchedule writes what this process drives first, so an empty or filtered-away schedule is visible. */
 func (instance *RunnerCommand) declareSchedule(runtimeInstance containercontract.Runtime, dedupRun *tickDedupRun) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     if 0 == len(instance.entries) {
         logger.Warning(
@@ -592,9 +589,8 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
         dispatchedIndex = wallMinuteIndex(nextWake)
 
         if "" != note {
-            if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-                logger.Warning("cron runner re-anchored the minute chain", map[string]any{"note": note})
-            }
+            logger := logging.LoggerFromRuntime(runtimeInstance)
+            logger.Warning("cron runner re-anchored the minute chain", map[string]any{"note": note})
         }
 
         for _, evaluation := range evaluations {
@@ -619,9 +615,8 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
 
                 /* the minute's runs are journalled one by one; a report the writer refused is journalled so a closed stdout does not go unseen */
                 if writeErr := instance.writeRunReport(reporting.commandContext, reporting.options, minuteStartedAt, report, runErr); nil != writeErr {
-                    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-                        logger.Warning("cron runner could not write a minute's report", exception.LogContext(writeErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"at": report.At.Format(time.RFC3339)}}))
-                    }
+                    logger := logging.LoggerFromRuntime(runtimeInstance)
+                    logger.Warning("cron runner could not write a minute's report", exception.LogContext(writeErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"at": report.At.Format(time.RFC3339)}}))
                 }
             }(wait, instance.nowInZone(location))
         }
@@ -995,7 +990,7 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
     childContext, cancel := commandContextOf(runtimeInstance.Context(), entry.timeout)
     defer cancel()
 
-    childRuntime, childErr := runtime.NewChildRun(runtimeInstance, childContext)
+    childRuntime, childErr := runtime.NewChildRun(childContext, runtimeInstance)
     if nil != childErr {
         return exception.NewError(
             "cron: the child scope of the scheduled command could not be opened",
@@ -1042,13 +1037,12 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
     }()
 
     /* the child scope is a sibling and inherits nothing, so each run gets its own ProcessContext and a logger carrying the processId and cronRunId */
-    if runLogger := logging.LoggerFromRuntime(runtimeInstance); nil != runLogger {
-        childScope.MustOverrideProtectedInstance(
-            logging.ServiceLogger,
-            logging.NewProcessLogger(runLogger, runId, "cronRunId"),
-            containercontract.OverrideOptions{},
-        )
-    }
+    runLogger := logging.LoggerFromRuntime(runtimeInstance)
+    childScope.MustOverrideProtectedInstance(
+        logging.ServiceLogger,
+        logging.NewProcessLogger(runLogger, runId, "cronRunId"),
+        containercontract.OverrideOptions{},
+    )
     childScope.MustOverrideProtectedInstance(
         application.ServiceProcessContext,
         application.NewProcessContext(runId, time.Now()),
@@ -1063,7 +1057,7 @@ func (instance *RunnerCommand) invokeRun(runtimeInstance containercontract.Runti
 
     completed := make(chan error, 1)
     go func() {
-        completed <- runScheduledCommand(childContext, entry, childRuntime, capturedOutput, instance.declaredApplicationVersion())
+        completed <- runScheduledCommand(entry, childRuntime, capturedOutput, instance.declaredApplicationVersion())
     }()
 
     /* the abandon signal sits one unwind grace past the cancellation, so a command honouring its context reports its own outcome; an entry without a deadline is abandoned only at shutdown */
@@ -1178,9 +1172,6 @@ func (instance *RunnerCommand) reportScheduledOutput(
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     recordContext := exceptioncontract.Context{
         "commandName":   entry.commandName,
@@ -1300,27 +1291,26 @@ func (instance *RunnerCommand) resolveAbandonedRun(
     }
 
     /* the one path that tears a scope down under running code, so the line names the entry and its window */
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        if abandonedAfterShutdown == cause {
-            logger.Warning(
-                "cron: scheduled command ignored the shutdown cancellation for the whole graceful window and is being abandoned; its container scope is closed under it while it may still be running",
-                exceptioncontract.Context{
-                    "commandName":     entry.commandName,
-                    "cronRunId":       runId,
-                    "shutdownTimeout": instance.shutdownTimeoutOf(entry).String(),
-                },
-            )
-        } else {
-            logger.Warning(
-                "cron: scheduled command ignored its cancelled context for the whole graceful window and is being abandoned; its container scope is closed under it while it may still be running",
-                exceptioncontract.Context{
-                    "commandName":     entry.commandName,
-                    "cronRunId":       runId,
-                    "timeout":         entry.timeout.String(),
-                    "shutdownTimeout": instance.shutdownTimeoutOf(entry).String(),
-                },
-            )
-        }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    if abandonedAfterShutdown == cause {
+        logger.Warning(
+            "cron: scheduled command ignored the shutdown cancellation for the whole graceful window and is being abandoned; its container scope is closed under it while it may still be running",
+            exceptioncontract.Context{
+                "commandName":     entry.commandName,
+                "cronRunId":       runId,
+                "shutdownTimeout": instance.shutdownTimeoutOf(entry).String(),
+            },
+        )
+    } else {
+        logger.Warning(
+            "cron: scheduled command ignored its cancelled context for the whole graceful window and is being abandoned; its container scope is closed under it while it may still be running",
+            exceptioncontract.Context{
+                "commandName":     entry.commandName,
+                "cronRunId":       runId,
+                "timeout":         entry.timeout.String(),
+                "shutdownTimeout": instance.shutdownTimeoutOf(entry).String(),
+            },
+        )
     }
 
     if abandonedAfterShutdown == cause {
@@ -1362,7 +1352,6 @@ func commandContextOf(parent context.Context, timeout time.Duration) (context.Co
 
 /* a panic is recoverable only on the goroutine running the command */
 func runScheduledCommand(
-    ctx context.Context,
     entry *scheduledRunEntry,
     childRuntime containercontract.Runtime,
     capturedOutput io.Writer,
@@ -1404,12 +1393,10 @@ func runScheduledCommand(
 
     /* the entry's own arguments travel with the command name, so the job runs under the posture it declared and the same command line the generated manifest runs */
     return melodycli.DispatchCommand(
-        ctx,
-        entry.command,
         childRuntime,
+        entry.command,
         append([]string{entry.commandName}, entry.arguments...),
-        capturedOutput,
-        melodycli.DispatchOptions{ApplicationVersion: applicationVersion},
+        melodycli.DispatchOptions{Writer: capturedOutput, ApplicationVersion: applicationVersion},
     )
 }
 

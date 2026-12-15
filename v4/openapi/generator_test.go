@@ -8,7 +8,6 @@ import (
 
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
-    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
 type fakeRoute struct {
@@ -45,7 +44,7 @@ func TestGenerate_MultiMethodRouteEmitsDistinctOperationsAndUniqueOperationIds(t
         fakeRoute{name: "thing.handle", pattern: "/thing/", methods: []string{"GET", "POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     pathItem, hasPath := document.Paths["/thing/"]
     if false == hasPath {
@@ -81,7 +80,7 @@ func TestGenerate_TheOperationsOfOneRouteDoNotShareTheirTags(t *testing.T) {
         fakeRoute{name: "thing.handle", pattern: "/thing/", methods: []string{"GET", "POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
     pathItem := document.Paths["/thing/"]
 
     pathItem.Get.Tags[0] = "x"
@@ -96,7 +95,7 @@ func TestGenerate_TheOperationsOfOneRouteDoNotShareTheirPathParameters(t *testin
         fakeRoute{name: "thing.handle", pattern: "/thing/:id/", methods: []string{"GET", "POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, NewRegistry())
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, NewRegistry())
     pathItem := document.Paths["/thing/{id}/"]
 
     pathItem.Get.Parameters[0].Name = "x"
@@ -121,7 +120,7 @@ func TestGenerate_BuildsPathsParametersAndSchemas(t *testing.T) {
         fakeRoute{name: "products.create", pattern: "/products/api/create/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     if "3.0.3" != document.OpenApi {
         t.Fatalf("unexpected openapi version: %s", document.OpenApi)
@@ -197,7 +196,7 @@ func TestGenerate_NumericConstraintsEmbeddingAndNullability(t *testing.T) {
         fakeRoute{name: "orders.create", pattern: "/orders/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     schema := document.Components.Schemas["numericRequest"]
     if nil == schema {
@@ -244,7 +243,7 @@ func TestGenerate_OuterFieldShadowsEmbeddedField(t *testing.T) {
         fakeRoute{name: "shadow.create", pattern: "/shadow/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     createdBy := document.Components.Schemas["shadowedEmbedRequest"].Properties["createdBy"]
     if nil == createdBy || "integer" != createdBy.Type {
@@ -279,7 +278,7 @@ func TestGenerate_ShallowerEmbeddedFieldWinsRegardlessOfOrder(t *testing.T) {
         fakeRoute{name: "depth.create", pattern: "/depth/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     marker := document.Components.Schemas["embedDepthRequest"].Properties["marker"]
     if nil == marker || "integer" != marker.Type {
@@ -315,7 +314,7 @@ func TestGenerate_DiamondEmbeddedFieldDroppedAsAmbiguous(t *testing.T) {
         fakeRoute{name: "diamond.create", pattern: "/diamond/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     properties := document.Components.Schemas["diamondEmbedRequest"].Properties
 
@@ -341,7 +340,7 @@ func TestGenerate_NullablePointerToStructUsesAllOf(t *testing.T) {
         fakeRoute{name: "nullable.create", pattern: "/nullable/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     auditField := document.Components.Schemas["nullableReferenceRequest"].Properties["audit"]
     if nil == auditField {
@@ -376,7 +375,7 @@ func TestGenerate_MinMaxAppliesOnlyToStringLength(t *testing.T) {
         fakeRoute{name: "tags.create", pattern: "/tags/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     tags := document.Components.Schemas["taggedRequest"].Properties["tags"]
     if nil == tags || "array" != tags.Type {
@@ -419,7 +418,7 @@ func TestGenerate_SameNamedTypesGetDistinctComponents(t *testing.T) {
         fakeRoute{name: "second.create", pattern: "/second/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     first := document.Components.Schemas["Request"]
     second := document.Components.Schemas["Request2"]
@@ -442,7 +441,7 @@ func TestGenerate_NormalizesWildcardSegments(t *testing.T) {
         fakeRoute{name: "assets.read", pattern: "/assets/*rest...", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if _, ok := document.Paths["/files/{path}"]; false == ok {
         t.Fatalf("expected wildcard segment normalized to /files/{path}, got %v", keysOf(document.Paths))
@@ -475,7 +474,7 @@ func TestGenerate_StripsOptionalPathParameterMarker(t *testing.T) {
         fakeRoute{name: "page.show", pattern: "/page/:slug?", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if _, ok := document.Paths["/page/{slug}"]; false == ok {
         t.Fatalf("expected optional parameter normalized to /page/{slug}, got %v", keysOf(document.Paths))
@@ -500,7 +499,7 @@ func TestGenerate_BraceOptionalMarkerDoesNotMintAShortenedPath(t *testing.T) {
         fakeRoute{name: "page.show", pattern: "/page/{slug?}", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if _, ok := document.Paths["/page"]; true == ok {
         t.Fatalf("expected no shortened path for a brace segment the router matches literally, got %v", keysOf(document.Paths))
@@ -516,7 +515,7 @@ func TestGenerate_BareWildcardGetsPositionalName(t *testing.T) {
         fakeRoute{name: "catchall", pattern: "/files/*", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for path := range document.Paths {
         if true == strings.Contains(path, "*") {
@@ -530,7 +529,7 @@ func TestGenerate_EmitsOptionsAndHeadOperations(t *testing.T) {
         fakeRoute{name: "health", pattern: "/health", methods: []string{"HEAD", "OPTIONS"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     pathItem, ok := document.Paths["/health"]
     if false == ok {
@@ -556,7 +555,7 @@ func TestGenerate_NumericConstraintsAreNotEmittedOnStringFields(t *testing.T) {
         fakeRoute{name: "codes.create", pattern: "/codes", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     schema := document.Components.Schemas["stringConstraintRequest"]
     if nil == schema {
@@ -587,7 +586,7 @@ func TestGenerate_NoRequestBodyOnBodylessMethods(t *testing.T) {
         fakeRoute{name: "things.handle", pattern: "/things", methods: []string{"GET", "POST", "DELETE", "HEAD"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     pathItem := document.Paths["/things"]
     if nil == pathItem.Get || nil == pathItem.Post || nil == pathItem.Delete || nil == pathItem.Head {
@@ -624,7 +623,7 @@ func TestGenerate_PointerNumericWithBoundIsNotNullable(t *testing.T) {
         fakeRoute{name: "metrics.create", pattern: "/metrics/", methods: []string{"POST"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     schema := document.Components.Schemas["nullableNumericRequest"]
     if nil == schema {
@@ -663,7 +662,7 @@ func TestGenerate_ResponseWithoutBodyTypeIsDescribed(t *testing.T) {
         fakeRoute{name: "products.delete", pattern: "/products/:id/", methods: []string{"DELETE"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     pathItem, exists := document.Paths["/products/{id}/"]
     if false == exists {
@@ -702,7 +701,7 @@ func TestGenerate_OptionalTailSegmentIsMirroredAsBothPaths(t *testing.T) {
         fakeRoute{name: "page.show", pattern: "/page/:slug?", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     long, present := document.Paths["/page/{slug}"]
     if false == present {
@@ -743,7 +742,7 @@ func TestGenerate_OptionalTailSegmentAtTheRootMirrorsTheRootPath(t *testing.T) {
         fakeRoute{name: "home", pattern: "/:locale?", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for _, path := range []string{"/", "/{locale}"} {
         if _, present := document.Paths[path]; false == present {
@@ -757,7 +756,7 @@ func TestGenerate_RequiredTailSegmentEmitsASinglePath(t *testing.T) {
         fakeRoute{name: "page.show", pattern: "/page/:slug", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if 1 != len(document.Paths) {
         t.Fatalf("expected a single path for a required parameter, got %v", keysOf(document.Paths))
@@ -784,7 +783,7 @@ func TestGenerate_AMirrorAndARouteOfEqualPriorityAtOnePathGoToTheEarlierRegistra
             expected: "page.index",
         },
     } {
-        document := Generate(Info{Title: "Example", Version: "1.0.0"}, testCase.routes, nil)
+        document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, testCase.routes, nil)
 
         operation := document.Paths["/page"].Get
         if nil == operation {
@@ -810,7 +809,7 @@ func TestGenerate_ResponsesAreVisitedInStatusOrder(t *testing.T) {
         fakeRoute{name: "pages.read", pattern: "/pages/", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     operation := document.Paths["/pages/"].Get
     if nil == operation {
@@ -830,7 +829,7 @@ func TestGenerate_ARouteWithoutMethodsDocumentsEveryPathItemVerb(t *testing.T) {
         fakeRoute{name: "webhook.catch", pattern: "/webhook/", methods: nil},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     pathItem := document.Paths["/webhook/"]
 
@@ -855,7 +854,7 @@ func TestGenerate_ANonStandardVerbIsNamedOnThePathItem(t *testing.T) {
         fakeRoute{name: "cache.purge", pattern: "/cache/", methods: []string{"PURGE", "GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     pathItem := document.Paths["/cache/"]
 
@@ -874,7 +873,7 @@ func TestGenerate_ACatchAllPatternDropsTheSegmentsTheRouterDrops(t *testing.T) {
         fakeRoute{name: "mirrors.read", pattern: "/mirrors/*host/status", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if _, exists := document.Paths["/assets/{rest}"]; false == exists {
         t.Fatalf("expected the catch-all path truncated at the catch-all, got %v", keysOf(document.Paths))
@@ -895,7 +894,7 @@ func TestGenerate_ALaterRouteDoesNotDisplaceAnEarlierRoutesOperation(t *testing.
         fakeRoute{name: "users.read.literal", pattern: "/users/{id}", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     operation := document.Paths["/users/{id}"].Get
     if nil == operation || "users.read" != operation.OperationId {
@@ -913,7 +912,7 @@ func TestGenerate_AnUnregisteredStatusCodeKeepsADescription(t *testing.T) {
         fakeRoute{name: "things.read", pattern: "/things/", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     response := document.Paths["/things/"].Get.Responses["599"]
     if "response" != response.Description {
@@ -932,10 +931,10 @@ func TestGenerate_TheDocumentDoesNotAliasTheRegistryTags(t *testing.T) {
         fakeRoute{name: "products.read", pattern: "/products/", methods: []string{"GET"}},
     }
 
-    first := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    first := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
     first.Paths["/products/"].Get.Tags[0] = "mutated"
 
-    second := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    second := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     if "products" != second.Paths["/products/"].Get.Tags[0] {
         t.Fatalf("expected the registry tags untouched by a document write, got %q", second.Paths["/products/"].Get.Tags[0])
@@ -948,7 +947,7 @@ func TestGenerate_AConvergingRouteWithTheHigherPriorityOwnsTheOperation(t *testi
         fakeRoute{name: "users.read.override", pattern: "/users/{id}", methods: []string{"GET"}, priority: 10},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     operation := document.Paths["/users/{id}"].Get
     if nil == operation || "users.read.override" != operation.OperationId {
@@ -962,7 +961,7 @@ func TestGenerate_AnEarlierRouteWithTheHigherPriorityKeepsTheOperation(t *testin
         fakeRoute{name: "users.read.literal", pattern: "/users/{id}", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     operation := document.Paths["/users/{id}"].Get
     if nil == operation || "users.read" != operation.OperationId {
@@ -981,7 +980,7 @@ func TestGenerate_AMirrorOfAHigherPriorityRouteOwnsTheShortenedPathOverALowerRou
             fakeRoute{name: "a.show", pattern: "/a/:x?", methods: []string{"GET"}, priority: 10},
         },
     } {
-        document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+        document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
         operation := document.Paths["/a"].Get
         if nil == operation || "a.show.without.x" != operation.OperationId {
@@ -996,7 +995,7 @@ func TestGenerate_AHigherPriorityRouteDisplacesAMirrorWrittenFirst(t *testing.T)
         fakeRoute{name: "a.index", pattern: "/a", methods: []string{"GET"}, priority: 10},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     operation := document.Paths["/a"].Get
     if nil == operation || "a.index" != operation.OperationId {
@@ -1009,7 +1008,7 @@ func TestGenerate_ARunOfTrailingOptionalSegmentsIsMirroredAtEveryPrefix(t *testi
         fakeRoute{name: "a.show", pattern: "/a/:x?/:y?", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for path, operationId := range map[string]string{
         "/a":         "a.show.without.x.y",
@@ -1032,7 +1031,7 @@ func TestGenerate_AnOptionalBeforeARequiredSegmentIsNotExpanded(t *testing.T) {
         fakeRoute{name: "a.show", pattern: "/a/:x?/:y", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     if 1 != len(document.Paths) {
         t.Fatalf("expected the pattern described once, got %v", keysOf(document.Paths))
@@ -1045,7 +1044,7 @@ func TestGenerate_UnnamedRoutesCarryNoOperationId(t *testing.T) {
         fakeRoute{name: "", pattern: "/y/:id?", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for path, pathItem := range document.Paths {
         for _, operation := range []*Operation{pathItem.Get, pathItem.Post} {
@@ -1065,24 +1064,25 @@ func TestGenerate_UnnamedRoutesCarryNoOperationId(t *testing.T) {
     }
 }
 
-func generateRefusal(routes []httpcontract.RouteDefinition, registry *Registry) (recoveredErr error) {
-    defer func() {
-        recoveredValue := recover()
-        if nil == recoveredValue {
-            return
-        }
+func generateRefusal(routes []httpcontract.RouteDefinition, registry *Registry) error {
+    document, generateErr := Generate(GenerateConfig{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
+    if nil != generateErr && nil != document {
+        panic("a refused generation answered a document")
+    }
 
-        refusal, isError := recoveredValue.(error)
-        if false == isError {
-            panic(recoveredValue)
-        }
+    return generateErr
+}
 
-        recoveredErr = refusal
-    }()
+/* mustGenerate answers the document of a generation the test expects to succeed */
+func mustGenerate(t *testing.T, info Info, routes []httpcontract.RouteDefinition, registry *Registry) *Document {
+    t.Helper()
 
-    Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document, generateErr := Generate(GenerateConfig{Info: info, RouteDefinitions: routes, Registry: registry})
+    if nil != generateErr {
+        t.Fatalf("unexpected generate refusal: %v", generateErr)
+    }
 
-    return nil
+    return document
 }
 
 func TestGenerate_TheRoutesDeclaredRequestTypeDescribesTheBodyWhenTheDescriptorNamesNone(t *testing.T) {
@@ -1093,7 +1093,7 @@ func TestGenerate_TheRoutesDeclaredRequestTypeDescribesTheBodyWhenTheDescriptorN
         fakeRoute{name: "products.create", pattern: "/products/", methods: []string{"POST"}, requestType: TypeOf[createProductRequest]()},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     operation := document.Paths["/products/"].Post
     if nil == operation || nil == operation.RequestBody {
@@ -1130,7 +1130,7 @@ func TestGenerate_ADescribedRequestBodyIsPublishedOnEachOperationAsItsOwnCopy(t 
         fakeRoute{name: "products.picture", pattern: "/products/picture/", methods: []string{"POST", "PUT"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     post := document.Paths["/products/picture/"].Post
     put := document.Paths["/products/picture/"].Put
@@ -1156,7 +1156,7 @@ func TestGenerate_TheOperationsOfOneRouteDoNotShareTheSchemaOfADescribedRequestB
         fakeRoute{name: "products.picture", pattern: "/products/picture/", methods: []string{"POST", "PUT"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
     document.Paths["/products/picture/"].Post.RequestBody.Content["multipart/form-data"].Schema.Properties["picture"].Format = "binary"
 
     if "" != document.Paths["/products/picture/"].Put.RequestBody.Content["multipart/form-data"].Schema.Properties["picture"].Format {
@@ -1291,7 +1291,7 @@ func TestGenerate_ADisplacedRouteLeavesNoSchemaInTheComponents(t *testing.T) {
         fakeRoute{name: "items.higher", pattern: "/items/:id", methods: []string{"GET"}, priority: 10},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     if operation := document.Paths["/items/{id}"].Get; nil == operation || "items.higher" != operation.OperationId {
         t.Fatalf("expected the higher priority route to own the operation, got %+v", operation)
@@ -1327,7 +1327,7 @@ func TestGenerate_PublishesTheDescribedSecuritySchemesAndEachOperationsRequireme
         fakeRoute{name: "thing.public", pattern: "/public/", methods: []string{"GET"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry)
 
     if nil == document.Components || 2 != len(document.Components.SecuritySchemes) {
         t.Fatalf("expected both schemes published, got %+v", document.Components)
@@ -1364,7 +1364,7 @@ func TestGenerate_TheOperationsOfOneRouteDoNotShareTheirSecurityRequirements(t *
         fakeRoute{name: "thing.handle", pattern: "/thing/", methods: []string{"GET", "POST"}},
     }
 
-    pathItem := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry).Paths["/thing/"]
+    pathItem := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, registry).Paths["/thing/"]
     pathItem.Get.Security[0]["bearer"][0] = "x"
 
     if "read" != pathItem.Post.Security[0]["bearer"][0] {
@@ -1385,13 +1385,9 @@ func TestVerifyDescriptors_RefusesARequirementNamingAnUndescribedScheme(t *testi
         t.Fatalf("expected the undescribed scheme refused, got %v", verifyErr)
     }
 
-    testhelper.AssertPanicsWithError(
-        t,
-        func() {
-            Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
-        },
-        "an openapi descriptor names a security scheme the registry does not describe",
-    )
+    if generateErr := generateRefusal(routes, registry); nil == generateErr || false == strings.Contains(generateErr.Error(), "an openapi descriptor names a security scheme the registry does not describe") {
+        t.Fatalf("expected Generate to answer the undescribed scheme refused, got %v", generateErr)
+    }
 }
 
 func TestGenerate_ATrailingCatchAllIsMirroredAtItsParentPath(t *testing.T) {
@@ -1401,7 +1397,7 @@ func TestGenerate_ATrailingCatchAllIsMirroredAtItsParentPath(t *testing.T) {
         fakeRoute{name: "images.read", pattern: "/images/*name", methods: []string{"GET"}, requirements: map[string]string{"name": ".+"}},
     }
 
-    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, nil)
+    document := mustGenerate(t, Info{Title: "Example", Version: "1.0.0"}, routes, nil)
 
     for path, operationId := range map[string]string{
         "/files":          "files.read.without.path",
@@ -1422,5 +1418,60 @@ func TestGenerate_ATrailingCatchAllIsMirroredAtItsParentPath(t *testing.T) {
 
     if _, exists := document.Paths["/images"]; true == exists {
         t.Fatalf("expected no parent for a catch-all whose requirement refuses an empty rest")
+    }
+}
+
+func TestGenerate_PublishesTheConfiguredServersTagsAndSecurity(t *testing.T) {
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "thing.read", pattern: "/thing/", methods: []string{"GET"}},
+    }
+
+    document, generateErr := Generate(GenerateConfig{
+        Info:             Info{Title: "Example", Version: "1.0.0"},
+        RouteDefinitions: routes,
+        Servers:          []Server{{Url: "https://api.example.test"}},
+        Tags:             []Tag{{Name: "things"}},
+        Security:         []SecurityRequirement{{"session": {}}},
+    })
+    if nil != generateErr {
+        t.Fatalf("unexpected refusal: %v", generateErr)
+    }
+
+    if 1 != len(document.Servers) || "https://api.example.test" != document.Servers[0].Url {
+        t.Fatalf("expected the configured server published, got %+v", document.Servers)
+    }
+    if 1 != len(document.Tags) || "things" != document.Tags[0].Name {
+        t.Fatalf("expected the configured tag published, got %+v", document.Tags)
+    }
+    if 1 != len(document.Security) {
+        t.Fatalf("expected the configured security published, got %+v", document.Security)
+    }
+}
+
+func TestGenerate_AnswersARefusalAsAnErrorAndNoDocument(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("nowhere.read", Descriptor{Summary: "a route that does not exist"})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "thing.read", pattern: "/thing/", methods: []string{"GET"}},
+    }
+
+    var document *Document
+    var generateErr error
+    func() {
+        defer func() {
+            if recovered := recover(); nil != recovered {
+                t.Fatalf("expected the refusal answered, not panicked: %v", recovered)
+            }
+        }()
+
+        document, generateErr = Generate(GenerateConfig{Info: Info{Title: "Example", Version: "1.0.0"}, RouteDefinitions: routes, Registry: registry})
+    }()
+
+    if nil == generateErr || nil != document {
+        t.Fatalf("expected a refusal and no document, got %v and %v", generateErr, document)
+    }
+    if verifyErr := VerifyDescriptors(routes, registry); nil == verifyErr || verifyErr.Error() != generateErr.Error() {
+        t.Fatalf("expected the refusal VerifyDescriptors answers, got %v and %v", verifyErr, generateErr)
     }
 }

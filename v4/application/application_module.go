@@ -169,7 +169,7 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
             securityModule.RegisterSecurity(securityBuilder)
         }
     }
-    compiledConfiguration := securityBuilder.BuildAndCompile()
+    compiledConfiguration := securityBuilder.MustBuild()
     if nil != compiledConfiguration {
         instance.securityConfiguration = compiledConfiguration
     }
@@ -209,19 +209,9 @@ func (instance *Application) bootModulesPostConfigurationResolve() {
     instance.bootHookPhase = "RegisterCliCommands"
     for _, moduleInstance := range instance.modules {
         if cliModule, isCliModule := moduleInstance.(applicationcontract.CliModule); true == isCliModule {
-            commands := cliModule.RegisterCliCommands(instance.kernel)
-
-            for index, command := range commands {
-                if true == exception.IsNil(command) {
-                    exception.Panic(exception.NewError(
-                        "a module answered a nil cli command",
-                        exceptioncontract.Context{"module": moduleInstance.Name(), "index": index},
-                        nil,
-                    ))
-                }
-
-                instance.RegisterCliCommand(command)
-            }
+            registrar := &moduleCliCommandRegistrar{application: instance, moduleName: moduleInstance.Name()}
+            cliModule.RegisterCliCommands(instance.kernel, registrar)
+            registrar.sealed = true
         }
     }
 }
@@ -230,17 +220,74 @@ func (instance *Application) collectModuleHttpHandlerDecorators() {
     instance.bootHookPhase = "RegisterHttpHandlerDecorators"
     for _, moduleInstance := range instance.modules {
         if decoratorModule, isDecoratorModule := moduleInstance.(applicationcontract.HttpHandlerDecoratorModule); true == isDecoratorModule {
-            for index, decorator := range decoratorModule.RegisterHttpHandlerDecorators(instance.kernel) {
-                if nil == decorator {
-                    exception.Panic(exception.NewError(
-                        "a module answered a nil http handler decorator",
-                        exceptioncontract.Context{"module": moduleInstance.Name(), "index": index},
-                        nil,
-                    ))
-                }
-
-                instance.httpHandlerDecorators = append(instance.httpHandlerDecorators, decorator)
-            }
+            registrar := &moduleHttpHandlerDecoratorRegistrar{application: instance, moduleName: moduleInstance.Name()}
+            decoratorModule.RegisterHttpHandlerDecorators(instance.kernel, registrar)
+            registrar.sealed = true
         }
     }
 }
+
+type moduleCliCommandRegistrar struct {
+    application *Application
+    moduleName  string
+    added       int
+    sealed      bool
+}
+
+/* AddCliCommand refuses a registrar a module kept past RegisterCliCommands: a command added then is never registered */
+func (instance *moduleCliCommandRegistrar) AddCliCommand(registration applicationcontract.CliCommandRegistration) {
+    if true == instance.sealed {
+        exception.Panic(exception.NewError(
+            "a module used its cli command registrar after RegisterCliCommands returned",
+            exceptioncontract.Context{"module": instance.moduleName, "door": "AddCliCommand"},
+            nil,
+        ))
+    }
+
+    index := instance.added
+    instance.added = instance.added + 1
+
+    if true == exception.IsNil(registration.Command) {
+        exception.Panic(exception.NewError(
+            "a module registered a nil cli command",
+            exceptioncontract.Context{"module": instance.moduleName, "index": index, "field": "CliCommandRegistration.Command"},
+            nil,
+        ))
+    }
+
+    instance.application.RegisterCliCommand(registration.Command)
+}
+
+type moduleHttpHandlerDecoratorRegistrar struct {
+    application *Application
+    moduleName  string
+    added       int
+    sealed      bool
+}
+
+/* AddHttpHandlerDecorator refuses a registrar a module kept past RegisterHttpHandlerDecorators: a decorator added then is never installed */
+func (instance *moduleHttpHandlerDecoratorRegistrar) AddHttpHandlerDecorator(registration applicationcontract.HttpHandlerDecoratorRegistration) {
+    if true == instance.sealed {
+        exception.Panic(exception.NewError(
+            "a module used its http handler decorator registrar after RegisterHttpHandlerDecorators returned",
+            exceptioncontract.Context{"module": instance.moduleName, "door": "AddHttpHandlerDecorator"},
+            nil,
+        ))
+    }
+
+    index := instance.added
+    instance.added = instance.added + 1
+
+    if nil == registration.Decorator {
+        exception.Panic(exception.NewError(
+            "a module registered a nil http handler decorator",
+            exceptioncontract.Context{"module": instance.moduleName, "index": index, "field": "HttpHandlerDecoratorRegistration.Decorator"},
+            nil,
+        ))
+    }
+
+    instance.application.httpHandlerDecorators = append(instance.application.httpHandlerDecorators, registration.Decorator)
+}
+
+var _ applicationcontract.CliCommandRegistrar = (*moduleCliCommandRegistrar)(nil)
+var _ applicationcontract.HttpHandlerDecoratorRegistrar = (*moduleHttpHandlerDecoratorRegistrar)(nil)

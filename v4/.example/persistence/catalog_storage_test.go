@@ -6,10 +6,17 @@ import (
     "testing"
 
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
+    melodycontainer "github.com/precision-soft/melody/v4/container"
+    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/uptrace/bun"
 )
 
-func recordInTransaction(t *testing.T, record func(storage *CatalogStorage, ctx context.Context) error) []string {
+func persistenceTestRuntime(ctx context.Context) melodycontainercontract.Runtime {
+    return melodyruntime.NewRun(ctx, melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+func recordInTransaction(t *testing.T, record func(storage *CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error) []string {
     t.Helper()
 
     database, recorder := newRecordingDatabase()
@@ -17,7 +24,7 @@ func recordInTransaction(t *testing.T, record func(storage *CatalogStorage, ctx 
     storage := NewCatalogStorage(database)
 
     transactionErr := database.RunInTx(context.Background(), nil, func(ctx context.Context, transaction bun.Tx) error {
-        return record(storage, melodyaudit.WithDatabase(ctx, transaction))
+        return record(storage, persistenceTestRuntime(melodyaudit.WithDatabase(ctx, transaction)))
     })
     if nil != transactionErr {
         t.Fatalf("record: %v", transactionErr)
@@ -41,8 +48,8 @@ func TestCatalogStorage_RecordTwoFactorChangeWritesAnInsertForANewFactorAndAnUpd
         {created: true, operation: "'" + melodyaudit.OperationInsert + "'"},
         {created: false, operation: "'" + melodyaudit.OperationUpdate + "'"},
     } {
-        insertList := recordInTransaction(t, func(storage *CatalogStorage, ctx context.Context) error {
-            return storage.RecordTwoFactorChange(ctx, "admin-1", "user-7", "factor_enrolled", testCase.created)
+        insertList := recordInTransaction(t, func(storage *CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
+            return storage.RecordTwoFactorChange(runtimeInstance, "admin-1", "user-7", "factor_enrolled", testCase.created)
         })
 
         if 1 != len(insertList) || false == strings.Contains(insertList[0], testCase.operation) || false == strings.Contains(insertList[0], "'"+AuditEntityTwoFactorEnrollment+"'") || false == strings.Contains(insertList[0], "'user-7'") || false == strings.Contains(insertList[0], "'admin-1'") || false == strings.Contains(insertList[0], "factor_enrolled") {
@@ -52,8 +59,8 @@ func TestCatalogStorage_RecordTwoFactorChangeWritesAnInsertForANewFactorAndAnUpd
 }
 
 func TestCatalogStorage_RecordTwoFactorRemovalWritesADeleteUnderTheActor(t *testing.T) {
-    insertList := recordInTransaction(t, func(storage *CatalogStorage, ctx context.Context) error {
-        return storage.RecordTwoFactorRemoval(ctx, "admin-1", "user-7")
+    insertList := recordInTransaction(t, func(storage *CatalogStorage, runtimeInstance melodycontainercontract.Runtime) error {
+        return storage.RecordTwoFactorRemoval(runtimeInstance, "admin-1", "user-7")
     })
 
     if 1 != len(insertList) || false == strings.Contains(insertList[0], "'"+melodyaudit.OperationDelete+"'") || false == strings.Contains(insertList[0], "'"+AuditEntityTwoFactorEnrollment+"'") || false == strings.Contains(insertList[0], "'user-7'") || false == strings.Contains(insertList[0], "'admin-1'") {
@@ -64,10 +71,10 @@ func TestCatalogStorage_RecordTwoFactorRemovalWritesADeleteUnderTheActor(t *test
 func TestCatalogStorage_RecordingASecondFactorWithoutADatabaseIsRefused(t *testing.T) {
     storage := NewCatalogStorage(nil)
 
-    if changeErr := storage.RecordTwoFactorChange(context.Background(), "admin-1", "user-7", "factor_enrolled", true); nil == changeErr {
+    if changeErr := storage.RecordTwoFactorChange(persistenceTestRuntime(context.Background()), "admin-1", "user-7", "factor_enrolled", true); nil == changeErr {
         t.Fatalf("expected the change refused without an audit trail")
     }
-    if removalErr := storage.RecordTwoFactorRemoval(context.Background(), "admin-1", "user-7"); nil == removalErr {
+    if removalErr := storage.RecordTwoFactorRemoval(persistenceTestRuntime(context.Background()), "admin-1", "user-7"); nil == removalErr {
         t.Fatalf("expected the removal refused without an audit trail")
     }
 }

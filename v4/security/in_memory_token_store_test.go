@@ -997,16 +997,15 @@ func (instance *leadClock) NewTimer(duration time.Duration) clockcontract.Timer 
 }
 
 func TestInMemoryTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
-    tokenstoretest.Run(t, func(t *testing.T) tokenstoretest.Harness {
+    tokenstoretest.Run(t, func(t *testing.T, options tokenstoretest.FactoryOptions) tokenstoretest.Harness {
         storeClock := &leadClock{inner: clock.NewFrozenClock(time.Unix(1000, 0))}
 
         return tokenstoretest.Harness{
-            Store:                NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: storeClock, MaxDeviceGenerations: bound.Of(4)}),
-            ClockLead:            func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
-            Elapse:               storeClock.inner.Advance,
-            MaxDeviceGenerations: 4,
+            Store:     NewInMemoryTokenStore(InMemoryTokenStoreConfig{Clock: storeClock, MaxDeviceGenerations: options.MaxDeviceGenerations}),
+            ClockLead: func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
+            Elapse:    storeClock.inner.Advance,
         }
-    })
+    }, tokenstoretest.Config{})
 }
 
 func TestInMemoryTokenStore_AFoldOfAUserHoldingNoTokenFreesTheCeilingOfTheTokensItRefuses(t *testing.T) {

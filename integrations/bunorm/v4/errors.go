@@ -54,8 +54,8 @@ var ErrProviderReturnedNilDatabase = errors.New("provider returned neither a dat
 /* ErrDatabaseUnreachable is the class of an open failure the provider classified as transient, the outage a ReadWriteSplitter absorbs. */
 var ErrDatabaseUnreachable = errors.New("database unreachable")
 
-/* DatabaseUnreachable files an open failure under ErrDatabaseUnreachable, keeping the driver error reachable; see the README. */
-func DatabaseUnreachable(openErr error) error {
+/* MarkDatabaseUnreachable files an open failure under ErrDatabaseUnreachable, keeping the driver error reachable; see the README. */
+func MarkDatabaseUnreachable(openErr error) error {
     return &unreachableDatabase{openErr: openErr}
 }
 
@@ -78,8 +78,8 @@ func (instance *unreachableDatabase) Unwrap() error {
 /* ErrProbeInconclusive: the server answered without judging the replica, as at its connection cap, so nothing is marked. */
 var ErrProbeInconclusive = errors.New("replica probe inconclusive")
 
-/* ProbeInconclusive files a probe failure under ErrProbeInconclusive, keeping the driver error reachable; see the README. */
-func ProbeInconclusive(probeErr error) error {
+/* MarkProbeInconclusive files a probe failure under ErrProbeInconclusive, keeping the driver error reachable; see the README. */
+func MarkProbeInconclusive(probeErr error) error {
     return &inconclusiveProbe{probeErr: probeErr}
 }
 

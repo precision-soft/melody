@@ -657,7 +657,7 @@ func TestMigrationCommands_APanickingMigrationFailsItsCommandAndKeepsPrecedenceO
             func() {
                 defer func() { recovered = recover() }()
 
-                dispatchErr = melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "--format=json"}, buffer, melodycli.DispatchOptions{})
+                dispatchErr = melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "--format=json"}, melodycli.DispatchOptions{Writer: buffer})
             }()
 
             if nil != recovered {
@@ -705,7 +705,7 @@ func TestMigrateCommand_APanickingMigrationReportsTheMigrationsAppliedBeforeIt(t
     func() {
         defer func() { recovered = recover() }()
 
-        dispatchErr = melodycli.DispatchCommand(context.Background(), command, newRuntimeWithDatabase(t, database), []string{command.Name(), "--format=json"}, buffer, melodycli.DispatchOptions{})
+        dispatchErr = melodycli.DispatchCommand(newRuntimeWithDatabase(t, database), command, []string{command.Name(), "--format=json"}, melodycli.DispatchOptions{Writer: buffer})
     }()
 
     if nil != recovered || nil == dispatchErr || false == strings.Contains(dispatchErr.Error(), "20240102000000: up: migration panicked") {

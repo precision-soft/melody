@@ -40,7 +40,7 @@ func runDeadLetterReplayCommand(t *testing.T, replayer *recordingReplayer, argum
 
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
     output := &bytes.Buffer{}
-    dispatchErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, append([]string{command.Name()}, arguments...), output, melodycli.DispatchOptions{})
+    dispatchErr := melodycli.DispatchCommand(runtimeInstance, command, append([]string{command.Name()}, arguments...), melodycli.DispatchOptions{Writer: output})
 
     return output.String(), dispatchErr
 }
@@ -101,11 +101,11 @@ func TestDeadLetterReplayCommand_ResolvesATransportOfTheMessageBusByItsName(t *t
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
 
     output := &bytes.Buffer{}
-    if runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "async"}, output, melodycli.DispatchOptions{}); nil != runErr || 1 != len(replayer.options) || "replayed 1, skipped 0, remaining 0 dead letters of async\n" != output.String() {
+    if runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "async"}, melodycli.DispatchOptions{Writer: output}); nil != runErr || 1 != len(replayer.options) || "replayed 1, skipped 0, remaining 0 dead letters of async\n" != output.String() {
         t.Fatalf("expected the message bus transport async replayed, got %q %v", output.String(), runErr)
     }
 
-    if runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "missing"}, &bytes.Buffer{}, melodycli.DispatchOptions{}); nil == runErr || "missing" != exception.LogContext(runErr, exception.LogContextOptions{})["transport"] {
+    if runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "missing"}, melodycli.DispatchOptions{Writer: &bytes.Buffer{}}); nil == runErr || "missing" != exception.LogContext(runErr, exception.LogContextOptions{})["transport"] {
         t.Fatalf("expected a name of no transport refused, got %v", runErr)
     }
 }
@@ -123,7 +123,7 @@ func TestDeadLetterReplayCommand_ANameOfBothAServiceAndAMessageBusTransportIsRef
         runtimeInstance.Scope().MustOverrideProtectedInstance("orders", service, containercontract.OverrideOptions{})
 
         command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
-        runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "orders"}, &bytes.Buffer{}, melodycli.DispatchOptions{})
+        runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "orders"}, melodycli.DispatchOptions{Writer: &bytes.Buffer{}})
 
         logContext := exception.LogContext(runErr, exception.LogContextOptions{})
         if nil == runErr || "orders" != logContext["service"] || "orders" != logContext["messageBusTransport"] || 0 != len(busReplayer.options) {
@@ -155,7 +155,7 @@ func TestDeadLetterReplayCommand_AnInterruptedRunIsReportedAsSuchAndFails(t *tes
 
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
     output := &bytes.Buffer{}
-    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{})
+    runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "service.amqp.transport.orders"}, melodycli.DispatchOptions{Writer: output})
 
     if nil == runErr || false == exception.ChainIs(runErr, context.Canceled) || "interrupted: replayed 2, skipped 0, remaining 3 dead letters of service.amqp.transport.orders\n" != output.String() {
         t.Fatalf("expected the interrupted run reported and failed, got %q %v", output.String(), runErr)
@@ -174,7 +174,7 @@ func TestDeadLetterReplayCommand_AFailedRunReportsWhatItDidAndNoRemainingCount(t
 
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
     output := &bytes.Buffer{}
-    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{})
+    runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "service.amqp.transport.orders"}, melodycli.DispatchOptions{Writer: output})
 
     if nil == runErr || false == strings.Contains(runErr.Error(), "broker refused the republish") {
         t.Fatalf("expected the replayer's failure answered, got %v", runErr)
@@ -199,7 +199,7 @@ func TestDeadLetterReplayCommand_AMessageBusTransportThatIsNoAmqpTransportIsRefu
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
 
     output := &bytes.Buffer{}
-    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "memory"}, output, melodycli.DispatchOptions{})
+    runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "memory"}, melodycli.DispatchOptions{Writer: output})
     if nil == runErr || false == strings.Contains(runErr.Error(), "not an amqp transport") || "memory" != exception.LogContext(runErr, exception.LogContextOptions{})["transport"] {
         t.Fatalf("expected the transport refused as no amqp transport, naming it, got %v", runErr)
     }
@@ -215,7 +215,7 @@ func TestDeadLetterReplayCommand_AServiceThatIsNoReplayerIsRefused(t *testing.T)
 
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
     output := &bytes.Buffer{}
-    if runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{}); nil == runErr || "" != output.String() {
+    if runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "service.amqp.transport.orders"}, melodycli.DispatchOptions{Writer: output}); nil == runErr || "" != output.String() {
         t.Fatalf("expected a service of another type refused with nothing printed, got %q %v", output.String(), runErr)
     }
 }
@@ -241,7 +241,7 @@ func TestDeadLetterReplayCommand_ASigtermEndsTheRunAsAnInterruption(t *testing.T
 
     command := NewDeadLetterReplayCommand(DeadLetterReplayCommandConfig{})
     output := &bytes.Buffer{}
-    runErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, []string{command.Name(), "service.amqp.transport.orders"}, output, melodycli.DispatchOptions{})
+    runErr := melodycli.DispatchCommand(runtimeInstance, command, []string{command.Name(), "service.amqp.transport.orders"}, melodycli.DispatchOptions{Writer: output})
 
     if nil == runErr || false == exception.ChainIs(runErr, context.Canceled) || "interrupted: replayed 1, skipped 0, remaining 4 dead letters of service.amqp.transport.orders\n" != output.String() {
         t.Fatalf("expected a SIGTERM to end the run as an interruption, got %q %v", output.String(), runErr)

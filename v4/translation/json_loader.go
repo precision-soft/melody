@@ -11,11 +11,15 @@ import (
     "sort"
     "strings"
 
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     translationcontract "github.com/precision-soft/melody/v4/translation/contract"
 )
 
-func NewJsonDirectoryLoader(directory string) *JsonDirectoryLoader {
+/* JsonDirectoryLoaderConfig is empty; it keeps the constructor open to a later option. */
+type JsonDirectoryLoaderConfig struct{}
+
+func NewJsonDirectoryLoader(directory string, config JsonDirectoryLoaderConfig) *JsonDirectoryLoader {
     return &JsonDirectoryLoader{
         directory: directory,
     }
@@ -25,11 +29,13 @@ type JsonDirectoryLoader struct {
     directory string
 }
 
-/* Load reads every <domain>.<locale>.json of the directory under ctx, which is judged before the directory is read and before each file, so a done context answers its error and no catalog. */
-func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcontract.Catalog, error) {
-    if true == exception.IsNil(ctx) {
-        return nil, exception.NewError("the load context is nil", map[string]any{"door": "JsonDirectoryLoader.Load", "directory": instance.directory}, nil)
+/* Load reads every <domain>.<locale>.json of the directory under the runtime's context, which is judged before the directory is read and before each file, so a done context answers its error and no catalog. */
+func (instance *JsonDirectoryLoader) Load(runtimeInstance containercontract.Runtime) ([]translationcontract.Catalog, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "translation.JsonDirectoryLoader.Load"); nil != nilErr {
+        return nil, nilErr
     }
+
+    ctx := runtimeInstance.Context()
 
     if contextErr := instance.refuseDoneContext(ctx); nil != contextErr {
         return nil, contextErr

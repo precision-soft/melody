@@ -2030,7 +2030,7 @@ func TestInMemoryBackend_APromotionReChecksTheEntryUnderTheExclusiveLock(t *test
             var value []byte
             var readErr error
             readAcrossThePromotionLock(t, backend, func() { value, readErr = read(backend) }, func() {
-                backend.entries["product.1"].item = NewItem("product.1", []byte("replaced"), ItemConfig{ExpiresAt: &expiredAt})
+                backend.entries["product.1"].item = newMemoryEntry("product.1", []byte("replaced"), memoryEntryConfig{ExpiresAt: &expiredAt})
             })
 
             if nil != readErr || "payload" != string(value) {

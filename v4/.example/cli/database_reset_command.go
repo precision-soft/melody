@@ -235,12 +235,12 @@ func (instance *DatabaseResetCommand) refillCatalogue(runtimeInstance melodycont
     fmt.Fprintln(writer, "catalogue reset: the outbox was emptied")
 
     actor := service.ActorFromRuntime(runtimeInstance)
-    seedCtx, _, transactionErr := melodyaudit.BeginTransaction(persistence.WithActor(runtimeInstance.Context(), actor), storage.Database(), melodyaudit.TransactionOptions{Actor: actor, Extras: map[string]any{"command": instance.Name()}})
+    seedRuntime, _, transactionErr := melodyaudit.BeginTransaction(melodyruntime.WithContext(runtimeInstance, persistence.WithActor(runtimeInstance.Context(), actor)), storage.Database(), melodyaudit.TransactionOptions{Actor: actor, Extras: map[string]any{"command": instance.Name()}})
     if nil != transactionErr {
         return databaseResetStepFailure("opening the audit transaction of the reseed", "catalogue", location, transactionErr)
     }
 
-    if seedErr := repository.SeedAll(melodyruntime.WithContext(runtimeInstance, seedCtx)); nil != seedErr {
+    if seedErr := repository.SeedAll(seedRuntime); nil != seedErr {
         return databaseResetStepFailure("reseeding the nomenclature", "catalogue", location, seedErr)
     }
 

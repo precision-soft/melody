@@ -46,7 +46,7 @@ func NormalizeVerbosityArguments(arguments []string, flags []clicontract.Flag) [
                 normalized,
                 fmt.Sprintf(
                     "--%s=%d",
-                    output.FlagNameVerbosity,
+                    output.VerbosityFlagName,
                     len(argument)-1,
                 ),
             )

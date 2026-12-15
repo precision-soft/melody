@@ -49,7 +49,7 @@ func TestModule_NameAndDescription(t *testing.T) {
 
 func TestModule_RegisterServices(t *testing.T) {
     registrar := &spyServiceRegistrar{}
-    NewModule(ModuleConfig{Backend: BackendConfig{Prefix: "cache"}}).RegisterServices(registrar)
+    NewModule(ModuleConfig{Backend: BackendConfig{KeyPrefix: "cache"}}).RegisterServices(registrar)
     if 1 != len(registrar.names) || melodycache.ServiceCacheBackend != registrar.names[0] {
         t.Fatalf("expected the cache backend service, got %v", registrar.names)
     }
@@ -61,7 +61,7 @@ func TestModule_RegisterServicesForwardsTheBackendConfig(t *testing.T) {
 
     registerConnectionOver(serviceContainer, &teardownSpyClient{})
     NewModule(ModuleConfig{
-        Backend: BackendConfig{Prefix: "prefix", CallTimeout: bound.Of(750 * time.Millisecond)},
+        Backend: BackendConfig{KeyPrefix: "prefix", CallTimeout: bound.Of(750 * time.Millisecond)},
     }).RegisterServices(registrar)
 
     service := container.MustFromResolver[*BackendService](t.Context(), serviceContainer, melodycache.ServiceCacheBackend)

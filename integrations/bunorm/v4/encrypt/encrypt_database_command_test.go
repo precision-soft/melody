@@ -31,9 +31,9 @@ func TestEncryptDatabaseCommand_ConcurrentRunsShareOneResolvedMigrator(t *testin
     var resolveCount atomic.Int32
 
     command := NewEncryptDatabaseCommand(
-        NewFakeCipher(),
+        newFakeCipher(),
         EncryptDatabaseCommandConfig{
-            DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+            DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                 resolveCount.Add(1)
                 time.Sleep(50 * time.Millisecond)
 
@@ -84,17 +84,15 @@ func runEncryptDatabaseCommand(t *testing.T, command *EncryptDatabaseCommand, ex
     t.Helper()
 
     return melodycli.DispatchCommand(
-        context.Background(),
-        command,
         fakeRuntime{},
+        command,
         append([]string{command.Name()}, extraArgs...),
-        io.Discard,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: io.Discard},
     )
 }
 
 func TestEncryptDatabaseCommand_RefusesANegativeBatch(t *testing.T) {
-    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
+    command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
 
     runErr := runEncryptDatabaseCommand(t, command, []string{"--table", "accounts", "--column", "iban", "--batch", "-1"})
     if nil == runErr {
@@ -120,7 +118,7 @@ func TestEncryptDatabaseCommand_RefusesAMissingTableOrColumnByName(t *testing.T)
         {"--table", "accounts", "--column", "iban", "--primary-key", ""},
         {"--table", "", "--column", "iban"},
     } {
-        command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
+        command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
 
         runErr := runEncryptDatabaseCommand(t, command, arguments)
         if nil == runErr {
@@ -134,7 +132,7 @@ func TestEncryptDatabaseCommand_RefusesAMissingTableOrColumnByName(t *testing.T)
 }
 
 func TestEncryptDatabaseCommand_CarriesTheProcessedCountOnFailure(t *testing.T) {
-    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
+    command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
 
     runErr := runEncryptDatabaseCommand(t, command, []string{"--table", "accounts", "--column", "iban"})
     if nil == runErr {
@@ -153,7 +151,7 @@ func TestEncryptDatabaseCommand_CarriesTheProcessedCountOnFailure(t *testing.T) 
 
 func TestEncryptDatabaseCommand_WritesTheCauseChainOfARefusedRun(t *testing.T) {
     command := NewEncryptDatabaseCommand(
-        NewFakeCipher(),
+        newFakeCipher(),
         EncryptDatabaseCommandConfig{
             Database: bun.NewDB(sql.OpenDB(refusingConnector{message: "connection refused\r\x1b[2Kforged"}), mysqldialect.New()),
         },
@@ -258,7 +256,7 @@ func TestNewEncryptDatabaseCommand_RefusesNeitherOrBothDatabaseFields(t *testing
 
     for name, config := range map[string]EncryptDatabaseCommandConfig{
         "neither": {},
-        "both":    {Database: newMysqlDatabase(), DatabaseResolver: resolver},
+        "both":    {Database: newMysqlDatabase(), DatabaseFactory: resolver},
     } {
         t.Run(name, func(t *testing.T) {
             defer func() {
@@ -268,12 +266,12 @@ func TestNewEncryptDatabaseCommand_RefusesNeitherOrBothDatabaseFields(t *testing
                 }
 
                 fields := exception.LogContext(recoveredErr, exception.LogContextOptions{})["fields"]
-                if "[EncryptDatabaseCommandConfig.Database EncryptDatabaseCommandConfig.DatabaseResolver]" != fmt.Sprintf("%v", fields) {
+                if "[EncryptDatabaseCommandConfig.Database EncryptDatabaseCommandConfig.DatabaseFactory]" != fmt.Sprintf("%v", fields) {
                     t.Fatalf("expected the two fields named, got %v", fields)
                 }
             }()
 
-            NewEncryptDatabaseCommand(NewFakeCipher(), config)
+            NewEncryptDatabaseCommand(newFakeCipher(), config)
         })
     }
 }
@@ -291,13 +289,13 @@ func TestNewEncryptDatabaseCommand_RefusesANilOrTypedNilCipher(t *testing.T) {
 }
 
 func TestNewEncryptDatabaseCommand_NamesTheCommand(t *testing.T) {
-    defaultNamed := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
+    defaultNamed := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
     if "melody:encrypt:database" != defaultNamed.Name() {
         t.Fatalf("expected the default name, got %q", defaultNamed.Name())
     }
 
-    named := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
-        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+    named := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             return newMysqlDatabase(), nil
         },
         CommandName: "melody:encrypt:database:crm",
@@ -308,14 +306,14 @@ func TestNewEncryptDatabaseCommand_NamesTheCommand(t *testing.T) {
 }
 
 func TestNewEncryptDatabaseCommand_BuildsEagerlyFromADatabaseAndLazilyFromAResolver(t *testing.T) {
-    eager := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
+    eager := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase()})
     if nil == eager.migrator {
         t.Fatalf("expected the migrator built at construction from a prebuilt database")
     }
 
     resolverCalls := 0
-    lazy := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
-        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+    lazy := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             resolverCalls++
 
             return newMysqlDatabase(), nil
@@ -327,7 +325,7 @@ func TestNewEncryptDatabaseCommand_BuildsEagerlyFromADatabaseAndLazilyFromAResol
 }
 
 func TestNewEncryptDatabaseCommand_BuildsItsMigratorOverAPostgreSqlDatabase(t *testing.T) {
-    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newPgSqlDatabase()})
+    command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newPgSqlDatabase()})
     if nil == command.migrator {
         t.Fatalf("expected the migrator built over a postgresql database")
     }
@@ -337,7 +335,7 @@ func TestNewEncryptDatabaseCommand_BuildsItsMigratorOverAPostgreSqlDatabase(t *t
     }
 
     assertPanicsWithMessage(t, "migrator requires a mysql or pgsql dialect", func() {
-        NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newForeignDatabase()})
+        NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newForeignDatabase()})
     })
 }
 
@@ -353,8 +351,8 @@ func TestBatchSizeOf_ReadsZeroAsAbsent(t *testing.T) {
 
 func TestEncryptDatabaseCommand_RefusesANegativeBatchBeforeResolvingTheDatabase(t *testing.T) {
     resolverCalls := 0
-    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
-        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+    command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             resolverCalls++
 
             return nil, errors.New("the resolver ran")
@@ -491,7 +489,7 @@ func TestEncryptDatabaseCommand_RefusesASealBindingWithoutAReference(t *testing.
     for name, reference := range map[string]SealBindingReference{"nil": nil, "typed nil": typedNil} {
         t.Run(name, func(t *testing.T) {
             refusalContext := recoverRefusalContext(t, func() {
-                NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase(), SealBindings: []SealBindingConfig{{Reference: accountsNotesBinding{}}, {Reference: reference}}})
+                NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase(), SealBindings: []SealBindingConfig{{Reference: accountsNotesBinding{}}, {Reference: reference}}})
             })
 
             if "EncryptDatabaseCommandConfig.SealBindings" != refusalContext["field"] || 1 != refusalContext["index"] {
@@ -539,7 +537,7 @@ func TestEncryptDatabaseCommand_RefusesAColumnDifferingFromItsLabelByCase(t *tes
 
 func TestEncryptDatabaseCommand_RefusesALabelDeclaredTwice(t *testing.T) {
     refusalContext := recoverRefusalContext(t, func() {
-        NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase(), SealBindings: []SealBindingConfig{{Reference: accountsNotesBinding{}}, {Reference: accountsNotesBinding{}}}})
+        NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{Database: newMysqlDatabase(), SealBindings: []SealBindingConfig{{Reference: accountsNotesBinding{}}, {Reference: accountsNotesBinding{}}}})
     })
 
     if "EncryptDatabaseCommandConfig.SealBindings" != refusalContext["field"] || 1 != refusalContext["index"] || "accounts.notes" != refusalContext["sealBinding"] {
@@ -571,7 +569,7 @@ func TestEncryptDatabaseCommand_RefusesAFlagItsModeDoesNotRead(t *testing.T) {
 }
 
 func TestEncryptDatabaseCommand_TheErrorStreamOfARefusedDecryptWriteHoldsTheNumberNotTheValue(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     sealed, sealErr := cipherInstance.Encrypt("secret plaintext", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
@@ -600,7 +598,7 @@ func TestEncryptDatabaseCommand_TheErrorStreamOfARefusedDecryptWriteHoldsTheNumb
 }
 
 func TestEncryptDatabaseCommand_OnPostgreSqlTheErrorStreamOfARefusedDecryptWriteHoldsTheSqlStateNotTheValue(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     sealed, sealErr := cipherInstance.Encrypt("secret plaintext", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
@@ -719,10 +717,10 @@ func TestNewEncryptDatabaseCommand_RefusesAMalformedCipherChainNamingItsArgument
 
     for name, cipherInstance := range map[string]Cipher{
         "cycle":    cycling,
-        "too deep": newUnwrappingChain(NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})), maxCipherUnwrapDepth+1),
+        "too deep": newUnwrappingChain(NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{}), maxCipherUnwrapDepth+1),
     } {
         refusal := recoverRefusalContext(t, func() {
-            NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{DatabaseResolver: resolver})
+            NewEncryptDatabaseCommand(cipherInstance, EncryptDatabaseCommandConfig{DatabaseFactory: resolver})
         })
         if "cipher" != refusal["argument"] || nil == refusal["chain"] {
             t.Fatalf("%s: expected the command refused naming its cipher and the chain, got %v", name, refusal)
@@ -748,8 +746,8 @@ func TestModule_HandsThePgdriverWarningDoorToEveryCommand(t *testing.T) {
         resolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) { return database, nil }
 
         for _, command := range []clicontract.Command{
-            module.buildCommand(database, nil, NewFakeCipher(), "", "melody:encrypt:database", nil),
-            module.buildCommand(nil, resolver, NewFakeCipher(), "archive", "melody:encrypt:database:archive", nil),
+            module.buildCommand(database, nil, newFakeCipher(), "", "melody:encrypt:database", nil),
+            module.buildCommand(nil, resolver, newFakeCipher(), "archive", "melody:encrypt:database:archive", nil),
         } {
             if silenced != command.(*EncryptDatabaseCommand).pgdriverWarningSilenced {
                 t.Fatalf("expected the command's pgdriver warning silenced %v", silenced)
@@ -763,7 +761,7 @@ func TestEncryptDatabaseCommand_OnMySql_ARepeatedRotationLeavesADeterministicCol
     plaintexts := []string{"alice@example.com", "bob@example.com", "carol@example.com"}
     database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)", plaintexts)
 
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     command := NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database})
     base := []string{command.Name(), "--table=" + table, "--column=secret"}
 
@@ -819,8 +817,8 @@ func TestEncryptDatabaseCommand_RefusesItsFlagsBeforeTheResolverRuns(t *testing.
         "no table":                     {"--column=email"},
     } {
         resolveCount := 0
-        command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
-            DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+        command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{
+            DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                 resolveCount = resolveCount + 1
 
                 return newMysqlDatabase(), nil
@@ -838,8 +836,8 @@ func TestEncryptDatabaseCommand_RefusesItsFlagsBeforeTheResolverRuns(t *testing.
 }
 
 func TestEncryptDatabaseCommand_AResolverAnsweringNoDatabaseAndNoErrorIsRefusedNamingTheField(t *testing.T) {
-    command := NewEncryptDatabaseCommand(NewFakeCipher(), EncryptDatabaseCommandConfig{
-        DatabaseResolver: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
+    command := NewEncryptDatabaseCommand(newFakeCipher(), EncryptDatabaseCommandConfig{
+        DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             return nil, nil
         },
     })
@@ -847,7 +845,7 @@ func TestEncryptDatabaseCommand_AResolverAnsweringNoDatabaseAndNoErrorIsRefusedN
     runErr := runEncryptCommand(t, command, []string{command.Name(), "--table=accounts", "--column=email"})
 
     var exceptionErr *exception.Error
-    if false == errors.As(runErr, &exceptionErr) || "EncryptDatabaseCommandConfig.DatabaseResolver" != exceptionErr.Context()["field"] {
+    if false == errors.As(runErr, &exceptionErr) || "EncryptDatabaseCommandConfig.DatabaseFactory" != exceptionErr.Context()["field"] {
         t.Fatalf("expected the nil database refused naming the resolver, got %v", runErr)
     }
 }

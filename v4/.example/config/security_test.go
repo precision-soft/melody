@@ -49,7 +49,7 @@ func compiledSecurityModule(t *testing.T) *melodysecurityconfig.Builder {
 }
 
 func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     expectations := map[string]string{
         "/products/api/picture/prod-1/": entity.RoleEditor,
@@ -68,7 +68,7 @@ func TestRegisterSecurity_TheDoorsThatWriteIntoABackendCarryARole(t *testing.T) 
 }
 
 func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     expectations := map[string]string{
         "/currencies/api/create/":         entity.RoleEditor,
@@ -87,7 +87,7 @@ func TestRegisterSecurity_TheCurrencyWritesRequireTheEditor(t *testing.T) {
 }
 
 func TestAccessControl_CategoryWritesRequireTheEditor(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     for _, path := range []string{"/categories/api/create/", "/categories/api/update/cat-1/", "/categories/api/delete/cat-1/"} {
         attributes, matched := control.Match(path)
@@ -99,7 +99,7 @@ func TestAccessControl_CategoryWritesRequireTheEditor(t *testing.T) {
 }
 
 func TestAccessControl_CategoryListingRequiresAUser(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     attributes, matched := control.Match(route.CategoriesApiReadAllPattern)
     if false == matched || 1 != len(attributes) || entity.RoleUser != attributes[0] {
@@ -108,7 +108,7 @@ func TestAccessControl_CategoryListingRequiresAUser(t *testing.T) {
 }
 
 func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     var public []string
     for _, rule := range control.Rules() {
@@ -133,7 +133,7 @@ func TestRegisterSecurity_ThePublicRulesAreTheClosedListTheReadmeStates(t *testi
 }
 
 func TestRegisterSecurity_TheLocalizedCatalogueRequiresTheUserUnderEveryServedLocale(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     for _, locale := range route.CatalogueLocaleList() {
         path := "/" + locale + route.CataloguePagePattern
@@ -146,7 +146,7 @@ func TestRegisterSecurity_TheLocalizedCatalogueRequiresTheUserUnderEveryServedLo
 }
 
 func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     expectations := map[string]string{
         "/health":           melodysecuritycontract.AttributePublicAccess,
@@ -180,7 +180,7 @@ func TestRegisterSecurity_TheOnePathDoorsArePublicForTheirOwnSpellingOnly(t *tes
 }
 
 func TestRegisterSecurity_TheInternalFirewallCarriesItsOwnRuleAlone(t *testing.T) {
-    compiled := compiledSecurityModule(t).BuildAndCompile()
+    compiled := compiledSecurityModule(t).MustBuild()
 
     var internalFirewall *melodysecurity.CompiledFirewall
     for _, firewall := range compiled.Firewalls() {
@@ -219,7 +219,7 @@ func TestRegisterSecurity_TheMetricsTokenPutsTheExpositionBehindTheScraperRole(t
 
     builder := melodysecurityconfig.NewBuilder()
     moduleInstance.RegisterSecurity(builder)
-    compiled := builder.BuildAndCompile()
+    compiled := builder.MustBuild()
 
     attributes, _ := compiled.GlobalAccessControl().Match("/metrics")
     if 1 != len(attributes) || metricsScraperRole != attributes[0] {
@@ -283,7 +283,7 @@ func TestRegisterSecurity_TheDeviceFirewallHonoursATokenOnlyWhileItsAccountExist
         moduleInstance.RegisterSecurity(builder)
 
         var deviceFirewall *melodysecurity.CompiledFirewall
-        for _, firewall := range builder.BuildAndCompile().Firewalls() {
+        for _, firewall := range builder.MustBuild().Firewalls() {
             if "deviceToken" == firewall.Name() {
                 deviceFirewall = firewall
             }
@@ -365,7 +365,7 @@ func TestRegisterSecurity_TheInternalFirewallAnswersAGuardOutageWith503AndRetryA
     moduleInstance.RegisterSecurity(builder)
 
     var internalFirewall *melodysecurity.CompiledFirewall
-    for _, firewall := range builder.BuildAndCompile().Firewalls() {
+    for _, firewall := range builder.MustBuild().Firewalls() {
         if "internal" == firewall.Name() {
             internalFirewall = firewall
         }
@@ -411,7 +411,7 @@ func TestRegisterSecurity_TheInternalFirewallAnswersAGuardOutageWith503AndRetryA
 
             dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
             kernel := &securityListenerKernel{dispatcher: dispatcher}
-            registry := melodysecurity.NewFirewallRegistry(melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{outageFirewall}, nil))
+            registry := melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{outageFirewall}, nil)
             melodysecurity.RegisterKernelSecurityResolutionListener(kernel, registry)
             melodysecurity.RegisterKernelAccessControlListener(kernel, registry)
 
@@ -458,7 +458,7 @@ func TestRegisterSecurity_DeclaresWhichFirewallsAreStateless(t *testing.T) {
     }
 
     seen := map[string]bool{}
-    for _, firewall := range builder.BuildAndCompile().Firewalls() {
+    for _, firewall := range builder.MustBuild().Firewalls() {
         expectedStateless, known := expected[firewall.Name()]
         if false == known {
             t.Fatalf("firewall %q has no expected statelessness; name it here", firewall.Name())
@@ -486,7 +486,7 @@ func TestRegisterSecurity_TheMainFirewallAnswersAnAccountLookupOutageWith503AndR
     moduleInstance.RegisterSecurity(builder)
 
     var mainFirewall *melodysecurity.CompiledFirewall
-    for _, firewall := range builder.BuildAndCompile().Firewalls() {
+    for _, firewall := range builder.MustBuild().Firewalls() {
         if "main" == firewall.Name() {
             mainFirewall = firewall
         }
@@ -526,7 +526,7 @@ func TestRegisterSecurity_TheMainFirewallAnswersAnAccountLookupOutageWith503AndR
 
             dispatcher := melodyevent.NewEventDispatcher(melodyevent.EventDispatcherConfig{Clock: melodyclock.NewSystemClock()})
             kernel := &securityListenerKernel{dispatcher: dispatcher}
-            registry := melodysecurity.NewFirewallRegistry(melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{outageFirewall}, nil))
+            registry := melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{outageFirewall}, nil)
             melodysecurity.RegisterKernelSecurityResolutionListener(kernel, registry)
             melodysecurity.RegisterKernelAccessControlListener(kernel, registry)
 
@@ -578,7 +578,7 @@ func TestRegisterSecurity_MainFirewall_CsrfOriginModeWithTheTokenRoute(t *testin
     builder := melodysecurityconfig.NewBuilder()
     moduleInstance.RegisterSecurity(builder)
 
-    for _, firewall := range builder.BuildAndCompile().Firewalls() {
+    for _, firewall := range builder.MustBuild().Firewalls() {
         if "main" != firewall.Name() {
             continue
         }
@@ -600,7 +600,7 @@ func TestRegisterSecurity_MainFirewall_CsrfOriginModeWithTheTokenRoute(t *testin
 }
 
 func TestRegisterSecurity_TheFrontendAssetsStayPublicAndAProtectedFileIsAnsweredPrivate(t *testing.T) {
-    registry := melodysecurity.NewFirewallRegistry(compiledSecurityModule(t).BuildAndCompile())
+    registry := compiledSecurityModule(t).MustBuild()
 
     for path, marked := range map[string]bool{
         "/assets/app.css":    false,
@@ -675,7 +675,7 @@ func TestBuildMetricsAuth_AMetricsTokenShorterThanTheApiKeyMinimumRefusesTheBoot
 }
 
 func TestRegisterSecurity_TheReadingArchiveRequiresTheEditorWhoSeesTheProductCount(t *testing.T) {
-    control := compiledSecurityModule(t).BuildAndCompile().GlobalAccessControl()
+    control := compiledSecurityModule(t).MustBuild().GlobalAccessControl()
 
     for _, path := range []string{route.ReportsApiHistoryPattern, route.ReportsApiExportPattern} {
         attributes, matched := control.Match(path)

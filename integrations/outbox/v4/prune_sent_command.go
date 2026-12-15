@@ -71,7 +71,7 @@ func (instance *PruneSentCommand) Flags() []clicontract.Flag {
             Name:      PruneSentLimitFlagName,
             Usage:     "the rows of one batch; at least 1 and at most 100000",
             Value:     DefaultMaintenanceBatchSize,
-            Config:    output.DecimalIntegerConfig,
+            Config:    output.DecimalIntegerConfig(),
             Validator: batchSizeFlag(PruneSentLimitFlagName),
         },
         maintenanceStoreFlag(),
@@ -105,7 +105,7 @@ func (instance *PruneSentCommand) Run(
     runContext, stop := signal.NotifyContext(runtimeInstance.Context(), os.Interrupt, syscall.SIGTERM)
     defer stop()
 
-    pruned, pruneErr := repository.PruneSent(runtime.WithContext(runtimeInstance, runContext), PruneSentOptions{SentBefore: sentBefore, Limit: commandContext.Int(PruneSentLimitFlagName)})
+    pruned, pruneErr := repository.PruneSent(runtime.WithContext(runtimeInstance, runContext), PruneSentOptions{SentBefore: sentBefore, Limit: bound.Of(commandContext.Int(PruneSentLimitFlagName))})
 
     return reportPass(commandContext, runContext, "pruned %d sent outbox rows", pruned, pruneErr, "outbox prune-sent interrupted")
 }

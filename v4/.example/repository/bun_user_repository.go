@@ -276,7 +276,7 @@ func (instance *bunUserRepository) create(runtimeInstance melodycontainercontrac
             return nil
         },
         func(executor bun.IDB) error {
-            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityUser, user.Id, newUserRow(user))
+            return auditedInsert(auditRuntime(runtimeInstance), executor, instance.tracker, instance.recorder, persistence.AuditEntityUser, user.Id, newUserRow(user))
         },
     )
     if nil != insertErr {
@@ -352,7 +352,7 @@ func (instance *bunUserRepository) Update(runtimeInstance melodycontainercontrac
             return updateErr
         }
 
-        recordErr := recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityUser, trimmedId, before, after)
+        recordErr := recordUpdateWhenChanged(transactionRuntime, instance.recorder, persistence.AuditEntityUser, trimmedId, before, after)
         if nil != recordErr {
             return recordErr
         }
@@ -440,7 +440,7 @@ func (instance *bunUserRepository) GrantRole(runtimeInstance melodycontainercont
         }
 
         recordErr := instance.recorder.RecordUpdate(
-            ctx,
+            transactionRuntime,
             persistence.AuditEntityUser,
             trimmedId,
             before,
@@ -527,7 +527,7 @@ func (instance *bunUserRepository) DeleteById(runtimeInstance melodycontainercon
             return deleteErr
         }
 
-        recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityUser, trimmedId, before)
+        recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityUser, trimmedId, before)
         if nil != recordErr {
             return recordErr
         }

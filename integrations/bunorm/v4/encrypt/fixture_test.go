@@ -161,7 +161,7 @@ func installSealBinding(t *testing.T, reference SealBindingReference, refuseUnbo
 func newCrmCipher(t *testing.T) Cipher {
     t.Helper()
 
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v2", Keys: map[string][]byte{"crm-v1": newKey(11), "crm-v2": newKey(12)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v2", Keys: map[string][]byte{"crm-v1": newKey(11), "crm-v2": newKey(12)}}), CipherConfig{})
     installCipher(t, crmCipherReference{}.CipherName(), cipherInstance)
 
     return cipherInstance
@@ -439,7 +439,7 @@ func newScriptedMigrator(t *testing.T, responses []scriptedSqlResponse) (*Migrat
 
     return &Migrator{
         database: bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher:   NewCipher(provider),
+        cipher:   NewCipher(provider, CipherConfig{}),
     }, stub
 }
 
@@ -1146,7 +1146,7 @@ func newPgSqlDatabase() *bun.DB {
 func newRotationCipher(t *testing.T) Cipher {
     t.Helper()
 
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     return cipherInstance
@@ -1217,12 +1217,10 @@ func runEncryptCommand(t *testing.T, command clicontract.Command, arguments []st
     capturing := &capturingCommand{Command: command, runtimeInstance: runtimeInstance}
 
     if executeErr := melodycli.DispatchCommand(
-        context.Background(),
-        capturing,
         runtimeInstance,
+        capturing,
         arguments,
-        io.Discard,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: io.Discard},
     ); nil != executeErr {
         t.Fatalf("cli command execution failed: %v", executeErr)
     }
@@ -1258,8 +1256,8 @@ func useCompartmentCiphers(t *testing.T) {
     crmProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})
     billingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": newKey(23)}})
 
-    installCipher(t, "test-crm", NewCipher(crmProvider))
-    installCipher(t, "test:billing", NewCipher(billingProvider))
+    installCipher(t, "test-crm", NewCipher(crmProvider, CipherConfig{}))
+    installCipher(t, "test:billing", NewCipher(billingProvider, CipherConfig{}))
 }
 
 type fakeConnector struct{}

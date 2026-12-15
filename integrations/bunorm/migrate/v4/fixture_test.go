@@ -63,7 +63,7 @@ func newRuntimeWithDatabaseAndJournal(t *testing.T, database *bun.DB, journal lo
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        DefaultManagerRegistryServiceId,
+        DefaultManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -119,12 +119,10 @@ func runMigrationCommandTo(
     capturing := &capturingCommand{Command: command, runtimeInstance: runtimeInstance}
 
     if parseErr := melodycli.DispatchCommand(
-        context.Background(),
-        capturing,
         runtimeInstance,
+        capturing,
         append([]string{command.Name()}, arguments...),
-        writer,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: writer},
     ); nil != parseErr {
         t.Fatalf("failed to parse command arguments: %s", parseErr.Error())
     }
@@ -214,9 +212,9 @@ func isMigrationStatusSelect(query string) bool {
 var testConnectionParameters = bunorm.ConnectionParameters{Host: "127.0.0.1", Database: "melody"}
 
 var resolvedDefaultOptions = CommandConfig{
-    ManagerRegistryServiceId: DefaultManagerRegistryServiceId,
-    ManagerFlagName:          DefaultManagerFlagName,
-    CommandPrefix:            DefaultCommandPrefix,
+    ManagerRegistryServiceName: DefaultManagerRegistryServiceName,
+    ManagerFlagName:            DefaultManagerFlagName,
+    CommandPrefix:              DefaultCommandPrefix,
 }
 
 type queryRecorder struct {
@@ -448,7 +446,7 @@ func dispatchProbeCommand(
     runtimeInstance containercontract.Runtime,
     arguments []string,
 ) error {
-    return melodycli.DispatchCommand(context.Background(), command, runtimeInstance, arguments, io.Discard, melodycli.DispatchOptions{})
+    return melodycli.DispatchCommand(runtimeInstance, command, arguments, melodycli.DispatchOptions{Writer: io.Discard})
 }
 
 type capturingCommand struct {

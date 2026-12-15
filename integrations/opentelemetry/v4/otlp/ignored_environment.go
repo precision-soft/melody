@@ -8,8 +8,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* IgnoredEnvironmentBootWarningName is the code of the warning naming the OTEL_EXPORTER_OTLP_*, sampler, batch delay and service keys of the environment that Config overrides. */
-const IgnoredEnvironmentBootWarningName = "opentelemetry.otlp.ignoredEnvironment"
+/* BootWarningNameIgnoredEnvironment is the code of the warning naming the OTEL_EXPORTER_OTLP_*, sampler, batch delay and service keys of the environment that Config overrides. */
+const BootWarningNameIgnoredEnvironment = "opentelemetry.otlp.ignoredEnvironment"
 
 const ignoredEnvironmentWarningMessage = "otlp exporter environment keys are ignored: the endpoint is the module's Endpoint, the transport Config.Protocol and Config.Insecure, the headers Config.Headers, the sampler Config.Sampling, the batch delay Config.BatchTimeout and the service name and version Config.ServiceName and Config.ServiceVersion"
 
@@ -50,7 +50,7 @@ func ignoredEnvironmentWarningOf() (applicationcontract.BootWarning, bool) {
     }
 
     return applicationcontract.BootWarning{
-        Name:    IgnoredEnvironmentBootWarningName,
+        Name:    BootWarningNameIgnoredEnvironment,
         Message: ignoredEnvironmentWarningMessage,
         Context: loggingcontract.Context{"keys": present},
     }, true

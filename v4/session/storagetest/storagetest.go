@@ -212,7 +212,7 @@ func isSessionIdShaped(value string) bool {
 func store(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl bound.Duration) {
     t.Helper()
 
-    if saveErr := storage.Save(liveRuntime(), idOf(sessionId), map[string]any{"id": sessionId}, ttl); nil != saveErr {
+    if saveErr := storage.Save(liveRuntime(), idOf(sessionId), map[string]any{"id": sessionId}, ttl, sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
     }
 }
@@ -220,7 +220,7 @@ func store(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl 
 func storeValues(t *testing.T, storage sessioncontract.Storage, sessionId string, values map[string]any, ttl bound.Duration) {
     t.Helper()
 
-    if saveErr := storage.Save(liveRuntime(), idOf(sessionId), values, ttl); nil != saveErr {
+    if saveErr := storage.Save(liveRuntime(), idOf(sessionId), values, ttl, sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
     }
 }
@@ -282,7 +282,8 @@ func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[str
     t.Helper()
 
     for sessionId, held := range expected {
-        _, exists, loadErr := storage.Load(liveRuntime(), idOf(sessionId))
+        loadResult, loadErr := storage.Load(liveRuntime(), idOf(sessionId), sessioncontract.LoadOptions{})
+        exists := loadResult.Found
         if nil != loadErr || held != exists {
             t.Fatalf("expected %s held %t, got %t (%v)", sessionId, held, exists, loadErr)
         }
@@ -292,7 +293,7 @@ func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[str
 func requireTouched(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl bound.Duration, interval time.Duration, expected bool, step string) {
     t.Helper()
 
-    touched, touchErr := storage.Touch(liveRuntime(), idOf(sessionId), ttl, interval, sessioncontract.TouchOptions{})
+    touched, touchErr := storage.Touch(liveRuntime(), idOf(sessionId), ttl, sessioncontract.TouchOptions{Interval: bound.Of(interval)})
     if nil != touchErr || expected != touched {
         t.Fatalf("%s: expected touched %t, got %t %v", step, expected, touched, touchErr)
     }
@@ -325,6 +326,7 @@ func conformanceRows() []conformanceRow {
         {name: "touch on a missing or lapsed id answers false and creates nothing", run: rowTouchOnAMissingOrLapsedIdAnswersFalseAndCreatesNothing},
         {name: "touch moves the expiry only past the interval", run: rowTouchMovesTheExpiryOnlyPastTheInterval},
         {name: "touch writes nothing a second inside the interval and writes a second past it", run: rowTouchWritesNothingInsideTheIntervalAndWritesPastIt},
+        {name: "touch with no interval moves the expiry at every touch", run: rowTouchWithNoIntervalMovesTheExpiryAtEveryTouch},
         {name: "touch has nothing to move under an unlimited ttl", run: rowTouchHasNothingToMoveUnderAnUnlimitedTtl},
         {name: "shorten brings a later or unlimited expiry in and never lengthens or creates", run: rowShortenBringsALaterOrUnlimitedExpiryIn},
         {name: "shorten stores the recorded ttl in the same write and creates nothing", run: rowShortenStoresTheRecordedTtl},
@@ -367,14 +369,14 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
     storage := closedStorage(t, table)
 
     for _, refused := range refusedRuntimes() {
-        _, _, loadErr := storage.Load(refused, "")
+        _, loadErr := storage.Load(refused, "", sessioncontract.LoadOptions{})
         requireRuntimeRefused(t, "Load", loadErr)
 
-        requireRuntimeRefused(t, "Save", storage.Save(refused, "", map[string]any{}, bound.Duration{}))
+        requireRuntimeRefused(t, "Save", storage.Save(refused, "", map[string]any{}, bound.Duration{}, sessioncontract.SaveOptions{}))
 
         requireRuntimeRefused(t, "Delete", storage.Delete(refused, "", sessioncontract.DeleteOptions{}))
 
-        _, touchErr := storage.Touch(refused, "", bound.Duration{}, -time.Second, sessioncontract.TouchOptions{})
+        _, touchErr := storage.Touch(refused, "", bound.Duration{}, sessioncontract.TouchOptions{Interval: bound.Of(-time.Second)})
         requireRuntimeRefused(t, "Touch", touchErr)
 
         _, shortenErr := storage.Shorten(refused, "", bound.Duration{}, sessioncontract.ShortenOptions{})
@@ -386,14 +388,14 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
 }
 
 func everyDoor(storage sessioncontract.Storage, runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) map[string]error {
-    _, _, loadErr := storage.Load(runtimeInstance, sessionId)
-    _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, 0, sessioncontract.TouchOptions{})
+    _, loadErr := storage.Load(runtimeInstance, sessionId, sessioncontract.LoadOptions{})
+    _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, sessioncontract.TouchOptions{})
     _, shortenErr := storage.Shorten(runtimeInstance, sessionId, ttl, sessioncontract.ShortenOptions{})
     _, admitErr := storage.Admit(runtimeInstance, sessionId, "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
 
     return map[string]error{
         "Load":    loadErr,
-        "Save":    storage.Save(runtimeInstance, sessionId, map[string]any{}, ttl),
+        "Save":    storage.Save(runtimeInstance, sessionId, map[string]any{}, ttl, sessioncontract.SaveOptions{}),
         "Delete":  storage.Delete(runtimeInstance, sessionId, sessioncontract.DeleteOptions{}),
         "Touch":   touchErr,
         "Shorten": shortenErr,
@@ -428,9 +430,9 @@ func rowABadIdAndARefusedTtlAreJudgedBeforeADoneContext(t *testing.T, table *sui
 
     requireEveryDoorRefused(t, everyDoor(storage, cancelledRuntime(), "", bound.Duration{}), session.ErrSessionIdRequired)
 
-    requireErrorMessage(t, storage.Save(cancelledRuntime(), contractSessionId, map[string]any{}, bound.Duration{}), "the session ttl is required")
+    requireErrorMessage(t, storage.Save(cancelledRuntime(), contractSessionId, map[string]any{}, bound.Duration{}, sessioncontract.SaveOptions{}), "the session ttl is required")
 
-    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Duration{}, 0, sessioncontract.TouchOptions{})
+    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Duration{}, sessioncontract.TouchOptions{})
     requireErrorMessage(t, touchErr, "the session ttl is required")
 
     _, shortenErr := storage.Shorten(cancelledRuntime(), contractSessionId, bound.Duration{}, sessioncontract.ShortenOptions{})
@@ -441,7 +443,7 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
     harness := table.fresh(t, FactoryOptions{})
     storage := harness.Storage
 
-    saveErr := storage.Save(cancelledRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Of(time.Hour))
+    saveErr := storage.Save(cancelledRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     requireBareContextError(t, "Save", saveErr)
 
     requireHeld(t, storage, map[string]bool{contractSessionId: false})
@@ -452,7 +454,9 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
 
     requireHeld(t, storage, map[string]bool{contractSessionId: true})
 
-    data, exists, loadErr := storage.Load(cancelledRuntime(), contractSessionId)
+    loadResult, loadErr := storage.Load(cancelledRuntime(), contractSessionId, sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != data || true == exists {
         t.Fatalf("expected nil and false beside the context error, got %v and %v", data, exists)
     }
@@ -461,14 +465,14 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
     deadlineContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
     defer cancel()
 
-    if _, _, deadlineErr := storage.Load(runtimeUnder(deadlineContext), contractSessionId); false == errors.Is(deadlineErr, context.DeadlineExceeded) {
+    if _, deadlineErr := storage.Load(runtimeUnder(deadlineContext), contractSessionId, sessioncontract.LoadOptions{}); false == errors.Is(deadlineErr, context.DeadlineExceeded) {
         t.Fatalf("expected a context past its deadline to answer it, got %v", deadlineErr)
     }
 
     store(t, storage, "shortened", bound.Of(time.Hour))
     store(t, storage, "admitted", bound.Of(time.Hour))
 
-    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{})
+    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Of(2*time.Hour), sessioncontract.TouchOptions{})
     requireBareContextError(t, "Touch", touchErr)
 
     _, shortenErr := storage.Shorten(cancelledRuntime(), idOf("shortened"), bound.Of(time.Minute), sessioncontract.ShortenOptions{})
@@ -491,7 +495,7 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
 func rowAnAbsentTtlIsRefusedAndStoresNothing(t *testing.T, table *suite) {
     storage := table.fresh(t, FactoryOptions{}).Storage
 
-    requireErrorMessage(t, storage.Save(liveRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Duration{}), "the session ttl is required")
+    requireErrorMessage(t, storage.Save(liveRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Duration{}, sessioncontract.SaveOptions{}), "the session ttl is required")
 
     requireHeld(t, storage, map[string]bool{contractSessionId: false})
 }
@@ -499,7 +503,7 @@ func rowAnAbsentTtlIsRefusedAndStoresNothing(t *testing.T, table *suite) {
 func rowATtlBelowASecondIsRefused(t *testing.T, table *suite) {
     storage := table.fresh(t, FactoryOptions{}).Storage
 
-    saveErr := storage.Save(liveRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Of(time.Millisecond))
+    saveErr := storage.Save(liveRuntime(), contractSessionId, map[string]any{"a": "b"}, bound.Of(time.Millisecond), sessioncontract.SaveOptions{})
     if nil == saveErr || "ttl" != exception.LogContext(saveErr, exception.LogContextOptions{})["field"] {
         t.Fatalf("expected a ttl under a second to be refused naming the ttl, got %v", saveErr)
     }
@@ -522,15 +526,17 @@ func rowASavedSessionIsLoadedAsSaved(t *testing.T, table *suite) {
 
     storeValues(t, storage, "saved", map[string]any{"name": "value", "other": "second"}, bound.Of(time.Hour))
 
-    data, exists, loadErr := storage.Load(liveRuntime(), idOf("saved"))
+    loadResult, loadErr := storage.Load(liveRuntime(), idOf("saved"), sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr || false == exists || 2 != len(data) || "value" != data["name"] || "second" != data["other"] {
         t.Fatalf("expected the values saved, got %v, %t and %v", data, exists, loadErr)
     }
 
     storeValues(t, storage, "saved", map[string]any{"name": "replaced"}, bound.Of(time.Hour))
 
-    if replaced, _, _ := storage.Load(liveRuntime(), idOf("saved")); 1 != len(replaced) || "replaced" != replaced["name"] {
-        t.Fatalf("expected a second save to replace the values, got %v", replaced)
+    if loadResult, _ := storage.Load(liveRuntime(), idOf("saved"), sessioncontract.LoadOptions{}); 1 != len(loadResult.Values) || "replaced" != loadResult.Values["name"] {
+        t.Fatalf("expected a second save to replace the values, got %v", loadResult.Values)
     }
 }
 
@@ -541,7 +547,8 @@ func rowALoadHandsOutACopy(t *testing.T, table *suite) {
     storeValues(t, storage, "copied", values, bound.Of(time.Hour))
     values["name"] = "changed after the save"
 
-    data, _, _ := storage.Load(liveRuntime(), idOf("copied"))
+    loadResult, _ := storage.Load(liveRuntime(), idOf("copied"), sessioncontract.LoadOptions{})
+    data := loadResult.Values
     if "value" != data["name"] {
         t.Fatalf("expected the save to keep its own copy, got %v", data)
     }
@@ -549,8 +556,8 @@ func rowALoadHandsOutACopy(t *testing.T, table *suite) {
     data["name"] = "changed after the load"
     data["added"] = "after the load"
 
-    if reloaded, _, _ := storage.Load(liveRuntime(), idOf("copied")); 1 != len(reloaded) || "value" != reloaded["name"] {
-        t.Fatalf("expected a change to a loaded map to change nothing stored, got %v", reloaded)
+    if loadResult, _ := storage.Load(liveRuntime(), idOf("copied"), sessioncontract.LoadOptions{}); 1 != len(loadResult.Values) || "value" != loadResult.Values["name"] {
+        t.Fatalf("expected a change to a loaded map to change nothing stored, got %v", loadResult.Values)
     }
 }
 
@@ -624,6 +631,27 @@ func rowTouchWritesNothingInsideTheIntervalAndWritesPastIt(t *testing.T, table *
     requireTouched(t, harness.Storage, "read", bound.Of(time.Hour), 30*time.Minute, true, "a second past the interval")
 }
 
+func rowTouchWithNoIntervalMovesTheExpiryAtEveryTouch(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+
+    store(t, harness.Storage, "read", bound.Of(time.Hour))
+
+    for _, step := range []string{"the first touch", "the second touch"} {
+        harness.Advance(time.Second)
+
+        touched, touchErr := harness.Storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), sessioncontract.TouchOptions{})
+        if nil != touchErr || false == touched {
+            t.Fatalf("%s: expected an absent interval to write, got %t %v", step, touched, touchErr)
+        }
+    }
+
+    harness.Advance(time.Hour - time.Second)
+    requireHeld(t, harness.Storage, map[string]bool{"read": true})
+
+    harness.Advance(2 * time.Second)
+    requireHeld(t, harness.Storage, map[string]bool{"read": false})
+}
+
 func rowTouchHasNothingToMoveUnderAnUnlimitedTtl(t *testing.T, table *suite) {
     storage := table.fresh(t, FactoryOptions{}).Storage
 
@@ -631,8 +659,12 @@ func rowTouchHasNothingToMoveUnderAnUnlimitedTtl(t *testing.T, table *suite) {
 
     requireTouched(t, storage, "read", bound.UnlimitedDuration(), 0, false, "an unlimited ttl")
 
-    if _, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), -time.Second, sessioncontract.TouchOptions{}); nil == touchErr {
+    if _, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(-time.Second)}); nil == touchErr {
         t.Fatal("expected a negative interval refused")
+    }
+
+    if _, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.UnlimitedDuration()}); nil == touchErr {
+        t.Fatal("expected an unlimited interval refused")
     }
 }
 
@@ -662,8 +694,8 @@ func rowShortenBringsALaterOrUnlimitedExpiryIn(t *testing.T, table *suite) {
         t.Fatalf("expected nothing to shorten under an unlimited ttl, got %t %v", shortened, shortenErr)
     }
 
-    if data, _, _ := storage.Load(liveRuntime(), idOf("later")); "later" != data["id"] {
-        t.Fatalf("expected the values left as stored, got %v", data)
+    if loadResult, _ := storage.Load(liveRuntime(), idOf("later"), sessioncontract.LoadOptions{}); "later" != loadResult.Values["id"] {
+        t.Fatalf("expected the values left as stored, got %v", loadResult.Values)
     }
 
     harness.Advance(time.Hour + time.Second)
@@ -696,7 +728,9 @@ func rowShortenStoresTheRecordedTtl(t *testing.T, table *suite) {
             t.Fatalf("expected %s written, got %t %v", sessionId, shortened, shortenErr)
         }
 
-        data, exists, loadErr := storage.Load(liveRuntime(), idOf(sessionId))
+        loadResult, loadErr := storage.Load(liveRuntime(), idOf(sessionId), sessioncontract.LoadOptions{})
+        exists := loadResult.Found
+        data := loadResult.Values
         if nil != loadErr || false == exists || "48h0m0s" != data[session.SessionKeyTtl] || sessionId != data["id"] {
             t.Fatalf("expected %s stored with the recorded ttl and its values, got %v %t %v", sessionId, data, exists, loadErr)
         }
@@ -726,7 +760,9 @@ func rowShortenStoresTheRecordedTtl(t *testing.T, table *suite) {
 func requireStoredValues(t *testing.T, storage sessioncontract.Storage, sessionId string, expected map[string]any, step string) map[string]any {
     t.Helper()
 
-    data, exists, loadErr := storage.Load(liveRuntime(), sessionId)
+    loadResult, loadErr := storage.Load(liveRuntime(), sessionId, sessioncontract.LoadOptions{})
+    exists := loadResult.Found
+    data := loadResult.Values
     if nil != loadErr || false == exists {
         t.Fatalf("%s: expected %s stored, got %t %v", step, sessionId, exists, loadErr)
     }
@@ -760,13 +796,13 @@ func rowTouchStoresTheInstantAndTheTtlInTheWriteThatMovesTheExpiry(t *testing.T,
     storeValues(t, storage, "read", map[string]any{"id": "read", session.SessionKeyWrittenAt: "2026-03-01T12:00:00Z", session.SessionKeyStoredTtl: "1h0m0s"}, bound.Of(time.Hour))
     harness.Advance(10 * time.Minute)
 
-    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), 30*time.Minute, sessioncontract.TouchOptions{WrittenAt: touchedAt}); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), sessioncontract.TouchOptions{WrittenAt: touchedAt, Interval: bound.Of(30 * time.Minute)}); nil != touchErr || false == touched {
         t.Fatalf("expected the touch past the interval to write, got %t %v", touched, touchErr)
     }
 
     requireStoredValues(t, storage, idOf("read"), map[string]any{"id": "read", session.SessionKeyWrittenAt: instantText(touchedAt), session.SessionKeyStoredTtl: "2h0m0s"}, "the touch that moved the expiry")
 
-    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), 30*time.Minute, sessioncontract.TouchOptions{WrittenAt: touchedAt.Add(time.Minute)}); nil != touchErr || true == touched {
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), sessioncontract.TouchOptions{WrittenAt: touchedAt.Add(time.Minute), Interval: bound.Of(30 * time.Minute)}); nil != touchErr || true == touched {
         t.Fatalf("expected the touch inside the interval to write nothing, got %t %v", touched, touchErr)
     }
 
@@ -777,7 +813,7 @@ func rowTouchStoresTheInstantAndTheTtlInTheWriteThatMovesTheExpiry(t *testing.T,
     requireTouched(t, storage, "read", bound.Of(2*time.Hour), 30*time.Minute, true, "a touch with no instant")
     requireStoredValues(t, storage, idOf("read"), map[string]any{session.SessionKeyWrittenAt: instantText(touchedAt), session.SessionKeyStoredTtl: "2h0m0s"}, "a touch with no instant")
 
-    if touched, touchErr := storage.Touch(liveRuntime(), idOf("missing"), bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{WrittenAt: touchedAt}); nil != touchErr || true == touched {
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("missing"), bound.Of(2*time.Hour), sessioncontract.TouchOptions{WrittenAt: touchedAt}); nil != touchErr || true == touched {
         t.Fatalf("expected a missing id neither written nor created, got %t %v", touched, touchErr)
     }
 
@@ -1103,7 +1139,9 @@ func rowAdmitTakesTheAdmissionMarkerOut(t *testing.T, table *suite) {
     table.admit(t, storage, "second", "account", bound.Of(2))
 
     for _, sessionId := range []string{"first", "second"} {
-        data, exists, loadErr := storage.Load(liveRuntime(), idOf(sessionId))
+        loadResult, loadErr := storage.Load(liveRuntime(), idOf(sessionId), sessioncontract.LoadOptions{})
+        exists := loadResult.Found
+        data := loadResult.Values
         if nil != loadErr || false == exists {
             t.Fatalf("expected %s held, got %t %v", sessionId, exists, loadErr)
         }
@@ -1157,7 +1195,7 @@ func rowALapsedEntrySavedAgainIsTheNewestOfItsAccount(t *testing.T, table *suite
 func requireFull(t *testing.T, storage sessioncontract.Storage, sessionId string) {
     t.Helper()
 
-    saveErr := storage.Save(liveRuntime(), idOf(sessionId), map[string]any{"id": sessionId}, bound.Of(time.Hour))
+    saveErr := storage.Save(liveRuntime(), idOf(sessionId), map[string]any{"id": sessionId}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(saveErr, session.ErrStorageFull) || false == exception.IsInfrastructureFailure(saveErr) {
         t.Fatalf("expected %s refused with session.ErrStorageFull marked an infrastructure failure, got %v", sessionId, saveErr)
     }
@@ -1194,19 +1232,20 @@ func rowASessionPastItsSizeBoundIsRefused(t *testing.T, table *suite) {
 
     storeValues(t, storage, "sized", map[string]any{"value": strings.Repeat("a", 512)}, bound.Of(time.Hour))
 
-    saveErr := storage.Save(liveRuntime(), idOf("sized"), map[string]any{"value": strings.Repeat("b", 1024)}, bound.Of(time.Hour))
+    saveErr := storage.Save(liveRuntime(), idOf("sized"), map[string]any{"value": strings.Repeat("b", 1024)}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(saveErr, session.ErrSessionValueTooLarge) || true == exception.IsInfrastructureFailure(saveErr) {
         t.Fatalf("expected the save refused with session.ErrSessionValueTooLarge, unmarked, got %v", saveErr)
     }
 
-    newErr := storage.Save(liveRuntime(), idOf("new"), map[string]any{"value": strings.Repeat("c", 1024)}, bound.Of(time.Hour))
+    newErr := storage.Save(liveRuntime(), idOf("new"), map[string]any{"value": strings.Repeat("c", 1024)}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == exception.ChainIs(newErr, session.ErrSessionValueTooLarge) {
         t.Fatalf("expected a new id past the bound refused with session.ErrSessionValueTooLarge, got %v", newErr)
     }
 
     requireHeld(t, storage, map[string]bool{"sized": true, "new": false})
 
-    values, _, loadErr := storage.Load(liveRuntime(), idOf("sized"))
+    loadResult, loadErr := storage.Load(liveRuntime(), idOf("sized"), sessioncontract.LoadOptions{})
+    values := loadResult.Values
     if nil != loadErr || strings.Repeat("a", 512) != values["value"] {
         t.Fatalf("expected the stored session kept as it was, got %v %v", values, loadErr)
     }
@@ -1247,7 +1286,7 @@ func rowAFullStorageAnswersADoneContextFirst(t *testing.T, table *suite) {
 
     store(t, storage, "held", bound.Of(time.Hour))
 
-    saveErr := storage.Save(cancelledRuntime(), idOf("refused"), map[string]any{"id": "refused"}, bound.Of(time.Hour))
+    saveErr := storage.Save(cancelledRuntime(), idOf("refused"), map[string]any{"id": "refused"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if true == exception.ChainIs(saveErr, session.ErrStorageFull) {
         t.Fatalf("expected the done context answered before the full refusal, got %v", saveErr)
     }
@@ -1418,7 +1457,7 @@ func rowConcurrentAdmissionsKeepTheAccountAtItsLimit(t *testing.T, table *suite)
 
     held := 0
     for _, label := range labels {
-        if _, exists, loadErr := storage.Load(liveRuntime(), idOf(label)); nil == loadErr && true == exists {
+        if loadResult, loadErr := storage.Load(liveRuntime(), idOf(label), sessioncontract.LoadOptions{}); nil == loadErr && true == loadResult.Found {
             held = held + 1
         }
     }
@@ -1446,12 +1485,12 @@ func rowARotatedAwayIdIsRefusedItsWriteBack(t *testing.T, table *suite) {
 
     remove(t, storage, "unfenced-deleted")
 
-    rotatedErr := storage.Save(liveRuntime(), idOf("fenced-rotated"), map[string]any{"id": "fenced-rotated"}, bound.Of(time.Hour))
+    rotatedErr := storage.Save(liveRuntime(), idOf("fenced-rotated"), map[string]any{"id": "fenced-rotated"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == errors.Is(rotatedErr, session.ErrSessionRotated) {
         t.Fatalf("expected the rotated-away id's write-back refused with ErrSessionRotated, got %v", rotatedErr)
     }
 
-    deletedErr := storage.Save(liveRuntime(), idOf("fenced-deleted"), map[string]any{"id": "fenced-deleted"}, bound.Of(time.Hour))
+    deletedErr := storage.Save(liveRuntime(), idOf("fenced-deleted"), map[string]any{"id": "fenced-deleted"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == errors.Is(deletedErr, session.ErrSessionDeleted) {
         t.Fatalf("expected the deleted id's write-back refused with ErrSessionDeleted, got %v", deletedErr)
     }
@@ -1484,7 +1523,7 @@ func rowAnEvictedIdIsRefusedItsWriteBack(t *testing.T, table *suite) {
         t.Fatalf("expected the oldest evicted, got %+v (%v)", admission, admitErr)
     }
 
-    evictedErr := storage.Save(liveRuntime(), idOf("fenced-oldest"), map[string]any{"id": "fenced-oldest"}, bound.Of(time.Hour))
+    evictedErr := storage.Save(liveRuntime(), idOf("fenced-oldest"), map[string]any{"id": "fenced-oldest"}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
     if false == errors.Is(evictedErr, session.ErrSessionDeleted) {
         t.Fatalf("expected the evicted id's write-back refused with ErrSessionDeleted, got %v", evictedErr)
     }

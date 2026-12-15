@@ -30,11 +30,11 @@ func WrapResultHandler(resultHandler ResultHandler) httpcontract.Handler {
             return nil, err
         }
 
-        return NormalizeResultToResponse(runtimeInstance, request, value)
+        return negotiatedResultResponse(runtimeInstance, request, value)
     }
 }
 
-func NormalizeResultToResponse(
+func negotiatedResultResponse(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
     value any,
@@ -102,19 +102,17 @@ func normalizeResultToResponse(
             /* any other resolution failure is recorded before the fallback serves the default representation */
             if nil != err {
                 loggerInstance := logging.LoggerFromRuntime(runtimeInstance)
-                if nil != loggerInstance {
-                    loggerInstance.Warning(
-                        "serializer resolution failed, serving the default representation",
-                        exception.LogContext(
-                            err,
-                            exception.LogContextOptions{
-                                Extra: exceptioncontract.Context{
-                                    "acceptHeader": internal.BoundDiagnosticText(acceptHeader),
-                                },
+                loggerInstance.Warning(
+                    "serializer resolution failed, serving the default representation",
+                    exception.LogContext(
+                        err,
+                        exception.LogContextOptions{
+                            Extra: exceptioncontract.Context{
+                                "acceptHeader": internal.BoundDiagnosticText(acceptHeader),
                             },
-                        ),
-                    )
-                }
+                        },
+                    ),
+                )
             }
 
             if nil == err && nil != serializerInstance {
@@ -160,7 +158,6 @@ func logUnresolvedSerializer(runtimeInstance containercontract.Runtime, message 
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-        logger.Error(message, exception.LogContext(resolveErr, exception.LogContextOptions{}))
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Error(message, exception.LogContext(resolveErr, exception.LogContextOptions{}))
 }

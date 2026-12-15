@@ -135,7 +135,7 @@ func sanitizeAlias(value string) string {
 }
 
 /* renderType rewrites a type as the generated file must spell it, swapping the qualifier the source used for the alias the generated file imports it under. */
-func renderType(typeReference *TypeReference, importAliases *importAliasTable) string {
+func renderType(typeReference *referencedType, importAliases *importAliasTable) string {
     if "" == typeReference.ImportPath {
         return typeReference.Expression
     }
@@ -155,7 +155,7 @@ func renderType(typeReference *TypeReference, importAliases *importAliasTable) s
 
 /* assignVariableNames renames the generated locals away from everything else the provider body references: the closure parameters, the fixed helper names, the import aliases of the types it spells, and one another's derived forms. An argument named after its package qualifier is idiomatic Go and would shadow the alias. */
 func assignVariableNames(
-    constructor *Constructor,
+    constructor *scannedConstructor,
     resolvedArguments []*resolvedArgument,
     importAliases *importAliasTable,
 ) {
@@ -205,7 +205,7 @@ func assignVariableNames(
 }
 
 func renderProvider(
-    constructor *Constructor,
+    constructor *scannedConstructor,
     resolvedArguments []*resolvedArgument,
     importAliases *importAliasTable,
     replacesContainerService bool,
@@ -465,7 +465,7 @@ func scalarNarrowingRange(typeExpression string) (*scalarNarrowingBounds, bool) 
 }
 
 /* scalarAccessor maps a scalar argument onto the parameter accessor that reads it, each answering an error. time.Duration is recognized by the resolved import path, so an aliased import keeps its accessor. */
-func scalarAccessor(typeReference *TypeReference) string {
+func scalarAccessor(typeReference *referencedType) string {
     if true == isStandardDuration(typeReference) {
         return "Duration()"
     }
@@ -482,7 +482,7 @@ func scalarAccessor(typeReference *TypeReference) string {
     }
 }
 
-func scalarNeedsConversion(typeReference *TypeReference) bool {
+func scalarNeedsConversion(typeReference *referencedType) bool {
     if true == isStandardDuration(typeReference) {
         return false
     }

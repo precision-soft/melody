@@ -117,7 +117,7 @@ const csrfSecretDerivationLabel = "melody.csrf.v1\x00"
 
 /* initialCsrfSecret is HMAC-SHA256 of the session id under the framework secret, one 32-byte value per session */
 func initialCsrfSecret(request httpcontract.Request, sessionId string) ([]byte, error) {
-    configuration, configurationErr := config.ConfigFromRuntime(request.RuntimeInstance())
+    configuration, configurationErr := config.ConfigFromRuntime(request.Runtime())
     if nil != configurationErr || true == exception.IsNil(configuration) || true == exception.IsNil(configuration.Kernel()) {
         return nil, exception.NewError("the csrf secret needs the framework secret, and the request's runtime holds no configuration", nil, configurationErr)
     }

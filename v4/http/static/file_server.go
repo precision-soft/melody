@@ -17,6 +17,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/compression"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -124,7 +125,9 @@ func NewFileServer(config Config) *FileServer {
 }
 
 /* VerifyConfig judges at boot what NewFileServer would refuse of the doors that touch no file. */
-func VerifyConfig(config Config) (verifyErr error) {
+func VerifyConfig(token bootseam.Token, config Config) (verifyErr error) {
+    token.MustBeValid("static.VerifyConfig")
+
     defer func() {
         recoveredValue := recover()
         if nil == recoveredValue {
@@ -169,7 +172,32 @@ type ServeOptions struct {
 
 const serveLoggerField = "ServeOptions.Logger"
 
+/* ServeResult is what Serve answers: Served false leaves the request to the next handler, and the rest is then zero. */
+type ServeResult struct {
+    StatusCode int
+    Headers    nethttp.Header
+    Body       []byte
+    Served     bool
+}
+
+/* ServeReaderResult is what ServeReader answers; the caller closes a non-nil Body. */
+type ServeReaderResult struct {
+    StatusCode int
+    Headers    nethttp.Header
+    Body       io.ReadCloser
+    Served     bool
+}
+
 func (instance *FileServer) ServeReader(
+    request httpcontract.Request,
+    options ServeOptions,
+) ServeReaderResult {
+    statusCode, headers, body, served := instance.serveReader(request, options)
+
+    return ServeReaderResult{StatusCode: statusCode, Headers: headers, Body: body, Served: served}
+}
+
+func (instance *FileServer) serveReader(
     request httpcontract.Request,
     options ServeOptions,
 ) (int, nethttp.Header, io.ReadCloser, bool) {
@@ -201,6 +229,15 @@ type resolvedFile struct {
 }
 
 func (instance *FileServer) Serve(
+    request httpcontract.Request,
+    options ServeOptions,
+) ServeResult {
+    statusCode, headers, body, served := instance.serve(request, options)
+
+    return ServeResult{StatusCode: statusCode, Headers: headers, Body: body, Served: served}
+}
+
+func (instance *FileServer) serve(
     request httpcontract.Request,
     options ServeOptions,
 ) (int, nethttp.Header, []byte, bool) {
@@ -580,7 +617,7 @@ func (instance *FileServer) resolveAndOpen(
         }
 
         ifNoneMatch := strings.Join(request.HttpRequest().Header.Values("If-None-Match"), ",")
-        if true == EtagMatchesIfNoneMatch(ifNoneMatch, etag) {
+        if true == etagMatchesIfNoneMatch(ifNoneMatch, etag) {
             logger.Debug(
                 "static serve 304 by etag",
                 loggingcontract.Context{

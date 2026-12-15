@@ -18,8 +18,8 @@ const (
 )
 
 const (
-    KeyMigrationsTable = "MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE"
-    KeyLocksTable      = "MELODY_BUNORM_MIGRATE_LOCKS_TABLE"
+    MigrationsTableKey = "MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE"
+    LocksTableKey      = "MELODY_BUNORM_MIGRATE_LOCKS_TABLE"
 )
 
 const (
@@ -41,8 +41,8 @@ type KeyDefaults struct {
 /* EnvironmentKeys answers the two keys the module owns, for Module.RegisterEnvironmentKeys and for an application module that builds the commands without the migrate module. */
 func EnvironmentKeys(defaults KeyDefaults) []configcontract.EnvironmentKey {
     return []configcontract.EnvironmentKey{
-        {Key: KeyMigrationsTable, Parameter: ParameterMigrationsTable, Field: "migrate.KeyDefaults.MigrationsTable", Default: textOrDefault(defaults.MigrationsTable, DefaultMigrationsTable), Rule: tableNameKeyRule{}},
-        {Key: KeyLocksTable, Parameter: ParameterLocksTable, Field: "migrate.KeyDefaults.LocksTable", Default: textOrDefault(defaults.LocksTable, DefaultLocksTable), Rule: tableNameKeyRule{}},
+        {Key: MigrationsTableKey, Parameter: ParameterMigrationsTable, Field: "migrate.KeyDefaults.MigrationsTable", Default: textOrDefault(defaults.MigrationsTable, DefaultMigrationsTable), Rule: tableNameKeyRule{}},
+        {Key: LocksTableKey, Parameter: ParameterLocksTable, Field: "migrate.KeyDefaults.LocksTable", Default: textOrDefault(defaults.LocksTable, DefaultLocksTable), Rule: tableNameKeyRule{}},
     }
 }
 
@@ -146,9 +146,9 @@ func resolveTables(runtimeInstance containercontract.Runtime) (migrationTables, 
     tables.locks = textOrDefault(locksTable, DefaultLocksTable)
 
     for _, checkErr := range []error{
-        checkTableName(tables.migrations, KeyMigrationsTable),
-        checkTableName(tables.locks, KeyLocksTable),
-        checkTablesDiffer(tables, KeyMigrationsTable, KeyLocksTable),
+        checkTableName(tables.migrations, MigrationsTableKey),
+        checkTableName(tables.locks, LocksTableKey),
+        checkTablesDiffer(tables, MigrationsTableKey, LocksTableKey),
     } {
         if nil != checkErr {
             return migrationTables{}, checkErr

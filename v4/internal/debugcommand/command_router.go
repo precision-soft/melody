@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "encoding/json"
@@ -9,17 +9,15 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/http"
 )
 
 type RouterCommand struct {
 }
 
-/* RouterCommandName is the name the command registers under */
-const RouterCommandName = "debug:router"
-
 func (instance *RouterCommand) Name() string {
-    return RouterCommandName
+    return debug.RouterCommandName
 }
 
 func (instance *RouterCommand) Description() string {
@@ -46,7 +44,7 @@ func (instance *RouterCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )

@@ -9,6 +9,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     melodysession "github.com/precision-soft/melody/v4/session"
+    melodysessioncontract "github.com/precision-soft/melody/v4/session/contract"
 )
 
 func TestSessionLogoutHandlerLeavesEndingTheSessionToTheDoor(t *testing.T) {
@@ -43,7 +44,7 @@ func TestSessionLogoutHandlerLeavesEndingTheSessionToTheDoor(t *testing.T) {
         t.Fatal("expected the session left for the door to end")
     }
 
-    if _, exists, _ := storage.Load(exampleTestRuntime(), sessionId); false == exists {
+    if loadResult, _ := storage.Load(exampleTestRuntime(), sessionId, melodysessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatal("expected the entry left for the door's response path")
     }
 }

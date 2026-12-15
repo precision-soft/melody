@@ -47,8 +47,8 @@ func (callTimeoutCause) Timeout() bool {
 
 /* BackendConfig declares the backend; its zero value is the default. */
 type BackendConfig struct {
-    /* Prefix isolates the backend, used verbatim: <namespace>:cache: when empty, the connection's namespace, so applications sharing a store are kept apart by their namespaces. */
-    Prefix string
+    /* KeyPrefix isolates the backend, used verbatim: <namespace>:cache: when empty, the connection's namespace, so applications sharing a store are kept apart by their namespaces. */
+    KeyPrefix string
 
     /* ScanCount is the COUNT hint of the SCAN walk: 1000 by default, at least 1. */
     ScanCount bound.Count
@@ -117,7 +117,7 @@ func resolveBackendConfig(config BackendConfig) (resolvedBackend, error) {
     }
 
     /* empty is the connection's default, filled at construction */
-    prefix := config.Prefix
+    prefix := config.KeyPrefix
 
     return resolvedBackend{
         prefix:       prefix,

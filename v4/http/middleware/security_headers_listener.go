@@ -8,6 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -15,7 +16,9 @@ import (
 const SecurityHeadersResponseListenerPriority = -200
 
 /* RegisterSecurityHeadersResponseListener adds the security headers to every response published through kernel.response. */
-func RegisterSecurityHeadersResponseListener(eventDispatcher eventcontract.EventDispatcher, securityHeaders *SecurityHeaders) {
+func RegisterSecurityHeadersResponseListener(token bootseam.Token, eventDispatcher eventcontract.EventDispatcher, securityHeaders *SecurityHeaders) {
+    token.MustBeValid("middleware.RegisterSecurityHeadersResponseListener")
+
     if nil == securityHeaders {
         exception.Panic(
             exception.NewError(

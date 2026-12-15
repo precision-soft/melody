@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "fmt"
@@ -7,6 +7,7 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
 )
@@ -16,17 +17,11 @@ const (
     redactedEmptyPlaceholder = "(empty)"
 )
 
-/* ParameterCommandRevealFlagName is the flag that prints a secret parameter's value in clear, refused outside the development environment */
-const ParameterCommandRevealFlagName = "reveal"
-
 type ParameterCommand struct {
 }
 
-/* ParameterCommandName is the name the command registers under */
-const ParameterCommandName = "debug:parameters"
-
 func (instance *ParameterCommand) Name() string {
-    return ParameterCommandName
+    return debug.ParameterCommandName
 }
 
 func (instance *ParameterCommand) Description() string {
@@ -37,7 +32,7 @@ func (instance *ParameterCommand) Flags() []clicontract.Flag {
     return append(
         output.DebugFlags(),
         &clicontract.BoolFlag{
-            Name:  ParameterCommandRevealFlagName,
+            Name:  debug.ParameterCommandRevealFlagName,
             Usage: "print the value of a secret parameter in clear, in the development environment only",
             Value: false,
         },
@@ -60,7 +55,7 @@ func (instance *ParameterCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )
@@ -69,14 +64,14 @@ func (instance *ParameterCommand) Run(
 
     applicationConfiguration := config.ConfigMustFromRuntime(runtimeInstance)
 
-    reveal := commandContext.Bool(ParameterCommandRevealFlagName)
+    reveal := commandContext.Bool(debug.ParameterCommandRevealFlagName)
     if true == reveal && config.EnvironmentDevelopment != applicationConfiguration.Kernel().Environment() {
         envelope.SetError(
             "debug.optionRefused",
             "debug:parameters --reveal is refused outside the development environment",
             output.ErrorConfig{
                 Details: map[string]any{
-                    "flag":                ParameterCommandRevealFlagName,
+                    "flag":                debug.ParameterCommandRevealFlagName,
                     "environment":         applicationConfiguration.Kernel().Environment(),
                     "requiredEnvironment": config.EnvironmentDevelopment,
                 },
@@ -122,13 +117,13 @@ func (instance *ParameterCommand) Run(
         items = append(
             items,
             parameterListItem{
-                Name:             name,
-                EnvironmentKey:   parameter.EnvironmentKey(),
-                Template:         redactedParameterValue(parameter.Template(), masked, reveal),
-                ValueString:      redactedParameterValue(parameter.Value(), masked, reveal),
-                IsDefault:        parameter.IsDefault(),
-                IsOverridden:     parameter.IsOverridden(),
-                IsSecret:         isSecret,
+                Name:           name,
+                EnvironmentKey: parameter.EnvironmentKey(),
+                Template:       redactedParameterValue(parameter.Template(), masked, reveal),
+                ValueString:    redactedParameterValue(parameter.Value(), masked, reveal),
+                IsDefault:      parameter.IsDefault(),
+                IsOverridden:   parameter.IsOverridden(),
+                IsSecret:       isSecret,
             },
         )
     }
@@ -218,13 +213,13 @@ func redactedParameterValue(value any, isSecret bool, reveal bool) string {
 }
 
 type parameterListItem struct {
-    Name             string `json:"name"`
-    EnvironmentKey   string `json:"environmentKey"`
-    Template         string `json:"template"`
-    ValueString      string `json:"value"`
-    IsDefault        bool   `json:"isDefault"`
-    IsOverridden     bool   `json:"isOverridden"`
-    IsSecret         bool   `json:"isSecret"`
+    Name           string `json:"name"`
+    EnvironmentKey string `json:"environmentKey"`
+    Template       string `json:"template"`
+    ValueString    string `json:"value"`
+    IsDefault      bool   `json:"isDefault"`
+    IsOverridden   bool   `json:"isOverridden"`
+    IsSecret       bool   `json:"isSecret"`
 }
 
 var _ clicontract.Command = (*ParameterCommand)(nil)

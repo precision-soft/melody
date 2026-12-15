@@ -26,7 +26,7 @@ func bindSetWithPackage(importPath string, directory string) *BindSet {
     return bindSet
 }
 
-func scanSource(t *testing.T, files map[string]string) *ScanResult {
+func scanSource(t *testing.T, files map[string]string) *scanOutcome {
     t.Helper()
 
     projectDirectory := t.TempDir()
@@ -34,7 +34,7 @@ func scanSource(t *testing.T, files map[string]string) *ScanResult {
         writeFixtureFile(t, projectDirectory, relativePath, content)
     }
 
-    scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+    scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
     if nil != scanErr {
         t.Fatalf("scan: %v", scanErr)
     }
@@ -42,7 +42,7 @@ func scanSource(t *testing.T, files map[string]string) *ScanResult {
     return scanResult
 }
 
-func resolveLifetime(t *testing.T, constructor *Constructor) error {
+func resolveLifetime(t *testing.T, constructor *scannedConstructor) error {
     t.Helper()
 
     bindSet := NewBindSet()

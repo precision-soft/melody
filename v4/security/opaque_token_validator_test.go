@@ -13,12 +13,12 @@ import (
 
 func TestNewOpaqueTokenValidator_RefusesAStoreItCanNotAsk(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewOpaqueTokenValidator(nil)
+        _ = NewOpaqueTokenValidator(nil, OpaqueTokenValidatorConfig{})
     }, "token store is nil")
 
     var typedNilStore securitycontract.TokenStore = (*InMemoryTokenStore)(nil)
     testhelper.AssertPanicsWithError(t, func() {
-        _ = NewOpaqueTokenValidator(typedNilStore)
+        _ = NewOpaqueTokenValidator(typedNilStore, OpaqueTokenValidatorConfig{})
     }, "token store is nil")
 }
 
@@ -26,7 +26,7 @@ func TestOpaqueTokenValidator_ValidateAnswersTheStoredClaims(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-123", securitycontract.Claims{UserIdentifier: "u1", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
 
-    claims, validateErr := NewOpaqueTokenValidator(store).Validate(newTestRuntime(), "opaque-123")
+    claims, validateErr := NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}).Validate(newTestRuntime(), "opaque-123")
     if nil != validateErr {
         t.Fatalf("unexpected error: %v", validateErr)
     }
@@ -37,7 +37,7 @@ func TestOpaqueTokenValidator_ValidateAnswersTheStoredClaims(t *testing.T) {
 }
 
 func TestOpaqueTokenValidator_ValidateRefusesATokenTheStoreDoesNotHold(t *testing.T) {
-    _, validateErr := NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})).Validate(newTestRuntime(), "opaque-nobody-stored")
+    _, validateErr := NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}).Validate(newTestRuntime(), "opaque-nobody-stored")
     if nil == validateErr || false == strings.Contains(validateErr.Error(), "opaque token was not found") {
         t.Fatalf("expected the not-found refusal, got %v", validateErr)
     }
@@ -47,7 +47,7 @@ func TestOpaqueTokenValidator_ValidateRefusesAStoredRecordWithoutASubject(t *tes
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-empty", securitycontract.Claims{UserIdentifier: "", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
 
-    _, validateErr := NewOpaqueTokenValidator(store).Validate(newTestRuntime(), "opaque-empty")
+    _, validateErr := NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}).Validate(newTestRuntime(), "opaque-empty")
     if nil == validateErr || false == strings.Contains(validateErr.Error(), "opaque token has an empty subject") {
         t.Fatalf("expected the empty-subject refusal, got %v", validateErr)
     }
@@ -56,7 +56,7 @@ func TestOpaqueTokenValidator_ValidateRefusesAStoredRecordWithoutASubject(t *tes
 func TestOpaqueTokenValidator_ValidateMarksAStoreFailureAsInfrastructure(t *testing.T) {
     lookupFailure := errors.New("redis is down")
 
-    _, validateErr := NewOpaqueTokenValidator(&failingTokenStore{failure: lookupFailure}).Validate(newTestRuntime(), "opaque-123")
+    _, validateErr := NewOpaqueTokenValidator(&failingTokenStore{failure: lookupFailure}, OpaqueTokenValidatorConfig{}).Validate(newTestRuntime(), "opaque-123")
     if nil == validateErr {
         t.Fatal("expected an unanswerable store to refuse")
     }
@@ -70,7 +70,7 @@ func TestOpaqueTokenValidator_ValidateMarksAStoreFailureAsInfrastructure(t *test
     }
 
     notFoundErr := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    _, routineErr := NewOpaqueTokenValidator(notFoundErr).Validate(newTestRuntime(), "opaque-absent")
+    _, routineErr := NewOpaqueTokenValidator(notFoundErr, OpaqueTokenValidatorConfig{}).Validate(newTestRuntime(), "opaque-absent")
     if true == exception.IsInfrastructureFailure(routineErr) {
         t.Fatalf("expected an absent token to stay a routine refusal, got %v", routineErr)
     }

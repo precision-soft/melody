@@ -28,7 +28,7 @@ func TestStore_ClaimMarksInFlightAndHidesFromNextClaim(t *testing.T) {
 
     enqueueOutboxRows(t, store, 3)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr {
         t.Fatalf("claim: %v", claimErr)
     }
@@ -36,7 +36,7 @@ func TestStore_ClaimMarksInFlightAndHidesFromNextClaim(t *testing.T) {
         t.Fatalf("expected to claim all three due rows, got %d", len(claimed))
     }
 
-    again, againErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    again, againErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != againErr {
         t.Fatalf("second claim: %v", againErr)
     }
@@ -71,7 +71,7 @@ func TestStore_ClaimSkipsRowLockedByAnotherTransaction(t *testing.T) {
     claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
     defer cancel()
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(claimCtx), rowCount, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(claimCtx), ClaimOptions{Limit: bound.Of(rowCount), Visibility: bound.Of(time.Minute)})
     if nil != claimErr {
         t.Fatalf("claim blocked or errored; a held row must be skipped, not waited on: %v", claimErr)
     }
@@ -112,7 +112,7 @@ func TestStore_AClaimWhoseCandidatesAnotherClaimHoldsReadsPastThem(t *testing.T)
     claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
     defer cancel()
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(claimCtx), 3, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(claimCtx), ClaimOptions{Limit: bound.Of(3), Visibility: bound.Of(time.Minute)})
     if nil != claimErr {
         t.Fatalf("claim: %v", claimErr)
     }
@@ -128,21 +128,21 @@ func TestStore_StaleResolveDoesNotClobberResolvedRow(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 1 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
     id := claimed[0].Id
 
-    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, claimed[0].ClaimToken); nil != sentErr {
+    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, MarkSentOptions{}); nil != sentErr {
         t.Fatalf("mark sent: %v", sentErr)
     }
 
     staleWrites := map[string]error{
-        "MarkSent":            store.MarkSent(outboxTestRuntime(ctx), id, "stale-claim-token"),
-        "Reschedule":          store.Reschedule(outboxTestRuntime(ctx), id, 1, time.Now(), "stale", "stale-claim-token"),
-        "RescheduleUncharged": store.RescheduleUncharged(outboxTestRuntime(ctx), id, time.Now(), "stale", "stale-claim-token"),
-        "MarkDead":            store.MarkDead(outboxTestRuntime(ctx), id, 1, "stale", "stale-claim-token"),
+        "MarkSent":            store.MarkSent(outboxTestRuntime(ctx), id, "stale-claim-token", MarkSentOptions{}),
+        "Reschedule":          store.Reschedule(outboxTestRuntime(ctx), id, "stale-claim-token", RescheduleOptions{Attempts: 1, AvailableAt: time.Now(), LastError: "stale"}),
+        "Reschedule uncharged": store.Reschedule(outboxTestRuntime(ctx), id, "stale-claim-token", RescheduleOptions{AvailableAt: time.Now(), LastError: "stale", Uncharged: true}),
+        "MarkDead":            store.MarkDead(outboxTestRuntime(ctx), id, "stale-claim-token", MarkDeadOptions{Attempts: 1, LastError: "stale"}),
     }
     for name, staleErr := range staleWrites {
         if false == errors.Is(staleErr, ErrClaimLost) {
@@ -166,7 +166,7 @@ func TestStore_RecordDeliveryAttemptIncrementsPerRowNotClaim(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 1 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
@@ -175,7 +175,7 @@ func TestStore_RecordDeliveryAttemptIncrementsPerRowNotClaim(t *testing.T) {
     }
     id := claimed[0].Id
 
-    first, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken)
+    first, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
@@ -183,7 +183,7 @@ func TestStore_RecordDeliveryAttemptIncrementsPerRowNotClaim(t *testing.T) {
         t.Fatalf("expected the first recorded attempt to return 1 and claimed, got %d claimed=%v", first, claimedOk)
     }
 
-    second, _, secondErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken)
+    second, _, secondErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != secondErr {
         t.Fatalf("second record: %v", secondErr)
     }
@@ -198,17 +198,17 @@ func TestStore_RecordDeliveryAttemptReportsUnclaimedWhenNotInFlight(t *testing.T
 
     enqueueOutboxRows(t, store, 1)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 1 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
     id := claimed[0].Id
 
-    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, claimed[0].ClaimToken); nil != sentErr {
+    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, MarkSentOptions{}); nil != sentErr {
         t.Fatalf("mark sent: %v", sentErr)
     }
 
-    _, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken)
+    _, claimedOk, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
@@ -223,14 +223,14 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    firstClaim, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, 1*time.Millisecond, ClaimOptions{})
+    firstClaim, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(1*time.Millisecond)})
     if nil != firstErr || 1 != len(firstClaim) {
         t.Fatalf("first claim: %v (got %d)", firstErr, len(firstClaim))
     }
 
     time.Sleep(10 * time.Millisecond)
 
-    secondClaim, secondErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    secondClaim, secondErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != secondErr || 1 != len(secondClaim) {
         t.Fatalf("second claim: %v (got %d)", secondErr, len(secondClaim))
     }
@@ -240,7 +240,7 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
 
     id := firstClaim[0].Id
 
-    _, staleClaimed, staleRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken)
+    _, staleClaimed, staleRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != staleRecordErr {
         t.Fatalf("stale record: %v", staleRecordErr)
     }
@@ -248,11 +248,11 @@ func TestStore_StaleClaimTokenCannotClobberReclaimedRow(t *testing.T) {
         t.Fatal("expected the stale claim's RecordDeliveryAttempt to report claimed=false after re-claim")
     }
 
-    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken); false == errors.Is(sentErr, ErrClaimLost) {
+    if sentErr := store.MarkSent(outboxTestRuntime(ctx), id, firstClaim[0].ClaimToken, MarkSentOptions{}); false == errors.Is(sentErr, ErrClaimLost) {
         t.Fatalf("expected the stale mark sent to answer ErrClaimLost, got %v", sentErr)
     }
 
-    _, freshClaimed, freshRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, secondClaim[0].ClaimToken)
+    _, freshClaimed, freshRecordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), id, secondClaim[0].ClaimToken, RecordDeliveryAttemptOptions{})
     if nil != freshRecordErr {
         t.Fatalf("fresh record: %v", freshRecordErr)
     }
@@ -267,7 +267,7 @@ func TestStore_InFlightRowResurfacesAfterVisibility(t *testing.T) {
 
     enqueueOutboxRows(t, store, 1)
 
-    first, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, 50*time.Millisecond, ClaimOptions{})
+    first, firstErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(50*time.Millisecond)})
     if nil != firstErr {
         t.Fatalf("first claim: %v", firstErr)
     }
@@ -277,7 +277,7 @@ func TestStore_InFlightRowResurfacesAfterVisibility(t *testing.T) {
 
     time.Sleep(120 * time.Millisecond)
 
-    second, secondErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    second, secondErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != secondErr {
         t.Fatalf("second claim: %v", secondErr)
     }
@@ -312,15 +312,12 @@ func TestStore_ClaimDueMessagesRefusesANonPositiveLimitBeforeAnyQuery(t *testing
 
     store := NewStore(bun.NewDB(sqldb, pgdialect.New()), &stringCodec{}, StoreConfig{})
 
-    pending, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), 0, time.Minute, ClaimOptions{})
+    pending, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), ClaimOptions{Limit: bound.Of(0), Visibility: bound.Of(time.Minute)})
     if nil == claimErr || nil != pending {
         t.Fatalf("expected the zero limit refused before any query, got %v, %v", pending, claimErr)
     }
-    if "outbox claim limit must be positive" != claimErr.Error() {
-        t.Fatalf("expected the refusal by name, got %v", claimErr)
-    }
-    if 0 != exception.LogContext(claimErr, exception.LogContextOptions{})["limit"] {
-        t.Fatalf("expected the refused limit in the context, got %v", exception.LogContext(claimErr, exception.LogContextOptions{}))
+    if "ClaimOptions.Limit" != exception.LogContext(claimErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the refusal to name ClaimOptions.Limit, got %v", exception.LogContext(claimErr, exception.LogContextOptions{}))
     }
 }
 
@@ -341,7 +338,7 @@ func TestStore_AnOversizedClaimLimitIsRefusedBeforeAnyQuery(t *testing.T) {
     hook := &claimQueryHook{}
     store.database.AddQueryHook(hook)
 
-    if _, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), math.MaxInt32, time.Minute, ClaimOptions{}); nil == claimErr {
+    if _, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), ClaimOptions{Limit: bound.Of(math.MaxInt32), Visibility: bound.Of(time.Minute)}); nil == claimErr {
         t.Fatalf("expected an oversized claim limit refused")
     }
 
@@ -349,7 +346,7 @@ func TestStore_AnOversizedClaimLimitIsRefusedBeforeAnyQuery(t *testing.T) {
         t.Fatalf("expected no query for a refused limit, got %v", hook.queries)
     }
 
-    if _, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), maximumBatchSize, time.Minute, ClaimOptions{}); nil != claimErr {
+    if _, claimErr := store.ClaimDueMessages(outboxTestRuntime(context.Background()), ClaimOptions{Limit: bound.Of(maximumBatchSize), Visibility: bound.Of(time.Minute)}); nil != claimErr {
         t.Fatalf("claim: %v", claimErr)
     }
 
@@ -362,26 +359,26 @@ func TestStore_AnOversizedClaimLimitIsRefusedBeforeAnyQuery(t *testing.T) {
     t.Fatalf("expected the claim at the maximum composed with LIMIT 100000, got %v", hook.queries)
 }
 
-func TestStore_RescheduleUnchargedHandsTheRowBackAsNeverTried(t *testing.T) {
+func TestStore_AnUnchargedRescheduleHandsTheRowBackAsNeverTried(t *testing.T) {
     store := outboxTestStore(t)
     ctx := context.Background()
 
     enqueueOutboxRows(t, store, 1)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 1 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
-    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken); nil != recordErr {
+    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record delivery attempt: %v", recordErr)
     }
 
-    if handBackErr := store.RescheduleUncharged(outboxTestRuntime(ctx), claimed[0].Id, time.Now().Add(-time.Second), "broker unreachable", claimed[0].ClaimToken); nil != handBackErr {
+    if handBackErr := store.Reschedule(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RescheduleOptions{AvailableAt: time.Now().Add(-time.Second), LastError: "broker unreachable", Uncharged: true}); nil != handBackErr {
         t.Fatalf("hand back: %v", handBackErr)
     }
 
-    reclaimed, reclaimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    reclaimed, reclaimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != reclaimErr || 1 != len(reclaimed) {
         t.Fatalf("expected the row pending and due again: %v (got %d)", reclaimErr, len(reclaimed))
     }
@@ -390,42 +387,89 @@ func TestStore_RescheduleUnchargedHandsTheRowBackAsNeverTried(t *testing.T) {
         t.Fatalf("expected neither counter charged, got attempts %d delivery attempts %d", reclaimed[0].Attempts, reclaimed[0].DeliveryAttempts)
     }
 
-    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), reclaimed[0].Id, reclaimed[0].ClaimToken); nil != recordErr {
+    if _, _, recordErr := store.RecordDeliveryAttempt(outboxTestRuntime(ctx), reclaimed[0].Id, reclaimed[0].ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record the re-claim's delivery attempt: %v", recordErr)
     }
 
-    if staleErr := store.RescheduleUncharged(outboxTestRuntime(ctx), reclaimed[0].Id, time.Now(), "stale", claimed[0].ClaimToken); false == errors.Is(staleErr, ErrClaimLost) {
+    if staleErr := store.Reschedule(outboxTestRuntime(ctx), reclaimed[0].Id, claimed[0].ClaimToken, RescheduleOptions{AvailableAt: time.Now(), LastError: "stale", Uncharged: true}); false == errors.Is(staleErr, ErrClaimLost) {
         t.Fatalf("expected a stale hand back to answer ErrClaimLost, got %v", staleErr)
     }
 
-    again, _ := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    again, _ := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if 0 != len(again) {
         t.Fatalf("expected the stale claim token to leave the re-claimed row in flight, got %d due", len(again))
     }
 }
 
-func TestStore_RescheduleUnchargedHandsBackARowWhoseDeliveryCountIsZero(t *testing.T) {
+func TestStore_AnUnchargedRescheduleHandsBackARowWhoseDeliveryCountIsZero(t *testing.T) {
     store := outboxTestStore(t)
     ctx := context.Background()
 
     enqueueOutboxRows(t, store, 1)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 1 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
-    if handBackErr := store.RescheduleUncharged(outboxTestRuntime(ctx), claimed[0].Id, time.Now().Add(-time.Second), "broker unreachable", claimed[0].ClaimToken); nil != handBackErr {
+    if handBackErr := store.Reschedule(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RescheduleOptions{AvailableAt: time.Now().Add(-time.Second), LastError: "broker unreachable", Uncharged: true}); nil != handBackErr {
         t.Fatalf("hand back: %v", handBackErr)
     }
 
-    reclaimed, reclaimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    reclaimed, reclaimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != reclaimErr || 1 != len(reclaimed) {
         t.Fatalf("expected the row pending and due again with its count left at zero: %v (got %d)", reclaimErr, len(reclaimed))
     }
 
     if 0 != reclaimed[0].DeliveryAttempts {
         t.Fatalf("expected the delivery count floored at zero, got %d", reclaimed[0].DeliveryAttempts)
+    }
+}
+
+func TestStore_AnUnchargedRescheduleRefusesAnAttemptsCountBeforeAnyQuery(t *testing.T) {
+    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN("postgres://nobody:nothing@127.0.0.1:1/nowhere?sslmode=disable")))
+    t.Cleanup(func() {
+        sqldb.Close()
+    })
+
+    store := NewStore(bun.NewDB(sqldb, pgdialect.New()), &stringCodec{}, StoreConfig{})
+
+    rescheduleErr := store.Reschedule(outboxTestRuntime(context.Background()), 1, "token", RescheduleOptions{Attempts: 3, AvailableAt: time.Now(), Uncharged: true})
+    if nil == rescheduleErr || "RescheduleOptions.Attempts" != exception.LogContext(rescheduleErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the attempts refused naming RescheduleOptions.Attempts, got %v", rescheduleErr)
+    }
+}
+
+func TestStore_AClaimWithItsBoundsLeftOutTakesTheDefaultLimitAndVisibility(t *testing.T) {
+    store := outboxTestStore(t)
+    ctx := context.Background()
+
+    enqueueOutboxRows(t, store, DefaultClaimLimit+1)
+
+    claimStartedAt := time.Now().UTC()
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{})
+    if nil != claimErr || DefaultClaimLimit != len(claimed) {
+        t.Fatalf("expected the default limit of %d rows, got %d, %v", DefaultClaimLimit, len(claimed), claimErr)
+    }
+
+    hiddenUntil := reloadOutboxRow(t, store, claimed[0].Id).AvailableAt
+    if hiddenUntil.Before(claimStartedAt.Add(DefaultClaimVisibility-time.Minute)) || hiddenUntil.After(time.Now().UTC().Add(DefaultClaimVisibility+time.Minute)) {
+        t.Fatalf("expected the row hidden for the default visibility of %s, hidden until %s", DefaultClaimVisibility, hiddenUntil)
+    }
+
+    for _, testCase := range []struct {
+        field   string
+        options ClaimOptions
+    }{
+        {field: "ClaimOptions.Limit", options: ClaimOptions{Limit: bound.UnlimitedCount()}},
+        {field: "ClaimOptions.Limit", options: ClaimOptions{Limit: bound.Of(100001)}},
+        {field: "ClaimOptions.Visibility", options: ClaimOptions{Visibility: bound.UnlimitedDuration()}},
+        {field: "ClaimOptions.Visibility", options: ClaimOptions{Visibility: bound.Of(time.Duration(0))}},
+    } {
+        _, refusal := store.ClaimDueMessages(outboxTestRuntime(ctx), testCase.options)
+        if nil == refusal || testCase.field != exception.LogContext(refusal, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected a refusal naming %s, got %v", testCase.field, refusal)
+        }
     }
 }
 
@@ -446,27 +490,27 @@ func TestStore_ReleaseClaimsHandsBackOnlyTheNamedRowsStillClaimedUnderTheToken(t
 
     enqueueOutboxRows(t, store, 3)
 
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 3, time.Hour, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(3), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || 3 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
     token := claimed[0].ClaimToken
-    if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, claimed[0].Id, token); nil != recordErr {
+    if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, claimed[0].Id, token, RecordDeliveryAttemptOptions{}); nil != recordErr {
         t.Fatalf("record: %v", recordErr)
     }
 
-    if sentErr := store.MarkSent(runtimeInstance, claimed[1].Id, token); nil != sentErr {
+    if sentErr := store.MarkSent(runtimeInstance, claimed[1].Id, token, MarkSentOptions{}); nil != sentErr {
         t.Fatalf("mark sent: %v", sentErr)
     }
 
     enqueueOutboxRows(t, store, 1)
-    other, otherErr := store.ClaimDueMessages(runtimeInstance, 1, time.Hour, ClaimOptions{})
+    other, otherErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(1), Visibility: bound.Of(time.Hour)})
     if nil != otherErr || 1 != len(other) {
         t.Fatalf("second claim: %v (got %d)", otherErr, len(other))
     }
 
-    released, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{claimed[0].Id, claimed[1].Id, other[0].Id}, token)
+    released, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{claimed[0].Id, claimed[1].Id, other[0].Id}, token, ReleaseClaimsOptions{})
     if nil != releaseErr || 1 != released {
         t.Fatalf("expected the one named row still claimed under the token released, got %d: %v", released, releaseErr)
     }
@@ -499,18 +543,18 @@ func markOutboxRowsDead(t *testing.T, store *Store, count int) []int64 {
     runtimeInstance := outboxTestRuntime(context.Background())
     enqueueOutboxRows(t, store, count)
 
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, count, time.Hour, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(count), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || count != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
     ids := make([]int64, 0, count)
     for _, pending := range claimed {
-        if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken); nil != recordErr {
+        if _, _, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr {
             t.Fatalf("record: %v", recordErr)
         }
 
-        if deadErr := store.MarkDead(runtimeInstance, pending.Id, 3, "poison", pending.ClaimToken); nil != deadErr {
+        if deadErr := store.MarkDead(runtimeInstance, pending.Id, pending.ClaimToken, MarkDeadOptions{Attempts: 3, LastError: "poison"}); nil != deadErr {
             t.Fatalf("mark dead: %v", deadErr)
         }
 
@@ -541,7 +585,7 @@ func TestStore_RequeueDeadReturnsTheSelectedDeadRowsWithTheirCountersReset(t *te
         t.Fatal("expected the row not named left dead")
     }
 
-    every, everyErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 1})
+    every, everyErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(1)})
     if nil != everyErr || 2 != every {
         t.Fatalf("expected the pass to requeue both remaining dead rows in batches of one, got %d: %v", every, everyErr)
     }
@@ -550,7 +594,7 @@ func TestStore_RequeueDeadReturnsTheSelectedDeadRowsWithTheirCountersReset(t *te
         t.Fatalf("expected no dead row left, got %d: %v", rest, restErr)
     }
 
-    if _, negativeErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: -1}); nil == negativeErr {
+    if _, negativeErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(-1)}); nil == negativeErr {
         t.Fatal("expected a negative limit refused")
     }
 }
@@ -566,13 +610,13 @@ func TestStore_PruneSentDeletesOnlyRowsSentBeforeTheCutOff(t *testing.T) {
     }
 
     enqueueOutboxRows(t, store, 3)
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 3, time.Hour, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(3), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || 3 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
     for _, pending := range claimed[:2] {
-        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken); nil != sentErr {
+        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken, MarkSentOptions{}); nil != sentErr {
             t.Fatalf("mark sent: %v", sentErr)
         }
     }
@@ -608,18 +652,18 @@ func TestStore_PruneSentDeletesOnlyRowsSentBeforeTheCutOff(t *testing.T) {
     }
 
     enqueueOutboxRows(t, store, 2)
-    more, moreErr := store.ClaimDueMessages(runtimeInstance, 2, time.Hour, ClaimOptions{})
+    more, moreErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(2), Visibility: bound.Of(time.Hour)})
     if nil != moreErr || 2 != len(more) {
         t.Fatalf("claim: %v (got %d)", moreErr, len(more))
     }
 
     for _, pending := range more {
-        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken); nil != sentErr {
+        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken, MarkSentOptions{}); nil != sentErr {
             t.Fatalf("mark sent: %v", sentErr)
         }
     }
 
-    every, everyErr := store.PruneSent(runtimeInstance, PruneSentOptions{SentBefore: time.Now().Add(time.Hour), Limit: 1})
+    every, everyErr := store.PruneSent(runtimeInstance, PruneSentOptions{SentBefore: time.Now().Add(time.Hour), Limit: bound.Of(1)})
     if nil != everyErr || 3 != every {
         t.Fatalf("expected the pass to prune the three sent rows in batches of one, an older in-flight row passed over, got %d: %v", every, everyErr)
     }
@@ -636,7 +680,7 @@ func TestStore_RequeueDeadPassRequeuesEveryDeadRowOnceAcrossBatches(t *testing.T
         batches++
     }
 
-    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(2)})
     if nil != requeueErr || 5 != requeued || 3 != batches {
         t.Fatalf("expected five rows requeued in three batches of two, got %d in %d: %v", requeued, batches, requeueErr)
     }
@@ -661,7 +705,7 @@ func TestStore_RequeueDeadPassVisitsARowThatDiesAgainBehindItsCursorOnlyOnce(t *
         }
     }
 
-    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(2)})
     if nil != requeueErr || 4 != requeued {
         t.Fatalf("expected the four rows requeued once each, got %d: %v", requeued, requeueErr)
     }
@@ -692,7 +736,7 @@ func TestStore_RequeueDeadPassLeavesARowThatDiesAfterItsStartAboveTheCeiling(t *
         }
     }
 
-    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(2)})
     if nil != requeueErr || 3 != requeued {
         t.Fatalf("expected the three rows dead at the start requeued, got %d: %v", requeued, requeueErr)
     }
@@ -724,7 +768,7 @@ func TestStore_RequeueDeadPassRequeuesARowThatDiesAheadOfItsCursorBelowTheCeilin
         }
     }
 
-    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(runtimeInstance, RequeueDeadOptions{Limit: bound.Of(2)})
     if nil != requeueErr || 5 != requeued || StatusPending != reloadOutboxRow(t, store, ids[3]).Status {
         t.Fatalf("expected the row that died ahead of the cursor requeued with the four, got %d: %v", requeued, requeueErr)
     }
@@ -738,7 +782,7 @@ func TestStore_RequeueDeadPassFinishesTheBatchInFlightWhenInterrupted(t *testing
     dead := markOutboxRowsDead(t, store, 4)
     store.maintenanceBatchSelected = cancel
 
-    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: bound.Of(2)})
     if 2 != requeued || false == exception.ChainIs(requeueErr, context.Canceled) {
         t.Fatalf("expected the batch in flight finished and counted, then the cancellation answered, got %d: %v", requeued, requeueErr)
     }
@@ -756,7 +800,7 @@ func TestStore_RequeueDeadPassEndsAtTheContextWithItsCount(t *testing.T) {
     markOutboxRowsDead(t, store, 4)
     store.maintenanceBatchDone = cancel
 
-    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: bound.Of(2)})
     if 2 != requeued || false == exception.ChainIs(requeueErr, context.Canceled) {
         t.Fatalf("expected the first batch counted and the cancellation answered, got %d: %v", requeued, requeueErr)
     }
@@ -785,7 +829,7 @@ func TestStore_RequeueDeadPassWhoseLastBatchAbsorbedTheCancellationIsComplete(t 
             }
         }
 
-        requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: scenario.limit})
+        requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: bound.Of(scenario.limit)})
         cancel()
         if nil != requeueErr || scenario.rows != requeued {
             t.Fatalf("%s: expected every row requeued and the pass complete, got %d: %v", scenario.name, requeued, requeueErr)
@@ -809,7 +853,7 @@ func TestStore_RequeueDeadPassEndsCompleteAfterAShortBatchBelowTheCeiling(t *tes
         store.maintenanceBatchSelected = cancel
     }
 
-    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: 2})
+    requeued, requeueErr := store.RequeueDead(outboxTestRuntime(runContext), RequeueDeadOptions{Limit: bound.Of(2)})
     if nil != requeueErr || 3 != requeued {
         t.Fatalf("expected the short batch to end the pass complete, got %d: %v", requeued, requeueErr)
     }
@@ -907,19 +951,19 @@ func TestNewStore_TheMaintenanceBatchTimeoutHasAnUnlimitedDoorAndAMinimum(t *tes
 func TestStore_EveryRepositoryDoorRefusesANilRuntime(t *testing.T) {
     store := &Store{}
 
-    _, claimErr := store.ClaimDueMessages(nil, 1, time.Minute, ClaimOptions{})
-    _, _, recordErr := store.RecordDeliveryAttempt(nil, 1, "token")
-    _, releaseErr := store.ReleaseClaims(nil, []int64{1}, "token")
+    _, claimErr := store.ClaimDueMessages(nil, ClaimOptions{Limit: bound.Of(1), Visibility: bound.Of(time.Minute)})
+    _, _, recordErr := store.RecordDeliveryAttempt(nil, 1, "token", RecordDeliveryAttemptOptions{})
+    _, releaseErr := store.ReleaseClaims(nil, []int64{1}, "token", ReleaseClaimsOptions{})
     _, requeueErr := store.RequeueDead(nil, RequeueDeadOptions{})
     _, pruneErr := store.PruneSent(nil, PruneSentOptions{SentBefore: time.Now()})
 
     for name, doorErr := range map[string]error{
         "ClaimDueMessages":      claimErr,
         "RecordDeliveryAttempt": recordErr,
-        "MarkSent":              store.MarkSent(nil, 1, "token"),
-        "Reschedule":            store.Reschedule(nil, 1, 1, time.Now(), "", "token"),
-        "RescheduleUncharged":   store.RescheduleUncharged(nil, 1, time.Now(), "", "token"),
-        "MarkDead":              store.MarkDead(nil, 1, 1, "", "token"),
+        "MarkSent":              store.MarkSent(nil, 1, "token", MarkSentOptions{}),
+        "Reschedule":            store.Reschedule(nil, 1, "token", RescheduleOptions{Attempts: 1, AvailableAt: time.Now(), LastError: ""}),
+        "Reschedule uncharged":  store.Reschedule(nil, 1, "token", RescheduleOptions{AvailableAt: time.Now(), LastError: "", Uncharged: true}),
+        "MarkDead":              store.MarkDead(nil, 1, "token", MarkDeadOptions{Attempts: 1, LastError: ""}),
         "ReleaseClaims":         releaseErr,
         "RequeueDead":           requeueErr,
         "PruneSent":             pruneErr,
@@ -934,15 +978,15 @@ func TestStore_ReleaseClaimsRefusesAnEmptyTokenAndTooManyRowsAndReleasesNothingF
     store := &Store{}
     runtimeInstance := outboxTestRuntime(context.Background())
 
-    if _, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{1}, ""); nil == releaseErr || false == strings.Contains(releaseErr.Error(), "outbox claim release token is empty") {
+    if _, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{1}, "", ReleaseClaimsOptions{}); nil == releaseErr || false == strings.Contains(releaseErr.Error(), "outbox claim release token is empty") {
         t.Fatalf("expected an empty claim token refused, got %v", releaseErr)
     }
 
-    if _, releaseErr := store.ReleaseClaims(runtimeInstance, make([]int64, maximumBatchSize+1), "token"); nil == releaseErr || false == strings.Contains(releaseErr.Error(), "more rows than the maximum batch size") {
+    if _, releaseErr := store.ReleaseClaims(runtimeInstance, make([]int64, maximumBatchSize+1), "token", ReleaseClaimsOptions{}); nil == releaseErr || false == strings.Contains(releaseErr.Error(), "more rows than the maximum batch size") {
         t.Fatalf("expected more ids than the maximum batch size refused, got %v", releaseErr)
     }
 
-    if released, releaseErr := store.ReleaseClaims(runtimeInstance, nil, "token"); nil != releaseErr || 0 != released {
+    if released, releaseErr := store.ReleaseClaims(runtimeInstance, nil, "token", ReleaseClaimsOptions{}); nil != releaseErr || 0 != released {
         t.Fatalf("expected no row named to release nothing, got %d: %v", released, releaseErr)
     }
 }
@@ -950,7 +994,7 @@ func TestStore_ReleaseClaimsRefusesAnEmptyTokenAndTooManyRowsAndReleasesNothingF
 func TestStore_RequeueDeadRefusesMoreIdsThanItsLimit(t *testing.T) {
     store := &Store{}
 
-    _, requeueErr := store.RequeueDead(outboxTestRuntime(context.Background()), RequeueDeadOptions{Ids: []int64{1, 2, 3}, Limit: 2})
+    _, requeueErr := store.RequeueDead(outboxTestRuntime(context.Background()), RequeueDeadOptions{Ids: []int64{1, 2, 3}, Limit: bound.Of(2)})
     if nil == requeueErr || false == strings.Contains(requeueErr.Error(), "outbox requeue names more rows than its limit") {
         t.Fatalf("expected more ids than the limit refused, got %v", requeueErr)
     }
@@ -966,14 +1010,14 @@ func TestStore_MarkSentRecordsTheSendTimeAndARowWithNoSendTimeIsNeverPruned(t *t
     runtimeInstance := outboxTestRuntime(context.Background())
 
     enqueueOutboxRows(t, store, 2)
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 2, time.Hour, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(2), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || 2 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
 
     before := time.Now().Add(-time.Second)
     for _, pending := range claimed {
-        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken); nil != sentErr {
+        if sentErr := store.MarkSent(runtimeInstance, pending.Id, pending.ClaimToken, MarkSentOptions{}); nil != sentErr {
             t.Fatalf("mark sent: %v", sentErr)
         }
     }
@@ -1025,7 +1069,7 @@ func TestStore_TheTableNameIsTheConfigs(t *testing.T) {
     runtimeInstance := outboxTestRuntime(context.Background())
     enqueueOutboxRows(t, store, 5)
 
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 5, time.Hour, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(5), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || 5 != len(claimed) {
         t.Fatalf("claim: %v (got %d)", claimErr, len(claimed))
     }
@@ -1035,23 +1079,23 @@ func TestStore_TheTableNameIsTheConfigs(t *testing.T) {
             t.Fatalf("expected the claimed row to name its table, got %q", pending.Table)
         }
 
-        if _, recorded, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken); nil != recordErr || false == recorded {
+        if _, recorded, recordErr := store.RecordDeliveryAttempt(runtimeInstance, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{}); nil != recordErr || false == recorded {
             t.Fatalf("record: %v (recorded %v)", recordErr, recorded)
         }
     }
 
     for _, step := range []error{
-        store.MarkSent(runtimeInstance, claimed[0].Id, claimed[0].ClaimToken),
-        store.Reschedule(runtimeInstance, claimed[1].Id, 1, time.Now().Add(time.Hour), "retry", claimed[1].ClaimToken),
-        store.RescheduleUncharged(runtimeInstance, claimed[2].Id, time.Now().Add(time.Hour), "outage", claimed[2].ClaimToken),
-        store.MarkDead(runtimeInstance, claimed[3].Id, 3, "poison", claimed[3].ClaimToken),
+        store.MarkSent(runtimeInstance, claimed[0].Id, claimed[0].ClaimToken, MarkSentOptions{}),
+        store.Reschedule(runtimeInstance, claimed[1].Id, claimed[1].ClaimToken, RescheduleOptions{Attempts: 1, AvailableAt: time.Now().Add(time.Hour), LastError: "retry"}),
+        store.Reschedule(runtimeInstance, claimed[2].Id, claimed[2].ClaimToken, RescheduleOptions{AvailableAt: time.Now().Add(time.Hour), LastError: "outage", Uncharged: true}),
+        store.MarkDead(runtimeInstance, claimed[3].Id, claimed[3].ClaimToken, MarkDeadOptions{Attempts: 3, LastError: "poison"}),
     } {
         if nil != step {
             t.Fatalf("resolution: %v", step)
         }
     }
 
-    if released, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{claimed[4].Id}, claimed[4].ClaimToken); nil != releaseErr || 1 != released {
+    if released, releaseErr := store.ReleaseClaims(runtimeInstance, []int64{claimed[4].Id}, claimed[4].ClaimToken, ReleaseClaimsOptions{}); nil != releaseErr || 1 != released {
         t.Fatalf("release: %v (released %d)", releaseErr, released)
     }
 
@@ -1100,11 +1144,11 @@ func TestStore_EnqueueStoresHeadersAndTransportAndTheClaimReturnsThem(t *testing
     ctx := context.Background()
     runtimeInstance := outboxTestRuntime(ctx)
 
-    if enqueueErr := store.Enqueue(ctx, store.database, "plain", EnqueueOptions{}); nil != enqueueErr {
+    if enqueueErr := store.Enqueue(outboxTestRuntime(ctx), store.database, "plain", EnqueueOptions{}); nil != enqueueErr {
         t.Fatalf("enqueue: %v", enqueueErr)
     }
 
-    if enqueueErr := store.Enqueue(ctx, store.database, "named", EnqueueOptions{Headers: map[string]string{"request-id": "request-7"}, Transport: "orders"}); nil != enqueueErr {
+    if enqueueErr := store.Enqueue(outboxTestRuntime(ctx), store.database, "named", EnqueueOptions{Headers: map[string]string{"request-id": "request-7"}, Transport: "orders"}); nil != enqueueErr {
         t.Fatalf("enqueue: %v", enqueueErr)
     }
 
@@ -1113,12 +1157,12 @@ func TestStore_EnqueueStoresHeadersAndTransportAndTheClaimReturnsThem(t *testing
         t.Fatalf("expected NULL for both columns left out, got %d: %v", nullColumns, scanErr)
     }
 
-    plain, plainErr := store.ClaimDueMessages(runtimeInstance, 10, time.Hour, ClaimOptions{})
+    plain, plainErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Hour)})
     if nil != plainErr || 1 != len(plain) || "" != plain[0].Headers || "" != plain[0].Transport {
         t.Fatalf("expected the plain row with neither, got %+v: %v", plain, plainErr)
     }
 
-    named, namedErr := store.ClaimDueMessages(runtimeInstance, 10, time.Hour, ClaimOptions{Transport: "orders"})
+    named, namedErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Transport: "orders", Limit: bound.Of(10), Visibility: bound.Of(time.Hour)})
     if nil != namedErr || 1 != len(named) || `{"request-id":"request-7"}` != named[0].Headers || "orders" != named[0].Transport {
         t.Fatalf("expected the named row with its headers and transport, got %+v: %v", named, namedErr)
     }
@@ -1130,14 +1174,14 @@ func TestStore_AClaimSeesOnlyItsTransport(t *testing.T) {
     runtimeInstance := outboxTestRuntime(ctx)
 
     for _, transportName := range []string{"", "a", "b", "", "a", "b"} {
-        if enqueueErr := store.Enqueue(ctx, store.database, transportName, EnqueueOptions{Transport: transportName}); nil != enqueueErr {
+        if enqueueErr := store.Enqueue(outboxTestRuntime(ctx), store.database, transportName, EnqueueOptions{Transport: transportName}); nil != enqueueErr {
             t.Fatalf("enqueue: %v", enqueueErr)
         }
     }
 
     seen := map[int64]bool{}
     for _, transportName := range []string{"", "a", "b"} {
-        claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 10, time.Hour, ClaimOptions{Transport: transportName})
+        claimed, claimErr := store.ClaimDueMessages(runtimeInstance, ClaimOptions{Transport: transportName, Limit: bound.Of(10), Visibility: bound.Of(time.Hour)})
         if nil != claimErr || 2 != len(claimed) {
             t.Fatalf("claim %q: %v (got %d)", transportName, claimErr, len(claimed))
         }
@@ -1156,15 +1200,15 @@ func TestStore_EnqueueAndClaimRefuseAMalformedTransportOrHeaders(t *testing.T) {
     store := outboxTestStoreWith(t, StoreConfig{Headers: messagebus.HeaderLimitsConfig{MaxCount: bound.Of(1)}})
     ctx := context.Background()
 
-    expectErrorNamingField(t, store.Enqueue(ctx, store.database, "x", EnqueueOptions{Transport: "-orders"}), "EnqueueOptions.Transport")
+    expectErrorNamingField(t, store.Enqueue(outboxTestRuntime(ctx), store.database, "x", EnqueueOptions{Transport: "-orders"}), "EnqueueOptions.Transport")
 
-    headersErr := store.Enqueue(ctx, store.database, "x", EnqueueOptions{Headers: map[string]string{"a": "1", "b": "2"}})
+    headersErr := store.Enqueue(outboxTestRuntime(ctx), store.database, "x", EnqueueOptions{Headers: map[string]string{"a": "1", "b": "2"}})
     if false == errors.Is(headersErr, messagebus.ErrHeadersRefused) {
         t.Fatalf("expected the enqueue refused by ErrHeadersRefused, got %v", headersErr)
     }
     expectErrorNamingField(t, headersErr, "StoreConfig.Headers.MaxCount")
 
-    _, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 1, time.Hour, ClaimOptions{Transport: "a b"})
+    _, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Transport: "a b", Limit: bound.Of(1), Visibility: bound.Of(time.Hour)})
     expectErrorNamingField(t, claimErr, "ClaimOptions.Transport")
 
     if 0 != outboxTableRowCount(t, store, outboxTestTableName) {
@@ -1291,14 +1335,24 @@ func TestStore_EnsureSchema_RefusesAClaimIndexOnTheEarlierColumnsOnBothDialects(
     }
 }
 
-func TestMaintenanceBatchSize_DefaultsZeroAndRefusesOutOfBounds(t *testing.T) {
-    if batchSize, batchSizeErr := maintenanceBatchSize(0); nil != batchSizeErr || DefaultMaintenanceBatchSize != batchSize {
-        t.Fatalf("expected 0 to read as the default batch, got %d: %v", batchSize, batchSizeErr)
+func TestMaintenanceBatchSize_DefaultsAbsentAndZeroAndRefusesOutOfBounds(t *testing.T) {
+    for name, limit := range map[string]bound.Count{"absent": {}, "zero": bound.Of(0)} {
+        if batchSize, batchSizeErr := maintenanceBatchSize(limit); nil != batchSizeErr || DefaultMaintenanceBatchSize != batchSize {
+            t.Fatalf("expected %s to read as the default batch, got %d: %v", name, batchSize, batchSizeErr)
+        }
     }
 
-    for _, limit := range []int{-1, maximumBatchSize + 1} {
+    if batchSize, batchSizeErr := maintenanceBatchSize(bound.Of(7)); nil != batchSizeErr || 7 != batchSize {
+        t.Fatalf("expected a set limit kept, got %d: %v", batchSize, batchSizeErr)
+    }
+
+    if limit, limitErr := maintenanceLimit(bound.Count{}); nil != limitErr || maximumBatchSize != limit {
+        t.Fatalf("expected an absent requeue limit to read as the maximum batch, got %d: %v", limit, limitErr)
+    }
+
+    for name, limit := range map[string]bound.Count{"negative": bound.Of(-1), "above the maximum": bound.Of(maximumBatchSize + 1), "unlimited": bound.UnlimitedCount()} {
         if _, batchSizeErr := maintenanceBatchSize(limit); nil == batchSizeErr {
-            t.Fatalf("expected %d refused", limit)
+            t.Fatalf("expected a %s limit refused", name)
         }
     }
 }
@@ -1338,7 +1392,7 @@ func TestStore_TheClaimSelectsOneStatusAtATimeAndAnswersBothInIdOrderUnderTheLim
 
     enqueueOutboxRows(t, store, 4)
 
-    lapsed, lapsedErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 2, time.Millisecond, ClaimOptions{})
+    lapsed, lapsedErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(2), Visibility: bound.Of(time.Millisecond)})
     if nil != lapsedErr || 2 != len(lapsed) {
         t.Fatalf("first claim: %d rows, %v", len(lapsed), lapsedErr)
     }
@@ -1348,7 +1402,7 @@ func TestStore_TheClaimSelectsOneStatusAtATimeAndAnswersBothInIdOrderUnderTheLim
     hook := &claimQueryHook{}
     store.database.AddQueryHook(hook)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 3, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(3), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 3 != len(claimed) {
         t.Fatalf("second claim: %d rows, %v", len(claimed), claimErr)
     }
@@ -1405,7 +1459,7 @@ func TestStore_TheClaimJudgesEachCandidateAgainAsItsLockReadsIt(t *testing.T) {
     }}
     store.database.AddQueryHook(hook)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || false == hook.done {
         t.Fatalf("claim: %v (hook ran %t)", claimErr, hook.done)
     }

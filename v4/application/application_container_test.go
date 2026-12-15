@@ -144,7 +144,7 @@ func newSecurityWiringApplication(t *testing.T, mode string) *Application {
         securityconfig.FirewallConfig{Override: securityconfig.FirewallOverride{AccessControl: openAccessControl()}},
     )
 
-    applicationInstance.securityConfiguration = builder.BuildAndCompile()
+    applicationInstance.securityConfiguration = builder.MustBuild()
 
     return applicationInstance
 }
@@ -214,11 +214,11 @@ type ttlRecordingSessionStorage struct {
     savedTtl  bound.Duration
 }
 
-func (instance *ttlRecordingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, nil
+func (instance *ttlRecordingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, nil
 }
 
-func (instance *ttlRecordingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *ttlRecordingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     instance.saveCalls = instance.saveCalls + 1
     instance.savedTtl = ttl
 
@@ -284,7 +284,7 @@ func TestApplicationRegisterHttpSession_HandsTheConfiguredTtlToTheManager(t *tes
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("key", "value")
@@ -337,7 +337,7 @@ func TestApplicationRegisterHttpSession_HandsTheConfiguredTombstoneRetentionAndT
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("identity", "alice")
@@ -387,7 +387,7 @@ func TestApplicationRegisterHttpSession_HandsAnUnlimitedTtlToTheStorageAsNoExpir
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("key", "value")
@@ -1191,19 +1191,13 @@ func TestApplication_WiresTheSessionStorageTimeoutFromTheEnvironment(t *testing.
             registerSessionCollaborators(applicationInstance)
             applicationInstance.registerHttpSession()
 
-            manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+            manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
             resolved, resolveErr := session.ResolveStorageTimeout(manager)
             if nil != resolveErr || false == row.check(resolved) {
                 t.Fatalf("unexpected storage timeout %+v, %v", resolved, resolveErr)
             }
         })
-    }
-}
-
-func TestSessionStorageTimeoutDefaultsAgree(t *testing.T) {
-    if config.DefaultSessionStorageTimeout != session.DefaultStorageTimeout {
-        t.Fatalf("expected the configuration's and the manager's defaults to agree, got %s and %s", config.DefaultSessionStorageTimeout, session.DefaultStorageTimeout)
     }
 }
 
@@ -1768,7 +1762,7 @@ func TestApplicationFrameworkProviders_AClockThatRefusesIsTheirErrorNotAPanic(t 
     }
 }
 
-func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -1782,14 +1776,14 @@ func (instance *ttlRecordingSessionStorage) Admit(runtimeInstance containercontr
 
 type slidingRecordingSessionStorage struct {
     *session.InMemoryStorage
-    touchIntervals []time.Duration
+    touchIntervals []bound.Duration
     admitOptions   []sessioncontract.AdmitOptions
 }
 
-func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
-    instance.touchIntervals = append(instance.touchIntervals, interval)
+func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    instance.touchIntervals = append(instance.touchIntervals, options.Interval)
 
-    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval, options)
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *slidingRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -1817,7 +1811,7 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
     if false == manager.SlidingExpiry() {
         t.Fatal("expected sliding expiry on")
     }
@@ -1831,7 +1825,7 @@ func TestApplication_WiresSlidingExpiryAndTheCapPerAccountFromTheEnvironment(t *
         t.Fatalf("unexpected touch error: %v", touchErr)
     }
 
-    if 1 != len(storage.touchIntervals) || 7*time.Minute != storage.touchIntervals[0] {
+    if 1 != len(storage.touchIntervals) || bound.Of(7*time.Minute) != storage.touchIntervals[0] {
         t.Fatalf("expected the configured touch interval handed to the storage, got %v", storage.touchIntervals)
     }
 
@@ -1928,7 +1922,7 @@ func TestApplication_WiresTheMaximumSessionTtlFromTheEnvironment(t *testing.T) {
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
     remembered := mustSession(manager.NewSession(sessionRuntime()))
     if setErr := manager.SetSessionTtl(remembered, bound.Of(720*time.Hour)); nil != setErr {
@@ -1956,7 +1950,7 @@ func TestApplication_WiresTheAbsoluteLifetimeFromTheEnvironment(t *testing.T) {
     registerSessionCollaborators(applicationInstance)
     applicationInstance.registerHttpSession()
 
-    manager := session.SessionMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), applicationInstance.kernel.ServiceContainer())
 
     signedIn := mustSession(manager.NewSession(sessionRuntime()))
     if admitErr := manager.AdmitSession(sessionRuntime(), signedIn, "account-1"); nil != admitErr {

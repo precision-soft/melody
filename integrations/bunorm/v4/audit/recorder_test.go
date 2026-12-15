@@ -10,6 +10,7 @@ import (
     "testing"
 
     _ "github.com/go-sql-driver/mysql"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 
@@ -27,7 +28,7 @@ func TestRecorder_RoutesPerEntityTableAndHonorsIgnoredFields(t *testing.T) {
     before := parityAccount{Id: 1, Email: "old@example.com", Secret: "a"}
     after := parityAccount{Id: 1, Email: "new@example.com", Secret: "b"}
 
-    if recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", before, after); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "parityAccount", "1", before, after); nil != recordErr {
         t.Fatalf("record: %v", recordErr)
     }
 
@@ -60,7 +61,7 @@ func TestRecorder_AnUpdateWhoseBeforeAndAfterDifferInTypeIsRefusedAndNotStored(t
     before := parityAccount{Id: 1, Email: "before@example.com", Secret: "a"}
     after := &otherShapedAccount{Id: 1, Email: "after@example.com"}
 
-    recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", before, after)
+    recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "parityAccount", "1", before, after)
     if nil == recordErr || false == strings.Contains(recordErr.Error(), "different types") {
         t.Fatalf("expected the mismatched pair refused, got %v", recordErr)
     }
@@ -69,7 +70,7 @@ func TestRecorder_AnUpdateWhoseBeforeAndAfterDifferInTypeIsRefusedAndNotStored(t
         t.Fatalf("expected nothing stored, got %d saves", len(storage.saves))
     }
 
-    if recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", before, &parityAccount{Id: 1, Email: "after@example.com", Secret: "a"}); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "parityAccount", "1", before, &parityAccount{Id: 1, Email: "after@example.com", Secret: "a"}); nil != recordErr {
         t.Fatalf("expected a value and a pointer to the same type admitted, got %v", recordErr)
     }
 }
@@ -80,11 +81,11 @@ func TestRecorder_EmptyChangeSetIsStoredAsAnEmptyArray(t *testing.T) {
 
     identical := parityAccount{Id: 1, Email: "same@example.com", Secret: "a"}
 
-    if recordErr := recorder.RecordUpdate(context.Background(), "parityAccount", "1", identical, identical); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "parityAccount", "1", identical, identical); nil != recordErr {
         t.Fatalf("record update: %v", recordErr)
     }
 
-    if recordErr := recorder.RecordInsert(context.Background(), "parityAccount", "2", "not-a-model"); nil != recordErr {
+    if recordErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "2", "not-a-model"); nil != recordErr {
         t.Fatalf("record insert: %v", recordErr)
     }
 
@@ -104,7 +105,7 @@ func TestRecorder_DeadLettersOnStorageFailure(t *testing.T) {
     logger := &fakeLogger{}
     recorder := NewRecorder(storage, RecorderConfig{Logger: logger})
 
-    saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", parityAccount{Id: 1, Email: "x@example.com"})
+    saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", parityAccount{Id: 1, Email: "x@example.com"})
     if nil == saveErr {
         t.Fatalf("expected the storage error to propagate")
     }
@@ -117,20 +118,20 @@ func TestRecorder_DeadLettersOnStorageFailure(t *testing.T) {
 func TestRecorder_DoesNotDeadLetterAgainAnEntryTheAsyncStorageAlreadyDeadLettered(t *testing.T) {
     delegate := &recordingStorage{entered: make(chan struct{}), release: make(chan struct{})}
     logger := &fakeLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
     recorder := NewRecorder(storage, RecorderConfig{Logger: logger})
 
-    if saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", parityAccount{Id: 1}); nil != saveErr {
+    if saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", parityAccount{Id: 1}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "2", parityAccount{Id: 2}); nil != saveErr {
+    if saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "2", parityAccount{Id: 2}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "3", parityAccount{Id: 3})
+    saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "3", parityAccount{Id: 3})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected the refusal of a full queue to reach the caller, got %v", saveErr)
     }
@@ -149,21 +150,21 @@ func TestRecorder_DoesNotDeadLetterAgainAnEntryTheAsyncStorageAlreadyDeadLettere
 func TestRecorder_DeadLettersAnEntryTheAsyncStorageJournaledElsewhere(t *testing.T) {
     emergency := installDefaultAsyncStorageLogger(t)
     delegate := &recordingStorage{entered: make(chan struct{}), release: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1)})
     application := &fakeLogger{}
     recorder := NewRecorder(storage, RecorderConfig{Logger: application})
 
-    if saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", parityAccount{Id: 1}); nil != saveErr {
+    if saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", parityAccount{Id: 1}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "2", parityAccount{Id: 2}); nil != saveErr {
+    if saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "2", parityAccount{Id: 2}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "3", parityAccount{Id: 3})
+    saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "3", parityAccount{Id: 3})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected the refusal of a full queue to reach the caller, got %v", saveErr)
     }
@@ -188,7 +189,7 @@ func TestRecorder_DeadLettersAnEntryAForeignStorageRefusedWithTheSentinel(t *tes
     application := &fakeLogger{}
     recorder := NewRecorder(storage, RecorderConfig{Logger: application})
 
-    saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", parityAccount{Id: 1})
+    saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", parityAccount{Id: 1})
     if false == errors.Is(saveErr, ErrAsyncStorageClosed) {
         t.Fatalf("expected the storage's refusal to reach the caller, got %v", saveErr)
     }
@@ -200,14 +201,14 @@ func TestRecorder_DeadLettersAnEntryAForeignStorageRefusedWithTheSentinel(t *tes
 
 func TestRecorder_DoesNotDeadLetterAgainAnEntryTheClosedAsyncStorageAlreadyDeadLettered(t *testing.T) {
     logger := &fakeLogger{}
-    storage := NewAsyncStorage(&recordingStorage{entered: make(chan struct{}, 1), release: make(chan struct{})}, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(&recordingStorage{entered: make(chan struct{}, 1), release: make(chan struct{})}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
     recorder := NewRecorder(storage, RecorderConfig{Logger: logger})
 
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("unexpected close error: %v", closeErr)
     }
 
-    saveErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", parityAccount{Id: 1})
+    saveErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", parityAccount{Id: 1})
     if false == errors.Is(saveErr, ErrAsyncStorageClosed) {
         t.Fatalf("expected the refusal of a closed storage to reach the caller, got %v", saveErr)
     }
@@ -221,7 +222,7 @@ type sentinelReturningStorage struct {
     sentinel error
 }
 
-func (instance *sentinelReturningStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *sentinelReturningStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     return fmt.Errorf("foreign storage refused the entries: %w", instance.sentinel)
 }
 
@@ -250,7 +251,7 @@ func TestRecorder_DeadLetterCarriesTheTableAndTheCauseChain(t *testing.T) {
     registry := NewRegistry(RegistryConfig{DefaultTable: "melody_audit"}).Register("parityAccount", EntityOptions{Table: "account_audit"})
     recorder := NewRecorder(storage, RecorderConfig{Registry: registry, Logger: logger})
 
-    recordErr := recorder.RecordInsert(context.Background(), "parityAccount", "1", &parityAccount{Id: 1})
+    recordErr := recorder.RecordInsert(auditTestRuntime(context.Background()), "parityAccount", "1", &parityAccount{Id: 1})
     if nil == recordErr {
         t.Fatalf("expected the failing storage to fail the record")
     }
@@ -326,7 +327,7 @@ func TestBunormAudit_RecordsFieldLevelChangeSet(t *testing.T) {
     before := widget{Id: 1, Name: "bolt", Quantity: 5}
     after := widget{Id: 1, Name: "bolt", Quantity: 9}
 
-    if recordErr := recorder.RecordUpdate(actorCtx, "widget", "1", before, after); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(actorCtx), "widget", "1", before, after); nil != recordErr {
         t.Fatalf("record update: %v", recordErr)
     }
 
@@ -397,7 +398,7 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
             return NewRecorder(&fakeStorage{}, RecorderConfig{Logger: logger}).logger
         }},
         {"NewAsyncStorage", "async audit storage logger is a typed nil", "AsyncStorageConfig.Logger", func(logger loggingcontract.Logger) loggingcontract.Logger {
-            storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{Logger: logger})
+            storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{Logger: logger})
             defer storage.CloseWithContext(context.Background())
 
             return storage.logger
@@ -432,7 +433,7 @@ func TestRecorder_EncryptedColumnsUnmaskedRecordsThePlaintextAndTheTaggedFieldSt
     before := account{Id: 1, ApiKey: "key-old", Password: "password-old", LookupEmail: "old@example.com"}
     after := account{Id: 1, ApiKey: "key-new", Password: "password-new", LookupEmail: "new@example.com"}
 
-    if recordErr := recorder.RecordUpdate(context.Background(), "account", "1", before, after); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "account", "1", before, after); nil != recordErr {
         t.Fatalf("record: %v", recordErr)
     }
 
@@ -456,7 +457,7 @@ func TestRecorder_EncryptedColumnsStayMaskedByDefault(t *testing.T) {
     before := account{Id: 1, Password: "password-old", LookupEmail: "old@example.com"}
     after := account{Id: 1, Password: "password-new", LookupEmail: "new@example.com"}
 
-    if recordErr := recorder.RecordUpdate(context.Background(), "account", "1", before, after); nil != recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "account", "1", before, after); nil != recordErr {
         t.Fatalf("record: %v", recordErr)
     }
 
@@ -496,15 +497,15 @@ func TestRecorder_TheDeadLetterMasksEncryptedColumnsUnderTheUnmaskedRegistry(t *
 
     recorderLogger := &fakeLogger{}
     recorder := NewRecorder(&fakeStorage{failWith: context.DeadlineExceeded}, RecorderConfig{Logger: recorderLogger, Registry: NewRegistry(RegistryConfig{EncryptedColumnsUnmasked: true})})
-    if recordErr := recorder.RecordUpdate(context.Background(), "account", "1", before, after); nil == recordErr {
+    if recordErr := recorder.RecordUpdate(auditTestRuntime(context.Background()), "account", "1", before, after); nil == recordErr {
         t.Fatal("expected the storage failure to propagate")
     }
     assertMasked("recorder", recorderLogger)
 
     asyncLogger := &fakeLogger{}
-    asyncStorage := NewAsyncStorage(&fakeStorage{failWith: context.DeadlineExceeded}, AsyncStorageConfig{Logger: asyncLogger})
+    asyncStorage := NewAsyncStorage(&fakeStorage{failWith: context.DeadlineExceeded}, auditTestContainer(), AsyncStorageConfig{Logger: asyncLogger})
     asyncRecorder := NewRecorder(asyncStorage, RecorderConfig{Logger: asyncLogger, Registry: NewRegistry(RegistryConfig{EncryptedColumnsUnmasked: true})})
-    if recordErr := asyncRecorder.RecordUpdate(context.Background(), "account", "1", before, after); nil != recordErr {
+    if recordErr := asyncRecorder.RecordUpdate(auditTestRuntime(context.Background()), "account", "1", before, after); nil != recordErr {
         t.Fatalf("expected the async storage to accept the entry, got %v", recordErr)
     }
     if closeErr := asyncStorage.CloseWithContext(context.Background()); nil != closeErr {

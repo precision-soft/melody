@@ -10,8 +10,11 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
+/* ManagerConfig is empty; it keeps the constructor open to a later option. */
+type ManagerConfig struct{}
+
 /* NewManager builds the bus named name over the middlewares, run in order; nil is a bus with no middleware. A nil middleware is refused by its index. */
-func NewManager(name string, middlewares []messagebuscontract.Middleware) *Manager {
+func NewManager(name string, middlewares []messagebuscontract.Middleware, config ManagerConfig) *Manager {
     for index, middleware := range middlewares {
         if nil == middleware {
             exception.Panic(
@@ -85,9 +88,6 @@ func (instance *Manager) warnWhenUntouched(
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == exception.IsNil(logger) {
-        return
-    }
 
     messageType := "<nil>"
     if message := envelopeInstance.Message(); nil != message {

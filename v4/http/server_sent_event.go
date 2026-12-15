@@ -1,6 +1,7 @@
 package http
 
 import (
+    "encoding/json"
     "fmt"
     "io"
     nethttp "net/http"
@@ -12,14 +13,39 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal/exactjson"
 )
 
 /* ServerSentEvent is one frame of an event stream; a backplane carries it between instances under its json names */
 type ServerSentEvent struct {
+    Id    string
+    Event string
+    Data  string
+    /* Retry is the reconnection delay the client is told, written in whole milliseconds: zero leaves it unset, a negative value and a positive one below 1ms are refused. */
+    Retry time.Duration
+}
+
+/* serverSentEventWire is the frame under its json names, the retry in milliseconds as the stream and the third major's wire carry it */
+type serverSentEventWire struct {
     Id    string `json:"id"`
     Event string `json:"event"`
     Data  string `json:"data"`
-    Retry int    `json:"retry"`
+    Retry int64  `json:"retry"`
+}
+
+func (instance ServerSentEvent) MarshalJSON() ([]byte, error) {
+    return json.Marshal(serverSentEventWire{Id: instance.Id, Event: instance.Event, Data: instance.Data, Retry: instance.Retry.Milliseconds()})
+}
+
+func (instance *ServerSentEvent) UnmarshalJSON(payload []byte) error {
+    wire := serverSentEventWire{}
+    if decodeErr := exactjson.Decode(payload, &wire); nil != decodeErr {
+        return decodeErr
+    }
+
+    *instance = ServerSentEvent{Id: wire.Id, Event: wire.Event, Data: wire.Data, Retry: time.Duration(wire.Retry) * time.Millisecond}
+
+    return nil
 }
 
 /* ServerSentEventWriterConfig is what the writer declares beyond the response it writes to; the zero value is the default. */
@@ -176,7 +202,7 @@ func (instance *ServerSentEventWriter) Send(event ServerSentEvent) error {
 
     if 0 < event.Retry {
         builder.WriteString("retry: ")
-        builder.WriteString(strconv.Itoa(event.Retry))
+        builder.WriteString(strconv.FormatInt(event.Retry.Milliseconds(), 10))
         builder.WriteString(serverSentEventLineTerminator)
     }
 
@@ -200,7 +226,18 @@ func validateServerSentEvent(event ServerSentEvent) error {
         return exception.NewError(
             "server sent event retry may not be negative",
             map[string]any{
-                "retry": event.Retry,
+                "retry": event.Retry.String(),
+            },
+            nil,
+        )
+    }
+
+    /* the stream carries whole milliseconds, so a shorter delay would be written as no retry at all */
+    if 0 < event.Retry && time.Millisecond > event.Retry {
+        return exception.NewError(
+            "server sent event retry is below one millisecond",
+            map[string]any{
+                "retry": event.Retry.String(),
             },
             nil,
         )

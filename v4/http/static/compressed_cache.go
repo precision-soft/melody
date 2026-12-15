@@ -21,6 +21,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/compression"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -279,7 +280,9 @@ func openCompressedCache(config Config, publicDirectory string) *compressedCache
 }
 
 /* CompressedCacheUnavailable answers why the configured compressed cache serves identity, or nil when it is off or usable. */
-func CompressedCacheUnavailable(config Config) error {
+func CompressedCacheUnavailable(token bootseam.Token, config Config) error {
+    token.MustBeValid("static.CompressedCacheUnavailable")
+
     if false == config.CompressedCache.Enabled || "" == strings.TrimSpace(config.CompressedCache.Directory) {
         return nil
     }

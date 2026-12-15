@@ -49,7 +49,7 @@ func TestRegisterResponseListener_AppliesHeadersToErrorResponse(t *testing.T) {
     melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(request)
 
     errorResponse := http.EmptyResponse(nethttp.StatusInternalServerError)
-    payload := http.NewKernelResponseEvent(melodyRequest, errorResponse)
+    payload := http.NewKernelResponseEvent(nil, melodyRequest, errorResponse)
 
     _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload)
     if nil != err {
@@ -74,7 +74,7 @@ func TestRegisterResponseListener_AResponseWhoseHeadersAnswersACopyIsDecorated(t
     request.Header.Set("Origin", "https://example.com")
 
     response := &copyingHeadersResponse{}
-    if _, dispatchErr := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(request), response)); nil != dispatchErr {
+    if _, dispatchErr := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(nil, testhelper.NewHttpTestRequestFromHttpRequest(request), response)); nil != dispatchErr {
         t.Fatalf("unexpected dispatch error: %v", dispatchErr)
     }
 
@@ -92,7 +92,7 @@ func TestRegisterResponseListener_SkipsWhenOriginMissing(t *testing.T) {
     melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(request)
 
     response := http.EmptyResponse(200)
-    payload := http.NewKernelResponseEvent(melodyRequest, response)
+    payload := http.NewKernelResponseEvent(nil, melodyRequest, response)
 
     _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload)
     if nil != err {
@@ -119,7 +119,7 @@ func TestRegisterResponseListener_SkipsDisallowedOrigin(t *testing.T) {
     melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(request)
 
     response := http.EmptyResponse(200)
-    payload := http.NewKernelResponseEvent(melodyRequest, response)
+    payload := http.NewKernelResponseEvent(nil, melodyRequest, response)
 
     _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload)
     if nil != err {
@@ -212,7 +212,7 @@ func TestRegisterResponseListener_DecoratesAPreflightAnEarlierListenerAnswered(t
     RegisterResponseListener(dispatcher, RestrictiveService([]string{"https://app.example.com"}))
 
     alreadySetResponse := http.JsonErrorResponse(nethttp.StatusTooManyRequests, "rate limited")
-    payload := http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(newPreflightTestRequest("/api/item")), alreadySetResponse)
+    payload := http.NewKernelResponseEvent(nil, testhelper.NewHttpTestRequestFromHttpRequest(newPreflightTestRequest("/api/item")), alreadySetResponse)
 
     _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload)
     if nil != err {
@@ -236,7 +236,7 @@ func TestRegisterResponseListener_DoesNotAddPreflightHeadersToAnOrdinaryRequest(
     request := httptest.NewRequest(nethttp.MethodGet, "/api/item", nil)
     request.Header.Set("Origin", "https://app.example.com")
     response := http.EmptyResponse(nethttp.StatusOK)
-    payload := http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(request), response)
+    payload := http.NewKernelResponseEvent(nil, testhelper.NewHttpTestRequestFromHttpRequest(request), response)
 
     if _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload); nil != err {
         t.Fatalf("unexpected dispatch error: %v", err)
@@ -343,12 +343,11 @@ func newAccessControlledCorsKernel(registerListenerDoors bool) nethttp.Handler {
 
     dispatcher := event.EventDispatcherMustFromResolver(context.Background(), serviceContainer)
 
-    registry := security.NewFirewallRegistry(
-        security.NewCompiledConfiguration(
-            nil,
-            security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/api", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}})}),
-        ),
+    registry := security.NewCompiledConfiguration(
+        nil,
+        security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/api", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}})}),
     )
+
     security.RegisterKernelAccessControlListener(&corsListenerTestKernel{eventDispatcher: dispatcher}, registry)
 
     service := RestrictiveService([]string{"https://app.example.com"})
@@ -396,7 +395,7 @@ func TestRegisterListeners_WiresTheResponseDoorToo(t *testing.T) {
     melodyRequest := testhelper.NewHttpTestRequestFromHttpRequest(request)
 
     errorResponse := http.EmptyResponse(nethttp.StatusInternalServerError)
-    responseEvent := http.NewKernelResponseEvent(melodyRequest, errorResponse)
+    responseEvent := http.NewKernelResponseEvent(nil, melodyRequest, errorResponse)
 
     _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, responseEvent)
     if nil != err {
@@ -490,7 +489,7 @@ func TestMiddleware_And_Listener_PassTheRequestOfTheCall(t *testing.T) {
 
     served := httptest.NewRequest(nethttp.MethodGet, "/listener/response", nil)
     served.Header.Set("Origin", "https://app.example.com")
-    responseEvent := http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(served), http.EmptyResponse(nethttp.StatusOK))
+    responseEvent := http.NewKernelResponseEvent(nil, testhelper.NewHttpTestRequestFromHttpRequest(served), http.EmptyResponse(nethttp.StatusOK))
     if _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, responseEvent); nil != err {
         t.Fatalf("response listener: %v", err)
     }
@@ -534,7 +533,7 @@ func TestResponseListener_DecoratesAfterAFailedListenerAndReplacesNothing(t *tes
 
     response := http.TextResponse(nethttp.StatusServiceUnavailable, "down")
     bodyReader := response.BodyReader()
-    payload := http.NewKernelResponseEvent(testhelper.NewHttpTestRequestFromHttpRequest(request), response)
+    payload := http.NewKernelResponseEvent(nil, testhelper.NewHttpTestRequestFromHttpRequest(request), response)
 
     if _, err := dispatcher.DispatchName(newTestRuntime(), kernelcontract.EventKernelResponse, payload); nil == err {
         t.Fatalf("expected the failure answered")

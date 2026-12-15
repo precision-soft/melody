@@ -52,11 +52,11 @@ return refunded`)
 type RateLimiterFailureMode string
 
 const (
-    /* FailureModeClosed denies the request when the store cannot be reached — the strict default, right for login/OTP-style endpoints where an outage must not lift the limit. */
-    FailureModeClosed RateLimiterFailureMode = "closed"
+    /* RateLimiterFailureClosed denies the request when the store cannot be reached — the strict default, right for login/OTP-style endpoints where an outage must not lift the limit. */
+    RateLimiterFailureClosed RateLimiterFailureMode = "closed"
 
-    /* FailureModeOpen allows the request when the store cannot be reached — availability over strictness, right for plain traffic shaping where a store outage must not become an outage of every limited route. */
-    FailureModeOpen RateLimiterFailureMode = "open"
+    /* RateLimiterFailureOpen allows the request when the store cannot be reached — availability over strictness, right for plain traffic shaping where a store outage must not become an outage of every limited route. */
+    RateLimiterFailureOpen RateLimiterFailureMode = "open"
 )
 
 /* RateLimiterConfig declares the limiter beside its name, limit and window; every field has a default. */
@@ -64,7 +64,7 @@ type RateLimiterConfig struct {
     /* KeyPrefix opens every counter, used verbatim: <namespace>:rate_limiter: when empty, the connection's namespace; a counter is keyed <KeyPrefix><name>:<key>, so a prefix ends with its separator, or two limiters can share a counter. */
     KeyPrefix string
 
-    /* FailureMode is the answer when the store cannot be reached, FailureModeClosed when left out; any other value is refused, so a misspelt mode is not read as closed. */
+    /* FailureMode is the answer when the store cannot be reached, RateLimiterFailureClosed when left out; any other value is refused, so a misspelt mode is not read as closed. */
     FailureMode RateLimiterFailureMode
 
     /* CallTimeout caps every round trip on top of the caller's runtime context, so a request without a deadline, as melody's http kernel leaves it, fails fast, which fail-closed login and OTP routes depend on. 250ms by default, at least 1ms, unlimited refused. */
@@ -83,17 +83,17 @@ func NewRateLimiter(connection *Connection, name string, limit int, window time.
 
     failureMode := config.FailureMode
     if "" == failureMode {
-        failureMode = FailureModeClosed
+        failureMode = RateLimiterFailureClosed
     }
 
-    if FailureModeClosed != failureMode && FailureModeOpen != failureMode {
+    if RateLimiterFailureClosed != failureMode && RateLimiterFailureOpen != failureMode {
         exception.Panic(
             exception.NewError(
                 "the rate limiter failure mode is unknown",
                 exceptioncontract.Context{
                     "field":   "RateLimiterConfig.FailureMode",
                     "value":   string(config.FailureMode),
-                    "allowed": string(FailureModeClosed) + ", " + string(FailureModeOpen),
+                    "allowed": string(RateLimiterFailureClosed) + ", " + string(RateLimiterFailureOpen),
                 },
                 nil,
             ),
@@ -217,7 +217,7 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
             "redis rate limiter store failure",
         )
 
-        return httpcontract.RateLimitDecision{Allowed: FailureModeOpen == instance.failureMode, Limit: instance.limit}, failureErr
+        return httpcontract.RateLimitDecision{Allowed: RateLimiterFailureOpen == instance.failureMode, Limit: instance.limit}, failureErr
     }
 
     if int64(instance.limit) >= count {

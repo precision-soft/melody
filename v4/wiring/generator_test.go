@@ -297,10 +297,10 @@ func TestResolveArguments_ReportsADirectiveBindThatMatchedNoArgument(t *testing.
     bindSet := NewBindSet()
     packageBinding := bindSet.Package("example.com/domain", "domain")
 
-    constructor := &Constructor{
+    constructor := &scannedConstructor{
         Name:           "NewOrphanDirective",
         DirectiveBinds: map[string]string{"missing": "fixture.missing"},
-        Arguments:      make([]*Argument, 0),
+        Arguments:      make([]*constructorArgument, 0),
     }
 
     _, unusedDirectiveBinds, resolveErr := resolveArguments(
@@ -323,13 +323,13 @@ func TestResolveArguments_ReportsADirectiveBindOnAServiceArgument(t *testing.T) 
     bindSet := NewBindSet()
     packageBinding := bindSet.Package("example.com/domain", "domain")
 
-    constructor := &Constructor{
+    constructor := &scannedConstructor{
         Name:           "NewServiceBound",
         DirectiveBinds: map[string]string{"repository": "fixture.repository"},
-        Arguments: []*Argument{
+        Arguments: []*constructorArgument{
             {
                 Name:     "repository",
-                Type:     &TypeReference{Expression: "*domain.UserRepository", Qualifier: "domain", IsPointer: true},
+                Type:     &referencedType{Expression: "*domain.UserRepository", Qualifier: "domain", IsPointer: true},
                 IsScalar: false,
             },
         },
@@ -724,17 +724,17 @@ type Repository struct {
 }
 
 func TestServiceTypeIdentityKey_ValueTypeAndItsPointerShareOneKey(t *testing.T) {
-    valueConstructor := &Constructor{
+    valueConstructor := &scannedConstructor{
         ImportPath: "example.com/app/domain",
-        ReturnType: &TypeReference{
+        ReturnType: &referencedType{
             Expression: "domain.Foo",
             ImportPath: "example.com/app/domain",
             IsPointer:  false,
         },
     }
-    pointerConstructor := &Constructor{
+    pointerConstructor := &scannedConstructor{
         ImportPath: "example.com/app/domain",
-        ReturnType: &TypeReference{
+        ReturnType: &referencedType{
             Expression: "*domain.Foo",
             ImportPath: "example.com/app/domain",
             IsPointer:  true,
@@ -751,10 +751,10 @@ func TestServiceTypeIdentityKey_ValueTypeAndItsPointerShareOneKey(t *testing.T) 
 }
 
 func TestServiceIdentityKeys_ANamedRegistrationClaimsItsNameAndItsType(t *testing.T) {
-    namedConstructor := &Constructor{
+    namedConstructor := &scannedConstructor{
         ImportPath:            "example.com/app/domain",
         ServiceNameIdentifier: "ServiceMailer",
-        ReturnType: &TypeReference{
+        ReturnType: &referencedType{
             Expression: "*domain.Mailer",
             ImportPath: "example.com/app/domain",
             IsPointer:  true,
@@ -1002,7 +1002,7 @@ func TestResolveArguments_RefusesARuntimeBoundView(t *testing.T) {
     bindSet := NewBindSet()
     packageBinding := bindSet.Package("example.com/domain", "domain")
 
-    for _, viewReference := range []*TypeReference{
+    for _, viewReference := range []*referencedType{
         {Expression: "melodycache.Bound", Qualifier: "melodycache", ImportPath: "github.com/precision-soft/melody/v4/cache"},
         {Expression: "*melodycache.Bound", Qualifier: "melodycache", ImportPath: "github.com/precision-soft/melody/v4/cache", IsPointer: true},
         {Expression: "melodysecurity.BoundTokenStore", Qualifier: "melodysecurity", ImportPath: "github.com/precision-soft/melody/v4/security"},
@@ -1012,11 +1012,11 @@ func TestResolveArguments_RefusesARuntimeBoundView(t *testing.T) {
         {Expression: "melodybunorm.Bound", Qualifier: "melodybunorm", ImportPath: "github.com/precision-soft/melody/integrations/bunorm/v4"},
         {Expression: "*melodybunorm.Bound", Qualifier: "melodybunorm", ImportPath: "github.com/precision-soft/melody/integrations/bunorm/v4", IsPointer: true},
     } {
-        constructor := &Constructor{
+        constructor := &scannedConstructor{
             Name:      "NewViewHolder",
             File:      "view_holder.go",
             Line:      12,
-            Arguments: []*Argument{{Name: "products", Type: viewReference}},
+            Arguments: []*constructorArgument{{Name: "products", Type: viewReference}},
         }
 
         _, _, resolveErr := resolveArguments(constructor, packageBinding, &GenerateRequest{BindSet: bindSet}, make(map[string]bool), &GenerateReport{GlobalBindReach: make(map[string][]string)})
@@ -1029,9 +1029,9 @@ func TestResolveArguments_RefusesARuntimeBoundView(t *testing.T) {
         }
     }
 
-    constructor := &Constructor{
+    constructor := &scannedConstructor{
         Name:      "NewOwnBoundHolder",
-        Arguments: []*Argument{{Name: "own", Type: &TypeReference{Expression: "*domain.Bound", Qualifier: "domain", ImportPath: "example.com/domain", IsPointer: true}}},
+        Arguments: []*constructorArgument{{Name: "own", Type: &referencedType{Expression: "*domain.Bound", Qualifier: "domain", ImportPath: "example.com/domain", IsPointer: true}}},
     }
 
     if _, _, resolveErr := resolveArguments(constructor, packageBinding, &GenerateRequest{BindSet: bindSet}, make(map[string]bool), &GenerateReport{GlobalBindReach: make(map[string][]string)}); nil != resolveErr {
@@ -1219,11 +1219,11 @@ func TestNormalizeBuildTags_NoTagsYieldNone(t *testing.T) {
 }
 
 func TestResolveArguments_RefusesAPointerToAContext(t *testing.T) {
-    resolveErr := resolveLifetime(t, &Constructor{
+    resolveErr := resolveLifetime(t, &scannedConstructor{
         Name:      "NewHolder",
         File:      "holder.go",
         Line:      3,
-        Arguments: []*Argument{{Name: "ctx", Type: &TypeReference{Expression: "*context.Context", Qualifier: "context", ImportPath: "context", IsPointer: true}}},
+        Arguments: []*constructorArgument{{Name: "ctx", Type: &referencedType{Expression: "*context.Context", Qualifier: "context", ImportPath: "context", IsPointer: true}}},
     })
 
     if nil == resolveErr || "a pointer to a context cannot be resolved: take context.Context" != exception.FromError(resolveErr).Message() || "ctx" != exception.FromError(resolveErr).Context()["argument"] || nil != exception.FromError(resolveErr).Context()["door"] {
@@ -1231,25 +1231,25 @@ func TestResolveArguments_RefusesAPointerToAContext(t *testing.T) {
     }
 }
 
-var contextArgument = &Argument{Name: "ctx", Type: &TypeReference{Expression: "context.Context", Qualifier: "context", ImportPath: "context"}, IsContext: true}
+var contextArgument = &constructorArgument{Name: "ctx", Type: &referencedType{Expression: "context.Context", Qualifier: "context", ImportPath: "context"}, IsContext: true}
 
-func keptField(expression string, importPath string) []*FieldReference {
-    return []*FieldReference{{Name: "name", Type: &TypeReference{Expression: "string"}}, {Name: "kept", Type: &TypeReference{Expression: expression, ImportPath: importPath}}}
+func keptField(expression string, importPath string) []*fieldReference {
+    return []*fieldReference{{Name: "name", Type: &referencedType{Expression: "string"}}, {Name: "kept", Type: &referencedType{Expression: expression, ImportPath: importPath}}}
 }
 
 func TestGenerate_RefusesAProcessConstructorKeepingTheResolutionContext(t *testing.T) {
-    runtimeArgument := &Argument{Name: "runtimeInstance", Type: &TypeReference{Expression: "containercontract.Runtime", ImportPath: containerContractImportPath}, IsRuntime: true}
+    runtimeArgument := &constructorArgument{Name: "runtimeInstance", Type: &referencedType{Expression: "containercontract.Runtime", ImportPath: containerContractImportPath}, IsRuntime: true}
 
     for _, testCase := range []struct {
-        argument *Argument
-        fields   []*FieldReference
+        argument *constructorArgument
+        fields   []*fieldReference
     }{
         {contextArgument, keptField("context.Context", "context")},
         {contextArgument, keptField("*context.CancelFunc", "context")},
         {contextArgument, keptField("containercontract.Runtime", containerContractImportPath)},
         {runtimeArgument, keptField("context.Context", "context")},
     } {
-        resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", File: "worker.go", Line: 7, Arguments: []*Argument{testCase.argument}, ReturnFields: testCase.fields})
+        resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewWorker", File: "worker.go", Line: 7, Arguments: []*constructorArgument{testCase.argument}, ReturnFields: testCase.fields})
 
         refusal := exception.FromError(resolveErr)
         if nil == resolveErr || false == strings.HasPrefix(refusal.Message(), "a process service that takes its resolution cannot keep a context") || "kept" != refusal.Context()["field"] || "NewWorker" != refusal.Context()["constructor"] || "worker.go" != refusal.Context()["file"] || 7 != refusal.Context()["line"] || "//melody:keeps-context" != refusal.Context()["door"] {
@@ -1259,22 +1259,22 @@ func TestGenerate_RefusesAProcessConstructorKeepingTheResolutionContext(t *testi
 }
 
 func TestGenerate_AdmitsAScopedConstructorKeepingTheResolutionContext(t *testing.T) {
-    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", IsScoped: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+    if resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewWorker", IsScoped: true, Arguments: []*constructorArgument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
         t.Fatalf("expected a scoped constructor admitted, got %v", resolveErr)
     }
 }
 
 func TestGenerate_AdmitsAProcessConstructorUsingTheContextWithoutKeepingIt(t *testing.T) {
-    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWarm", Arguments: []*Argument{contextArgument}, ReturnFields: keptField("string", "")}); nil != resolveErr {
+    if resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewWarm", Arguments: []*constructorArgument{contextArgument}, ReturnFields: keptField("string", "")}); nil != resolveErr {
         t.Fatalf("expected a context read while building admitted, got %v", resolveErr)
     }
 
-    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewOwner", ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+    if resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewOwner", ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
         t.Fatalf("expected a struct keeping a context it was not handed admitted, got %v", resolveErr)
     }
 }
 
-var requestLifetimeArguments = []*TypeReference{
+var requestLifetimeArguments = []*referencedType{
     {Expression: "application.ProcessContext", ImportPath: "github.com/precision-soft/melody/v4/application", IsPointer: true},
     {Expression: "applicationcontract.ProcessContext", ImportPath: "github.com/precision-soft/melody/v4/application/contract"},
     {Expression: "http.RequestContext", ImportPath: "github.com/precision-soft/melody/v4/http", IsPointer: true},
@@ -1289,7 +1289,7 @@ var requestLifetimeArguments = []*TypeReference{
 
 func TestGenerate_RefusesAProcessConstructorTakingARequestLifetimeValue(t *testing.T) {
     for _, argumentType := range requestLifetimeArguments {
-        resolveErr := resolveLifetime(t, &Constructor{Name: "NewHolder", Arguments: []*Argument{{Name: "value", Type: argumentType}}})
+        resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewHolder", Arguments: []*constructorArgument{{Name: "value", Type: argumentType}}})
 
         if nil == resolveErr || false == strings.HasPrefix(exception.FromError(resolveErr).Message(), "a process service cannot be built from a value of one request") || "value" != exception.FromError(resolveErr).Context()["argument"] || "//melody:scoped" != exception.FromError(resolveErr).Context()["door"] {
             t.Fatalf("%s: expected the request value refused naming the argument and the scoped door, got %v", argumentType.Expression, resolveErr)
@@ -1299,7 +1299,7 @@ func TestGenerate_RefusesAProcessConstructorTakingARequestLifetimeValue(t *testi
 
 func TestGenerate_AdmitsAScopedConstructorTakingARequestLifetimeValue(t *testing.T) {
     for _, argumentType := range requestLifetimeArguments {
-        if resolveErr := resolveLifetime(t, &Constructor{Name: "NewHolder", IsScoped: true, Arguments: []*Argument{{Name: "value", Type: argumentType}}}); nil != resolveErr {
+        if resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewHolder", IsScoped: true, Arguments: []*constructorArgument{{Name: "value", Type: argumentType}}}); nil != resolveErr {
             t.Fatalf("%s: expected a scoped constructor admitted, got %v", argumentType.Expression, resolveErr)
         }
     }
@@ -1339,13 +1339,13 @@ func TestRequestLifetimeTypes_ListsEveryRequestValueOfTheFourthMajor(t *testing.
 }
 
 func TestGenerate_TheOffDoorAdmitsAKeptContext(t *testing.T) {
-    if resolveErr := resolveLifetime(t, &Constructor{Name: "NewWorker", KeepsContext: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
+    if resolveErr := resolveLifetime(t, &scannedConstructor{Name: "NewWorker", KeepsContext: true, Arguments: []*constructorArgument{contextArgument}, ReturnFields: keptField("context.Context", "context")}); nil != resolveErr {
         t.Fatalf("expected the door to admit a kept context, got %v", resolveErr)
     }
 
-    for name, constructor := range map[string]*Constructor{
-        "nothing kept": {Name: "NewWarm", KeepsContext: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("string", "")},
-        "scoped":       {Name: "NewWorker", KeepsContext: true, IsScoped: true, Arguments: []*Argument{contextArgument}, ReturnFields: keptField("context.Context", "context")},
+    for name, constructor := range map[string]*scannedConstructor{
+        "nothing kept": {Name: "NewWarm", KeepsContext: true, Arguments: []*constructorArgument{contextArgument}, ReturnFields: keptField("string", "")},
+        "scoped":       {Name: "NewWorker", KeepsContext: true, IsScoped: true, Arguments: []*constructorArgument{contextArgument}, ReturnFields: keptField("context.Context", "context")},
     } {
         resolveErr := resolveLifetime(t, constructor)
         if nil == resolveErr || false == strings.Contains(exception.FromError(resolveErr).Message(), "admits nothing: remove it") || nil != exception.FromError(resolveErr).Context()["door"] {
@@ -1361,12 +1361,12 @@ func TestResolveArguments_NamesTwoConstructorsOfOneNameByTheirPackage(t *testing
 
     reported := make([]string, 0)
     for _, importPath := range []string{"example.com/user", "example.com/order"} {
-        constructor := &Constructor{
+        constructor := &scannedConstructor{
             Name:           "NewRepository",
             ImportPath:     importPath,
             DirectiveBinds: map[string]string{"missing": "fixture.missing"},
-            Arguments: []*Argument{
-                {Name: "stageEnv", Type: &TypeReference{Expression: "string"}, IsScalar: true},
+            Arguments: []*constructorArgument{
+                {Name: "stageEnv", Type: &referencedType{Expression: "string"}, IsScalar: true},
             },
         }
 

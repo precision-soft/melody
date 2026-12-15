@@ -18,7 +18,7 @@ func newTestEmbeddedServer(config Config) *FileServer {
 }
 
 func TestConfig_AnEmptyAllowedDotPrefixListRefusesEveryDotPrefix(t *testing.T) {
-    server := newTestEmbeddedServer(Config{AllowedDotPrefixList: []string{}})
+    server := newTestEmbeddedServer(Config{AllowedDotPrefixes: []string{}})
 
     if 0 != len(server.config.allowedDotPrefixList) {
         t.Fatalf("expected an empty list to allow nothing, got: %v", server.config.allowedDotPrefixList)
@@ -42,7 +42,7 @@ func TestConfig_ANilExcludedPathListExcludesNothing(t *testing.T) {
 }
 
 func TestConfig_AnExcludedPathWithoutItsLeadingSlashIsNormalized(t *testing.T) {
-    server := newTestEmbeddedServer(Config{ExcludedPathList: []string{"admin", "/api"}})
+    server := newTestEmbeddedServer(Config{ExcludedPaths: []string{"admin", "/api"}})
 
     if 2 != len(server.config.excludedPathList) || "/admin" != server.config.excludedPathList[0] || "/api" != server.config.excludedPathList[1] {
         t.Fatalf("expected the missing leading slash normalized and the slashed entry kept, got: %v", server.config.excludedPathList)
@@ -74,7 +74,7 @@ func TestConfig_ANilAllowedDotPrefixListAllowsTheWellKnownDirectoryAndNothingEls
 }
 
 func TestConfig_TheAllowAllEntryAdmitsEveryDotPrefixedElementAtAnyDepth(t *testing.T) {
-    server := newTestEmbeddedServer(Config{AllowedDotPrefixList: []string{AllowedDotPrefixAll}})
+    server := newTestEmbeddedServer(Config{AllowedDotPrefixes: []string{AllowedDotPrefixAll}})
 
     for _, requestPath := range []string{"/.env", "/.well-known/.env", "/assets/.github/workflow.yml"} {
         if true == hasDotPrefixedPathElement(requestPath, server.config.allowedDotPrefixList) {
@@ -82,7 +82,7 @@ func TestConfig_TheAllowAllEntryAdmitsEveryDotPrefixedElementAtAnyDepth(t *testi
         }
     }
 
-    narrowServer := newTestEmbeddedServer(Config{AllowedDotPrefixList: []string{".github"}})
+    narrowServer := newTestEmbeddedServer(Config{AllowedDotPrefixes: []string{".github"}})
     if false == hasDotPrefixedPathElement("/assets/.github/workflow.yml", narrowServer.config.allowedDotPrefixList) {
         t.Fatalf("expected a named entry to stay a first-element allowance")
     }
@@ -97,7 +97,7 @@ func TestConfig_AnEmbeddedPublicDirectoryWithSpacesServesTheTrimmedDirectory(t *
         },
     })
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -130,9 +130,9 @@ func TestConfig_TheRangeAndPrecompressedRefusalsNameTheirField(t *testing.T) {
         {func(config *Config) { config.Range.MaxRanges = bound.UnlimitedCount() }, "the limit does not admit unlimited", "RangeConfig.MaxRanges"},
         {func(config *Config) { config.Range.CoalesceGap = bound.Of(-1) }, "the limit is below its minimum", "RangeConfig.CoalesceGap"},
         {func(config *Config) { config.Range.CoalesceGap = bound.UnlimitedCount() }, "the limit does not admit unlimited", "RangeConfig.CoalesceGap"},
-        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{"deflate"} }, "the precompressed encoding is unknown", "Config.Precompressed.EncodingList"},
-        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{EncodingGzip, EncodingGzip} }, "the precompressed encoding is listed twice", "Config.Precompressed.EncodingList"},
-        {func(config *Config) { config.Precompressed.EncodingList = []Encoding{} }, "the precompressed encoding list is empty", "Config.Precompressed.EncodingList"},
+        {func(config *Config) { config.Precompressed.Encodings = []Encoding{"deflate"} }, "the precompressed encoding is unknown", "Config.Precompressed.Encodings"},
+        {func(config *Config) { config.Precompressed.Encodings = []Encoding{EncodingGzip, EncodingGzip} }, "the precompressed encoding is listed twice", "Config.Precompressed.Encodings"},
+        {func(config *Config) { config.Precompressed.Encodings = []Encoding{} }, "the precompressed encoding list is empty", "Config.Precompressed.Encodings"},
     }
 
     for _, testCase := range cases {
@@ -158,7 +158,7 @@ func TestConfig_TheRangeAndPrecompressedDefaults(t *testing.T) {
 
 func TestConfig_TheEncodingListIsCopied(t *testing.T) {
     encodingList := []Encoding{EncodingGzip, EncodingZstandard}
-    server := newTestEmbeddedServer(Config{Precompressed: PrecompressedConfig{EncodingList: encodingList}})
+    server := newTestEmbeddedServer(Config{Precompressed: PrecompressedConfig{Encodings: encodingList}})
 
     encodingList[0] = EncodingBrotli
 

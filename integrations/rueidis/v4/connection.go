@@ -13,8 +13,11 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
+/* ConnectionConfig is empty; it keeps the constructor open to a later option. */
+type ConnectionConfig struct{}
+
 /* NewConnection wraps a client in the closer shape the container's teardown recognises; see the README. */
-func NewConnection(client rueidis.Client, namespace string) *Connection {
+func NewConnection(client rueidis.Client, namespace string, config ConnectionConfig) *Connection {
     if true == exception.IsNil(client) {
         exception.Panic(exception.NewError("redis client is nil", exceptioncontract.Context{"argument": "client"}, nil))
     }

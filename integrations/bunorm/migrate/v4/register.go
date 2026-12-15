@@ -6,13 +6,13 @@ import (
     "github.com/uptrace/bun/migrate"
 )
 
-/* RegisterCommands builds the migration command family for one migration set, refusing a nil set; see the README. */
-func RegisterCommands(
+/* Commands builds the migration command family for one migration set, refusing a nil set; see the README. */
+func Commands(
     migrations *migrate.Migrations,
     config CommandConfig,
 ) []contract.Command {
     if nil == migrations {
-        exception.Panic(exception.NewError("bunorm migrate: migrations are nil at RegisterCommands", nil, nil))
+        exception.Panic(exception.NewError("bunorm migrate: migrations are nil at Commands", nil, nil))
     }
 
     return []contract.Command{
@@ -25,8 +25,8 @@ func RegisterCommands(
     }
 }
 
-/* RegisterContextCommands builds one command family per migration context; see the README. */
-func RegisterContextCommands(
+/* ContextCommands builds one command family per migration context; see the README. */
+func ContextCommands(
     contexts []ContextConfig,
     baseConfig CommandConfig,
 ) []contract.Command {
@@ -37,7 +37,7 @@ func RegisterContextCommands(
     for _, contextConfig := range contexts {
         commands = append(
             commands,
-            RegisterCommands(contextConfig.Migrations, effectiveConfig(contextConfig, baseConfig))...,
+            Commands(contextConfig.Migrations, effectiveConfig(contextConfig, baseConfig))...,
         )
     }
 

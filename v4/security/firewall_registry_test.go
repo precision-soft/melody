@@ -33,7 +33,7 @@ func TestFirewallRegistry_Match_ReturnsFirstMatchedFirewallInOrder(t *testing.T)
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{firewallA, firewallB}, nil)
-    registry := NewFirewallRegistry(configuration)
+    registry := newFirewallRegistry(configuration)
 
     request := newFirewallTestRequest("/admin")
 
@@ -64,7 +64,7 @@ func TestFirewallRegistry_Match_IgnoresNilFirewallOrNilMatcher(t *testing.T) {
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{nil, firewallWithNilMatcher, firewallGood}, nil)
-    registry := NewFirewallRegistry(configuration)
+    registry := newFirewallRegistry(configuration)
 
     request := newFirewallTestRequest("/admin")
 
@@ -93,7 +93,7 @@ func TestFirewallRegistry_Match_ATypedNilRequestSelectsNoFirewall(t *testing.T) 
     })
 
     configuration := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
-    registry := NewFirewallRegistry(configuration)
+    registry := newFirewallRegistry(configuration)
 
     var unassignedRequest *http.Request
 

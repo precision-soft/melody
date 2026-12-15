@@ -33,7 +33,7 @@ func TestPruneSentCommand_HandsTheStoreOnePassOfBatchesOfTheLimitAndReportsItsTo
     repository := &maintenanceRepositoryDouble{pruned: 24}
 
     output, runErr := runMaintenanceCommand(t, pruneTestRuntime(context.Background(), time.Now()), repository, NewPruneSentCommand(PruneSentCommandConfig{}), []string{"--older-than", "24h", "--limit", "10"})
-    if nil != runErr || "pruned 24 sent outbox rows\n" != output || 1 != len(repository.pruneCalls) || 10 != repository.pruneCalls[0].Limit {
+    if nil != runErr || "pruned 24 sent outbox rows\n" != output || 1 != len(repository.pruneCalls) || bound.Of(10) != repository.pruneCalls[0].Limit {
         t.Fatalf("expected one pass of batches of 10 and its total, got %q %v %+v", output, runErr, repository.pruneCalls)
     }
 }
@@ -54,7 +54,7 @@ func TestPruneSentCommand_ReadsTheCutOffFromTheRuntimesClock(t *testing.T) {
     repository := &maintenanceRepositoryDouble{}
 
     _, runErr := runMaintenanceCommand(t, pruneTestRuntime(context.Background(), now), repository, NewPruneSentCommand(PruneSentCommandConfig{}), []string{"--older-than", "48h"})
-    if nil != runErr || 1 != len(repository.pruneCalls) || false == now.Add(-48*time.Hour).Equal(repository.pruneCalls[0].SentBefore) || DefaultMaintenanceBatchSize != repository.pruneCalls[0].Limit {
+    if nil != runErr || 1 != len(repository.pruneCalls) || false == now.Add(-48*time.Hour).Equal(repository.pruneCalls[0].SentBefore) || bound.Of(DefaultMaintenanceBatchSize) != repository.pruneCalls[0].Limit {
         t.Fatalf("expected the cut-off read from the frozen clock and the default batch, got %v %+v", runErr, repository.pruneCalls)
     }
 }

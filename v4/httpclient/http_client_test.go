@@ -3109,13 +3109,13 @@ type recordingRequestSigner struct {
     requests   []httpclientcontract.SignableRequest
 }
 
-func (instance *recordingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+func (instance *recordingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
     instance.requests = append(instance.requests, request)
     if nil != instance.signErr {
-        return httpclientcontract.SignedHeader{}, instance.signErr
+        return httpclientcontract.SignedRequest{}, instance.signErr
     }
 
-    return httpclientcontract.SignedHeader{Name: instance.headerName, Value: "signed"}, nil
+    return signedRequestOf(testSignedHeader{Name: instance.headerName, Value: "signed"}), nil
 }
 
 func newSignatureCountingServer(t *testing.T, hits *atomic.Int64, headers chan<- http.Header) *httptest.Server {
@@ -3131,6 +3131,68 @@ func newSignatureCountingServer(t *testing.T, hits *atomic.Int64, headers chan<-
     t.Cleanup(server.Close)
 
     return server
+}
+
+type multiHeaderRequestSigner struct {
+    headers  http.Header
+    requests []httpclientcontract.SignableRequest
+}
+
+func (instance *multiHeaderRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
+    instance.requests = append(instance.requests, request)
+
+    return httpclientcontract.SignedRequest{Headers: instance.headers.Clone()}, nil
+}
+
+func TestHttpClient_EverySignedHeaderIsSentAndTheSignerSeesTheHostAndTheHeaders(t *testing.T) {
+    var hits atomic.Int64
+    headers := make(chan http.Header, 1)
+    server := newSignatureCountingServer(t, &hits, headers)
+
+    signer := &multiHeaderRequestSigner{headers: http.Header{
+        "x-signature":        {"sig-1"},
+        "X-Signature-Date":   {"20261215T000000Z"},
+        "X-Signature-Header": {"host;x-tenant", "x-signature-date"},
+    }}
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
+
+    if _, getErr := client.Get(testRuntime(), "orders", RequestOptions{Headers: map[string]string{"X-Tenant": "acme"}}); nil != getErr {
+        t.Fatalf("unexpected error: %v", getErr)
+    }
+
+    received := <-headers
+    if "sig-1" != received.Get("X-Signature") || "20261215T000000Z" != received.Get("X-Signature-Date") || 2 != len(received.Values("X-Signature-Header")) {
+        t.Fatalf("expected every signed header and each of its values sent, got %v", received)
+    }
+
+    if 1 != len(signer.requests) || strings.TrimPrefix(server.URL, "http://") != signer.requests[0].Host || "acme" != signer.requests[0].Headers.Get("X-Tenant") {
+        t.Fatalf("expected the signer handed the host and the headers set before signing, got %+v", signer.requests)
+    }
+}
+
+func TestHttpClient_ASignerAnsweringOneRefusedHeaderAmongOthersSendsNothing(t *testing.T) {
+    var hits atomic.Int64
+    server := newSignatureCountingServer(t, &hits, nil)
+
+    for _, signedHeaders := range []http.Header{
+        {},
+        {"X-Signature": {"sig-1"}, "Host": {"signed"}},
+        {"X-Signature": {"sig-1"}, "X-Signature-Date": {}},
+        {"X-Signature": {"sig-1"}, "x-signature": {"sig-2"}},
+    } {
+        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &multiHeaderRequestSigner{headers: signedHeaders}})
+
+        _, getErr := client.Get(testRuntime(), "orders", RequestOptions{})
+
+        var refusal *exception.Error
+        if false == errors.As(getErr, &refusal) || "HttpClientConfig.Signer" != refusal.Context()["field"] {
+            t.Fatalf("%v: expected the answer refused naming the signer, got %v", signedHeaders, getErr)
+        }
+    }
+
+    if 0 != hits.Load() {
+        t.Fatalf("expected no request sent, got %d", hits.Load())
+    }
 }
 
 func TestHttpClient_ASignedRequestCarriesTheHeaderOverTheExactBytesAndQuerySent(t *testing.T) {
@@ -3357,25 +3419,35 @@ func TestNewHttpClient_RefusesATypedNilSigner(t *testing.T) {
     }
 }
 
+/* testSignedHeader is one header a test signer answers, its name written as given */
+type testSignedHeader struct {
+    Name  string
+    Value string
+}
+
+func signedRequestOf(header testSignedHeader) httpclientcontract.SignedRequest {
+    return httpclientcontract.SignedRequest{Headers: http.Header{header.Name: {header.Value}}}
+}
+
 type answeringRequestSigner struct {
-    header     httpclientcontract.SignedHeader
+    header     testSignedHeader
     signatures int
 }
 
-func (instance *answeringRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+func (instance *answeringRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
     instance.signatures++
 
-    return instance.header, nil
+    return signedRequestOf(instance.header), nil
 }
 
 type bodyOverwritingRequestSigner struct{}
 
-func (instance *bodyOverwritingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+func (instance *bodyOverwritingRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
     for index := range request.Body {
         request.Body[index] = 'x'
     }
 
-    return httpclientcontract.SignedHeader{Name: "X-Signature", Value: "signed"}, nil
+    return signedRequestOf(testSignedHeader{Name: "X-Signature", Value: "signed"}), nil
 }
 
 /* newHmacCalleeServer answers 200 to a request its HmacTokenSource accepts and 401 otherwise, and redirects /r307 to /landing?x=1 with a 307 and /r302 to /landing with a 302 */
@@ -3534,20 +3606,20 @@ type failingSecondSignatureRequestSigner struct {
     signatures int
 }
 
-func (instance *failingSecondSignatureRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedHeader, error) {
+func (instance *failingSecondSignatureRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
     instance.signatures++
     if 1 < instance.signatures {
-        return httpclientcontract.SignedHeader{}, instance.signErr
+        return httpclientcontract.SignedRequest{}, instance.signErr
     }
 
-    return httpclientcontract.SignedHeader{Name: "X-Signature", Value: "signed"}, nil
+    return signedRequestOf(testSignedHeader{Name: "X-Signature", Value: "signed"}), nil
 }
 
 func TestHttpClient_ASignedHeaderTheTransportWouldDropOrRewriteIsRefusedBeforeTheDial(t *testing.T) {
     var hits atomic.Int64
     server := newSignatureCountingServer(t, &hits, nil)
 
-    for _, header := range []httpclientcontract.SignedHeader{
+    for _, header := range []testSignedHeader{
         {Name: "", Value: "signed"},
         {Name: "   ", Value: "signed"},
         {Name: "X Signature", Value: "signed"},
@@ -3594,7 +3666,7 @@ func TestHttpClient_ASignedHeaderValueHoldingATabIsSent(t *testing.T) {
     headers := make(chan http.Header, 1)
     server := newSignatureCountingServer(t, &hits, headers)
 
-    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: "X-Signature", Value: "key-1\tsigned"}}})
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: testSignedHeader{Name: "X-Signature", Value: "key-1\tsigned"}}})
     if _, getErr := client.Get(testRuntime(), "orders", RequestOptions{}); nil != getErr {
         t.Fatalf("unexpected error: %v", getErr)
     }
@@ -3627,7 +3699,7 @@ func TestHttpClient_ASignedHeaderNamingTheClientsOwnCredentialOrContentTypeNames
             headerName = "content-type"
         }
 
-        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: headerName, Value: "signed"}}})
+        client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: &answeringRequestSigner{header: testSignedHeader{Name: headerName, Value: "signed"}}})
 
         callErr := call(client)
 
@@ -3647,7 +3719,7 @@ func TestHttpClient_TheSignedHeaderNameIsTrimmedAndCanonicalBeforeItIsJudged(t *
     headers := make(chan http.Header, 1)
     server := newSignatureCountingServer(t, &hits, headers)
 
-    signer := &answeringRequestSigner{header: httpclientcontract.SignedHeader{Name: " x-signature ", Value: "signed"}}
+    signer := &answeringRequestSigner{header: testSignedHeader{Name: " x-signature ", Value: "signed"}}
     client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL + "/", Signer: signer})
 
     _, collisionErr := client.Get(testRuntime(), "orders", RequestOptions{Headers: map[string]string{"X-Signature": "forged"}})

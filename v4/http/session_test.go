@@ -21,7 +21,7 @@ import (
 
 func TestRegenerateRequestSession_RotatesAndRepublishesInOneCall(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     preRotationId := ""
     rotatedId := ""
@@ -141,7 +141,7 @@ func TestRegenerateRequestSession_ReturnsErrorWhenTheSessionManagerIsNotRegister
 
 func TestRegenerateSession_AWriteToTheAbandonedSessionDoesNotResurrectItsId(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     existingSession := mustSession(sessionManager.NewSession(sessionRuntime()))
     existingSession.Set("userId", "anonymous")
@@ -223,7 +223,7 @@ func TestRegenerateRequestSession_RefusesATypedNilRequest(t *testing.T) {
 
 func TestRegenerateRequestSession_RefusesASessionALogoutBuriedWhileTheRequestRan(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     existingSession := mustSession(sessionManager.NewSession(sessionRuntime()))
     existingSession.Set("userId", "u-7")

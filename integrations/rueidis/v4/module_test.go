@@ -145,7 +145,7 @@ func TestModule_TheConnectionIsBuiltAtBootUnderTheBootRuntime(t *testing.T) {
 
     connection := container.MustFromResolver[*Connection](t.Context(), serviceContainer, ServiceConnection)
     locker := melodylock.LockerMustFromResolver(t.Context(), serviceContainer).(*Locker)
-    store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore)
+    store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore)
 
     if connection != locker.connection || connection != store.connection {
         t.Fatalf("expected the roles to run on the one owner's client")
@@ -173,12 +173,12 @@ func TestModule_ANilRoleRegistersNothingAndAPointerRegistersIt(t *testing.T) {
 
 func TestModule_TheRoleConfigIsCopiedAtConstruction(t *testing.T) {
     lockerConfig := &LockerConfig{CallTimeout: bound.Of(750 * time.Millisecond)}
-    tokenStoreConfig := &TokenStoreConfig{Prefix: "app:token"}
+    tokenStoreConfig := &TokenStoreConfig{KeyPrefix: "app:token"}
 
     module := NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), Locker: lockerConfig, TokenStore: tokenStoreConfig})
 
     lockerConfig.CallTimeout = bound.UnlimitedDuration()
-    tokenStoreConfig.Prefix = "edited:"
+    tokenStoreConfig.KeyPrefix = "edited:"
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     module.RegisterServices(&containerRegistrar{target: serviceContainer})
@@ -188,7 +188,7 @@ func TestModule_TheRoleConfigIsCopiedAtConstruction(t *testing.T) {
         t.Fatalf("expected the locker config of the construction, got %v", locker.callTimeout)
     }
 
-    store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore)
+    store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore)
     if "app:token" != store.prefix {
         t.Fatalf("expected the token store config of the construction, got %q", store.prefix)
     }

@@ -5,6 +5,7 @@ import (
     "encoding/json"
     "time"
 
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -55,7 +56,7 @@ func storageCarriesOnlyPlainClose(storage Storage) bool {
     return true == carriesPlainClose && false == carriesContextClose
 }
 
-/* Recorder writes an audit entry inside the caller's bun transaction, carried by the context it is given. */
+/* Recorder writes an audit entry inside the caller's bun transaction, carried by the context of the runtime it is given. */
 type Recorder struct {
     storage     Storage
     registry    *Registry
@@ -88,26 +89,40 @@ func (instance *Recorder) CloseWithContext(closeContext context.Context) error {
     return contextCloseable.CloseWithContext(closeContext)
 }
 
-func (instance *Recorder) RecordInsert(ctx context.Context, entity string, entityId string, after any) error {
-    return instance.record(ctx, OperationInsert, entity, entityId, nil, after)
+func (instance *Recorder) RecordInsert(runtimeInstance containercontract.Runtime, entity string, entityId string, after any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordInsert"); nil != nilErr {
+        return nilErr
+    }
+
+    return instance.record(runtimeInstance, OperationInsert, entity, entityId, nil, after)
 }
 
-func (instance *Recorder) RecordUpdate(ctx context.Context, entity string, entityId string, before any, after any) error {
-    return instance.record(ctx, OperationUpdate, entity, entityId, before, after)
+func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, after any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordUpdate"); nil != nilErr {
+        return nilErr
+    }
+
+    return instance.record(runtimeInstance, OperationUpdate, entity, entityId, before, after)
 }
 
-func (instance *Recorder) RecordDelete(ctx context.Context, entity string, entityId string, before any) error {
-    return instance.record(ctx, OperationDelete, entity, entityId, before, nil)
+func (instance *Recorder) RecordDelete(runtimeInstance containercontract.Runtime, entity string, entityId string, before any) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.Recorder.RecordDelete"); nil != nilErr {
+        return nilErr
+    }
+
+    return instance.record(runtimeInstance, OperationDelete, entity, entityId, before, nil)
 }
 
 func (instance *Recorder) record(
-    ctx context.Context,
+    runtimeInstance containercontract.Runtime,
     operation string,
     entity string,
     entityId string,
     before any,
     after any,
 ) error {
+    ctx := runtimeInstance.Context()
+
     if beforeType, afterType, disagree := changeSidesDisagree(before, after); true == disagree {
         return exception.NewError(
             "the audit before and after values are of different types",
@@ -146,7 +161,7 @@ func (instance *Recorder) record(
 
     table := instance.registry.tableFor(entity)
 
-    if saveErr := instance.storage.Save(ctx, table, []Entry{entry}); nil != saveErr {
+    if saveErr := instance.storage.Save(runtimeInstance, table, []Entry{entry}, SaveOptions{}); nil != saveErr {
         /* a refusal the async storage journaled through this recorder's own logger is skipped, so no entry is journaled twice in one journal; any other refusal, sentinel or not, is dead-lettered here once */
         if false == journaledThrough(saveErr, instance.deadLetterLogger()) {
             instance.deadLetter(table, entry, saveErr)

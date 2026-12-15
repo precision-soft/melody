@@ -2,7 +2,7 @@ package http
 
 import "strings"
 
-func JoinPaths(prefix string, pattern string) string {
+func joinPaths(prefix string, pattern string) string {
     if "" == prefix {
         return pattern
     }

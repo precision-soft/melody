@@ -12,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/event"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -20,7 +21,7 @@ func TestKernelHttpProfilerListener_EmitsProfileWhenAttributesAreNil(t *testing.
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clockInstance})
     runtimeInstance := newTestRuntime()
 
-    RegisterKernelHttpProfilerListener(dispatcher)
+    RegisterKernelHttpProfilerListener(bootseam.NewToken(), dispatcher)
 
     var capturedProfile *HttpRequestProfile
     dispatcher.AddListener(
@@ -40,7 +41,7 @@ func TestKernelHttpProfilerListener_EmitsProfileWhenAttributesAreNil(t *testing.
         },
     }
 
-    responseEvent := NewKernelResponseEvent(request, nil)
+    responseEvent := NewKernelResponseEvent(nil, request, nil)
 
     _, dispatchErr := dispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelResponse, responseEvent)
     if nil != dispatchErr {
@@ -70,7 +71,7 @@ func TestKernelHttpProfilerListener_EmitsProfileWhenAttributesAreATypedNil(t *te
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clockInstance})
     runtimeInstance := newTestRuntime()
 
-    RegisterKernelHttpProfilerListener(dispatcher)
+    RegisterKernelHttpProfilerListener(bootseam.NewToken(), dispatcher)
 
     var capturedProfile *HttpRequestProfile
     dispatcher.AddListener(
@@ -95,7 +96,7 @@ func TestKernelHttpProfilerListener_EmitsProfileWhenAttributesAreATypedNil(t *te
         attributes: unassignedAttributes,
     }
 
-    responseEvent := NewKernelResponseEvent(request, nil)
+    responseEvent := NewKernelResponseEvent(nil, request, nil)
 
     _, dispatchErr := dispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelResponse, responseEvent)
     if nil != dispatchErr {
@@ -124,7 +125,7 @@ func TestKernelHttpProfilerListener_EmitsNoProfileForATypedNilRequest(t *testing
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
     runtimeInstance := newTestRuntime()
 
-    RegisterKernelHttpProfilerListener(dispatcher)
+    RegisterKernelHttpProfilerListener(bootseam.NewToken(), dispatcher)
 
     profileCount := 0
     dispatcher.AddListener(
@@ -139,7 +140,7 @@ func TestKernelHttpProfilerListener_EmitsNoProfileForATypedNilRequest(t *testing
 
     var unassignedRequest *Request
 
-    responseEvent := NewKernelResponseEvent(unassignedRequest, nil)
+    responseEvent := NewKernelResponseEvent(nil, unassignedRequest, nil)
 
     _, dispatchErr := dispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelResponse, responseEvent)
     if nil != dispatchErr {

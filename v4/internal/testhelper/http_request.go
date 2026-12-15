@@ -102,7 +102,7 @@ func (instance *HttpTestRequest) RouteName() string { return instance.routeNameV
 
 func (instance *HttpTestRequest) RoutePattern() string { return instance.routePatternValue }
 
-func (instance *HttpTestRequest) RuntimeInstance() containercontract.Runtime {
+func (instance *HttpTestRequest) Runtime() containercontract.Runtime {
     return instance.runtimeValue
 }
 

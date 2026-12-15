@@ -40,12 +40,6 @@ const (
 /* DefaultSessionTombstoneRetention is how long a deleted session id keeps refusing a write-back when MELODY_HTTP_SESSION_TOMBSTONE_RETENTION says nothing. */
 const DefaultSessionTombstoneRetention = 5 * time.Minute
 
-/* DefaultSessionStorageTimeout bounds every session storage call when MELODY_HTTP_SESSION_STORAGE_TIMEOUT says nothing. */
-const DefaultSessionStorageTimeout = 5 * time.Second
-
-/* DefaultSessionMaxSessions is how many sessions the framework-wired in-memory storage holds when MELODY_HTTP_SESSION_MAX_SESSIONS says nothing. */
-const DefaultSessionMaxSessions = 100_000
-
 /* DefaultUnavailableRetryAfter is the Retry-After of an infrastructure-failure 503 when neither MELODY_HTTP_UNAVAILABLE_RETRY_AFTER nor ApplicationConfig names one. */
 const DefaultUnavailableRetryAfter = 5 * time.Second
 
@@ -206,12 +200,12 @@ func (instance *httpConfiguration) SessionTombstoneRetention() bound.Resolved[ti
     return instance.sessionTombstoneRetention
 }
 
-/* SessionStorageTimeout bounds every session storage call, the load, the mint, the rotation, the save and the delete, at least 1ms or unlimited, DefaultSessionStorageTimeout when MELODY_HTTP_SESSION_STORAGE_TIMEOUT says nothing. */
+/* SessionStorageTimeout bounds every session storage call, the load, the mint, the rotation, the save and the delete, at least 1ms or unlimited, session.DefaultStorageTimeout when MELODY_HTTP_SESSION_STORAGE_TIMEOUT says nothing. */
 func (instance *httpConfiguration) SessionStorageTimeout() bound.Resolved[time.Duration] {
     return instance.sessionStorageTimeout
 }
 
-/* SessionMaxSessions bounds the framework-wired in-memory storage, at least one or unlimited, DefaultSessionMaxSessions when MELODY_HTTP_SESSION_MAX_SESSIONS says nothing. */
+/* SessionMaxSessions bounds the framework-wired in-memory storage, at least one or unlimited, session.DefaultMaxSessions when MELODY_HTTP_SESSION_MAX_SESSIONS says nothing. */
 func (instance *httpConfiguration) SessionMaxSessions() bound.Resolved[int] {
     return instance.sessionMaxSessions
 }

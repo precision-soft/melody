@@ -51,9 +51,9 @@ func TestTransactionIdFromContext_AnswersZeroWhenNoTransactionWasOpened(t *testi
 }
 
 func TestBeginTransaction_RefusesExtrasItCanNotEncodeWithoutOpeningAnything(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := auditTestRuntime(context.Background())
 
-    answeredCtx, id, beginErr := BeginTransaction(ctx, newTestDatabase(), TransactionOptions{Actor: "user-42", Extras: map[string]any{"channel": make(chan int)}})
+    answeredRuntime, id, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42", Extras: map[string]any{"channel": make(chan int)}})
     if nil == beginErr {
         t.Fatal("expected unencodable extras to be refused")
     }
@@ -66,19 +66,19 @@ func TestBeginTransaction_RefusesExtrasItCanNotEncodeWithoutOpeningAnything(t *t
         t.Fatalf("expected no transaction id on a refusal, got %d", id)
     }
 
-    if ctx != answeredCtx {
-        t.Fatal("expected the caller's context to come back untouched")
+    if runtimeInstance != answeredRuntime {
+        t.Fatal("expected the caller's runtime to come back untouched")
     }
 
-    if 0 != transactionIdFromContext(answeredCtx) {
-        t.Fatalf("expected no transaction id to be bound on a refusal, got %d", transactionIdFromContext(answeredCtx))
+    if 0 != transactionIdFromContext(answeredRuntime.Context()) {
+        t.Fatalf("expected no transaction id to be bound on a refusal, got %d", transactionIdFromContext(answeredRuntime.Context()))
     }
 }
 
 func TestBeginTransaction_WrapsAnInsertItCouldNotRun(t *testing.T) {
-    ctx := context.Background()
+    runtimeInstance := auditTestRuntime(context.Background())
 
-    answeredCtx, id, beginErr := BeginTransaction(ctx, newTestDatabase(), TransactionOptions{Actor: "user-42"})
+    answeredRuntime, id, beginErr := BeginTransaction(runtimeInstance, newTestDatabase(), TransactionOptions{Actor: "user-42"})
     if nil == beginErr {
         t.Fatal("expected an unreachable database to refuse")
     }
@@ -87,7 +87,7 @@ func TestBeginTransaction_WrapsAnInsertItCouldNotRun(t *testing.T) {
         t.Fatalf("expected the open refusal, got %v", beginErr)
     }
 
-    if 0 != id || ctx != answeredCtx {
+    if 0 != id || runtimeInstance != answeredRuntime {
         t.Fatalf("expected nothing to be bound on a refusal, got id=%d", id)
     }
 }
@@ -98,7 +98,7 @@ func beginScriptedTransaction(t *testing.T, options TransactionOptions) string {
     scripted := &scriptedDatabase{}
     database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
 
-    if _, _, beginErr := BeginTransaction(context.Background(), database, options); nil != beginErr {
+    if _, _, beginErr := BeginTransaction(auditTestRuntime(context.Background()), database, options); nil != beginErr {
         t.Fatalf("begin: %v", beginErr)
     }
 
@@ -131,7 +131,7 @@ func TestRegistry_BeginTransactionAndEnsureSchemaUseTheConfiguredTransactionTabl
     scripted := &scriptedDatabase{}
     database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
 
-    if _, _, beginErr := registry.BeginTransaction(context.Background(), database, TransactionOptions{Actor: "alice"}); nil != beginErr {
+    if _, _, beginErr := registry.BeginTransaction(auditTestRuntime(context.Background()), database, TransactionOptions{Actor: "alice"}); nil != beginErr {
         t.Fatalf("begin: %v", beginErr)
     }
 

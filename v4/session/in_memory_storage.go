@@ -99,9 +99,9 @@ type inMemorySessionEntry struct {
     admission accountAdmission
 }
 
-func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Load"); nil != nilErr {
-        return nil, false, nilErr
+        return sessioncontract.LoadResult{}, nilErr
     }
 
     ctx := runtimeInstance.Context()
@@ -113,26 +113,26 @@ func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime,
     if true == instance.closed {
         instance.mutex.RUnlock()
 
-        return nil, false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
+        return sessioncontract.LoadResult{}, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
         instance.mutex.RUnlock()
 
-        return nil, false, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
+        return sessioncontract.LoadResult{}, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
         instance.mutex.RUnlock()
 
-        return nil, false, doneErr
+        return sessioncontract.LoadResult{}, doneErr
     }
 
     entry, exists := instance.sessions[sessionId]
 
     if false == exists {
         instance.mutex.RUnlock()
-        return nil, false, nil
+        return sessioncontract.LoadResult{}, nil
     }
 
     if nil != entry.expiresAt && true == isLapsed(entry.expiresAt, now) {
@@ -144,16 +144,16 @@ func (instance *InMemoryStorage) Load(runtimeInstance containercontract.Runtime,
         }
         instance.mutex.Unlock()
 
-        return nil, false, nil
+        return sessioncontract.LoadResult{}, nil
     }
 
     result := internal.CopyAnyMap(entry.data)
     instance.mutex.RUnlock()
 
-    return result, true, nil
+    return sessioncontract.LoadResult{Values: result, Found: true}, nil
 }
 
-func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *InMemoryStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Save"); nil != nilErr {
         return nilErr
     }
@@ -261,7 +261,7 @@ func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtim
     return nil
 }
 
-func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -285,7 +285,8 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
         return false, ttlErr
     }
 
-    if intervalErr := sessioncontract.ResolveTouchInterval(interval); nil != intervalErr {
+    interval, intervalErr := sessioncontract.ResolveTouchInterval(options.Interval)
+    if nil != intervalErr {
         return false, intervalErr
     }
 

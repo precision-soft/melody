@@ -107,8 +107,8 @@ func migrateModuleConfig() bunormmigrate.ModuleConfig {
             },
         },
         Command: bunormmigrate.CommandConfig{
-            ManagerRegistryServiceId: serviceDatabaseRegistry,
-            ManagerName:              databaseManagerName,
+            ManagerRegistryServiceName: serviceDatabaseRegistry,
+            ManagerName:                databaseManagerName,
         },
     }
 }

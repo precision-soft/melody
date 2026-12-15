@@ -19,11 +19,11 @@ type ContextConfig struct {
 func effectiveConfig(contextConfig ContextConfig, baseConfig CommandConfig) CommandConfig {
     resolved := contextConfig.Command
 
-    if "" == resolved.ManagerRegistryServiceId {
-        resolved.ManagerRegistryServiceId = baseConfig.ManagerRegistryServiceId
+    if "" == resolved.ManagerRegistryServiceName {
+        resolved.ManagerRegistryServiceName = baseConfig.ManagerRegistryServiceName
     }
-    if "" == resolved.ManagerRegistryServiceId {
-        resolved.ManagerRegistryServiceId = DefaultManagerRegistryServiceId
+    if "" == resolved.ManagerRegistryServiceName {
+        resolved.ManagerRegistryServiceName = DefaultManagerRegistryServiceName
     }
 
     if "" == resolved.ManagerFlagName {

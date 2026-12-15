@@ -87,7 +87,7 @@ func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAnInsecur
         registrar := &spyBootWarningRegistrar{}
         NewModule(ModuleConfig{Endpoint: testCase.endpoint, Config: Config{Insecure: testCase.insecure}}).RegisterBootWarnings(registrar)
 
-        if 2 != len(registrar.declared) || InsecureCollectorBootWarningName != registrar.declared[0] || IgnoredEnvironmentBootWarningName != registrar.declared[1] {
+        if 2 != len(registrar.declared) || BootWarningNameInsecureCollector != registrar.declared[0] || BootWarningNameIgnoredEnvironment != registrar.declared[1] {
             t.Fatalf("%q: expected the code declared, got %v", testCase.endpoint, registrar.declared)
         }
 
@@ -104,7 +104,7 @@ func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirVa
     registrar := &spyBootWarningRegistrar{}
     NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+    if 1 != len(registrar.warnings) || BootWarningNameIgnoredEnvironment != registrar.warnings[0].Name {
         t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
     }
 
@@ -139,7 +139,7 @@ func TestModule_RegisterBootWarningsNamesTheProtocolKeysConfigOverrides(t *testi
     registrar := &spyBootWarningRegistrar{}
     NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+    if 1 != len(registrar.warnings) || BootWarningNameIgnoredEnvironment != registrar.warnings[0].Name {
         t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
     }
 
@@ -159,7 +159,7 @@ func TestModule_RegisterBootWarningsNamesTheSamplerAndBatchDelayKeysConfigOverri
     registrar := &spyBootWarningRegistrar{}
     NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+    if 1 != len(registrar.warnings) || BootWarningNameIgnoredEnvironment != registrar.warnings[0].Name {
         t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
     }
 
@@ -178,7 +178,7 @@ func TestModule_RegisterBootWarningsNamesTheServiceKeysConfigOverrides(t *testin
     registrar := &spyBootWarningRegistrar{}
     NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.warnings) || IgnoredEnvironmentBootWarningName != registrar.warnings[0].Name {
+    if 1 != len(registrar.warnings) || BootWarningNameIgnoredEnvironment != registrar.warnings[0].Name {
         t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
     }
 
@@ -208,7 +208,7 @@ func TestTracerProviderHandle_AnswersTheProviderItWraps(t *testing.T) {
 func TestModule_NamesAndDescribesItself(t *testing.T) {
     moduleInstance := NewModule(ModuleConfig{})
 
-    if "opentelemetry-otlp" != moduleInstance.Name() {
+    if "opentelemetry.otlp" != moduleInstance.Name() {
         t.Fatalf("expected the module name, got %q", moduleInstance.Name())
     }
 
@@ -476,7 +476,7 @@ func TestModule_TheTracingMiddlewareTakesTheInboundTraceContextDoor(t *testing.T
 }
 
 func TestModule_NameIsTheExportedModuleName(t *testing.T) {
-    if "opentelemetry-otlp" != ModuleName || ModuleName != (&Module{}).Name() {
+    if "opentelemetry.otlp" != ModuleName || ModuleName != (&Module{}).Name() {
         t.Fatalf("expected the module named by ModuleName, got %q", (&Module{}).Name())
     }
 }

@@ -103,7 +103,7 @@ func (instance *AnsibleCronTemplate) Render(entries []melodycron.Entry, options 
 func (instance *AnsibleCronTemplate) buildTask(entry melodycron.Entry) (string, string, error) {
     if "" == entry.User {
         return "", "", exception.NewError(
-            fmt.Sprintf("ansible-cron: command %q has no user; set EntryConfig.User on the schedule, pass --user, or set %s", entry.Name, melodycron.KeyUser),
+            fmt.Sprintf("ansible-cron: command %q has no user; set EntryConfig.User on the schedule, pass --user, or set %s", entry.Name, melodycron.UserKey),
             exceptioncontract.Context{"entry": entry.Name},
             melodycron.ErrEntryEmptyUser,
         )
@@ -113,7 +113,7 @@ func (instance *AnsibleCronTemplate) buildTask(entry melodycron.Entry) (string, 
         return "", "", userValidationErr
     }
 
-    if scheduleValidationErr := melodycron.ValidateScheduleFields(entry, melodycron.CrontabForbiddenCharacters, melodycron.RunnerDialectCrontab); nil != scheduleValidationErr {
+    if scheduleValidationErr := melodycron.ValidateScheduleFields(entry, melodycron.CrontabForbiddenCharacters(), melodycron.RunnerDialectCrontab); nil != scheduleValidationErr {
         return "", "", scheduleValidationErr
     }
 
@@ -122,7 +122,7 @@ func (instance *AnsibleCronTemplate) buildTask(entry melodycron.Entry) (string, 
         return "", "", tokensErr
     }
 
-    if validationErr := melodycron.ValidateNoForbiddenCharacters(tokens, melodycron.CrontabForbiddenCharacters, fmt.Sprintf("ansible-cron entry %q", entry.Name)); nil != validationErr {
+    if validationErr := melodycron.ValidateNoForbiddenCharacters(tokens, melodycron.CrontabForbiddenCharacters(), fmt.Sprintf("ansible-cron entry %q", entry.Name)); nil != validationErr {
         return "", "", validationErr
     }
 
@@ -165,7 +165,7 @@ func (instance *AnsibleCronTemplate) buildHeartbeatTask(options melodycron.Rende
     var job string
 
     if 0 < len(options.HeartbeatCommand) {
-        if validationErr := melodycron.ValidateNoForbiddenCharacters(options.HeartbeatCommand, melodycron.CrontabForbiddenCharacters, "ansible-cron heartbeat command"); nil != validationErr {
+        if validationErr := melodycron.ValidateNoForbiddenCharacters(options.HeartbeatCommand, melodycron.CrontabForbiddenCharacters(), "ansible-cron heartbeat command"); nil != validationErr {
             return "", validationErr
         }
 
@@ -175,7 +175,7 @@ func (instance *AnsibleCronTemplate) buildHeartbeatTask(options melodycron.Rende
 
         job = melodycron.JoinShellTokens(options.HeartbeatCommand)
     } else if "" != options.HeartbeatPath {
-        if validationErr := melodycron.ValidateNoForbiddenCharacters([]string{options.HeartbeatPath}, melodycron.CrontabForbiddenCharacters, "ansible-cron heartbeat path"); nil != validationErr {
+        if validationErr := melodycron.ValidateNoForbiddenCharacters([]string{options.HeartbeatPath}, melodycron.CrontabForbiddenCharacters(), "ansible-cron heartbeat path"); nil != validationErr {
             return "", validationErr
         }
 

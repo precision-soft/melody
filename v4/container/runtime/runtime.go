@@ -21,7 +21,7 @@ func NewRun(ctx context.Context, scope containercontract.Scope) containercontrac
 }
 
 /* NewChildRun opens a child scope behind the parent's and builds a run runtime over it; see .documentation/package/RUNTIME.md. */
-func NewChildRun(parent containercontract.Runtime, ctx context.Context) (containercontract.Runtime, error) {
+func NewChildRun(ctx context.Context, parent containercontract.Runtime) (containercontract.Runtime, error) {
     if true == exception.IsNil(parent) {
         return nil, exception.NewError("parent runtime may not be nil on child run", exceptioncontract.Context{"argument": "parent"}, nil)
     }

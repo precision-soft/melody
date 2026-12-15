@@ -13,6 +13,7 @@ import (
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
     "github.com/precision-soft/melody/v4/.example/migration"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     bun "github.com/uptrace/bun"
 )
@@ -103,7 +104,7 @@ func seedIfEmptyAudited[Row any](runtimeInstance melodycontainercontract.Runtime
                     return insertErr
                 }
 
-                if recordErr := recorder.RecordInsert(ctx, auditEntity, idOf(row), row); nil != recordErr {
+                if recordErr := recorder.RecordInsert(transactionRuntime, auditEntity, idOf(row), row); nil != recordErr {
                     return recordErr
                 }
             }
@@ -249,23 +250,23 @@ func identifierListOf[Row any](ctx context.Context, executor bun.IDB) ([]string,
     return identifierList, nil
 }
 
-/* auditedInsert writes the row and its audit entry in one transaction: begun on the connection the mint lock pinned when it is handed one, since the tracker would begin its own on a second pool connection, else through the tracker, which joins a unit the context carries */
-func auditedInsert(ctx context.Context, executor bun.IDB, tracker *melodyaudit.Tracker, recorder *melodyaudit.Recorder, auditEntity string, entityId string, row any) error {
+/* auditedInsert writes the row and its audit entry in one transaction: begun on the connection the mint lock pinned when it is handed one, since the tracker would begin its own on a second pool connection, else through the tracker, which joins a unit the runtime carries */
+func auditedInsert(runtimeInstance melodycontainercontract.Runtime, executor bun.IDB, tracker *melodyaudit.Tracker, recorder *melodyaudit.Recorder, auditEntity string, entityId string, row any) error {
     connection, isPinned := executor.(bun.Conn)
     if false == isPinned {
-        return tracker.Insert(ctx, auditEntity, entityId, row)
+        return tracker.Insert(runtimeInstance, auditEntity, entityId, row)
     }
 
     var unitErr error
 
-    transactionErr := connection.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+    transactionErr := connection.RunInTx(runtimeInstance.Context(), nil, func(ctx context.Context, transaction bun.Tx) error {
         if _, insertErr := transaction.NewInsert().Model(row).Exec(ctx); nil != insertErr {
             unitErr = exception.NewError("audited insert failed", map[string]any{"entity": auditEntity}, insertErr)
 
             return unitErr
         }
 
-        unitErr = recorder.RecordInsert(melodyaudit.WithDatabase(ctx, transaction), auditEntity, entityId, row)
+        unitErr = recorder.RecordInsert(melodyruntime.WithContext(runtimeInstance, melodyaudit.WithDatabase(ctx, transaction)), auditEntity, entityId, row)
 
         return unitErr
     })
@@ -355,10 +356,10 @@ func releaseIdentifierMintLock(connection *sql.Conn, lockName string) {
 }
 
 /* recordUpdateWhenChanged files an update's audit entry only when a column changed: a save that rewrote the same values leaves no empty entry in the trail */
-func recordUpdateWhenChanged(ctx context.Context, recorder *melodyaudit.Recorder, entity string, entityId string, before any, after any) error {
+func recordUpdateWhenChanged(runtimeInstance melodycontainercontract.Runtime, recorder *melodyaudit.Recorder, entity string, entityId string, before any, after any) error {
     if 0 == len(melodyaudit.ChangeSet(before, after)) {
         return nil
     }
 
-    return recorder.RecordUpdate(ctx, entity, entityId, before, after)
+    return recorder.RecordUpdate(runtimeInstance, entity, entityId, before, after)
 }

@@ -10,18 +10,19 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-/* DispatchOptions.ApplicationVersion is what the dispatched command reads as the application's version, "" undeclared. */
+/* DispatchOptions is what one dispatch declares beside its command line. */
 type DispatchOptions struct {
+    /* ApplicationVersion is what the dispatched command reads as the application's version, "" undeclared. */
     ApplicationVersion string
+    /* Writer receives the command's output and its errors, discarded when left out. */
+    Writer io.Writer
 }
 
-/* DispatchCommand parses one command line against a command's own flags and runs it, with no banner, scope close or exit handling. */
+/* DispatchCommand parses one command line against a command's own flags and runs it under the runtime's context, with no banner, scope close or exit handling. */
 func DispatchCommand(
-    ctx context.Context,
-    command clicontract.Command,
     runtimeInstance containercontract.Runtime,
+    command clicontract.Command,
     arguments []string,
-    writer io.Writer,
     options DispatchOptions,
 ) error {
     if true == exception.IsNil(command) {
@@ -48,6 +49,7 @@ func DispatchCommand(
         )
     }
 
+    writer := options.Writer
     if true == exception.IsNil(writer) {
         writer = io.Discard
     }
@@ -71,5 +73,5 @@ func DispatchCommand(
         Metadata: map[string]any{output.MetadataApplicationVersion: options.ApplicationVersion},
     }
 
-    return engineCommand.Run(ctx, NormalizeVerbosityArguments(arguments, flags))
+    return engineCommand.Run(runtimeInstance.Context(), NormalizeVerbosityArguments(arguments, flags))
 }

@@ -461,9 +461,9 @@ type fileSessionEntry struct {
     AdmittedAt int64        `json:"admittedAt,omitempty"`
 }
 
-func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Load"); nil != nilErr {
-        return nil, false, nilErr
+        return sessioncontract.LoadResult{}, nilErr
     }
 
     ctx := runtimeInstance.Context()
@@ -472,20 +472,20 @@ func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, ses
     defer instance.mutex.Unlock()
 
     if true == instance.closed {
-        return nil, false, exception.NewError("session storage is closed", nil, ErrStorageClosed)
+        return sessioncontract.LoadResult{}, exception.NewError("session storage is closed", nil, ErrStorageClosed)
     }
 
     if "" == sessionId {
-        return nil, false, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
+        return sessioncontract.LoadResult{}, exception.NewError("session id is required in load session", nil, ErrSessionIdRequired)
     }
 
     if doneErr := ctx.Err(); nil != doneErr {
-        return nil, false, doneErr
+        return sessioncontract.LoadResult{}, doneErr
     }
 
     entry, exists := instance.sessionById[sessionId]
     if false == exists {
-        return nil, false, nil
+        return sessioncontract.LoadResult{}, nil
     }
 
     if 0 != entry.ExpiresAt && instance.clock.Now().UnixNano() >= entry.ExpiresAt {
@@ -493,19 +493,19 @@ func (instance *FileStorage) Load(runtimeInstance containercontract.Runtime, ses
         if nil != instance.journal {
             instance.removeEntryLocked(sessionId)
 
-            return nil, false, nil
+            return sessioncontract.LoadResult{}, nil
         }
 
         /* the flush failure is not returned: this load's answer is settled, and an error would answer 503 where a fresh session is served */
         _ = instance.flushLocked()
 
-        return nil, false, nil
+        return sessioncontract.LoadResult{}, nil
     }
 
-    return internal.CopyAnyMap(entry.Data), true, nil
+    return sessioncontract.LoadResult{Values: internal.CopyAnyMap(entry.Data), Found: true}, nil
 }
 
-func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Save"); nil != nilErr {
         return nilErr
     }
@@ -774,7 +774,7 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
 }
 
 /* Touch appends one save record over a path with the journal on, or one touch record when it rewrites no value, otherwise it writes the snapshot. */
-func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -797,7 +797,8 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
         return false, ttlErr
     }
 
-    if intervalErr := sessioncontract.ResolveTouchInterval(interval); nil != intervalErr {
+    interval, intervalErr := sessioncontract.ResolveTouchInterval(options.Interval)
+    if nil != intervalErr {
         return false, intervalErr
     }
 

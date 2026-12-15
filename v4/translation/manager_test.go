@@ -36,12 +36,12 @@ func expectMessageNotFound(t *testing.T, translator translationcontract.Translat
 
 func newTestManager() *Manager {
     english := NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello, {name}!")
-    english.Add("messages", "inbox", "{count, plural, =0 {No messages} one {# message} other {# messages}}")
-    english.Add("messages", "invite", "{gender, select, male {He invited you} female {She invited you} other {They invited you}}")
+    english.Add("greeting", "messages", "Hello, {name}!")
+    english.Add("inbox", "messages", "{count, plural, =0 {No messages} one {# message} other {# messages}}")
+    english.Add("invite", "messages", "{gender, select, male {He invited you} female {She invited you} other {They invited you}}")
 
     romanian := NewMapCatalog("ro")
-    romanian.Add("messages", "greeting", "Salut, {name}!")
+    romanian.Add("greeting", "messages", "Salut, {name}!")
 
     return NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{english, romanian}, FallbackLocales: []string{"en"}})
 }
@@ -158,7 +158,7 @@ func TestTranslate_AMessageNoCatalogCarriesAnswersTheIdAndErrMessageNotFound(t *
 
 func TestTranslate_TheThreeOutcomesAreToldApart(t *testing.T) {
     english := NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello, {name}!")
+    english.Add("greeting", "messages", "Hello, {name}!")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{english, unvalidatedCatalog{locale: "en", message: "{g, select, male {he}}"}}, FallbackLocales: []string{"en"}})
 
@@ -181,7 +181,7 @@ func TestNewManager_NilCatalogsAnswersRawIds(t *testing.T) {
 
 func TestTranslate_RomanianPluralCategories(t *testing.T) {
     romanian := NewMapCatalog("ro")
-    romanian.Add("messages", "files", "{count, plural, one {# fișier} few {# fișiere} other {# de fișiere}}")
+    romanian.Add("files", "messages", "{count, plural, one {# fișier} few {# fișiere} other {# de fișiere}}")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{romanian}, FallbackLocales: []string{"ro"}})
 
@@ -202,7 +202,7 @@ func TestTranslate_RomanianPluralCategories(t *testing.T) {
 
 func TestTranslate_RussianPluralCategories(t *testing.T) {
     russian := NewMapCatalog("ru")
-    russian.Add("messages", "files", "{count, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}")
+    russian.Add("files", "messages", "{count, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{russian}, FallbackLocales: []string{"ru"}})
 
@@ -275,10 +275,10 @@ func TestTranslate_SelectWithMissingArgumentRendersTheVisiblePlaceholder(t *test
 
 func TestHasMessage_ReadsDomainAndLocaleFromTheConfigAndIgnoresParameters(t *testing.T) {
     english := NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello")
-    english.Add("mail", "subject", "Welcome")
+    english.Add("greeting", "messages", "Hello")
+    english.Add("subject", "mail", "Welcome")
     romanian := NewMapCatalog("ro")
-    romanian.Add("messages", "only.ro", "Doar")
+    romanian.Add("only.ro", "messages", "Doar")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{english, romanian}, FallbackLocales: []string{"en"}})
 
@@ -308,10 +308,10 @@ func TestHasMessage_ReadsDomainAndLocaleFromTheConfigAndIgnoresParameters(t *tes
 
 func TestTranslate_TheZeroConfigReadsTheDefaultDomainAndTheDefaultLocale(t *testing.T) {
     english := NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello")
-    english.Add("mail", "greeting", "Dear")
+    english.Add("greeting", "messages", "Hello")
+    english.Add("greeting", "mail", "Dear")
     romanian := NewMapCatalog("ro")
-    romanian.Add("messages", "greeting", "Salut")
+    romanian.Add("greeting", "messages", "Salut")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{romanian, english}, FallbackLocales: []string{"en"}})
 
@@ -336,12 +336,12 @@ func TestNewManager_RefusesANilCatalog(t *testing.T) {
 
 func TestNewManager_TwoCatalogsOfOneLocaleAreAskedInOrder(t *testing.T) {
     first := NewMapCatalog("en")
-    first.Add("messages", "greeting", "Hello")
-    first.Add("messages", "shared", "from the first")
+    first.Add("greeting", "messages", "Hello")
+    first.Add("shared", "messages", "from the first")
 
     second := NewMapCatalog("en")
-    second.Add("messages", "farewell", "Bye")
-    second.Add("messages", "shared", "from the second")
+    second.Add("farewell", "messages", "Bye")
+    second.Add("shared", "messages", "from the second")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{first, second}, FallbackLocales: []string{"en"}})
 
@@ -385,10 +385,10 @@ func TestNewManager_RefusesALocaleNoCatalogCarries(t *testing.T) {
 
 func TestManager_NothingIsAskedAfterTheLastFallback(t *testing.T) {
     english := NewMapCatalog("en")
-    english.Add("messages", "only.english", "english")
+    english.Add("only.english", "messages", "english")
 
     romanian := NewMapCatalog("ro")
-    romanian.Add("messages", "only.romanian", "romanian")
+    romanian.Add("only.romanian", "messages", "romanian")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{english, romanian}, FallbackLocales: []string{"ro"}})
 
@@ -427,11 +427,11 @@ func TestNewManager_WithNoCatalogAdmitsAnyLocale(t *testing.T) {
 
 func TestTranslate_ALocaleIsMatchedInBcp47Case(t *testing.T) {
     romanian := NewMapCatalog("ro-RO")
-    romanian.Add("messages", "greeting", "Salut")
+    romanian.Add("greeting", "messages", "Salut")
     chinese := NewMapCatalog("zh-Hant-TW")
-    chinese.Add("messages", "greeting", "你好")
+    chinese.Add("greeting", "messages", "你好")
     english := NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello")
+    english.Add("greeting", "messages", "Hello")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{romanian, chinese, english}, FallbackLocales: []string{"RO-ro", "EN"}})
 
@@ -466,9 +466,9 @@ func TestNewManager_RefusesTwoSpellingsOfOneLocale(t *testing.T) {
 
 func TestNewManager_AssemblesOneLocaleFromCatalogsSpellingItAlike(t *testing.T) {
     first := NewMapCatalog("ro")
-    first.Add("messages", "a", "A")
+    first.Add("a", "messages", "A")
     second := NewMapCatalog("ro")
-    second.Add("messages", "b", "B")
+    second.Add("b", "messages", "B")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{first, second}, FallbackLocales: []string{"ro"}})
     if "B" != mustTranslate(t, manager, "b", translationcontract.TranslateOptions{Domain: "messages", Locale: "RO"}) {
@@ -541,10 +541,10 @@ func recoveredManagerRefusal(callback func()) (refusal *exception.Error) {
 
 func TestTranslate_AScriptAndRegionLocaleAsksItsScriptLocaleBeforeItsLanguage(t *testing.T) {
     chinese := NewMapCatalog("zh")
-    chinese.Add("messages", "greeting", "simplified")
+    chinese.Add("greeting", "messages", "simplified")
 
     traditional := NewMapCatalog("zh-Hant")
-    traditional.Add("messages", "greeting", "traditional")
+    traditional.Add("greeting", "messages", "traditional")
 
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{chinese, traditional}, FallbackLocales: []string{"zh"}})
 
@@ -555,7 +555,7 @@ func TestTranslate_AScriptAndRegionLocaleAsksItsScriptLocaleBeforeItsLanguage(t 
 
 func TestManager_ALocaleLongerThanEveryCatalogsIsCutBeforeItsTruncationsAreAsked(t *testing.T) {
     romanian := NewMapCatalog("ro-RO")
-    romanian.Add("messages", "greeting", "Salut!")
+    romanian.Add("greeting", "messages", "Salut!")
     manager := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{romanian}, FallbackLocales: []string{"ro-RO"}})
 
     clientLocale := "ro-RO-" + strings.Repeat("a-", 200000) + "a"
@@ -580,7 +580,7 @@ func TestManager_Translate_APatternTheMapCatalogValidatedAtAddIsNotJudgedAgain(t
     pattern := "{count, plural, one {# message waits in the queue} other {# messages wait in the queue}}"
     parameters := map[string]any{"count": 2}
 
-    validated := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{NewMapCatalog("en").Add("", "queue", pattern)}, FallbackLocales: []string{"en"}})
+    validated := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{NewMapCatalog("en").Add("queue", "", pattern)}, FallbackLocales: []string{"en"}})
     unvalidated := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{unvalidatedCatalog{locale: "en", message: pattern}}, FallbackLocales: []string{"en"}})
 
     validatedAllocations := testing.AllocsPerRun(100, func() {

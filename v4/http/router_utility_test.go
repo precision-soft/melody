@@ -54,7 +54,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_TrustsIpv4MappedIpv6Peer(t *test
         netRequest,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: true,
-            TrustedProxyList:      []string{"172.18.0.0/16"},
+            TrustedProxies:        []string{"172.18.0.0/16"},
         },
     )
 
@@ -72,7 +72,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_TrustsMappedFormCidr(t *testing.
         netRequest,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: true,
-            TrustedProxyList:      []string{"::ffff:10.0.0.0/104"},
+            TrustedProxies:        []string{"::ffff:10.0.0.0/104"},
         },
     )
 
@@ -90,7 +90,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_IgnoresForwardedProtoWhenUntrust
         netRequest,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{"10.0.0.0/8"},
+            TrustedProxies:        []string{"10.0.0.0/8"},
         },
     )
 
@@ -108,7 +108,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_UsesForwardedProtoWhenTrustedPro
         netRequest,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: true,
-            TrustedProxyList:      []string{"10.0.0.0/8"},
+            TrustedProxies:        []string{"10.0.0.0/8"},
         },
     )
 
@@ -127,7 +127,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_AForwardedSchemeOtherThanHttpOrH
             netRequest,
             httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: true,
-                TrustedProxyList:      []string{"10.0.0.0/8"},
+                TrustedProxies:        []string{"10.0.0.0/8"},
             },
         )
 
@@ -152,7 +152,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_TlsWinsOverForwarded(t *testing.
         netRequest,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: true,
-            TrustedProxyList:      []string{"10.0.0.0/8"},
+            TrustedProxies:        []string{"10.0.0.0/8"},
         },
     )
 
@@ -189,7 +189,7 @@ func TestWriteResponse_SetsSessionCookieWithSecureAndSameSite(t *testing.T) {
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -262,7 +262,7 @@ func TestWriteResponse_ClearsSessionCookieWithMaxAgeNegative(t *testing.T) {
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -320,7 +320,7 @@ func TestWriteResponse_ForcesTheSecureSessionCookieWhenThePolicyDemandsIt(t *tes
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -368,7 +368,7 @@ func TestWriteResponse_SessionCookieSecureNeverOverridesTheDetectedScheme(t *tes
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -416,7 +416,7 @@ func TestWriteResponse_DoesNotStoreASessionTheDiscardedResponseCannotAdvertise(t
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -468,7 +468,7 @@ func TestWriteResponse_StillStoresASessionTheClientAlreadyHoldsOnADiscardedRespo
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -511,7 +511,7 @@ func TestWriteResponse_StillDeletesAClearedSessionOnADiscardedResponse(t *testin
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -1012,7 +1012,7 @@ func TestDetectSchemeWithForwardedHeadersPolicy_UsesTheClientFacingProtoOfAChain
             netRequest,
             httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: true,
-                TrustedProxyList:      []string{"10.0.0.0/8"},
+                TrustedProxies:        []string{"10.0.0.0/8"},
             },
         )
 
@@ -1048,7 +1048,7 @@ func TestWriteResponse_NilResponsePersistsSessionAndWritesNoContent(t *testing.T
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -1558,7 +1558,7 @@ func TestWriteResponse_TheBranchDecisionFollowsTheSnapshotNotTheAccessors(t *tes
         sessionManager,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      []string{},
+            TrustedProxies:        []string{},
         },
         httpcontract.SessionCookiePolicy{
             Path:     "/",
@@ -2280,7 +2280,7 @@ func TestWriteResponse_AnEarlyHintLeavesTheReturnedResponseToBeWritten(t *testin
             nil,
             httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: false,
-                TrustedProxyList:      []string{},
+                TrustedProxies:        []string{},
             },
             httpcontract.SessionCookiePolicy{
                 Path:     "/",
@@ -2418,12 +2418,12 @@ type deleteCountingSessionStorage struct {
     deletes int
 }
 
-func (instance *deleteCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return instance.inner.Load(runtimeInstance, sessionId)
+func (instance *deleteCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options contract.LoadOptions) (contract.LoadResult, error) {
+    return instance.inner.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *deleteCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
-    return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
+func (instance *deleteCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options contract.SaveOptions) error {
+    return instance.inner.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *deleteCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options contract.DeleteOptions) error {
@@ -2481,7 +2481,7 @@ func TestKernel_ALogoutWhoseCookieNamesAStoredSessionDeletesIt(t *testing.T) {
     storage := &deleteCountingSessionStorage{inner: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
 
     storedId := "0123456789abcdef0123456789abcdef"
-    if saveErr := storage.inner.Save(sessionRuntime(), storedId, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.inner.Save(sessionRuntime(), storedId, map[string]any{"userId": "u-1"}, bound.Of(time.Minute), contract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected error seeding the session: %v", saveErr)
     }
 
@@ -2491,7 +2491,7 @@ func TestKernel_ALogoutWhoseCookieNamesAStoredSessionDeletesIt(t *testing.T) {
         t.Fatalf("expected the stored session removed once, got %d", storage.deletes)
     }
 
-    if _, held, _ := storage.inner.Load(sessionRuntime(), storedId); true == held {
+    if loadResult, _ := storage.inner.Load(sessionRuntime(), storedId, contract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the stored session gone")
     }
 }
@@ -2513,7 +2513,7 @@ func sessionCookieWrittenOverPlainHttp(t *testing.T, sameSite nethttp.SameSite, 
         writer,
         EmptyResponse(nethttp.StatusOK),
         &stubSessionManager{},
-        httpcontract.ForwardedHeadersPolicy{TrustedProxyList: []string{}},
+        httpcontract.ForwardedHeadersPolicy{TrustedProxies: []string{}},
         httpcontract.SessionCookiePolicy{Path: "/", SameSite: sameSite, Secure: secure},
         0,
         nil,
@@ -3278,8 +3278,8 @@ func TestWriteResponse_ARefusedStorageTimeoutIsNotNamedTheBoundUnderAnExpiredReq
     }
 }
 
-func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options contract.TouchOptions) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
+func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options contract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options contract.ShortenOptions) (bool, error) {
@@ -3656,12 +3656,12 @@ type saveFailingSessionStorage struct {
     failSave bool
 }
 
-func (instance *saveFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *saveFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options contract.SaveOptions) error {
     if true == instance.failSave {
         return errors.New("save refused")
     }
 
-    return instance.InMemoryStorage.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.InMemoryStorage.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func TestWriteResponse_ARotationWhoseSaveFailsFreesThePlaceReservedForIt(t *testing.T) {
@@ -3768,7 +3768,7 @@ func TestWriteResponse_AClearedSessionTheRequestMintedAndStoredIsDeleted(t *test
         t.Fatalf("admit session: %v", admitErr)
     }
 
-    if _, stored, _ := storage.Load(runtimeInstance, rotatedSession.Id()); false == stored {
+    if loadResult, _ := storage.Load(runtimeInstance, rotatedSession.Id(), contract.LoadOptions{}); false == loadResult.Found {
         t.Fatalf("expected the admitted session stored before the clear")
     }
 
@@ -3793,7 +3793,7 @@ func TestWriteResponse_AClearedSessionTheRequestMintedAndStoredIsDeleted(t *test
         nil,
     )
 
-    if _, stored, _ := storage.Load(runtimeInstance, rotatedSession.Id()); true == stored {
+    if loadResult, _ := storage.Load(runtimeInstance, rotatedSession.Id(), contract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the cleared session this request stored removed from the storage")
     }
 

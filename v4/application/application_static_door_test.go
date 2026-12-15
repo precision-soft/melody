@@ -19,7 +19,7 @@ func TestNewApplication_HandsTheStaticRangeAndPrecompressedDoorsToTheBuiltInFile
         EnvironmentFiles:      testhelper.NewEmbeddedEnvironmentFs(),
         PublicFiles:           testhelper.NewEmbeddedStaticFs(),
         StaticRange:           static.RangeConfig{Disabled: true, MaxRanges: bound.Of(8)},
-        StaticPrecompressed:   static.PrecompressedConfig{EncodingList: encodingList},
+        StaticPrecompressed:   static.PrecompressedConfig{Encodings: encodingList},
         StaticCompressedCache: static.CompressedCacheConfig{Enabled: true, Directory: "var/static-cache"},
     })
     defer func() {
@@ -33,8 +33,8 @@ func TestNewApplication_HandsTheStaticRangeAndPrecompressedDoorsToTheBuiltInFile
         t.Fatalf("expected the range door handed on, got %+v", staticConfig.Range)
     }
 
-    if 1 != len(staticConfig.Precompressed.EncodingList) || static.EncodingGzip != staticConfig.Precompressed.EncodingList[0] {
-        t.Fatalf("expected the encoding list handed on as a copy, got %v", staticConfig.Precompressed.EncodingList)
+    if 1 != len(staticConfig.Precompressed.Encodings) || static.EncodingGzip != staticConfig.Precompressed.Encodings[0] {
+        t.Fatalf("expected the encoding list handed on as a copy, got %v", staticConfig.Precompressed.Encodings)
     }
 
     expectedDirectory := filepath.Join(applicationInstance.configuration.Kernel().ProjectDirectory(), "var/static-cache")
@@ -53,7 +53,7 @@ func TestNewApplication_TheStaticDoorsLeftOutKeepTheFileServerDefaults(t *testin
     }()
 
     staticConfig := applicationInstance.httpMiddlewares.staticConfig
-    if true == staticConfig.Range.Disabled || true == staticConfig.Precompressed.Disabled || nil != staticConfig.Precompressed.EncodingList || true == staticConfig.CompressedCache.Enabled {
+    if true == staticConfig.Range.Disabled || true == staticConfig.Precompressed.Disabled || nil != staticConfig.Precompressed.Encodings || true == staticConfig.CompressedCache.Enabled {
         t.Fatalf("expected the zero doors, got %+v", staticConfig)
     }
 }
@@ -107,7 +107,7 @@ func TestBoot_ACompressedCacheInTheKernelCacheDirectoryIsJudgedAfterTheBootCreat
 func TestBoot_AStaticDoorTheFileServerWouldRefuseIsRefusedAtBoot(t *testing.T) {
     for name, applicationConfig := range map[string]ApplicationConfig{
         "a zero MaxRanges":                  {StaticRange: static.RangeConfig{MaxRanges: bound.Of(0)}},
-        "an unknown precompressed encoding": {StaticPrecompressed: static.PrecompressedConfig{EncodingList: []static.Encoding{"zip"}}},
+        "an unknown precompressed encoding": {StaticPrecompressed: static.PrecompressedConfig{Encodings: []static.Encoding{"zip"}}},
     } {
         applicationConfig.RuntimeFlags = NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})
         applicationInstance := newServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, "", applicationConfig, nil)

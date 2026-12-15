@@ -76,7 +76,7 @@ type PasswordCheck func(runtimeInstance melodycontainercontract.Runtime, userIde
 /* EnrollHandler asks the account's password, and a factor to replace an active one, so a session alone cannot bind a thief's authenticator. */
 func EnrollHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget, passwordCheck PasswordCheck) melodyhttpcontract.Handler {
     if nil == replayGuard {
-        replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+        replayGuard = melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     }
 
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
@@ -199,7 +199,7 @@ func refuseWithoutCurrentPassword(runtimeInstance melodycontainercontract.Runtim
 /* ConfirmHandler makes the pending enrollment named by X-2FA-Pending the caller's factor on a TOTP code computed from its secret; 200, 400 without a code, 401 on a wrong or replayed one, 409 when nothing or another set-up is pending. */
 func ConfirmHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
     if nil == replayGuard {
-        replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+        replayGuard = melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     }
 
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
@@ -325,7 +325,7 @@ func StatusHandler(storeSource store2fa.StoreSource) melodyhttpcontract.Handler 
 /* VerifyHandler verifies a TOTP code on X-2FA-Code for the caller's own enrollment; 200 on success, 401 on a wrong or replayed code; a recovery code is refused 400 unread, since a door that grants nothing must not spend one. */
 func VerifyHandler(storeSource store2fa.StoreSource, replayGuard melodysecuritycontract.NonceGuard, budget FactorBudget) melodyhttpcontract.Handler {
     if nil == replayGuard {
-        replayGuard = melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+        replayGuard = melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     }
 
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
@@ -389,9 +389,8 @@ func releaseFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget
         return
     }
 
-    if logger := melodylogging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Error("second factor budget release failed", melodyexception.LogContext(releaseErr, melodyexception.LogContextOptions{}))
-    }
+    logger := melodylogging.LoggerFromRuntime(runtimeInstance)
+    logger.Error("second factor budget release failed", melodyexception.LogContext(releaseErr, melodyexception.LogContextOptions{}))
 }
 
 func refundFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget FactorBudget, user string, decision melodyhttpcontract.RateLimitDecision, failureMessage string) {
@@ -404,9 +403,8 @@ func refundFactorBudget(runtimeInstance melodycontainercontract.Runtime, budget 
         return
     }
 
-    if logger := melodylogging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Error(failureMessage, melodyexception.LogContext(refundErr, melodyexception.LogContextOptions{}))
-    }
+    logger := melodylogging.LoggerFromRuntime(runtimeInstance)
+    logger.Error(failureMessage, melodyexception.LogContext(refundErr, melodyexception.LogContextOptions{}))
 }
 
 /* spendFactorBudget counts the presented factor and answers the refusal of an account past its allowance, 429 with the budget's Retry-After, of a budget whose store could not answer, 503, or of any other failure, 500. */

@@ -12,7 +12,7 @@ func TestNewFirewallManager_NilConfigurationPanics(t *testing.T) {
     testhelper.AssertPanicsWithError(
         t,
         func() {
-            _ = NewFirewallManager(nil)
+            _ = newFirewallManager(nil)
         },
         "compiled security configuration is nil",
     )
@@ -22,7 +22,7 @@ func TestFirewallManager_FirewallAnswersTheNamedFirewall(t *testing.T) {
     firewallMain := newTestCompiledFirewallWithRoleHierarchy("main", nil)
     firewallApi := newTestCompiledFirewallWithRoleHierarchy("api", nil)
 
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration([]*CompiledFirewall{firewallMain, firewallApi}, nil),
     )
 
@@ -37,7 +37,7 @@ func TestFirewallManager_FirewallAnswersTheNamedFirewall(t *testing.T) {
 }
 
 func TestFirewallManager_FirewallRefusesAnEmptyName(t *testing.T) {
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration(
             []*CompiledFirewall{newTestCompiledFirewallWithRoleHierarchy("main", nil)},
             nil,
@@ -59,7 +59,7 @@ func TestFirewallManager_FirewallRefusesAnEmptyName(t *testing.T) {
 }
 
 func TestFirewallManager_FirewallRefusesAnUnknownName(t *testing.T) {
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration(
             []*CompiledFirewall{newTestCompiledFirewallWithRoleHierarchy("main", nil)},
             nil,
@@ -84,7 +84,7 @@ func TestFirewallManager_FirewallRefusesAnUnknownName(t *testing.T) {
 func TestNewFirewallManager_SkipsNilFirewalls(t *testing.T) {
     firewallMain := newTestCompiledFirewallWithRoleHierarchy("main", nil)
 
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration([]*CompiledFirewall{nil, firewallMain}, nil),
     )
 
@@ -99,7 +99,7 @@ func TestNewFirewallManager_SkipsNilFirewalls(t *testing.T) {
 }
 
 func TestNewFirewallManager_SkipsUnnamedFirewalls(t *testing.T) {
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration(
             []*CompiledFirewall{&CompiledFirewall{}},
             nil,
@@ -120,7 +120,7 @@ func TestNewFirewallManager_LastFirewallWinsOnADuplicateName(t *testing.T) {
     firewallFirst := newTestCompiledFirewallWithRoleHierarchy("main", nil)
     firewallSecond := newTestCompiledFirewallWithRoleHierarchy("main", NewRoleHierarchy(nil))
 
-    manager := NewFirewallManager(
+    manager := newFirewallManager(
         NewCompiledConfiguration([]*CompiledFirewall{firewallFirst, firewallSecond}, nil),
     )
 

@@ -60,7 +60,7 @@ func TestEncryptedStringFor_UnconfiguredCompartmentErrors(t *testing.T) {
 }
 
 func TestEncryptedStringFor_DoesNotUseTheDefaultCipher(t *testing.T) {
-    installCipher(t, defaultCipherName, NewFakeCipher())
+    installCipher(t, defaultCipherName, newFakeCipher())
 
     value := EncryptedStringFor[crmCipherReference]("data")
 
@@ -107,7 +107,7 @@ func TestEncryptedStringFor_RotationInsideTheCompartmentKeepsDecrypting(t *testi
     oldKey := newKey(31)
 
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": oldKey}})
-    installCipher(t, "test-crm", NewCipher(provider))
+    installCipher(t, "test-crm", NewCipher(provider, CipherConfig{}))
 
     original := EncryptedStringFor[crmCipherReference]("long lived row")
 
@@ -123,7 +123,7 @@ func TestEncryptedStringFor_RotationInsideTheCompartmentKeepsDecrypting(t *testi
             "crm-v2": newKey(37),
         },
     })
-    storeCipher("test-crm", NewCipher(rotatedProvider))
+    storeCipher("test-crm", NewCipher(rotatedProvider, CipherConfig{}))
 
     var loaded EncryptedStringFor[crmCipherReference]
     if scanErr := loaded.Scan(stored.([]byte)); nil != scanErr {
@@ -142,7 +142,7 @@ func (instance emptyNameCipherReference) CipherName() string {
 }
 
 func TestEncryptedStringFor_EmptyCipherNameIsRejected(t *testing.T) {
-    installCipher(t, defaultCipherName, NewFakeCipher())
+    installCipher(t, defaultCipherName, newFakeCipher())
 
     column := EncryptedStringFor[emptyNameCipherReference]("secret")
 
@@ -357,7 +357,7 @@ func TestBoundColumn_AdmitsAnUnboundSealAndPlaintextByDefault(t *testing.T) {
 
 func TestBoundColumn_RefusingUnboundRefusesAGcm1Seal(t *testing.T) {
     provider := &countingKeyProvider{KeyProvider: NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v2", Keys: map[string][]byte{"crm-v2": newKey(12)}})}
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
     installCipher(t, crmCipherReference{}.CipherName(), cipherInstance)
     installSealBinding(t, crmIbanBinding{}, true)
 
@@ -410,7 +410,7 @@ func (instance *pointerReceiverBinding) SealBinding() string {
 
 func TestReferenceColumn_RefusesAMarkerThatCannotCarryItsBinding(t *testing.T) {
     newCrmCipher(t)
-    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}})))
+    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{}))
 
     if stored, valueErr := EncryptedStringFor[pointerReceiverBinding]("value").Value(); nil == valueErr || false == strings.Contains(valueErr.Error(), "pointer receiver") {
         t.Fatalf("expected the pointer-receiver marker refused, stored %q (%v)", stored, valueErr)
@@ -481,7 +481,7 @@ func TestEncryptedStringFor_AnUndeclaredBindingIsRefused(t *testing.T) {
 }
 
 func TestBoundColumn_AWrappedCipherIsRefused(t *testing.T) {
-    installCipher(t, crmCipherReference{}.CipherName(), wrappedCipher{Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v2", Keys: map[string][]byte{"crm-v2": newKey(12)}}))})
+    installCipher(t, crmCipherReference{}.CipherName(), wrappedCipher{Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v2", Keys: map[string][]byte{"crm-v2": newKey(12)}}), CipherConfig{})})
     installSealBinding(t, crmIbanBinding{}, false)
 
     if stored, valueErr := EncryptedStringFor[crmIbanBinding]("value").Value(); nil == valueErr || false == strings.Contains(valueErr.Error(), "needs the package cipher") {
@@ -495,7 +495,7 @@ func TestBoundColumn_AWrappedCipherIsRefused(t *testing.T) {
 }
 
 func TestDefaultCipherReference_SelectsTheDefaultCipher(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
     installSealBinding(t, defaultSecretBinding{}, true)
 

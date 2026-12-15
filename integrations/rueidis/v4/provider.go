@@ -92,7 +92,7 @@ func (instance *Provider) Open(runtimeInstance containercontract.Runtime, parame
         return nil, dialErr
     }
 
-    return NewConnection(client, instance.namespace), nil
+    return NewConnection(client, instance.namespace, ConnectionConfig{}), nil
 }
 
 /* dialWithRetry is the one dial of an eager Open and of a lazy connection's first command: each attempt is journaled, a transient failure retried on the backoff schedule, and the wait between attempts ends with openContext */

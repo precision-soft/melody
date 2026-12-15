@@ -42,7 +42,7 @@ func TestRegisterCliCommands_HandsTheTotpCodeCommandTheStandardInput(t *testing.
         return melodyclock.NewFrozenClock(instant), nil
     }, melodycontainer.RegisterOptions{})
 
-    commandList := moduleWithEnvironment(t, map[string]string{}).RegisterCliCommands(&routeKernel{container: containerInstance})
+    commandList := moduleWithEnvironment(t, map[string]string{}).cliCommands(&routeKernel{container: containerInstance})
 
     var totpCommand melodyclicontract.Command
     for _, command := range commandList {

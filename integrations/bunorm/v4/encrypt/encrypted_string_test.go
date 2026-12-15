@@ -54,7 +54,7 @@ func TestEncryptedString_MarshalJSONRedactsWhenNested(t *testing.T) {
 
 func TestEncryptedString_ValueScanRoundTrip(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})
-    installCipher(t, defaultCipherName, NewCipher(provider))
+    installCipher(t, defaultCipherName, NewCipher(provider, CipherConfig{}))
 
     original := EncryptedString("personal data")
 
@@ -120,7 +120,7 @@ func TestEncryptedString_MasksPlaintextWhenFormatted(t *testing.T) {
 
 func TestEncryptedString_ScanReportsATruncatedCiphertext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})
-    cipherInstance := NewCipher(provider)
+    cipherInstance := NewCipher(provider, CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     sealed, encryptErr := cipherInstance.Encrypt("personal data", EncryptOptions{})
@@ -141,8 +141,8 @@ func TestEncryptedString_ScanReportsATruncatedCiphertext(t *testing.T) {
 }
 
 func TestEncryptedColumn_ScanRefusesAnUnknownSealFormat(t *testing.T) {
-    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})))
-    installCipher(t, crmCipherReference{}.CipherName(), NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})))
+    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{}))
+    installCipher(t, crmCipherReference{}.CipherName(), NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}), CipherConfig{}))
 
     stored := []byte("<ENC>\x00gcm9\x00v1:zzz")
 
@@ -172,7 +172,7 @@ func TestEncryptedColumn_ScanRefusesAnUnknownSealFormat(t *testing.T) {
 
 func TestEncryptedString_ScanStillPassesGenuinePlaintextThrough(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})
-    installCipher(t, defaultCipherName, NewCipher(provider))
+    installCipher(t, defaultCipherName, NewCipher(provider, CipherConfig{}))
 
     var scanned EncryptedString
     if scanErr := scanned.Scan([]byte("not encrypted yet")); nil != scanErr {
@@ -185,8 +185,8 @@ func TestEncryptedString_ScanStillPassesGenuinePlaintextThrough(t *testing.T) {
 }
 
 func TestEncryptedColumn_ScanReadsASealAPostgresTextColumnKeepsInItsByteaHexForm(t *testing.T) {
-    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})))
-    installCipher(t, crmCipherReference{}.CipherName(), NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})))
+    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{}))
+    installCipher(t, crmCipherReference{}.CipherName(), NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}), CipherConfig{}))
 
     encryptedString := EncryptedString("personal data")
     deterministicString := EncryptedDeterministicString("personal data")
@@ -260,7 +260,7 @@ func TestBunormEncryption_CiphertextAtRest(t *testing.T) {
         t.Fatalf("create secret_record: %v", createErr)
     }
 
-    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}})))
+    installCipher(t, defaultCipherName, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{}))
 
     record := &secretRecord{Secret: "classified-data"}
     if _, insertErr := database.NewInsert().Model(record).Exec(ctx); nil != insertErr {
@@ -319,7 +319,7 @@ func TestBunormEncryption_OnMySql_RoundTripsThroughATextColumnAndLooksUpAVarchar
         t.Fatalf("create the probe table: %v", createErr)
     }
 
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipher)
 
     for index, plaintext := range []string{"alice@example.com", "o'neil", "ünïcödé ✓", "alice@example.com"} {
@@ -460,7 +460,7 @@ func BenchmarkEncryptedString_UnmarshalJSON(b *testing.B) {
 }
 
 func TestEncryptedString_ASealWrittenAsDataIsSealedAndReadBackAsTheSeal(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     otherRowsSeal, sealErr := cipherInstance.Encrypt("another account's iban", EncryptOptions{})
@@ -488,7 +488,7 @@ func TestEncryptedString_ASealWrittenAsDataIsSealedAndReadBackAsTheSeal(t *testi
 }
 
 func TestEncryptedString_ScanRefusesABoundSeal(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     bound, _ := cipherInstance.(*aes256Cipher).sealBoundValue("personal data", sealBinding{label: "users.email"}, false)
@@ -500,7 +500,7 @@ func TestEncryptedString_ScanRefusesABoundSeal(t *testing.T) {
 }
 
 func TestEncryptedString_AMarkerShapedValueThroughADecoratedCipherIsSealedAsDataNotRefused(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     applicationSeal, sealErr := packageCipher.Encrypt("another account's iban", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
@@ -535,7 +535,7 @@ func TestEncryptedString_AMarkerShapedValueThroughADecoratedCipherIsSealedAsData
 }
 
 func TestEncryptedString_TheDecoratorSeesEachColumnWriteAndReadOfAnOrdinaryValue(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     decorator := &unwrappingCipher{inner: packageCipher}
     installCipher(t, defaultCipherName, decorator)
 

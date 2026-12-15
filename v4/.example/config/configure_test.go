@@ -161,8 +161,8 @@ func TestMigrateModuleConfig_PinsTheBaseFamilyToTheCatalogueAndTheArchiveToItsCo
         t.Fatalf("expected the base family pinned to the catalogue's manager, got %q", config.Command.ManagerName)
     }
 
-    if serviceDatabaseRegistry != config.Command.ManagerRegistryServiceId {
-        t.Fatalf("expected the registry named by the service the wiring publishes, got %q", config.Command.ManagerRegistryServiceId)
+    if serviceDatabaseRegistry != config.Command.ManagerRegistryServiceName {
+        t.Fatalf("expected the registry named by the service the wiring publishes, got %q", config.Command.ManagerRegistryServiceName)
     }
 
     if 1 != len(config.Contexts) {

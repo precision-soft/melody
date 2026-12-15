@@ -495,7 +495,7 @@ func TestTickDedup_WithoutALockerDispatchesAsBefore(t *testing.T) {
                 t.Fatalf("expected the warning %v, got %v", testCase.expected, found)
             }
 
-            if true == found && (TickDedupNoLockerBootWarningName != record.context[applicationcontract.BootWarningContextKey] || lock.ServiceLocker != record.context["serviceName"]) {
+            if true == found && (BootWarningNameTickDedupNoLocker != record.context[applicationcontract.BootWarningContextKey] || lock.ServiceLocker != record.context["serviceName"]) {
                 t.Fatalf("expected the warning to carry its code and the service name, got %v", record.context)
             }
         })
@@ -834,7 +834,7 @@ func TestTickDedup_AConfigurationNamingNoKernelStillWritesTheWarning(t *testing.
         container.RegisterOptions{},
     )
 
-    writeTickDedupWarning(runtime.NewRun(context.Background(), serviceContainer.NewScope()), TickDedupLockerNotSharedLeaseBootWarningName, "the warning", map[string]any{})
+    writeTickDedupWarning(runtime.NewRun(context.Background(), serviceContainer.NewScope()), BootWarningNameTickDedupLockerNotSharedLease, "the warning", map[string]any{})
 
     if _, written := logger.recordByMessageProbe("the warning"); false == written {
         t.Fatalf("expected the warning written under a configuration naming no kernel")
@@ -1057,7 +1057,7 @@ func TestTickDedup_ALockerThatIsNotASharedLeaseIsNamedOnceAtRun(t *testing.T) {
             }
 
             if true == found {
-                if TickDedupLockerNotSharedLeaseBootWarningName != record.context[applicationcontract.BootWarningContextKey] || fmt.Sprintf("%T", testCase.locker) != record.context["locker"] || "5m0s" != record.context["window"] {
+                if BootWarningNameTickDedupLockerNotSharedLease != record.context[applicationcontract.BootWarningContextKey] || fmt.Sprintf("%T", testCase.locker) != record.context["locker"] || "5m0s" != record.context["window"] {
                     t.Fatalf("expected the record to carry the code, the locker type and the window, got %v", record.context)
                 }
             }
@@ -1111,12 +1111,12 @@ func TestTickDedup_TheWarningsAreLeftOutUnderTheIgnoreKey(t *testing.T) {
         code     string
         expected bool
     }{
-        "not shared lease, no key":            {locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: TickDedupLockerNotSharedLeaseBootWarningName, expected: true},
-        "not shared lease, its code ignored":  {ignored: []string{TickDedupLockerNotSharedLeaseBootWarningName}, locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: TickDedupLockerNotSharedLeaseBootWarningName},
-        "not shared lease, another code":      {ignored: []string{TickDedupNoLockerBootWarningName}, locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: TickDedupLockerNotSharedLeaseBootWarningName, expected: true},
-        "no locker, no key":                   {message: tickDedupNoLockerWarningMessage, code: TickDedupNoLockerBootWarningName, expected: true},
-        "no locker, its code ignored":         {ignored: []string{TickDedupNoLockerBootWarningName}, message: tickDedupNoLockerWarningMessage, code: TickDedupNoLockerBootWarningName},
-        "no locker, another code":             {ignored: []string{TickDedupLockerNotSharedLeaseBootWarningName}, message: tickDedupNoLockerWarningMessage, code: TickDedupNoLockerBootWarningName, expected: true},
+        "not shared lease, no key":           {locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: BootWarningNameTickDedupLockerNotSharedLease, expected: true},
+        "not shared lease, its code ignored": {ignored: []string{BootWarningNameTickDedupLockerNotSharedLease}, locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: BootWarningNameTickDedupLockerNotSharedLease},
+        "not shared lease, another code":     {ignored: []string{BootWarningNameTickDedupNoLocker}, locker: newSessionTickLocker(), message: tickDedupLockerNotSharedLeaseWarningMessage, code: BootWarningNameTickDedupLockerNotSharedLease, expected: true},
+        "no locker, no key":                  {message: tickDedupNoLockerWarningMessage, code: BootWarningNameTickDedupNoLocker, expected: true},
+        "no locker, its code ignored":        {ignored: []string{BootWarningNameTickDedupNoLocker}, message: tickDedupNoLockerWarningMessage, code: BootWarningNameTickDedupNoLocker},
+        "no locker, another code":            {ignored: []string{BootWarningNameTickDedupLockerNotSharedLease}, message: tickDedupNoLockerWarningMessage, code: BootWarningNameTickDedupNoLocker, expected: true},
     } {
         captured := &capturingRunnerLogger{}
         runtimeInstance := newTickDedupWarningRuntime(captured, nil, testCase.ignored)
@@ -1240,7 +1240,7 @@ func TestRunnerCommand_ALockerThatCannotBeAskedAtRunIsAskedAgainAtTheFirstTickTh
     _, _ = dispatchMinute(t, runner, runtimeInstance, tickDedupMinute.Add(time.Minute))
 
     record, found := captured.recordByMessageProbe(tickDedupLockerAskFailedWarningMessage)
-    if false == found || 1 != countRecordsByMessage(captured, tickDedupLockerAskFailedWarningMessage) || TickDedupLockerAskFailedBootWarningName != record.context[applicationcontract.BootWarningContextKey] || fmt.Sprintf("%T", locker) != record.context["locker"] || false == strings.Contains(fmt.Sprint(record.context), "not up yet") {
+    if false == found || 1 != countRecordsByMessage(captured, tickDedupLockerAskFailedWarningMessage) || BootWarningNameTickDedupLockerAskFailed != record.context[applicationcontract.BootWarningContextKey] || fmt.Sprintf("%T", locker) != record.context["locker"] || false == strings.Contains(fmt.Sprint(record.context), "not up yet") {
         t.Fatalf("expected one coded ask-failed warning naming the locker and the cause, got %v", captured.entries)
     }
 
@@ -1251,10 +1251,10 @@ func TestRunnerCommand_ALockerThatCannotBeAskedAtRunIsAskedAgainAtTheFirstTickTh
 
 func TestRunnerCommand_TheReAskHappensOnceAndFollowsTheNormalRule(t *testing.T) {
     for name, testCase := range map[string]struct {
-        locker     *sharedLeaseTickLocker
-        notShared  int
-        askFailed  int
-        totalAsks  int64
+        locker    *sharedLeaseTickLocker
+        notShared int
+        askFailed int
+        totalAsks int64
     }{
         "the re-ask answers a shared lease": {locker: &sharedLeaseTickLocker{recordingTickLocker: recordingTickLocker{inner: newSessionTickLocker()}, failedAsks: 1, shared: true}, notShared: 0, askFailed: 1, totalAsks: 2},
         "the re-ask fails too":              {locker: &sharedLeaseTickLocker{recordingTickLocker: recordingTickLocker{inner: newSessionTickLocker()}, failedAsks: 5}, notShared: 0, askFailed: 1, totalAsks: 2},

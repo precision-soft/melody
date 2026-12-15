@@ -49,7 +49,7 @@ func TestResolveDatabase_UnknownManagerReturnsErrorInsteadOfPanic(t *testing.T) 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -119,7 +119,7 @@ func resolveWithOptions(t *testing.T, config CommandConfig, flagValue string) st
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        config.ManagerRegistryServiceId,
+        config.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -284,7 +284,7 @@ func TestResolveDatabase_PrefersTheDedicatedMigrationConnection(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -421,7 +421,7 @@ func TestResolveDatabase_TheReleaseEndsTheDedicatedMigrationConnection(t *testin
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -495,7 +495,7 @@ func TestResolveDatabase_TheReleaseReportsAFailedClose(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -583,7 +583,7 @@ func TestResolveDatabase_TheSuccessfulReleaseIsSilent(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -729,7 +729,7 @@ func TestNewMigrateCommand_LeftOutOptionsTakeTheDefaults(t *testing.T) {
         t.Fatalf("expected the default prefix, got %q", command.Name())
     }
 
-    if DefaultManagerRegistryServiceId != command.base.config.ManagerRegistryServiceId || DefaultManagerFlagName != command.base.config.ManagerFlagName {
+    if DefaultManagerRegistryServiceName != command.base.config.ManagerRegistryServiceName || DefaultManagerFlagName != command.base.config.ManagerFlagName {
         t.Fatalf("expected the default registry service id and manager flag, got %+v", command.base.config)
     }
 }
@@ -753,7 +753,7 @@ func TestResolveDatabase_ACancelledRunRefusesBeforeTheDial(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        options.ManagerRegistryServiceId,
+        options.ManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },

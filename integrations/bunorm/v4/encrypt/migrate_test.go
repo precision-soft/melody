@@ -25,7 +25,7 @@ import (
 
 func TestEncryptTransform_DeterministicProducesSearchableCiphertext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     deterministic, transformErr := migrator.encryptTransform(TableSpecification{Deterministic: true})("alice@example.com")
@@ -47,7 +47,7 @@ func TestEncryptTransform_DeterministicProducesSearchableCiphertext(t *testing.T
 
 func TestEncryptTransform_DeterministicConvertsAnAlreadyRandomizedValue(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     randomized, randomizedErr := cipher.Encrypt("alice@example.com", EncryptOptions{KeyId: "v2"})
@@ -74,7 +74,7 @@ func TestEncryptTransform_DeterministicConvertsAnAlreadyRandomizedValue(t *testi
 
 func TestEncryptTransform_DeterministicKeepsTheKeyTheValueCarries(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     randomizedUnderRetiredKey, randomizedErr := cipher.Encrypt("alice@example.com", EncryptOptions{KeyId: "v1"})
@@ -103,7 +103,7 @@ func TestEncryptTransform_DeterministicKeepsTheKeyTheValueCarries(t *testing.T) 
 
 func TestEncryptTransform_DeterministicIsIdempotent(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     transform := migrator.encryptTransform(TableSpecification{Deterministic: true})
@@ -125,10 +125,10 @@ func TestEncryptTransform_DeterministicIsIdempotent(t *testing.T) {
 
 func TestEncryptTransform_StopsOnAStoredValueThatNoLongerDecrypts(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
-    foreign, foreignErr := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v9", Keys: map[string][]byte{"v9": newKey(9)}})).Encrypt("alice@example.com", EncryptOptions{})
+    foreign, foreignErr := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v9", Keys: map[string][]byte{"v9": newKey(9)}}), CipherConfig{}).Encrypt("alice@example.com", EncryptOptions{})
     if nil != foreignErr {
         t.Fatalf("foreign encrypt: %v", foreignErr)
     }
@@ -147,7 +147,7 @@ func TestEncryptTransform_StopsOnAStoredValueThatNoLongerDecrypts(t *testing.T) 
 
 func TestReencryptTransform_ConvertsRandomizedSameKeyValueToDeterministic(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     randomizedUnderTarget, _ := cipher.Encrypt("alice@example.com", EncryptOptions{KeyId: "v2"})
@@ -177,7 +177,7 @@ func TestReencryptTransform_ConvertsRandomizedSameKeyValueToDeterministic(t *tes
 
 func TestReencryptTransform_RandomizedSameKeyRewritesDeterministicValue(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     deterministicUnderTarget, _ := cipher.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v2"})
@@ -201,7 +201,7 @@ func TestReencryptTransform_RandomizedSameKeyRewritesDeterministicValue(t *testi
 }
 
 func TestReencryptTransform_AKeyChangeKeepsADeterministicSealDeterministic(t *testing.T) {
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     deterministicUnderV1, _ := cipher.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
@@ -221,7 +221,7 @@ func TestReencryptTransform_AKeyChangeKeepsADeterministicSealDeterministic(t *te
 }
 
 func TestReencryptTransform_AKeyChangeKeepsARandomSealRandom(t *testing.T) {
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     randomUnderV1, _ := cipher.Encrypt("alice@example.com", EncryptOptions{KeyId: "v1"})
@@ -245,7 +245,7 @@ func TestReencryptTransform_AKeyChangeKeepsARandomSealRandom(t *testing.T) {
 }
 
 func TestReencryptTransform_AKeyChangeThroughAForeignCipherKeepsTheMode(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     migrator := &Migrator{cipher: wrappedCipher{Cipher: packageCipher}}
 
     deterministicUnderV1, _ := packageCipher.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
@@ -274,7 +274,7 @@ func TestReencryptTransform_AKeyChangeThroughAForeignCipherKeepsTheMode(t *testi
 }
 
 func TestMigrator_AForeignCipherSealsUnderTheKeyTheRunNamesNotTheCurrentOne(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2), "v3": newKey(3)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2), "v3": newKey(3)}}), CipherConfig{})
     migrator := &Migrator{cipher: wrappedCipher{Cipher: packageCipher}}
 
     randomUnderV2, _ := packageCipher.Encrypt("alice@example.com", EncryptOptions{KeyId: "v2"})
@@ -466,7 +466,7 @@ func newStubMigrator(t *testing.T, driverName string, rowsAffected int64) *Migra
 
     return &Migrator{
         database: bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher:   NewCipher(provider),
+        cipher:   NewCipher(provider, CipherConfig{}),
     }
 }
 
@@ -489,7 +489,7 @@ func newRecordingStubMigrator(t *testing.T, driverName string, rowsAffected int6
 
     return &Migrator{
         database: bun.NewDB(sqlDatabase, mysqldialect.New()),
-        cipher:   NewCipher(provider),
+        cipher:   NewCipher(provider, CipherConfig{}),
     }, stub
 }
 
@@ -562,7 +562,7 @@ func TestApplyRow_GuardsThePreImageOnBytesRatherThanTheColumnCollation(t *testin
 }
 
 func TestSealedProbeLength_PinsTheExpansionAVarchar255StopsFitting(t *testing.T) {
-    migrator := &Migrator{cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))}
+    migrator := &Migrator{cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})}
 
     cases := []struct {
         plaintextByteLength int
@@ -590,7 +590,7 @@ func TestSealedProbeLength_MeasuresUnderTheKeyIdTheRunWillSealWith(t *testing.T)
     migrator := &Migrator{cipher: NewCipher(NewStaticKeyProvider(KeyRing{
         CurrentKeyId: "v1",
         Keys:         map[string][]byte{"v1": newKey(1), "2026-07-rotated": newKey(2)},
-    }))}
+    }), CipherConfig{})}
 
     current, currentErr := migrator.sealedProbeLength(100, "")
     if nil != currentErr {
@@ -643,7 +643,7 @@ func TestLongestUnsealedLength_ExcludesValuesThatAreAlreadySealed(t *testing.T) 
 
 func TestSealedProbeLength_AgreesWithASealOfTheFullPlaintext(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}})
-    cipher := NewCipher(provider)
+    cipher := NewCipher(provider, CipherConfig{})
     migrator := &Migrator{cipher: cipher}
 
     for _, keyId := range []string{"", "v1", "v2"} {
@@ -681,7 +681,7 @@ func TestSealedProbeLength_AgreesWithASealOfTheFullPlaintext(t *testing.T) {
 
 func TestSealedProbeLength_AnswersAHugeWidthWithoutAllocatingIt(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": newKey(2)}})
-    migrator := &Migrator{cipher: NewCipher(provider)}
+    migrator := &Migrator{cipher: NewCipher(provider, CipherConfig{})}
 
     computed, computedErr := migrator.sealedProbeLength(512*1024*1024, "")
     if nil != computedErr {
@@ -695,7 +695,7 @@ func TestSealedProbeLength_AnswersAHugeWidthWithoutAllocatingIt(t *testing.T) {
 
 func TestMigrator_SizesTheColumnUnderTheTargetKey(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "rotation-target-v2": newKey(2)}})
-    migrator := &Migrator{cipher: NewCipher(provider)}
+    migrator := &Migrator{cipher: NewCipher(provider, CipherConfig{})}
 
     for keyId, expectedKeyId := range map[string]string{"rotation-target-v2": "rotation-target-v2", "": "v1"} {
         computed, computedErr := migrator.sealedProbeLength(10, keyId)
@@ -1054,7 +1054,7 @@ func TestEncryptMigrate_ConcurrentNormalisationIsSkippedUnderTheDefaultCollation
         }
 
         cipher := &normalisingCipher{
-            Cipher:      NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}})),
+            Cipher:      NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{}),
             ctx:         ctx,
             database:    database,
             table:       table,
@@ -1122,7 +1122,7 @@ func TestEncryptMigrate_ACancellationOnTheCharsetLookupIsAnInterruption(t *testi
     defer sqlDb.Close()
 
     database := bun.NewDB(sqlDb, mysqldialect.New())
-    migrator := NewMigrator(database, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}})))
+    migrator := NewMigrator(database, NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{}))
 
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
@@ -1219,7 +1219,7 @@ func TestEncryptMigrate_RefusesATargetColumnTooNarrowForTheCiphertext(t *testing
     }
     defer database.ExecContext(ctx, "SET SESSION sql_mode = DEFAULT")
 
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     migrator := NewMigrator(database, cipher)
 
     specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}}
@@ -1334,7 +1334,7 @@ func TestEncryptMigrate_RefusesARotationToALongerKeyId(t *testing.T) {
     cipher := NewCipher(NewStaticKeyProvider(KeyRing{
         CurrentKeyId: "v1",
         Keys:         map[string][]byte{"v1": newRampKey(), targetKeyId: rotationKey},
-    }))
+    }), CipherConfig{})
 
     plaintext := strings.Repeat("s", 100)
 
@@ -1605,14 +1605,14 @@ func TestEncryptTransform_DeterministicReRunKeepsASealStoredAsDataAsData(t *test
 }
 
 func TestMigrate_RefusesASealStoredAsDataThroughAForeignCipher(t *testing.T) {
-    sealingCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    sealingCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     sealStoredAsData, sealErr := sealingCipher.Encrypt("another account's iban", EncryptOptions{})
     if nil != sealErr {
         t.Fatalf("seal: %v", sealErr)
     }
 
-    migrator := &Migrator{cipher: NewFakeCipher()}
+    migrator := &Migrator{cipher: newFakeCipher()}
 
     transforms := map[string]func(string) (string, error){
         "rotation of a random column":        migrator.reencryptTransform(TableSpecification{Deterministic: false}, "v2"),
@@ -1642,7 +1642,7 @@ func TestMigrate_RefusesASealStoredAsDataThroughAForeignCipher(t *testing.T) {
 }
 
 func TestMigrate_RefusesAMarkerFamilyPlaintextThroughAWrappedCipher(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
 
     stored, sealErr := packageCipher.Encrypt("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{})
     if nil != sealErr {
@@ -1835,7 +1835,7 @@ func TestMigrateDecrypt_StopsOnAnUnknownSealFormatThroughAPassThroughCipher(t *t
     migrator, stub := newScriptedMigrator(t, []scriptedSqlResponse{
         {fragment: "ORDER BY", columns: []string{"id", "notes"}, rows: [][]driver.Value{{"7", "<ENC>\x00gcm9\x00v1:zzz"}}},
     })
-    migrator.cipher = NewFakeCipher()
+    migrator.cipher = newFakeCipher()
 
     _, runErr := migrator.MigrateDecrypt(testRuntime(), TableSpecification{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}})
     if nil == runErr || false == exception.ChainIs(runErr, ErrSealFormatUnknown) {
@@ -1976,7 +1976,7 @@ func TestEncryptMigrate_SealsALatin1ColumnAndMeasuresItInConnectionBytes(t *test
     defer sqlDb.Close()
 
     database := bun.NewDB(sqlDb, mysqldialect.New())
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     migrator := NewMigrator(database, cipher)
 
     for _, charset := range []string{"latin1", "utf8mb4"} {
@@ -2591,7 +2591,7 @@ func TestMigrator_ABoundSpecOverTheFakeCipherIsTheIdentity(t *testing.T) {
     for door, run := range migrateModeRuns {
         t.Run(door, func(t *testing.T) {
             migrator, stub := newScriptedMigrator(t, scriptedNotesTable([][]driver.Value{{"1", "plain"}}))
-            migrator.cipher = NewFakeCipher()
+            migrator.cipher = newFakeCipher()
 
             if _, runErr := run(migrator, boundNotesSpec(false, false)); nil != runErr {
                 t.Fatalf("unexpected run error: %v", runErr)
@@ -2603,7 +2603,7 @@ func TestMigrator_ABoundSpecOverTheFakeCipherIsTheIdentity(t *testing.T) {
 }
 
 func TestMigrator_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
-    migrator := NewMigrator(newMysqlDatabase(), NewFakeCipher())
+    migrator := NewMigrator(newMysqlDatabase(), newFakeCipher())
     specification := TableSpecification{}
 
     _, encryptErr := migrator.MigrateEncrypt(nil, specification)
@@ -2620,7 +2620,7 @@ func TestMigrator_EveryDoorRefusesAnAbsentRuntime(t *testing.T) {
 }
 
 func TestMigrator_ADecoratedCipherMigratesARowWhoseValueIsMarkerShaped(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
 
     stored, sealErr := packageCipher.Encrypt("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{})
     if nil != sealErr {
@@ -2655,7 +2655,7 @@ func TestMigrator_ADecoratedCipherMigratesARowWhoseValueIsMarkerShaped(t *testin
 }
 
 func TestMigrator_ADecoratedCipherRotatesAndConvertsThroughTheDecorator(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
 
     randomStored, randomErr := packageCipher.Encrypt("alice@example.com", EncryptOptions{})
     if nil != randomErr {
@@ -2712,7 +2712,7 @@ func TestMigrator_ADecoratedCipherRotatesAndConvertsThroughTheDecorator(t *testi
 }
 
 func TestMigrator_RowsRotatedThroughATransformingDecoratorReadBackThroughIt(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
     decorator := &transformingCipher{inner: packageCipher}
     migrator := &Migrator{cipher: decorator}
 
@@ -2747,7 +2747,7 @@ func TestMigrator_RowsRotatedThroughATransformingDecoratorReadBackThroughIt(t *t
 }
 
 func TestMigrator_AChainMalformedAfterConstructionAnswersItsOwnRefusal(t *testing.T) {
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
 
     stored, sealErr := packageCipher.Encrypt("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{})
     if nil != sealErr {
@@ -2798,8 +2798,8 @@ func (instance *tenantSwitchingCipher) Unwrap() Cipher {
 }
 
 func TestMigrator_ASealTheUnwrappedCipherCannotOpenKeepsTheModeTheOuterCipherReads(t *testing.T) {
-    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
-    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}))
+    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
+    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}), CipherConfig{})
 
     deterministicUnderV1, v1Err := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
     deterministicUnderV2, v2Err := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v2"})
@@ -2831,8 +2831,8 @@ func TestMigrator_ASealTheUnwrappedCipherCannotOpenKeepsTheModeTheOuterCipherRea
 }
 
 func TestMigrator_ASealWhoseModeCannotBeReadIsRefusedNamingItsKey(t *testing.T) {
-    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}))
-    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}))
+    tenantA := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1), "v2": newKey(2)}}), CipherConfig{})
+    tenantB := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(3), "v2": newKey(4)}}), CipherConfig{})
 
     ordinary, ordinaryErr := tenantB.EncryptDeterministic("alice@example.com", EncryptOptions{KeyId: "v1"})
     markerShaped, markerErr := tenantB.EncryptDeterministic("<ENC>\x00gcm9\x00v1:zzz", EncryptOptions{KeyId: "v1"})
@@ -2900,7 +2900,7 @@ func TestMigrator_OnMySql_ResumesFromTheCursorAfterAnInterruptedRun(t *testing.T
     plaintexts := []string{"alpha", "o'neil", `back\slash`, "ünïcödé ✓", "omega", "last"}
     database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL)", plaintexts)
 
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     remaining := 4
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
@@ -2949,7 +2949,7 @@ func TestMigrator_OnMySql_AWriteTheServerRefusesLeavesItsRowAndTheRestSealedAndW
     table := "migrate_refused_write_probe"
     database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id BIGINT NOT NULL PRIMARY KEY, secret TEXT NOT NULL, CONSTRAINT "+table+"_forbidden CHECK (secret <> 'forbidden'))", []string{"alpha", "forbidden-not", "omega"})
 
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     migrator := NewMigrator(database, cipherInstance)
     specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}}
 
@@ -2995,7 +2995,7 @@ func TestMigrator_OnMySql_AWriteTheServerRefusesLeavesItsRowAndTheRestSealedAndW
 func TestMigrator_OnMySql_PagesABinaryKeyByItsBytes(t *testing.T) {
     table := "migrate_binary_key_probe"
     database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id VARBINARY(16) NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
 
     keys := [][]byte{[]byte(`\377`), []byte(`\\`), []byte(`\\a`), []byte("]"), []byte("a"), []byte("a\x00"), {0x01}, {0x80}, {0x81}, {0xc3, 0x28}, {0xff, 0xfe}}
     for index, key := range keys {
@@ -3063,7 +3063,7 @@ func TestMigrator_OnMySql_PagesADecimalKeyPastTheDoublePrecision(t *testing.T) {
 
             table := "migrate_decimal_key_probe_" + name
             database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id "+definition.columnType+" NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
-            packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+            packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
 
             for index, key := range definition.keys {
                 if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", key, "plain-"+strconv.Itoa(index)); nil != insertErr {
@@ -3112,7 +3112,7 @@ func TestMigrator_OnMySql_RefusesABinaryPagingKeyWhenTheClientAndConnectionChara
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer cancel()
 
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
     _, encryptErr := NewMigrator(bun.NewDB(splitDb, mysqldialect.New()), packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification)
     if nil == encryptErr {
@@ -3160,7 +3160,7 @@ func TestMigrator_OnMySql_RefusesATextPagingKeyWhenTheClientAndConnectionCharact
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
     defer cancel()
 
-    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
     _, encryptErr := NewMigrator(bun.NewDB(splitDb, mysqldialect.New()), packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification)
     if nil == encryptErr {
@@ -3185,7 +3185,7 @@ func TestMigrator_OnMySql_RefusesATextPagingKeyWhenTheClientAndConnectionCharact
 }
 
 func TestMigrator_RandomizeIsRefusedBesideDeterministicAndOutsideAReencryptBeforeAnyQuery(t *testing.T) {
-    migrator := &Migrator{cipher: NewFakeCipher()}
+    migrator := &Migrator{cipher: newFakeCipher()}
 
     for name, run := range map[string]func() (migrateStats, error){
         "beside deterministic": func() (migrateStats, error) {

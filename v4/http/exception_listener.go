@@ -46,9 +46,8 @@ func builtInExceptionListener(runtimeInstance containercontract.Runtime, eventVa
     }
 
     if nil != runtimeInstance {
-        if loggerInstance := logging.LoggerFromRuntime(runtimeInstance); nil != loggerInstance {
-            exceptionEvent.err = recordExceptionOccurrence(loggerInstance, exceptionEvent.Request(), exceptionEvent.Err())
-        }
+        loggerInstance := logging.LoggerFromRuntime(runtimeInstance)
+        exceptionEvent.err = recordExceptionOccurrence(loggerInstance, exceptionEvent.Request(), exceptionEvent.Err())
     }
 
     exceptionEvent.SetResponse(

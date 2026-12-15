@@ -1,6 +1,7 @@
 package config
 
 import (
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -8,11 +9,8 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* BootWarning is one hazard the compiled declaration admits; the application writes each into the configured journal once, at the boot */
-type BootWarning = internal.BootWarning
-
-func compileBootWarnings(compiled *security.CompiledConfiguration, global GlobalConfig, firewalls []firewallDeclaration) []BootWarning {
-    warnings := make([]BootWarning, 0)
+func compileBootWarnings(compiled *security.CompiledConfiguration, global GlobalConfig, firewalls []firewallDeclaration) []applicationcontract.BootWarning {
+    warnings := make([]applicationcontract.BootWarning, 0)
 
     if nil == compiled {
         return warnings
@@ -26,8 +24,8 @@ func compileBootWarnings(compiled *security.CompiledConfiguration, global Global
     return warnings
 }
 
-func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclaration) []BootWarning {
-    warnings := make([]BootWarning, 0)
+func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclaration) []applicationcontract.BootWarning {
+    warnings := make([]applicationcontract.BootWarning, 0)
 
     for _, firewall := range firewalls {
         if "" == firewall.config.Login.Path || security.CsrfModeDisabled != effectiveCsrf(global, firewall).Mode {
@@ -39,7 +37,7 @@ func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclarat
             declaredBy = "firewall"
         }
 
-        warnings = append(warnings, BootWarning{
+        warnings = append(warnings, applicationcontract.BootWarning{
             Name:    internal.BootWarningNameCsrfDisabledOnLoginFirewall,
             Message: "a firewall that signs users in checks no request for cross-site forgery",
             Context: loggingcontract.Context{
@@ -53,8 +51,8 @@ func csrfDisabledLoginWarnings(global GlobalConfig, firewalls []firewallDeclarat
 }
 
 /* the compiler wraps the role voters of the framework's decision manager alone */
-func roleHierarchyNotAppliedWarnings(firewalls []*security.CompiledFirewall) []BootWarning {
-    warnings := make([]BootWarning, 0)
+func roleHierarchyNotAppliedWarnings(firewalls []*security.CompiledFirewall) []applicationcontract.BootWarning {
+    warnings := make([]applicationcontract.BootWarning, 0)
 
     for _, firewall := range firewalls {
         if nil == firewall || nil == firewall.RoleHierarchy() || true == exception.IsNil(firewall.AccessDecisionManager()) {
@@ -70,7 +68,7 @@ func roleHierarchyNotAppliedWarnings(firewalls []*security.CompiledFirewall) []B
             reason = "noRoleVoter"
         }
 
-        warnings = append(warnings, BootWarning{
+        warnings = append(warnings, applicationcontract.BootWarning{
             Name:    internal.BootWarningNameRoleHierarchyNotApplied,
             Message: "a firewall declares a role hierarchy its access control does not apply: its decision manager is the application's own, or holds no role voter, so access rules decide on the token's roles as they are, while IsGranted and the switch user check still expand them",
             Context: loggingcontract.Context{
@@ -94,8 +92,8 @@ func holdsRoleHierarchyVoter(decisionManager *security.AccessDecisionManager) bo
 }
 
 /* attributeOutsideRolePrefixWarnings names every rule attribute of a firewall whose role voters judge none of it: a role spelled without the prefix is then decided by the other voters alone, or refused by all */
-func attributeOutsideRolePrefixWarnings(firewalls []*security.CompiledFirewall) []BootWarning {
-    warnings := make([]BootWarning, 0)
+func attributeOutsideRolePrefixWarnings(firewalls []*security.CompiledFirewall) []applicationcontract.BootWarning {
+    warnings := make([]applicationcontract.BootWarning, 0)
 
     for _, firewall := range firewalls {
         if nil == firewall || nil == firewall.AccessControl() || true == exception.IsNil(firewall.AccessDecisionManager()) {
@@ -121,7 +119,7 @@ func attributeOutsideRolePrefixWarnings(firewalls []*security.CompiledFirewall) 
                     decidedBy = "unsupportedWithoutSubject"
                 }
 
-                warnings = append(warnings, BootWarning{
+                warnings = append(warnings, applicationcontract.BootWarning{
                     Name:    internal.BootWarningNameAttributeOutsideRolePrefix,
                     Message: "an access rule attribute is judged by no role voter, since it lacks the voter's role prefix: if it is a role, the other voters alone decide it, or no voter grants it",
                     Context: loggingcontract.Context{

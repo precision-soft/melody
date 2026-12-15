@@ -7,6 +7,7 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -14,7 +15,9 @@ const (
     KernelHttpProfilerListenerPriority = -900
 )
 
-func RegisterKernelHttpProfilerListener(eventDispatcher eventcontract.EventDispatcher) {
+func RegisterKernelHttpProfilerListener(token bootseam.Token, eventDispatcher eventcontract.EventDispatcher) {
+    token.MustBeValid("http.RegisterKernelHttpProfilerListener")
+
     eventDispatcher.AddListener(
         kernelcontract.EventKernelResponse,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {

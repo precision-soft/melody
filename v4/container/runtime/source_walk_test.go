@@ -399,8 +399,8 @@ func TestRuntimeHeldResolverCalls_FindsEachSpelling(t *testing.T) {
 func probe(runtimeInstance Runtime, request Request, list []Runtime) {
     _ = config.ConfigMustFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
     _, _ = container.FromResolver[Configuration](
-        request.RuntimeInstance().Context(),
-        request.RuntimeInstance().Scope(),
+        request.Runtime().Context(),
+        request.Runtime().Scope(),
         name,
     )
     _ = container.FromResolver[[]Foo](runtimeInstance.Context(), runtimeInstance.Scope(), name)

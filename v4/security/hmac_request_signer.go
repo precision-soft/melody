@@ -1,6 +1,7 @@
 package security
 
 import (
+    nethttp "net/http"
     "strings"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -38,21 +39,21 @@ type HmacRequestSigner struct {
 func (instance *HmacRequestSigner) SignRequest(
     runtimeInstance containercontract.Runtime,
     request httpclientcontract.SignableRequest,
-) (httpclientcontract.SignedHeader, error) {
+) (httpclientcontract.SignedRequest, error) {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "security.HmacRequestSigner.SignRequest"); nil != runtimeErr {
-        return httpclientcontract.SignedHeader{}, runtimeErr
+        return httpclientcontract.SignedRequest{}, runtimeErr
     }
 
     signedPath, unsignableErr := signedHmacPath(request.Path)
     if nil != unsignableErr {
-        return httpclientcontract.SignedHeader{}, unsignableErr
+        return httpclientcontract.SignedRequest{}, unsignableErr
     }
 
     var actor securitycontract.Actor
     if nil != instance.actor {
         resolvedActor, actorErr := instance.actor(runtimeInstance)
         if nil != actorErr {
-            return httpclientcontract.SignedHeader{}, actorErr
+            return httpclientcontract.SignedRequest{}, actorErr
         }
 
         if false == exception.IsNil(resolvedActor) {
@@ -62,10 +63,10 @@ func (instance *HmacRequestSigner) SignRequest(
 
     value, signErr := instance.signer.Sign(runtimeInstance, request.Method, signedPath, request.Body, SignOptions{Actor: actor})
     if nil != signErr {
-        return httpclientcontract.SignedHeader{}, signErr
+        return httpclientcontract.SignedRequest{}, signErr
     }
 
-    return httpclientcontract.SignedHeader{Name: instance.signer.HeaderName(), Value: value}, nil
+    return httpclientcontract.SignedRequest{Headers: nethttp.Header{nethttp.CanonicalHeaderKey(instance.signer.HeaderName()): {value}}}, nil
 }
 
 var _ httpclientcontract.RequestSigner = (*HmacRequestSigner)(nil)

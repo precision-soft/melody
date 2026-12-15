@@ -191,14 +191,14 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
     unusedDirectiveBinds := make([]string, 0)
 
     /* two constructors under one container key would panic at boot, so the collision is refused at generation naming both sites */
-    registrationSites := make(map[string]*Constructor)
+    registrationSites := make(map[string]*scannedConstructor)
 
     /* a scoped registration sharing an identity needs ReplacesContainerService, so the scoped render waits for the whole set */
     containerIdentityKeys := make(map[string]bool)
     pendingScoped := make([]pendingScopedProvider, 0)
 
     packageBindings := request.BindSet.Packages()
-    scanResults := make([]*ScanResult, 0, len(packageBindings))
+    scanResults := make([]*scanOutcome, 0, len(packageBindings))
     for _, packageBinding := range packageBindings {
         /* an empty import path renders an import of "", and an empty directory scans the whole project tree as one package */
         if "" == packageBinding.ImportPath() || "" == packageBinding.Directory() {
@@ -212,7 +212,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
             )
         }
 
-        scanResult, scanErr := Scan(ScanRequest{ProjectDirectory: request.ProjectDirectory, PackageBinding: packageBinding, BuildTags: buildTags})
+        scanResult, scanErr := scanBinding(scanRequest{ProjectDirectory: request.ProjectDirectory, PackageBinding: packageBinding, BuildTags: buildTags})
         if nil != scanErr {
             return "", nil, scanErr
         }
@@ -337,7 +337,7 @@ func Generate(request *GenerateRequest) (string, *GenerateReport, error) {
 const renderedSourceDiagnosticBytes = 4096
 
 /* a scoped registration deliberately shadows the container one */
-func registrationKeysFor(constructor *Constructor) []string {
+func registrationKeysFor(constructor *scannedConstructor) []string {
     lifetime := "container"
     if true == constructor.IsScoped {
         lifetime = "scoped"
@@ -352,7 +352,7 @@ func registrationKeysFor(constructor *Constructor) []string {
 }
 
 /* the returned type is always claimed, since the container's default option registers it strictly */
-func serviceIdentityKeys(constructor *Constructor) []string {
+func serviceIdentityKeys(constructor *scannedConstructor) []string {
     keys := make([]string, 0, 2)
 
     if "" != constructor.ServiceNameIdentifier {
@@ -363,7 +363,7 @@ func serviceIdentityKeys(constructor *Constructor) []string {
 }
 
 /* serviceTypeIdentityKey keys the returned type, import path and bare name, canonicalized as the container's canonicalServiceType does: T and *T both register as *T, so a package declaring `func() Foo` and `func() *Foo` fails at generation. */
-func serviceTypeIdentityKey(constructor *Constructor) string {
+func serviceTypeIdentityKey(constructor *scannedConstructor) string {
     typeName := constructor.ReturnType.Expression
 
     for true == strings.HasPrefix(typeName, "*") {
@@ -379,13 +379,13 @@ func serviceTypeIdentityKey(constructor *Constructor) string {
 }
 
 type resolvedArgument struct {
-    argument      *Argument
+    argument      *constructorArgument
     parameterName string
     variableName  string
 }
 
 type pendingScopedProvider struct {
-    constructor       *Constructor
+    constructor       *scannedConstructor
     resolvedArguments []*resolvedArgument
 }
 
@@ -398,7 +398,7 @@ var viewTypes = map[string]bool{
     "github.com/precision-soft/melody/v4/storage.Bound":             true,
 }
 
-func isViewType(typeReference *TypeReference) bool {
+func isViewType(typeReference *referencedType) bool {
     if nil == typeReference {
         return false
     }
@@ -430,7 +430,7 @@ var keptResolutionTypes = map[string]bool{
 }
 
 /* refuseLifetime refuses what a constructor not declared scoped would keep of the resolution that built it, and a keeps-context directive that admits nothing */
-func refuseLifetime(constructor *Constructor) error {
+func refuseLifetime(constructor *scannedConstructor) error {
     for _, argument := range constructor.Arguments {
         if true == argument.Type.IsPointer && true == isNamedType(argument.Type, "context", "Context") {
             return lifetimeRefusal("a pointer to a context cannot be resolved: take context.Context", "", constructor, argument, nil)
@@ -456,7 +456,7 @@ func refuseLifetime(constructor *Constructor) error {
         }
     }
 
-    var keptField *FieldReference
+    var keptField *fieldReference
     if true == takesResolution {
         for _, field := range constructor.ReturnFields {
             if true == keptResolutionTypes[structKey(field.Type)] {
@@ -483,8 +483,8 @@ func refuseLifetime(constructor *Constructor) error {
 }
 
 /* a constructor may return a struct another binding of the set declares: its fields are attached from every scanned package, so the kept-context refusal reads them too */
-func attachReturnFieldsAcrossBindings(scanResults []*ScanResult) {
-    structFields := make(map[string][]*FieldReference)
+func attachReturnFieldsAcrossBindings(scanResults []*scanOutcome) {
+    structFields := make(map[string][]*fieldReference)
     for _, scanResult := range scanResults {
         for key, fields := range scanResult.structFields {
             structFields[key] = fields
@@ -501,7 +501,7 @@ func attachReturnFieldsAcrossBindings(scanResults []*ScanResult) {
 }
 
 /* lifetimeRefusal names the door that admits the refused shape, none where no door does */
-func lifetimeRefusal(message string, door string, constructor *Constructor, argument *Argument, field *FieldReference) error {
+func lifetimeRefusal(message string, door string, constructor *scannedConstructor, argument *constructorArgument, field *fieldReference) error {
     context := map[string]any{
         "constructor": constructor.Name,
         "file":        constructor.File,
@@ -526,7 +526,7 @@ func lifetimeRefusal(message string, door string, constructor *Constructor, argu
 }
 
 func resolveArguments(
-    constructor *Constructor,
+    constructor *scannedConstructor,
     packageBinding *PackageBinding,
     request *GenerateRequest,
     usedBinds map[string]bool,
@@ -633,7 +633,7 @@ func resolveArguments(
 }
 
 /* qualifiedConstructorName names a constructor by its import path and its name, so two constructors of one name in two packages are told apart in a report */
-func qualifiedConstructorName(constructor *Constructor) string {
+func qualifiedConstructorName(constructor *scannedConstructor) string {
     if "" == constructor.ImportPath {
         return constructor.Name
     }
@@ -650,7 +650,7 @@ const (
 )
 
 func lookupBind(
-    constructor *Constructor,
+    constructor *scannedConstructor,
     packageBinding *PackageBinding,
     bindSet *BindSet,
     argumentName string,

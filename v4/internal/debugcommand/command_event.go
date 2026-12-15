@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "fmt"
@@ -8,6 +8,7 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/event"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
 )
@@ -33,11 +34,8 @@ type EventCommand struct {
     deferredListenerProvider DeferredListenerProvider
 }
 
-/* EventCommandName is the name the command registers under */
-const EventCommandName = "debug:events"
-
 func (instance *EventCommand) Name() string {
-    return EventCommandName
+    return debug.EventCommandName
 }
 
 func (instance *EventCommand) Description() string {
@@ -64,7 +62,7 @@ func (instance *EventCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )

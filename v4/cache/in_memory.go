@@ -24,7 +24,7 @@ import (
 
 type lruEntry struct {
     key         string
-    item        *Item
+    item        *memoryEntry
     listElement *list.Element
     /* the last promotion, not the last read, which keeps reads off the exclusive lock */
     lastPromotedAtNano atomic.Int64
@@ -871,10 +871,10 @@ func (instance *InMemoryBackend) saveItemLocked(
         instance.evictOneLocked(now)
     }
 
-    item := NewItem(
+    item := newMemoryEntry(
         key,
         payload,
-        ItemConfig{
+        memoryEntryConfig{
             CreatedAt: now,
             ExpiresAt: expiresAt,
         },
@@ -937,7 +937,7 @@ func (instance *InMemoryBackend) evictOneLocked(now time.Time) {
     instance.deleteLocked(key)
 }
 
-func (instance *InMemoryBackend) isExpiredAt(item *Item, now time.Time) bool {
+func (instance *InMemoryBackend) isExpiredAt(item *memoryEntry, now time.Time) bool {
     if nil == item {
         return true
     }

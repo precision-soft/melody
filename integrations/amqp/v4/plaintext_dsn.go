@@ -18,8 +18,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* PlaintextDsnBootWarningName is the code of the warning a connection opened over an amqp dsn off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
-const PlaintextDsnBootWarningName = "amqp.plaintextDsn"
+/* BootWarningNamePlaintextDsn is the code of the warning a connection opened over an amqp dsn off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+const BootWarningNamePlaintextDsn = "amqp.plaintextDsn"
 
 const plaintextDsnWarningMessage = "amqp dsn is plain amqp off this machine: credentials and messages cross the network in clear; use an amqps dsn, with ProviderConfig.TlsConfig for a private authority"
 
@@ -73,7 +73,7 @@ func plaintextJournalOf(runtimeInstance containercontract.Runtime) *plaintextJou
     }
 
     configuration, configurationErr := config.ConfigFromRuntime(runtimeInstance)
-    ignored := nil == configurationErr && false == exception.IsNil(configuration) && false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), PlaintextDsnBootWarningName)
+    ignored := nil == configurationErr && false == exception.IsNil(configuration) && false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), BootWarningNamePlaintextDsn)
 
     return &plaintextJournal{logger: logger, ignored: ignored}
 }
@@ -108,7 +108,7 @@ func (instance *plaintextHostJudge) judge(journal *plaintextJournal, dsn string)
         return
     }
 
-    journal.logger.Warning(plaintextDsnWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: PlaintextDsnBootWarningName, "host": host})
+    journal.logger.Warning(plaintextDsnWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: BootWarningNamePlaintextDsn, "host": host})
 }
 
 /* dialJournalHolder keeps the journal a component hands its dials: the first runtime it served that holds a logger */

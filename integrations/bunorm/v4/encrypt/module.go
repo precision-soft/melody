@@ -107,8 +107,14 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     instance.installed = true
 }
 
-/* RegisterCliCommands builds the module's commands, refusing a fake cipher outside the development environment; see the README. */
-func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+/* RegisterCliCommands registers the module's commands, refusing a fake cipher outside the development environment; see the README. */
+func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    for _, command := range instance.cliCommands(kernelInstance) {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
+}
+
+func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     instance.validateConfig()
     instance.refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInstance)
 
@@ -423,7 +429,7 @@ func (instance *Module) buildCommand(
         return resolved, nil
     }
 
-    return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseResolver: databaseResolver, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
+    return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseFactory: databaseResolver, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
 }
 
 func (instance *Module) sealBindingsOf(cipherName string) []SealBindingConfig {

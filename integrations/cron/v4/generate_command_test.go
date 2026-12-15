@@ -736,7 +736,7 @@ func TestRunErrorsWhenParameterUserEmptyAndNoFlag(t *testing.T) {
     if false == strings.Contains(err.Error(), "has no user") {
         t.Fatalf("expected error to mention missing user, got: %v", err)
     }
-    if false == strings.Contains(err.Error(), KeyUser) {
+    if false == strings.Contains(err.Error(), UserKey) {
         t.Fatalf("expected error to mention the MELODY_CRON_USER key, got: %v", err)
     }
 }
@@ -2365,12 +2365,10 @@ func dispatchGenerateCommandThroughItsRun(t *testing.T, generateCommand *Generat
 
     var stdout bytes.Buffer
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        generateCommand,
         runtime.NewRun(context.Background(), serviceContainer.NewScope()),
+        generateCommand,
         append([]string{generateCommand.Name()}, arguments...),
-        &stdout,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: &stdout},
     )
 
     return stdout.String(), runErr

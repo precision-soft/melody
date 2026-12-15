@@ -21,7 +21,7 @@ func TestStoredSessionIsLive_AnswersWhatTheStorageHolds(t *testing.T) {
     }, melodycontainer.RegisterOptions{})
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
-    if saveErr := storage.Save(runtimeInstance, "session-1", map[string]any{"k": "v"}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(runtimeInstance, "session-1", map[string]any{"k": "v"}, bound.Of(time.Hour), melodysessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("saving the session failed: %v", saveErr)
     }
 

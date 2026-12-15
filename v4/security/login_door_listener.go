@@ -505,19 +505,18 @@ func refuseUnavailableAtLoginDoor(
     cause error,
 ) error {
     if false == exception.IsAlreadyLogged(cause) {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-            logger.Error(
-                "security login door authenticator could not verify the credential: its platform is unavailable",
-                resolutionLogContext(
-                    cause,
-                    requestEvent,
-                    exceptioncontract.Context{
-                        "firewallName": firewall.Name(),
-                        "doorName":     firewall.loginDoor.name,
-                    },
-                ),
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Error(
+            "security login door authenticator could not verify the credential: its platform is unavailable",
+            resolutionLogContext(
+                cause,
+                requestEvent,
+                exceptioncontract.Context{
+                    "firewallName": firewall.Name(),
+                    "doorName":     firewall.loginDoor.name,
+                },
+            ),
+        )
     }
 
     return newAuthenticationUnavailableRefusal(firewall, cause)
@@ -566,9 +565,8 @@ func refuseConcurrentSessionChange(
         logContext["doorName"] = doorName
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Warning(logMessage, resolutionLogContext(cause, requestEvent, logContext))
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(logMessage, resolutionLogContext(cause, requestEvent, logContext))
 
     refusal := exception.NewHttpError(
         nethttp.StatusConflict,
@@ -606,21 +604,20 @@ func refuseSessionOperationErrorAtFirewallDoor(
     }
 
     if false == exception.IsAlreadyLogged(sessionErr) {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-            logContext := resolutionLogContext(
-                sessionErr,
-                requestEvent,
-                exceptioncontract.Context{
-                    "firewallName": firewall.Name(),
-                    "doorName":     doorName,
-                },
-            )
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logContext := resolutionLogContext(
+            sessionErr,
+            requestEvent,
+            exceptioncontract.Context{
+                "firewallName": firewall.Name(),
+                "doorName":     doorName,
+            },
+        )
 
-            if false == exception.IsNil(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
-                logger.Warning("security firewall door could not "+operation+" the session: the client hung up", logContext)
-            } else {
-                logger.Error("security firewall door could not "+operation+" the session: its storage is unavailable", logContext)
-            }
+        if false == exception.IsNil(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
+            logger.Warning("security firewall door could not "+operation+" the session: the client hung up", logContext)
+        } else {
+            logger.Error("security firewall door could not "+operation+" the session: its storage is unavailable", logContext)
         }
     }
 
@@ -710,19 +707,18 @@ func logoutOutcomeDispatcher(
 
         dispatchErr := firewall.dispatchLogoutFailure(runtimeInstance, request, persistErr)
         if nil != dispatchErr {
-            if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-                logger.Error(
-                    "security logout failure event dispatch failed",
-                    exception.LogContext(
-                        dispatchErr,
-                        exception.LogContextOptions{
-                            Extra: exceptioncontract.Context{
-                                "firewallName": firewall.Name(),
-                            },
+            logger := logging.LoggerFromRuntime(runtimeInstance)
+            logger.Error(
+                "security logout failure event dispatch failed",
+                exception.LogContext(
+                    dispatchErr,
+                    exception.LogContextOptions{
+                        Extra: exceptioncontract.Context{
+                            "firewallName": firewall.Name(),
                         },
-                    ),
-                )
-            }
+                    },
+                ),
+            )
         }
 
         return nil

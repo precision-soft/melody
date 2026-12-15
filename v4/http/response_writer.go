@@ -14,7 +14,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-func WriteToHttpResponseWriter(
+func writeToHttpResponseWriter(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
     responseWriter nethttp.ResponseWriter,
@@ -74,12 +74,10 @@ func WriteToHttpResponseWriter(
             err := closer.Close()
             if nil != err {
                 logger := logging.LoggerFromRuntime(runtimeInstance)
-                if nil != logger {
-                    logger.Error(
-                        "failed to close response body reader",
-                        exception.LogContext(err, exception.LogContextOptions{}),
-                    )
-                }
+                logger.Error(
+                    "failed to close response body reader",
+                    exception.LogContext(err, exception.LogContextOptions{}),
+                )
             }
         }(closer)
     }

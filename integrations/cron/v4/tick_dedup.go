@@ -306,14 +306,14 @@ func (instance *RunnerCommand) hasDedupedEntry() bool {
     return false
 }
 
-/* TickDedupNoLockerBootWarningName is the code of the warning Run writes when the tick dedup has no locker, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
-const TickDedupNoLockerBootWarningName = "cron.tickDedup.noLocker"
+/* BootWarningNameTickDedupNoLocker is the code of the warning Run writes when the tick dedup has no locker, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
+const BootWarningNameTickDedupNoLocker = "cron.tickDedup.noLocker"
 
-/* TickDedupLockerNotSharedLeaseBootWarningName is the code of the warning Run writes over a locker without shared leases. */
-const TickDedupLockerNotSharedLeaseBootWarningName = "cron.tickDedup.lockerNotSharedLease"
+/* BootWarningNameTickDedupLockerNotSharedLease is the code of the warning Run writes over a locker without shared leases. */
+const BootWarningNameTickDedupLockerNotSharedLease = "cron.tickDedup.lockerNotSharedLease"
 
-/* TickDedupLockerAskFailedBootWarningName is the code of the warning Run writes when the tick dedup's locker cannot be asked whether its leases are shared, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
-const TickDedupLockerAskFailedBootWarningName = "cron.tickDedup.lockerAskFailed"
+/* BootWarningNameTickDedupLockerAskFailed is the code of the warning Run writes when the tick dedup's locker cannot be asked whether its leases are shared, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out, declared by DeclareRunnerBootWarnings, which the module calls */
+const BootWarningNameTickDedupLockerAskFailed = "cron.tickDedup.lockerAskFailed"
 
 const tickDedupNoLockerWarningMessage = "cron runner has no tick dedup locker: on several replicas every tick runs once per replica; name RunnerConfig.TickDedup.Locker, register service.lock.locker, or set RunnerConfig.TickDedup.Disabled"
 
@@ -327,7 +327,7 @@ func (instance *RunnerCommand) warnWithoutTickDedupLocker(runtimeInstance contai
         return
     }
 
-    writeTickDedupWarning(runtimeInstance, TickDedupNoLockerBootWarningName, tickDedupNoLockerWarningMessage, map[string]any{"serviceName": lock.ServiceLocker})
+    writeTickDedupWarning(runtimeInstance, BootWarningNameTickDedupNoLocker, tickDedupNoLockerWarningMessage, map[string]any{"serviceName": lock.ServiceLocker})
 }
 
 /* warnOverALockerThatIsNotASharedLease writes the one warning of a runner that deduplicates over a locker whose locks are not leases shared by the replicas; a locker that cannot be asked writes the ask-failed warning instead and is asked once more at the first tick that reaches it. */
@@ -374,7 +374,7 @@ func (instance *RunnerCommand) askAndWarnOverALockerThatIsNotASharedLease(runtim
         warningContext["resolvedLocker"] = fmt.Sprintf("%T", resolved)
     }
 
-    writeTickDedupWarning(runtimeInstance, TickDedupLockerNotSharedLeaseBootWarningName, tickDedupLockerNotSharedLeaseWarningMessage, warningContext)
+    writeTickDedupWarning(runtimeInstance, BootWarningNameTickDedupLockerNotSharedLease, tickDedupLockerNotSharedLeaseWarningMessage, warningContext)
 
     return nil
 }
@@ -382,7 +382,7 @@ func (instance *RunnerCommand) askAndWarnOverALockerThatIsNotASharedLease(runtim
 func (instance *RunnerCommand) warnTickDedupLockerAskFailed(runtimeInstance containercontract.Runtime, dedupRun *tickDedupRun, askErr error) {
     warningContext := exception.LogContext(askErr, exception.LogContextOptions{Extra: instance.tickDedupLockerWarningContext(dedupRun)})
 
-    writeTickDedupWarning(runtimeInstance, TickDedupLockerAskFailedBootWarningName, tickDedupLockerAskFailedWarningMessage, warningContext)
+    writeTickDedupWarning(runtimeInstance, BootWarningNameTickDedupLockerAskFailed, tickDedupLockerAskFailedWarningMessage, warningContext)
 }
 
 /* tickDedupLockerWarningContext names the locker's type and where it came from: the field that configured it, else the registered service */
@@ -437,11 +437,10 @@ func writeTickDedupWarning(runtimeInstance containercontract.Runtime, code strin
         }
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        warningContext[applicationcontract.BootWarningContextKey] = code
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    warningContext[applicationcontract.BootWarningContextKey] = code
 
-        logger.Warning(message, warningContext)
-    }
+    logger.Warning(message, warningContext)
 }
 
 type tickVerdict int
@@ -642,12 +641,11 @@ func (instance *RunnerCommand) releaseWonTick(runtimeInstance containercontract.
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Warning(
-            "cron runner could not release a won tick; the marker lapses with its ttl",
-            exception.LogContext(releaseErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"tickDedupKey": key}}),
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(
+        "cron runner could not release a won tick; the marker lapses with its ttl",
+        exception.LogContext(releaseErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"tickDedupKey": key}}),
+    )
 }
 
 /* gateTick resolves an entry's claim and answers what replaces its run: a skip row, a failed or cancelled row, or nothing when the entry runs. A locker failure under TickDedupFailureRun runs the entry with a warning, a logger panicking on that warning included. Any other panic in the gate, the application's logger included, is the entry's failed row, as it is around a run. */
@@ -688,12 +686,11 @@ func (instance *RunnerCommand) gateTick(
     case tickVerdictRun:
         return nil, nil, nil, false, false
     case tickVerdictSkip:
-        if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-            logger.Debug(
-                "cron runner skipped a tick another instance holds",
-                map[string]any{"commandName": entry.commandName, "tickDedupKey": claim.key},
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Debug(
+            "cron runner skipped a tick another instance holds",
+            map[string]any{"commandName": entry.commandName, "tickDedupKey": claim.key},
+        )
 
         return &dueSkip{
             Command:   entry.commandName,
@@ -728,10 +725,9 @@ func warnTickRunsWithoutItsMarker(runtimeInstance containercontract.Runtime, una
         _ = recover()
     }()
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Warning(
-            "cron runner could not reach the tick dedup locker and runs the tick without its marker",
-            exception.LogContext(unavailable, exception.LogContextOptions{}),
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(
+        "cron runner could not reach the tick dedup locker and runs the tick without its marker",
+        exception.LogContext(unavailable, exception.LogContextOptions{}),
+    )
 }

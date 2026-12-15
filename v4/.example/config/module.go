@@ -5,8 +5,8 @@ import (
     "sync"
     "sync/atomic"
 
-    minio "github.com/minio/minio-go/v7"
     amqp "github.com/precision-soft/melody/integrations/amqp/v4"
+    melodyawss3 "github.com/precision-soft/melody/integrations/aws/s3/v4"
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     melodyopentelemetry "github.com/precision-soft/melody/integrations/opentelemetry/v4"
@@ -73,7 +73,7 @@ type Module struct {
     loginDoorAuthenticator security.LoginDoorAuthenticator
     loginDoorLimiter       lateBoundRateLimiter
 
-    storageClient *minio.Client
+    storageClient *melodyawss3.Client
     storageBucket string
 
     databaseDefinitions []melodybunorm.ProviderDefinition

@@ -24,32 +24,46 @@ var pathItemMethods = []string{
     nethttp.MethodTrace,
 }
 
-func Generate(
-    info Info,
-    routeDefinitions []httpcontract.RouteDefinition,
-    registry *Registry,
-) *Document {
+/* GenerateConfig is what one document is generated from; Servers, Tags and Security land at the document's top level as given. */
+type GenerateConfig struct {
+    Info             Info
+    RouteDefinitions []httpcontract.RouteDefinition
+    /* Registry describes the routes; nil generates every route undescribed. */
+    Registry *Registry
+    Servers  []Server
+    Tags     []Tag
+    Security []SecurityRequirement
+}
+
+/* Generate answers the document of the routes, or the refusal VerifyDescriptors answers for them. */
+func Generate(config GenerateConfig) (*Document, error) {
+    routeDefinitions := config.RouteDefinitions
+    registry := config.Registry
+
     document := &Document{
-        OpenApi: "3.0.3",
-        Info:    info,
-        Paths:   make(map[string]PathItem),
+        OpenApi:  "3.0.3",
+        Info:     config.Info,
+        Servers:  config.Servers,
+        Tags:     config.Tags,
+        Security: config.Security,
+        Paths:    make(map[string]PathItem),
     }
 
     components := make(map[string]*Schema)
     componentNames := make(map[reflect.Type]string)
 
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
-        exception.Panic(refusal)
+        return nil, refusal
     }
 
     if refusal := refuseDivergingParameterNames(routeDefinitions); nil != refusal {
-        exception.Panic(refusal)
+        return nil, refusal
     }
 
     slotOwners := slotOwnersOf(routeDefinitions)
 
     if refusal := refuseSharedOperationIds(routeDefinitions, slotOwners); nil != refusal {
-        exception.Panic(refusal)
+        return nil, refusal
     }
 
     for routeIndex, routeDefinition := range routeDefinitions {
@@ -57,7 +71,7 @@ func Generate(
 
         requestType, refusal := resolveRequestType(routeDefinition, descriptor)
         if nil != refusal {
-            exception.Panic(refusal)
+            return nil, refusal
         }
 
         methods := routeMethods(routeDefinition)
@@ -106,10 +120,10 @@ func Generate(
         }
     }
 
-    return document
+    return document, nil
 }
 
-/* VerifyDescriptors answers the refusal Generate would panic with, so the application refuses a descriptor at boot instead of at the first read of the document. */
+/* VerifyDescriptors answers the refusal Generate would answer, so the application refuses a descriptor at boot instead of at the first read of the document. */
 func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry *Registry) error {
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
         return refusal

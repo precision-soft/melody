@@ -38,12 +38,12 @@ func TestJournaledRefusal_RendersTheSentinelOnceInTheCauseChain(t *testing.T) {
     close(delegate.release)
     logger := &capturingLogger{}
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
     }
 
-    saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageClosed) {
         t.Fatalf("expected the sentinel to be matched, got %v", saveErr)
     }

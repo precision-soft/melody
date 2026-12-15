@@ -75,12 +75,10 @@ func SecurityContextFromRuntime(runtimeInstance containercontract.Runtime) (*Sec
     if nil != err {
         /* the logger is resolved without panicking: a handler may call IsGranted from a goroutine that outlives the request, after the kernel closed the scope */
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
-            logger.Error(
-                "failed to resolve security context",
-                exception.LogContext(err, exception.LogContextOptions{}),
-            )
-        }
+        logger.Error(
+            "failed to resolve security context",
+            exception.LogContext(err, exception.LogContextOptions{}),
+        )
 
         return nil, false
     }

@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "context"
@@ -19,6 +19,7 @@ import (
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
@@ -1722,7 +1723,9 @@ func TestContainerCommand_AnAliasOfOneInstanceCarriesTheTeardownOfTheNodeItWasCo
 
     serviceContainer.MustRegister(
         "view.canonical",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "shared"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "shared"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true},
     )
 
@@ -1774,7 +1777,9 @@ func TestContainerCommand_AScopedTwinOfABuiltServiceCarriesNoTeardown(t *testing
 
     serviceContainer.MustRegister(
         "view.shared",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "container"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "container"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true},
     )
 
@@ -1784,7 +1789,9 @@ func TestContainerCommand_AScopedTwinOfABuiltServiceCarriesNoTeardown(t *testing
 
     serviceContainer.MustRegisterScoped(
         "view.shared",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "scoped"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "scoped"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true, ReplacesContainerService: true},
     )
 
@@ -1898,7 +1905,9 @@ func TestContainerCommand_TheTeardownBlockNamesTheSerialGroup(t *testing.T) {
 
     serviceContainer.MustRegister("pair.a", func(_ containercontract.Resolver) (*viewPairA, error) { return a, nil }, container.RegisterOptions{TypeRegistrationDisabled: true})
     serviceContainer.MustRegister("pair.b", func(_ containercontract.Resolver) (*viewPairB, error) { return b, nil }, container.RegisterOptions{TypeRegistrationDisabled: true})
-    serviceContainer.MustRegister("pair.alone", func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "alone"}, nil }, container.RegisterOptions{})
+    serviceContainer.MustRegister("pair.alone", func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+        return &teardownViewStorage{label: "alone"}, nil
+    }, container.RegisterOptions{})
 
     /* a walk keeps only what was filed before it, so each member is walked once the other is filed: the first installed again */
     serviceContainer.MustOverrideProtectedInstance("pair.a", a, container.OverrideOptions{})
@@ -1950,7 +1959,9 @@ func TestContainerCommand_TheTeardownBlockNamesATypeAliasByTheTypesOwnString(t *
 
     serviceContainer.MustRegister(
         "view.typed",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "typed"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "typed"}, nil
+        },
         container.RegisterOptions{},
     )
 
@@ -1958,17 +1969,17 @@ func TestContainerCommand_TheTeardownBlockNamesATypeAliasByTheTypesOwnString(t *
         t.Fatalf("resolve by type: %v", resolveErr)
     }
 
-    rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--format=table"})
+    rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--format=table", "--table-width=300"})
     if nil != runErr {
         t.Fatalf("expected no error, got %v", runErr)
     }
 
-    if false == strings.Contains(rendered, "service:view.typed (also type:*debug.teardownViewStorage)") {
+    if false == strings.Contains(rendered, "service:view.typed (also type:*debugcommand.teardownViewStorage)") {
         t.Fatalf("expected the type alias to be named by the type's own string, got %q", rendered)
     }
 
     /* the table printer escapes a NUL as the four characters \x00, so the escaped spelling is the one a leaked key would show */
-    if true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, "precision-soft/melody/v4/debug") {
+    if true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, "precision-soft/melody/v4/internal/debugcommand") {
         t.Fatalf("expected no raw identity key in the block, got %q", rendered)
     }
 }
@@ -1976,19 +1987,21 @@ func TestContainerCommand_TheTeardownBlockNamesATypeAliasByTheTypesOwnString(t *
 func TestContainerCommand_TheTeardownBlockNamesATypeOnlyNodeByTheTypesOwnString(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    container.MustRegisterType(serviceContainer, func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "type only"}, nil }, container.RegisterOptions{})
+    container.MustRegisterType(serviceContainer, func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+        return &teardownViewStorage{label: "type only"}, nil
+    }, container.RegisterOptions{})
 
     if _, resolveErr := container.FromResolverByType[*teardownViewStorage](t.Context(), serviceContainer); nil != resolveErr {
         t.Fatalf("resolve by type: %v", resolveErr)
     }
 
     for _, format := range []string{"--format=table", "--format=json"} {
-        rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{format})
+        rendered, runErr := runContainerCommand(newTestRuntime(serviceContainer), []string{format, "--table-width=300"})
         if nil != runErr {
             t.Fatalf("%s: expected no error, got %v", format, runErr)
         }
 
-        if ("--format=table" == format && false == strings.Contains(rendered, "type:*debug.teardownViewStorage")) || true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, `\u0000`) {
+        if ("--format=table" == format && false == strings.Contains(rendered, "type:*debugcommand.teardownViewStorage")) || true == strings.Contains(rendered, `\x00`) || true == strings.Contains(rendered, `\u0000`) {
             t.Fatalf("%s: expected the type-only node named by the type's own string, got %q", format, rendered)
         }
     }
@@ -2001,13 +2014,17 @@ func newTwinRegistrationContainer(t *testing.T) containercontract.Container {
 
     serviceContainer.MustRegister(
         "view.shared",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "container"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "container"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true},
     )
 
     serviceContainer.MustRegister(
         "view.other",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "other"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "other"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true},
     )
 
@@ -2019,7 +2036,9 @@ func newTwinRegistrationContainer(t *testing.T) containercontract.Container {
 
     serviceContainer.MustRegisterScoped(
         "view.shared",
-        func(_ containercontract.Resolver) (*teardownViewStorage, error) { return &teardownViewStorage{label: "scoped"}, nil },
+        func(_ containercontract.Resolver) (*teardownViewStorage, error) {
+            return &teardownViewStorage{label: "scoped"}, nil
+        },
         container.RegisterOptions{TypeRegistrationDisabled: true, ReplacesContainerService: true},
     )
 
@@ -2205,7 +2224,7 @@ func TestContainerCommand_BuildSweepListsAScopedServiceNeedingARequestAsNotBuilt
         if "sweep.request.service" == item.Name {
             found = true
 
-            if ContainerSweepNotBuiltNeedsRequest != item.NotBuilt || "" != item.Error {
+            if debug.ContainerSweepNotBuiltNeedsRequest != item.NotBuilt || "" != item.Error {
                 t.Fatalf("expected the scoped service listed as not built, got %+v", item)
             }
         }
@@ -2216,7 +2235,7 @@ func TestContainerCommand_BuildSweepListsAScopedServiceNeedingARequestAsNotBuilt
     }
 
     table, tableErr := runContainerCommand(newTestRuntime(serviceContainer), []string{"--build"})
-    if nil != tableErr || false == strings.Contains(table, "1 not built") || false == strings.Contains(table, ContainerSweepNotBuiltNeedsRequest) {
+    if nil != tableErr || false == strings.Contains(table, "1 not built") || false == strings.Contains(table, debug.ContainerSweepNotBuiltNeedsRequest) {
         t.Fatalf("expected the table to list the service as not built, got %v with %q", tableErr, table)
     }
 }
@@ -2285,8 +2304,8 @@ func TestContainerCommand_BuildSweepListsAScopedServiceNeedingAPhaseValueByItsBo
     }
 
     expected := map[string]string{
-        "sweep.needs.request.contract": ContainerSweepNotBuiltNeedsRequest,
-        "sweep.needs.run.value":        ContainerSweepNotBuiltPhaseValueNotInstalled,
+        "sweep.needs.request.contract": debug.ContainerSweepNotBuiltNeedsRequest,
+        "sweep.needs.run.value":        debug.ContainerSweepNotBuiltPhaseValueNotInstalled,
     }
 
     for _, item := range decoded.Data.Items {
@@ -2343,7 +2362,7 @@ func TestContainerCommand_OneScopedServiceNeedingARequestIsReportedNotBuiltAsThe
         t.Fatalf("expected a scoped service needing a request to fail no run, got %v with %q", runErr, rendered)
     }
 
-    if false == strings.Contains(rendered, ContainerSweepNotBuiltNeedsRequest) {
+    if false == strings.Contains(rendered, debug.ContainerSweepNotBuiltNeedsRequest) {
         t.Fatalf("expected the service reported not built, got %q", rendered)
     }
 }

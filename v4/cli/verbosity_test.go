@@ -21,12 +21,12 @@ func TestNormalizeVerbosityArguments_RewritesOnlyTheRepeatedVerbosityFlag(t *tes
         {
             name:      "a single -v becomes level one",
             arguments: []string{"app", "work", "-v"},
-            expected:  []string{"app", "work", "--" + output.FlagNameVerbosity + "=1"},
+            expected:  []string{"app", "work", "--" + output.VerbosityFlagName + "=1"},
         },
         {
             name:      "the repeated letter becomes the level",
             arguments: []string{"app", "work", "-vvv"},
-            expected:  []string{"app", "work", "--" + output.FlagNameVerbosity + "=3"},
+            expected:  []string{"app", "work", "--" + output.VerbosityFlagName + "=3"},
         },
         {
             name:      "a long flag is left to the library",
@@ -51,7 +51,7 @@ func TestNormalizeVerbosityArguments_RewritesOnlyTheRepeatedVerbosityFlag(t *tes
         {
             name:      "everything after the terminator belongs to the command",
             arguments: []string{"app", "work", "-vv", "--", "-vv", "-v"},
-            expected:  []string{"app", "work", "--" + output.FlagNameVerbosity + "=2", "--", "-vv", "-v"},
+            expected:  []string{"app", "work", "--" + output.VerbosityFlagName + "=2", "--", "-vv", "-v"},
         },
     }
 
@@ -78,8 +78,8 @@ func TestNormalizeVerbosityArguments_LeavesTheValueOfAValueTakingFlagAlone(t *te
         &clicontract.BoolFlag{Name: "dry-run"},
     }
 
-    verbosityTwo := "--" + output.FlagNameVerbosity + "=2"
-    verbosityOne := "--" + output.FlagNameVerbosity + "=1"
+    verbosityTwo := "--" + output.VerbosityFlagName + "=2"
+    verbosityOne := "--" + output.VerbosityFlagName + "=1"
 
     cases := []struct {
         name      string
@@ -146,7 +146,7 @@ func TestNormalizeVerbosityArguments_ACommandsOwnFlagSpelledVIsNeverRewritten(t 
     }
 
     normalized := NormalizeVerbosityArguments([]string{"work", "-v", "-vv"}, flags)
-    expected := []string{"work", "-v", "--" + output.FlagNameVerbosity + "=2"}
+    expected := []string{"work", "-v", "--" + output.VerbosityFlagName + "=2"}
     if len(expected) != len(normalized) || expected[0] != normalized[0] || expected[1] != normalized[1] || expected[2] != normalized[2] {
         t.Fatalf("expected %#v, got %#v", expected, normalized)
     }

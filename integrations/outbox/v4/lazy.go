@@ -1,8 +1,6 @@
 package outbox
 
 import (
-    "time"
-
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -46,67 +44,58 @@ func (instance *lazyRepository) resolveStore(runtimeInstance containercontract.R
     return store, nil
 }
 
-func (instance *lazyRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *lazyRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.ClaimDueMessages")
     if nil != resolveErr {
         return nil, resolveErr
     }
 
-    return store.ClaimDueMessages(runtimeInstance, limit, visibility, options)
+    return store.ClaimDueMessages(runtimeInstance, options)
 }
 
-func (instance *lazyRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
+func (instance *lazyRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.RecordDeliveryAttempt")
     if nil != resolveErr {
         return 0, false, resolveErr
     }
 
-    return store.RecordDeliveryAttempt(runtimeInstance, id, claimToken)
+    return store.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)
 }
 
-func (instance *lazyRepository) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error {
+func (instance *lazyRepository) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkSentOptions) error {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.MarkSent")
     if nil != resolveErr {
         return resolveErr
     }
 
-    return store.MarkSent(runtimeInstance, id, claimToken)
+    return store.MarkSent(runtimeInstance, id, claimToken, options)
 }
 
-func (instance *lazyRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error {
+func (instance *lazyRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.Reschedule")
     if nil != resolveErr {
         return resolveErr
     }
 
-    return store.Reschedule(runtimeInstance, id, attempts, availableAt, lastError, claimToken)
+    return store.Reschedule(runtimeInstance, id, claimToken, options)
 }
 
-func (instance *lazyRepository) RescheduleUncharged(runtimeInstance containercontract.Runtime, id int64, availableAt time.Time, lastError string, claimToken string) error {
-    store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.RescheduleUncharged")
-    if nil != resolveErr {
-        return resolveErr
-    }
-
-    return store.RescheduleUncharged(runtimeInstance, id, availableAt, lastError, claimToken)
-}
-
-func (instance *lazyRepository) MarkDead(runtimeInstance containercontract.Runtime, id int64, attempts int, lastError string, claimToken string) error {
+func (instance *lazyRepository) MarkDead(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkDeadOptions) error {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.MarkDead")
     if nil != resolveErr {
         return resolveErr
     }
 
-    return store.MarkDead(runtimeInstance, id, attempts, lastError, claimToken)
+    return store.MarkDead(runtimeInstance, id, claimToken, options)
 }
 
-func (instance *lazyRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
+func (instance *lazyRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string, options ReleaseClaimsOptions) (int, error) {
     store, resolveErr := instance.resolveStore(runtimeInstance, "outbox.lazyRepository.ReleaseClaims")
     if nil != resolveErr {
         return 0, resolveErr
     }
 
-    return store.ReleaseClaims(runtimeInstance, ids, claimToken)
+    return store.ReleaseClaims(runtimeInstance, ids, claimToken, options)
 }
 
 func (instance *lazyRepository) RequeueDead(runtimeInstance containercontract.Runtime, options RequeueDeadOptions) (int, error) {

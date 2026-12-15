@@ -11,7 +11,7 @@ It coordinates configuration resolution, container bootstrapping, module wiring 
 
 ## Subpackages
 
-- [`application/contract`](../../application/contract) Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `MiddlewareRegistration`, `HttpHandlerDecoratorModule`, `CliModule`, `EventModule`, `ConfigModule`, `BootWarningModule`, `BootWarningRegistrar`, `BootWarning`, `HttpRouteBootWarningModule`, `HttpRouteBootWarningRegistrar`, `EnvironmentKeyModule`, `EnvironmentKeyRegistrar`).
+- [`application/contract`](../../application/contract) Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `MiddlewareRegistration`, `HttpHandlerDecoratorModule`, `HttpHandlerDecoratorRegistrar`, `HttpHandlerDecoratorRegistration`, `CliModule`, `CliCommandRegistrar`, `CliCommandRegistration`, `EventModule`, `ConfigModule`, `BootWarningModule`, `BootWarningRegistrar`, `BootWarning`, `HttpRouteBootWarningModule`, `HttpRouteBootWarningRegistrar`, `EnvironmentKeyModule`, `EnvironmentKeyRegistrar`).
 
 ## Responsibilities
 
@@ -99,7 +99,7 @@ What a decorator gives up in exchange is the request itself. It runs before the 
 Decorators come from two places and share one order:
 
 1. [`(*Application).RegisterHttpHandlerDecorator`](../../application/application_http.go) registers one directly. It panics after boot, and it panics on a `nil` decorator rather than storing one.
-2. A module implementing [`HttpHandlerDecoratorModule`](../../application/contract/http_handler_decorator_module.go) returns a slice from `RegisterHttpHandlerDecorators(kernelInstance)` during boot. A `nil` entry in that slice fails the boot, naming the module and the index, since a skipped decorator would leave its wrapping silently absent.
+2. A module implementing [`HttpHandlerDecoratorModule`](../../application/contract/http_handler_decorator_module.go) adds each decorator during boot through the [`HttpHandlerDecoratorRegistrar`](../../application/contract/http_handler_decorator_module.go) `RegisterHttpHandlerDecorators(kernelInstance, registrar)` is handed, one `AddHttpHandlerDecorator(HttpHandlerDecoratorRegistration{Decorator})` per decorator. A `nil` decorator fails the boot, naming the module, the index and the field, since a skipped decorator would leave its wrapping silently absent; an addition after the hook returned panics, naming the module.
 
 **The first registered decorator is the outermost**: [`runHttp`](../../application/application_http.go) wraps the kernel handler last-to-first, so registration order reads outside-in, the same way the middleware chain does. Direct registrations all happen before `Boot`, and a module's hook runs during it, so a directly registered decorator is always outside every module-contributed one. A decorator that answers nil, a typed nil included, is refused before the next one wraps it, `http handler decorator answered nil` naming its `index`: `HttpHandler` answers that error and `Run` refuses to serve, since a nil handler would serve net/http's default mux. A decorator that panics leaves nothing built and nothing handed out: the application stays unclaimed, so the next `HttpHandler` call builds again, every decorator running again, and `Run` may serve instead.
 
@@ -130,11 +130,12 @@ func (instance *observabilityModule) Description() string {
 
 func (instance *observabilityModule) RegisterHttpHandlerDecorators(
     kernelInstance kernelcontract.Kernel,
-) []applicationcontract.HttpHandlerDecorator {
+    registrar applicationcontract.HttpHandlerDecoratorRegistrar,
+) {
     _ = kernelInstance
 
-    return []applicationcontract.HttpHandlerDecorator{
-        func(next nethttp.Handler) nethttp.Handler {
+    registrar.AddHttpHandlerDecorator(applicationcontract.HttpHandlerDecoratorRegistration{
+        Decorator: func(next nethttp.Handler) nethttp.Handler {
             return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
                 startedAt := time.Now()
 
@@ -151,7 +152,7 @@ func (instance *observabilityModule) RegisterHttpHandlerDecorators(
                 next.ServeHTTP(writer, request)
             })
         },
-    }
+    })
 }
 
 var _ applicationcontract.HttpHandlerDecoratorModule = (*observabilityModule)(nil)
@@ -388,7 +389,7 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`BootWarningName…`](../../application/contract/boot_warning_module.go)\
   the framework's own fifteen codes as exported constants (`BootWarningNameFirewallDoorReachUnknown` … `BootWarningNameHmacInMemoryNonceGuard`), the names `MELODY_BOOT_WARNINGS_IGNORED` lists and a journal filter selects; the table in [SECURITY.md](SECURITY.md) lists each.
 - [`BootWarning`](../../application/contract/boot_warning_module.go)\
-  `Name`, `Message` and `Context`; the context names the configuration and never a value that may be a secret.
+  `Name`, `Message` and `Context`; the context names the configuration and never a value that may be a secret. It is the one boot warning type: a module adds it, `securityconfig.Builder.BootWarnings()` answers it.
 - [`EnvironmentKeyModule`](../../application/contract/environment_key_module.go)\
   `RegisterEnvironmentKeys(registrar)` runs first in `Boot`, before any parameter hook, and declares the module's `.env` keys; it declares and must not read. A declaration the configuration refuses fails the boot naming the module, the key and the field, and after the resolve a value its rule refuses fails it as `a declared environment key is refused`. A configuration without [`EnvironmentKeyDeclarer`](../../config/contract/environment_key.go) is refused as soon as a module declares over it, naming the module and the configuration's type. See [CONFIG](CONFIG.md#module-keys).
 - [`EnvironmentKeyRegistrar`](../../application/contract/environment_key_module.go)\
@@ -400,7 +401,11 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`pipeline.MiddlewareFactory`](../../http/middleware/pipeline/definition.go) — `func(kernelInstance kernelcontract.Kernel) (httpcontract.Middleware, error)`, the form of a `MiddlewareRegistration.Factories` entry; an error refuses the build, naming the middleware
 - [`HttpHandlerDecoratorModule`](../../application/contract/http_handler_decorator_module.go)
 - [`HttpHandlerDecorator`](../../application/contract/http_handler_decorator_module.go)
+- [`HttpHandlerDecoratorRegistrar`](../../application/contract/http_handler_decorator_module.go) — one door, `AddHttpHandlerDecorator(HttpHandlerDecoratorRegistration{Decorator})`; an addition after `RegisterHttpHandlerDecorators` returned panics
+- [`HttpHandlerDecoratorRegistration`](../../application/contract/http_handler_decorator_module.go)
 - [`CliModule`](../../application/contract/cli_module.go)
+- [`CliCommandRegistrar`](../../application/contract/cli_module.go) — one door, `AddCliCommand(CliCommandRegistration{Command})`; a nil command is refused naming the module, the index and the field, and an addition after `RegisterCliCommands` returned panics
+- [`CliCommandRegistration`](../../application/contract/cli_module.go)
 - [`EventModule`](../../application/contract/event_module.go)
 - [`ProcessContext`](../../application/contract/process_context.go)\
   The console counterpart of the http request context: the identity of one cli run — the generated process id every log record of the run is correlated under, and the moment the run started. It lives on the run's scope, installed by the cli entry point, so a scoped service resolves it exactly the way a request-scoped service resolves the request context; the root container never carries it, and an http process carries the request context instead.
@@ -451,7 +456,7 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`(*Application).MarkParameterPublic(name)`](../../application/application.go) — exempts a parameter, with the declared key feeding it, from `ApplicationConfig.SecretNamePatterns`, for a name a pattern marks that holds no credential, a module's key declared at `Boot` included; an explicit mark stands, and a name that names no parameter and no key at the end of the boot refuses it (see [CONFIG](CONFIG.md#secret-parameters))
 - [`(*Application).MarkParameterPublicOptional(name)`](../../application/application.go) — exempts a name as `MarkParameterPublic` does, a name that names nothing at the end of the boot dropped without a word, for a parameter or key some environments do not define
 - [`(*Application).RegisterService(name, factory, options)`](../../application/application_container.go)
-- [`(*Application).RegisterScopedService(serviceName, provider, options)`](../../application/application_container.go) — the scoped counterpart: what it registers is built on the first resolution through a scope and closed when that scope closes. In console the run's scope spans the whole command, so a long-running command that processes many units creates a child runtime per unit, as the cron runner does: a child run from `runtime.NewChildRun(runtimeInstance, ctx)`, over a new scope of the container, and a `CloseWithContext` of that scope whose error joins the unit's own
+- [`(*Application).RegisterScopedService(serviceName, provider, options)`](../../application/application_container.go) — the scoped counterpart: what it registers is built on the first resolution through a scope and closed when that scope closes. In console the run's scope spans the whole command, so a long-running command that processes many units creates a child runtime per unit, as the cron runner does: a child run from `runtime.NewChildRun(ctx, runtimeInstance)`, over a new scope of the container, and a `CloseWithContext` of that scope whose error joins the unit's own
 - [`(*Application).RegisterModule(module)`](../../application/application_module.go)
 - [`(*Application).RegisterModuleProvider(provider)`](../../application/application_module.go) — registers every module returned by a [`ModuleProvider`](../../application/contract/module.go). `RegisterModule` also expands a module that additionally implements `ModuleProvider`, so a single registration can contribute a whole group of capability-modules. Each Melody integration ships a self-registering module via its `NewModule(ModuleConfig{...})` (e.g. `app.RegisterModule(amqp.NewModule(...))`) that wires that integration's services, parameters and commands in one call instead of hand-calling the individual `Register*` helpers. A module's `Name()`, folded to lower case, is its identity in the application: a second module of a name already registered in any case, the same instance reached again through a provider included, is recorded at the line that registered it and fails the boot at its start in the aggregated report of duplicate registrations as `module "<name>"`, with `already
   registered as "<first spelling>"` when the two spellings differ, running no hook and expanding no module it provides; an empty `Name()`, or one that begins or ends with whitespace, is refused where it is registered.

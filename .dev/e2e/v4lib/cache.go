@@ -21,7 +21,7 @@ func runCacheCheck(address string) {
     connection := openRedisConnection(runtimeInstance, address, "cache")
     defer connection.CloseWithContext(runtimeInstance.Context())
 
-    backend, backendErr := rueidiscache.NewBackend(connection, rueidiscache.BackendConfig{Prefix: fmt.Sprintf("melody-e2e-v4:cache:%d:", time.Now().UnixNano())})
+    backend, backendErr := rueidiscache.NewBackend(connection, rueidiscache.BackendConfig{KeyPrefix: fmt.Sprintf("melody-e2e-v4:cache:%d:", time.Now().UnixNano())})
     if nil != backendErr {
         fail("v4 cache: new backend: %v", backendErr)
     }

@@ -139,11 +139,6 @@ var errBrokerVerdict = errors.New("the broker refused the message")
 /* a nack says the broker cannot take a message now, so it is an outage and never a verdict */
 var errBrokerNack = errors.New("the broker nacked the publish")
 
-/* NewTransport sends and consumes the messages registry knows over queue, on the connection source handed; an empty queue, a nil registry or the zero source panics naming the argument. */
-func NewTransport(queue string, registry *MessageRegistry, source ConnectionSource, config TransportConfig) *Transport {
-    return newTransport(queue, registry, source, config, defaultComponentParent)
-}
-
 func newTransport(queue string, registry *MessageRegistry, source ConnectionSource, config TransportConfig, parent componentParent) *Transport {
     if "" == queue {
         exception.Panic(exception.NewError("amqp transport queue is empty", exceptioncontract.Context{"argument": "queue"}, nil))
@@ -1080,9 +1075,6 @@ func (instance *Transport) warnDroppedRequeueHeaders(runtimeInstance containerco
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     for _, name := range dropped {
         logger.Warning(
@@ -2125,9 +2117,6 @@ func (instance *Transport) warnSkippedApplicationHeaders(runtimeInstance contain
         }
 
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil == logger {
-            return
-        }
 
         if false == isText {
             logger.Warning(
@@ -2522,9 +2511,6 @@ func messageTypeName(message any) string {
 
 func (instance *Transport) logError(runtimeInstance containercontract.Runtime, message string, err error) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }

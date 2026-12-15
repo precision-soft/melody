@@ -129,7 +129,7 @@ func storedPictureKeyOf(t *testing.T, catalogue *catalogueUnderTest, productId s
 func assertObjectAbsent(t *testing.T, storage melodystoragecontract.Storage, key string) {
     t.Helper()
 
-    exists, existsErr := melodystorage.Exists(melodystorage.For(exampleTestRuntime(), storage), key)
+    exists, existsErr := melodystorage.For(exampleTestRuntime(), storage).Exists(key)
     if nil != existsErr || true == exists {
         t.Fatalf("expected no object under %s, got %v (%v)", key, exists, existsErr)
     }
@@ -339,7 +339,7 @@ func TestProductService_ReplacePictureDeletesTheNewObjectOnlyWhenTheRecordFailed
             }
 
             pictureKey, _ := recordContext["pictureKey"].(string)
-            if exists, _ := melodystorage.Exists(melodystorage.For(exampleTestRuntime(), storage), pictureKey); false == exists || 1 != len(warnings) {
+            if exists, _ := melodystorage.For(exampleTestRuntime(), storage).Exists(pictureKey); false == exists || 1 != len(warnings) {
                 t.Fatalf("%s: expected the new object kept and journaled with its key, got %d files, %v", name, fileCount, warnings)
             }
         }
@@ -519,7 +519,7 @@ func TestProductService_DeleteByIdLeavesAPictureTheStoreCannotDeleteAndJournalsI
             t.Fatalf("%s: expected the product deleted, got %t, %v", name, deleted, deleteErr)
         }
 
-        if exists, _ := melodystorage.Exists(melodystorage.For(exampleTestRuntime(), storage), product.PictureKey); false == exists {
+        if exists, _ := melodystorage.For(exampleTestRuntime(), storage).Exists(product.PictureKey); false == exists {
             t.Fatalf("%s: expected the picture left in the store", name)
         }
 

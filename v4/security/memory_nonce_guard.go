@@ -13,8 +13,8 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* MemoryNonceGuardConfig is what the in-process guard declares at construction; the zero value is the default. */
-type MemoryNonceGuardConfig struct {
+/* InMemoryNonceGuardConfig is what the in-process guard declares at construction; the zero value is the default. */
+type InMemoryNonceGuardConfig struct {
     /* MaxEntries bounds the nonces remembered at once, 100,000 by default; see .documentation/package/SECURITY.md. */
     MaxEntries bound.Count
 
@@ -26,20 +26,20 @@ type MemoryNonceGuardConfig struct {
 }
 
 var memoryNonceGuardMaxEntriesRule = bound.Rule[int]{
-    Name:              "MemoryNonceGuardConfig.MaxEntries",
+    Name:              "InMemoryNonceGuardConfig.MaxEntries",
     Default:           100_000,
     Minimum:           1,
     UnlimitedAdmitted: true,
 }
 
 var memoryNonceGuardPurgeIntervalRule = bound.Rule[time.Duration]{
-    Name:    "MemoryNonceGuardConfig.PurgeInterval",
+    Name:    "InMemoryNonceGuardConfig.PurgeInterval",
     Default: time.Second,
     Minimum: bound.TimeoutMinimum,
 }
 
-/* NewMemoryNonceGuard resolves the configuration, panicking on a field below its minimum by name, and builds the guard. */
-func NewMemoryNonceGuard(config MemoryNonceGuardConfig) *MemoryNonceGuard {
+/* NewInMemoryNonceGuard resolves the configuration, panicking on a field below its minimum by name, and builds the guard. */
+func NewInMemoryNonceGuard(config InMemoryNonceGuardConfig) *InMemoryNonceGuard {
     maxEntries, maxEntriesErr := bound.Resolve(config.MaxEntries, memoryNonceGuardMaxEntriesRule)
     if nil != maxEntriesErr {
         exception.Panic(exception.FromError(maxEntriesErr))
@@ -50,13 +50,13 @@ func NewMemoryNonceGuard(config MemoryNonceGuardConfig) *MemoryNonceGuard {
         exception.Panic(exception.FromError(purgeIntervalErr))
     }
 
-    clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "memory nonce guard", "MemoryNonceGuardConfig.Clock")
+    clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "memory nonce guard", "InMemoryNonceGuardConfig.Clock")
     if nil != clockErr {
         exception.Panic(exception.FromError(clockErr))
     }
 
     /* 0 is the unlimited ceiling */
-    return &MemoryNonceGuard{
+    return &InMemoryNonceGuard{
         clock:         clockInstance,
         maxEntries:    maxEntries.Value,
         purgeInterval: purgeInterval.Value,
@@ -64,8 +64,8 @@ func NewMemoryNonceGuard(config MemoryNonceGuardConfig) *MemoryNonceGuard {
     }
 }
 
-/* MemoryNonceGuard is an in-process NonceGuard, for single-instance deployments, tests and local development. */
-type MemoryNonceGuard struct {
+/* InMemoryNonceGuard is an in-process NonceGuard, for single-instance deployments, tests and local development. */
+type InMemoryNonceGuard struct {
     clock         clockcontract.Clock
     maxEntries    int
     purgeInterval time.Duration
@@ -77,12 +77,12 @@ type MemoryNonceGuard struct {
     earliestExpiry time.Time
 }
 
-func (instance *MemoryNonceGuard) Remember(
+func (instance *InMemoryNonceGuard) Remember(
     runtimeInstance containercontract.Runtime,
     nonce string,
     ttl bound.Duration,
 ) (bool, error) {
-    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "security.MemoryNonceGuard.Remember"); nil != refusal {
+    if refusal := containercontract.RefuseNilRuntime(runtimeInstance, "security.InMemoryNonceGuard.Remember"); nil != refusal {
         return false, refusal
     }
 
@@ -133,7 +133,7 @@ func (instance *MemoryNonceGuard) Remember(
     return false, nil
 }
 
-func (instance *MemoryNonceGuard) purgeExpired(now time.Time) {
+func (instance *InMemoryNonceGuard) purgeExpired(now time.Time) {
     earliestExpiry := time.Time{}
     for nonce, expiry := range instance.expiryByNonce {
         if false == expiry.After(now) {
@@ -150,4 +150,4 @@ func (instance *MemoryNonceGuard) purgeExpired(now time.Time) {
     instance.earliestExpiry = earliestExpiry
 }
 
-var _ securitycontract.NonceGuard = (*MemoryNonceGuard)(nil)
+var _ securitycontract.NonceGuard = (*InMemoryNonceGuard)(nil)

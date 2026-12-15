@@ -15,8 +15,8 @@ import (
     "github.com/precision-soft/melody/v4/version"
 )
 
-/* GenerateEtag derives the entity tag from the size and the modification time, or the build version, hashed so it discloses neither. */
-func GenerateEtag(info fs.FileInfo, weak bool) string {
+/* generateEtag derives the entity tag from the size and the modification time, or the build version, hashed so it discloses neither. */
+func generateEtag(info fs.FileInfo, weak bool) string {
     if nil == info {
         return ""
     }
@@ -69,8 +69,8 @@ func preconditionsHold(ifMatch string, ifUnmodifiedSince string, etag string, mo
     return false == modified.UTC().Truncate(time.Second).After(clientTime)
 }
 
-/* EtagMatchesIfNoneMatch applies the RFC weak comparison over the comma-separated list, ignoring W/ on either side. The wildcard form is deliberately not honoured, since it would make a client header an unconditional 304. */
-func EtagMatchesIfNoneMatch(ifNoneMatch string, etag string) bool {
+/* etagMatchesIfNoneMatch applies the RFC weak comparison over the comma-separated list, ignoring W/ on either side. The wildcard form is deliberately not honoured, since it would make a client header an unconditional 304. */
+func etagMatchesIfNoneMatch(ifNoneMatch string, etag string) bool {
     if "" == strings.TrimSpace(ifNoneMatch) || "" == etag {
         return false
     }

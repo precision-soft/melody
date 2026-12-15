@@ -17,13 +17,13 @@ import (
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
-    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/debugcommand"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -87,16 +87,16 @@ func (instance *Application) RegisterCliCommand(command clicontract.Command) {
 /* bootCli registers the debug commands through RegisterCliCommand, so an application command under a debug name refuses the boot as a duplicate, while the core commands are defaults an application command of the same name replaces. */
 func (instance *Application) bootCli() {
     debugCommands := []clicontract.Command{
-        &debug.RouterCommand{},
+        &debugcommand.RouterCommand{},
     }
 
     if config.EnvironmentDevelopment == instance.configuration.Kernel().Environment() || true == instance.applicationConfig.DebugCommandsEnabled {
         debugCommands = append(
             debugCommands,
-            debug.NewContainerCommand(instance.kernel.ServiceContainer()),
-            &debug.ParameterCommand{},
-            debug.NewEventCommand(instance.servingProcessListeners),
-            debug.NewMiddlewareCommand(
+            debugcommand.NewContainerCommand(instance.kernel.ServiceContainer()),
+            &debugcommand.ParameterCommand{},
+            debugcommand.NewEventCommand(instance.servingProcessListeners),
+            debugcommand.NewMiddlewareCommand(
                 func() ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
                     return instance.httpMiddlewares.describe(instance.kernel)
                 },
@@ -104,7 +104,7 @@ func (instance *Application) bootCli() {
                     return instance.httpMiddlewares.buildForInspection(instance.kernel)
                 },
             ),
-            &debug.VersionCommand{},
+            &debugcommand.VersionCommand{},
         )
     }
 
@@ -156,14 +156,14 @@ func (instance *Application) registerCoreCliCommandIfAbsent(command clicontract.
 }
 
 /* a console dispatcher names the listeners only the serving process wires, instead of rendering an absence */
-func (instance *Application) servingProcessListeners() []debug.DeferredListener {
+func (instance *Application) servingProcessListeners() []debugcommand.DeferredListener {
     if config.ModeHttp == instance.runtimeFlags.Mode() {
         return nil
     }
 
     deferredNote := "registered only in the http serving process"
 
-    deferredListeners := []debug.DeferredListener{
+    deferredListeners := []debugcommand.DeferredListener{
         {
             EventName:    kernelcontract.EventKernelException,
             Priority:     http.BuiltInExceptionListenerPriority,
@@ -178,13 +178,13 @@ func (instance *Application) servingProcessListeners() []debug.DeferredListener 
 
     return append(
         deferredListeners,
-        debug.DeferredListener{
+        debugcommand.DeferredListener{
             EventName:    kernelcontract.EventKernelRequest,
             Priority:     security.KernelFirewallListenerPriority,
             ListenerName: "security resolution listener",
             Note:         deferredNote,
         },
-        debug.DeferredListener{
+        debugcommand.DeferredListener{
             EventName:    kernelcontract.EventKernelRequest,
             Priority:     security.KernelAccessControlListenerPriority,
             ListenerName: "security access control listener",
@@ -286,12 +286,12 @@ func requestedOutputFormat(arguments []string) output.Format {
         }
 
         value := ""
-        if output.FlagNameFormat == name {
+        if output.FormatFlagName == name {
             if index+1 < len(arguments) {
                 value = arguments[index+1]
             }
-        } else if true == strings.HasPrefix(name, output.FlagNameFormat+"=") {
-            value = strings.TrimPrefix(name, output.FlagNameFormat+"=")
+        } else if true == strings.HasPrefix(name, output.FormatFlagName+"=") {
+            value = strings.TrimPrefix(name, output.FormatFlagName+"=")
         } else {
             continue
         }

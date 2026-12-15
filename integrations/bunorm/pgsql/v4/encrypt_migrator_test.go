@@ -153,7 +153,7 @@ func encryptProbeCipher(currentKeyId string, keyIds ...string) encrypt.Cipher {
         keys[keyId] = bytes.Repeat([]byte{keyId[len(keyId)-1]}, 32)
     }
 
-    return encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: currentKeyId, Keys: keys}))
+    return encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: currentKeyId, Keys: keys}), encrypt.CipherConfig{})
 }
 
 func createEncryptProbeTable(t *testing.T, database *bun.DB, table string, statements ...string) {
@@ -1305,7 +1305,7 @@ func TestMigrator_OnPostgreSql_TheEncryptDatabaseCommandEncryptsAndDecryptsATabl
         run := func(arguments ...string) string {
             output := &bytes.Buffer{}
             arguments = append([]string{command.Name(), "--table", table, "--column", "secret"}, arguments...)
-            if runErr := melodycli.DispatchCommand(context.Background(), command, encryptProbeRuntimeWithin(t, 10*time.Second), arguments, output, melodycli.DispatchOptions{}); nil != runErr {
+            if runErr := melodycli.DispatchCommand(encryptProbeRuntimeWithin(t, 10*time.Second), command, arguments, melodycli.DispatchOptions{Writer: output}); nil != runErr {
                 t.Fatalf("%q: %s", arguments, encryptProbeErrorChain(runErr))
             }
 
@@ -1350,7 +1350,7 @@ func TestEncryptDatabaseCommand_WarnsWhenItRunsOverPgdriverAndNotOverPgx(t *test
         command := encrypt.NewEncryptDatabaseCommand(encryptProbeCipher("v1", "v1"), encrypt.EncryptDatabaseCommandConfig{Database: currentCase.database, PgdriverWarningSilenced: currentCase.silenced})
         output := &bytes.Buffer{}
 
-        runErr := melodycli.DispatchCommand(context.Background(), command, encryptProbeRuntimeWithin(t, 5*time.Second), []string{command.Name(), "--table", "unreachable", "--column", "secret"}, output, melodycli.DispatchOptions{})
+        runErr := melodycli.DispatchCommand(encryptProbeRuntimeWithin(t, 5*time.Second), command, []string{command.Name(), "--table", "unreachable", "--column", "secret"}, melodycli.DispatchOptions{Writer: output})
         if nil == runErr {
             t.Fatalf("%s: expected the unreachable database to fail the run", currentCase.name)
         }

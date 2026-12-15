@@ -20,7 +20,7 @@ func TestDispatch_RunsRegisteredHandler(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     envelopeInstance, dispatchErr := bus.Dispatch(newTestRuntime(), taskCreated{TaskId: 42}, messagebuscontract.DispatchOptions{})
     if nil != dispatchErr {
@@ -40,7 +40,7 @@ func TestDispatch_RunsRegisteredHandler(t *testing.T) {
 func TestDispatch_NilMessageReturnsErrorInsteadOfPanicking(t *testing.T) {
     locator := NewHandlerLocator()
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     if _, dispatchErr := bus.Dispatch(newTestRuntime(), nil, messagebuscontract.DispatchOptions{}); nil == dispatchErr {
         t.Fatalf("expected an error when dispatching a nil message")
@@ -50,7 +50,7 @@ func TestDispatch_NilMessageReturnsErrorInsteadOfPanicking(t *testing.T) {
 func TestDispatch_ATypedNilEnvelopeIsRefusedAsANilMessage(t *testing.T) {
     var typedNil *envelope
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})}, ManagerConfig{})
 
     _, dispatchErr := bus.Dispatch(newTestRuntime(), typedNil, messagebuscontract.DispatchOptions{})
     if nil == dispatchErr || "cannot dispatch a nil message" != dispatchErr.Error() {
@@ -60,7 +60,7 @@ func TestDispatch_ATypedNilEnvelopeIsRefusedAsANilMessage(t *testing.T) {
 
 func TestDispatch_WarnsWhenNothingSentOrHandledTheMessage(t *testing.T) {
     routing := NewRouting()
-    bus := NewManager("send-only", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)})
+    bus := NewManager("send-only", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)}, ManagerConfig{})
 
     runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
 
@@ -79,7 +79,7 @@ func TestDispatch_DoesNotWarnWhenTheMessageWasSent(t *testing.T) {
     routing := NewRouting()
     RouteType[taskCreated](routing, "async", transport)
 
-    bus := NewManager("send-only", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)})
+    bus := NewManager("send-only", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)}, ManagerConfig{})
 
     runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
 
@@ -98,7 +98,7 @@ func TestDispatch_DoesNotWarnWhenTheMessageWasHandled(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("handling", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("handling", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
 
@@ -114,7 +114,7 @@ func TestDispatch_DoesNotWarnWhenTheMessageWasHandled(t *testing.T) {
 func TestDispatch_DoesNotWarnForAReceivedEnvelope(t *testing.T) {
     locator := NewHandlerLocator()
 
-    bus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{AllowMissingHandler: true})})
+    bus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{AllowMissingHandler: true})}, ManagerConfig{})
 
     runtimeInstance, logger := newTestRuntimeWithRecordingLogger()
 
@@ -132,11 +132,11 @@ func TestNewManager_RefusesANilMiddlewareByItsIndex(t *testing.T) {
     middlewares := []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{}), nil}
 
     testhelper.AssertPanicsWithError(t, func() {
-        NewManager("default", middlewares)
+        NewManager("default", middlewares, ManagerConfig{})
     }, "message bus middleware is nil")
 
     context := recoveredPanicContext(func() {
-        NewManager("default", middlewares)
+        NewManager("default", middlewares, ManagerConfig{})
     })
     if 1 != context["index"] || "default" != context["bus"] {
         t.Fatalf("expected the refusal to name the bus and index 1, got %v", context)
@@ -144,7 +144,7 @@ func TestNewManager_RefusesANilMiddlewareByItsIndex(t *testing.T) {
 }
 
 func TestManager_DispatchAddsTheOptionsStampsInOrder(t *testing.T) {
-    bus := NewManager("default", nil)
+    bus := NewManager("default", nil, ManagerConfig{})
 
     result, dispatchErr := bus.Dispatch(
         newTestRuntime(),
@@ -162,7 +162,7 @@ func TestManager_DispatchAddsTheOptionsStampsInOrder(t *testing.T) {
 }
 
 func TestManager_DispatchAddsTheStampsAfterTheEnvelopeOwn(t *testing.T) {
-    bus := NewManager("default", nil)
+    bus := NewManager("default", nil, ManagerConfig{})
 
     result, dispatchErr := bus.Dispatch(
         newTestRuntime(),
@@ -180,7 +180,7 @@ func TestManager_DispatchAddsTheStampsAfterTheEnvelopeOwn(t *testing.T) {
 }
 
 func TestDispatch_RefusesANilRuntimeNamingTheDoor(t *testing.T) {
-    _, dispatchErr := NewManager("default", nil).Dispatch(nil, "payload", messagebuscontract.DispatchOptions{})
+    _, dispatchErr := NewManager("default", nil, ManagerConfig{}).Dispatch(nil, "payload", messagebuscontract.DispatchOptions{})
     if nil == dispatchErr || "messagebus.Manager.Dispatch" != exception.LogContext(dispatchErr, exception.LogContextOptions{})["door"] {
         t.Fatalf("expected a nil runtime refused naming the door, got %v", dispatchErr)
     }

@@ -16,14 +16,14 @@ const forwardedForHeaderName = "X-Forwarded-For"
 /* NewForwardedClientIpResolver answers the first untrusted address of X-Forwarded-For, the direct peer when the chain cannot be trusted. */
 func NewForwardedClientIpResolver(policy httpcontract.ForwardedHeadersPolicy) ClientIpResolver {
     /* an entry that parses as neither a prefix nor an address is refused, as the kernel refuses it */
-    if validationErr := internal.ValidateTrustedProxyList(policy.TrustedProxyList); nil != validationErr {
+    if validationErr := internal.ValidateTrustedProxyList(policy.TrustedProxies); nil != validationErr {
         exception.Panic(validationErr)
     }
 
     /* the trusted list is copied, since the closure reads it on every request */
-    copiedTrustedProxyList := make([]string, len(policy.TrustedProxyList))
-    copy(copiedTrustedProxyList, policy.TrustedProxyList)
-    policy.TrustedProxyList = copiedTrustedProxyList
+    copiedTrustedProxyList := make([]string, len(policy.TrustedProxies))
+    copy(copiedTrustedProxyList, policy.TrustedProxies)
+    policy.TrustedProxies = copiedTrustedProxyList
 
     return func(request httpcontract.Request) string {
         return forwardedClientIp(policy, request)
@@ -46,12 +46,12 @@ func forwardedClientIp(policy httpcontract.ForwardedHeadersPolicy, request httpc
         return DefaultClientIp(request)
     }
 
-    if 0 == len(policy.TrustedProxyList) {
+    if 0 == len(policy.TrustedProxies) {
         return DefaultClientIp(request)
     }
 
     directPeer := DefaultClientIp(request)
-    if false == isTrustedProxyAddress(directPeer, policy.TrustedProxyList) {
+    if false == isTrustedProxyAddress(directPeer, policy.TrustedProxies) {
         return DefaultClientIp(request)
     }
 
@@ -59,7 +59,7 @@ func forwardedClientIp(policy httpcontract.ForwardedHeadersPolicy, request httpc
     for index := len(forwardedChain) - 1; index >= 0; index-- {
         hop := forwardedChain[index]
 
-        if true == isTrustedProxyAddress(hop, policy.TrustedProxyList) {
+        if true == isTrustedProxyAddress(hop, policy.TrustedProxies) {
             continue
         }
 

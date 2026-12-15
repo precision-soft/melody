@@ -94,7 +94,7 @@ func TestNewChildRun_OpensANewScopeOfTheSameContainer(t *testing.T) {
     childContext, cancel := context.WithCancel(context.Background())
     defer cancel()
 
-    child, childErr := NewChildRun(parent, childContext)
+    child, childErr := NewChildRun(childContext, parent)
     if nil != childErr {
         t.Fatalf("expected the child run, got %v", childErr)
     }
@@ -131,15 +131,15 @@ func TestNewChildRun_RefusesAClosedParentScopeAndAForeignScope(t *testing.T) {
     closedScope := serviceContainer.NewScope()
     _ = closedScope.CloseWithContext(context.Background())
 
-    if _, childErr := NewChildRun(NewRun(context.Background(), closedScope), context.Background()); false == errors.Is(childErr, container.ErrScopeClosed) {
+    if _, childErr := NewChildRun(context.Background(), NewRun(context.Background(), closedScope)); false == errors.Is(childErr, container.ErrScopeClosed) {
         t.Fatalf("expected a closed parent scope to answer ErrScopeClosed, got %v", childErr)
     }
 
-    if _, childErr := NewChildRun(NewRun(context.Background(), &nilableScope{}), context.Background()); nil == childErr {
+    if _, childErr := NewChildRun(context.Background(), NewRun(context.Background(), &nilableScope{})); nil == childErr {
         t.Fatalf("expected a scope of another implementation to be refused")
     }
 
-    if child, childErr := NewChildRun(nil, context.Background()); nil != child || nil == childErr || "parent runtime may not be nil on child run" != childErr.Error() {
+    if child, childErr := NewChildRun(context.Background(), nil); nil != child || nil == childErr || "parent runtime may not be nil on child run" != childErr.Error() {
         t.Fatalf("expected a nil parent answered as an error, got %v / %v", child, childErr)
     }
 }
@@ -148,7 +148,7 @@ func TestNewChildRun_RefusesANilContextBeforeOpeningTheChildScope(t *testing.T) 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     countingScope := &spawnCountingScope{Scope: serviceContainer.NewScope()}
 
-    if child, childErr := NewChildRun(NewRun(context.Background(), countingScope), nil); nil != child || nil == childErr || "context may not be nil on child run" != childErr.Error() {
+    if child, childErr := NewChildRun(nil, NewRun(context.Background(), countingScope)); nil != child || nil == childErr || "context may not be nil on child run" != childErr.Error() {
         t.Fatalf("expected a nil context answered as an error, got %v / %v", child, childErr)
     }
 
@@ -318,7 +318,7 @@ func TestNewChildRun_RefusesABootParent(t *testing.T) {
         _ = finish()
     }()
 
-    if _, childErr := NewChildRun(bootRuntime, context.Background()); false == errors.Is(childErr, containercontract.ErrRuntimeKindRefused) {
+    if _, childErr := NewChildRun(context.Background(), bootRuntime); false == errors.Is(childErr, containercontract.ErrRuntimeKindRefused) {
         t.Fatalf("expected a boot parent to open no child run, got %v", childErr)
     }
 }

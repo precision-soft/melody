@@ -487,8 +487,8 @@ func (instance *LeaderGate) runHookShielded(runtimeInstance containercontract.Ru
 }
 
 func (instance *LeaderGate) gateLogger(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == exception.IsNil(logger) {
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

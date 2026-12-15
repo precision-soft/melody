@@ -413,7 +413,7 @@ func TestStreamRevisionMiddleware_TheDecoratedRequestKeepsEveryOtherDoorOfTheReq
     decorated := awaitHanded(t, handed, 2*time.Second)
 
     marker, _ := decorated.Attributes().Get("example.marker")
-    if revisionTestRoute != decorated.RouteName() || "visitor" != TopicOf(decorated) || "kept" != marker || stream.runtimeInstance != decorated.RuntimeInstance() {
+    if revisionTestRoute != decorated.RouteName() || "visitor" != TopicOf(decorated) || "kept" != marker || stream.runtimeInstance != decorated.Runtime() {
         t.Fatalf("expected the route name, the query, the attributes and the runtime of the request, got %q, %q, %v", decorated.RouteName(), TopicOf(decorated), marker)
     }
 

@@ -687,7 +687,7 @@ func recoverServerSentEventBackplaneClose(closeContext context.Context, backplan
             return
         }
 
-        closeErr = RecoverToError(recoveredValue)
+        closeErr = internal.RecoverToError(recoveredValue)
     }()
 
     return backplane.CloseWithContext(closeContext)
@@ -749,7 +749,7 @@ func recoverServerSentEventBackplanePublish(
             return
         }
 
-        publishErr = RecoverToError(recoveredValue)
+        publishErr = internal.RecoverToError(recoveredValue)
     }()
 
     return backplane.Publish(runtimeInstance, topic, event)

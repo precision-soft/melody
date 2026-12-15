@@ -13,8 +13,8 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* Compile turns a Configuration into the compiled form the runtime reads; see .documentation/package/SECURITY.md. */
-func Compile(configuration Configuration) (*security.CompiledConfiguration, error) {
+/* compileConfiguration turns the declared configuration into the compiled form the runtime reads; see .documentation/package/SECURITY.md. */
+func compileConfiguration(configuration declaredConfiguration) (*security.CompiledConfiguration, error) {
     if retryAfterErr := validateGlobalUnavailableRetryAfter(configuration.global); nil != retryAfterErr {
         return nil, retryAfterErr
     }

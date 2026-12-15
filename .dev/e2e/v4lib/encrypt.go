@@ -69,8 +69,8 @@ func (instance harnessRegistrar) Environment() string {
 
 /* runEncryptCompartmentCheck installs two compartments through the v4 encrypt module, each with a key provider of its own: a column round trips through its compartment and the other cannot read it, the deterministic variant is searchable inside one and differs across them, every rendering is redacted, an unregistered compartment refuses rather than fall back, and a seal bound to one column does not open through another of the same compartment */
 func runEncryptCompartmentCheck() {
-    crmCipher := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": []byte("0123456789abcdef0123456789abcdef")}}))
-    billingCipher := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": []byte("fedcba9876543210fedcba9876543210")}}))
+    crmCipher := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": []byte("0123456789abcdef0123456789abcdef")}}), encrypt.CipherConfig{})
+    billingCipher := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": []byte("fedcba9876543210fedcba9876543210")}}), encrypt.CipherConfig{})
 
     encrypt.NewModule(encrypt.ModuleConfig{
         Contexts: []encrypt.CommandContextConfig{
@@ -223,7 +223,7 @@ func runEncryptMigratePostgresCheck(dsn string) {
     }
 
     keys := map[string][]byte{"v1": []byte("0123456789abcdef0123456789abcdef"), "v2": []byte("fedcba9876543210fedcba9876543210")}
-    cipherInstance := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v1", Keys: keys}))
+    cipherInstance := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v1", Keys: keys}), encrypt.CipherConfig{})
     encrypt.NewModule(encrypt.ModuleConfig{
         Contexts: []encrypt.CommandContextConfig{{Name: "crm", Cipher: cipherInstance}},
     }).RegisterServices(harnessRegistrar{Container: container.NewContainer(container.ContainerConfig{})})
@@ -234,7 +234,7 @@ func runEncryptMigratePostgresCheck(dsn string) {
         fail("v4 encrypt on postgresql: encrypt: %v", encryptErr)
     }
 
-    rotatedOnly := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": keys["v2"]}}))
+    rotatedOnly := encrypt.NewCipher(encrypt.NewStaticKeyProvider(encrypt.KeyRing{CurrentKeyId: "v2", Keys: map[string][]byte{"v2": keys["v2"]}}), encrypt.CipherConfig{})
     for index, stored := range readEncryptMigrateProbe(database, table) {
         if true == strings.Contains(stored, plaintexts[index]) {
             fail("v4 encrypt on postgresql: row %d still holds its plaintext", index+1)

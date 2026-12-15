@@ -13,7 +13,7 @@ func TestMergeFlags_PanicsOnADuplicatedFlagName(t *testing.T) {
             StandardFlags(),
             []clicontract.Flag{
                 &clicontract.IntFlag{
-                    Name:  FlagNameLimit,
+                    Name:  LimitFlagName,
                     Usage: "command specific limit",
                     Value: 100,
                 },
@@ -39,7 +39,7 @@ func TestMergeFlags_PanicsOnAnAliasMeetingAnotherFlagsName(t *testing.T) {
         MergeFlags(
             StandardFlags(),
             []clicontract.Flag{
-                &clicontract.StringFlag{Name: "manager", Aliases: []string{FlagNameFormat}},
+                &clicontract.StringFlag{Name: "manager", Aliases: []string{FormatFlagName}},
             },
         )
     }, "cli flag name declared twice")

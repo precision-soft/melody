@@ -88,7 +88,7 @@ func NewHmacTokenSource(secrets HmacSecretProvider, applications HmacApplication
 
     var nonceGuard securitycontract.NonceGuard = config.NonceGuard
     if nil == nonceGuard {
-        nonceGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
+        nonceGuard = NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: clockInstance})
         internal.RecordInMemoryHmacNonceGuardBuilt()
     }
 
@@ -423,9 +423,7 @@ func (instance *HmacTokenSource) reject(
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil != logger {
-        logger.Info("internal-auth envelope rejected", exception.LogContext(cause, exception.LogContextOptions{}))
-    }
+    logger.Info("internal-auth envelope rejected", exception.LogContext(cause, exception.LogContextOptions{}))
 
     return NewAnonymousToken(), nil
 }

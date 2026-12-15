@@ -954,11 +954,11 @@ func TestKernel_ResponseListenerErrorDoesNotDropResponse(t *testing.T) {
 
 type failingSessionStorage struct{}
 
-func (instance *failingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, nil
+func (instance *failingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, nil
 }
 
-func (instance *failingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *failingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     return exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
@@ -1107,11 +1107,11 @@ type panicOnceSessionStorage struct {
     panicked atomic.Bool
 }
 
-func (instance *panicOnceSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, nil
+func (instance *panicOnceSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, nil
 }
 
-func (instance *panicOnceSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *panicOnceSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     if true == instance.panicked.CompareAndSwap(false, true) {
         panic("session backend exploded")
     }
@@ -1413,9 +1413,9 @@ func TestKernel_PublishesThePolicyResolvedSchemeOnTheRequest(t *testing.T) {
     )
 
     kernelInstance := NewKernel(router, KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{
-    TrustForwardedHeaders: true,
-    TrustedProxyList:      []string{"10.0.0.0/8"},
-}})
+        TrustForwardedHeaders: true,
+        TrustedProxies:        []string{"10.0.0.0/8"},
+    }})
 
     handler := kernelInstance.ServeHttp(newHttpTestContainer())
 
@@ -1444,11 +1444,11 @@ func TestKernel_PublishesThePolicyResolvedSchemeOnTheRequest(t *testing.T) {
 
 type loadFailingSessionStorage struct{}
 
-func (instance *loadFailingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
+func (instance *loadFailingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
-func (instance *loadFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *loadFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     return nil
 }
 
@@ -1736,7 +1736,7 @@ func TestKernel_ASessionAnsweredBesideALoadErrorIsNotSavedWhenTheResponsePathPan
 
 func TestKernel_EmitsTheCookieOfTheSessionRepublishedOnTheRequest(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     republishedId := ""
 
@@ -1774,7 +1774,7 @@ func TestKernel_EmitsTheCookieOfTheSessionRepublishedOnTheRequest(t *testing.T) 
 
 func TestKernel_RotatedSessionEmitsTheNewIdAndDropsTheOldEntry(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     preRotationId := ""
     rotatedId := ""
@@ -1850,7 +1850,7 @@ func TestKernel_RotatedSessionEmitsTheNewIdAndDropsTheOldEntry(t *testing.T) {
 
 func TestKernel_RotationWithoutRepublishingClearsTheAbandonedSession(t *testing.T) {
     serviceContainer := newHttpTestContainerWithSessionStorage(session.NewInMemoryStorage(session.InMemoryStorageConfig{}))
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     existingSession := mustSession(sessionManager.NewSession(sessionRuntime()))
     existingSession.Set("userId", "anonymous")
@@ -2400,7 +2400,7 @@ func TestKernel_MintsASessionWhenTheManagerAnswersWithATypedNil(t *testing.T) {
 
     serviceContainer := newHttpTestContainerWithSessionManager(
         &typedNilReturningSessionManager{
-            delegate: session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30*time.Minute)}),
+            delegate: session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
         },
     )
 
@@ -2736,7 +2736,7 @@ func (instance *failingSaveSessionManager) CloseWithContext(closeContext context
 
 func TestKernel_ASessionSaveOutageReachesTerminateAsTheStatusTheClientReceived(t *testing.T) {
     manager := &failingSaveSessionManager{
-        inner: session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30*time.Minute)}),
+        inner: session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)}),
     }
 
     serviceContainer := newHttpTestContainerWithSessionManager(manager)
@@ -2972,13 +2972,13 @@ func TestNewKernel_CopiesTheTrustedProxyList(t *testing.T) {
     trustedProxyList := []string{"10.0.0.0/8"}
     kernel := NewKernel(NewRouter(), KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      trustedProxyList,
+        TrustedProxies:        trustedProxyList,
     }})
 
     trustedProxyList[0] = "0.0.0.0/0"
 
-    if "10.0.0.0/8" != kernel.policies.forwardedHeadersPolicy.TrustedProxyList[0] {
-        t.Fatalf("expected the kernel to keep its own copy of the trusted list, got %q", kernel.policies.forwardedHeadersPolicy.TrustedProxyList[0])
+    if "10.0.0.0/8" != kernel.policies.forwardedHeadersPolicy.TrustedProxies[0] {
+        t.Fatalf("expected the kernel to keep its own copy of the trusted list, got %q", kernel.policies.forwardedHeadersPolicy.TrustedProxies[0])
     }
 }
 
@@ -3482,7 +3482,7 @@ func TestKernel_RefusesAMalformedTrustedProxyEntry(t *testing.T) {
         func() {
             NewKernel(NewRouter(), KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: true,
-                TrustedProxyList:      []string{"10.0.0.0/8", "10.0.0"},
+                TrustedProxies:        []string{"10.0.0.0/8", "10.0.0"},
             }})
         },
         "trusted proxy entry is neither a CIDR prefix nor an address",
@@ -3558,7 +3558,7 @@ func TestNewKernel_AppliesEveryConfigField(t *testing.T) {
 
     kernelConfig := KernelConfig{
         MethodPolicy:           MethodPolicy{HeadFallbackDisabled: true, AutomaticOptionsDisabled: true},
-        ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}},
+        ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}},
         SessionCookiePolicy:    httpcontract.SessionCookiePolicy{Path: "/app", Domain: "example.com", SameSite: nethttp.SameSiteStrictMode, Secure: httpcontract.SessionCookieSecureAlways},
         SessionPolicy:          httpcontract.SessionPolicy{EmptyOnOutage: true},
         Middlewares:            []httpcontract.Middleware{passThroughKernelMiddleware},
@@ -3572,7 +3572,7 @@ func TestNewKernel_AppliesEveryConfigField(t *testing.T) {
         t.Fatalf("expected the method policy, got %+v", kernel.policies.methodPolicy)
     }
 
-    if true != kernel.policies.forwardedHeadersPolicy.TrustForwardedHeaders || 1 != len(kernel.policies.forwardedHeadersPolicy.TrustedProxyList) || "10.0.0.0/8" != kernel.policies.forwardedHeadersPolicy.TrustedProxyList[0] {
+    if true != kernel.policies.forwardedHeadersPolicy.TrustForwardedHeaders || 1 != len(kernel.policies.forwardedHeadersPolicy.TrustedProxies) || "10.0.0.0/8" != kernel.policies.forwardedHeadersPolicy.TrustedProxies[0] {
         t.Fatalf("expected the forwarded headers policy, got %+v", kernel.policies.forwardedHeadersPolicy)
     }
 
@@ -4051,7 +4051,7 @@ func TestKernel_EveryRequestFilesItsOwnRecordOfASharedErrorValue(t *testing.T) {
         {name: "fresh", handlerErr: func() error { return exception.NewError("a fresh failure", nil, nil) }, expectedRecords: 3},
         {name: "sentinel", handlerErr: func() error { return loggedMarkSentinelErr }, expectedRecords: 3},
         {name: "wrapped sentinel", handlerErr: func() error { return fmt.Errorf("while serving: %w", loggedMarkWrappedSentinelErr) }, expectedRecords: 3},
-        {name: "filed by a lower layer", handlerErr: func() error { return exception.Logged(exception.NewError("filed below", nil, nil)) }, expectedRecords: 0},
+        {name: "filed by a lower layer", handlerErr: func() error { return exception.MarkLogged(exception.NewError("filed below", nil, nil)) }, expectedRecords: 0},
     }
 
     for _, testCase := range cases {
@@ -4566,7 +4566,7 @@ func TestNewKernel_TheConfigFieldsReachTheKernel(t *testing.T) {
         KernelConfig{
             ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: true,
-                TrustedProxyList:      trustedProxyList,
+                TrustedProxies:        trustedProxyList,
             },
             SessionCookiePolicy: httpcontract.SessionCookiePolicy{Path: "/app"},
             NotFoundHandler: func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
@@ -4577,7 +4577,7 @@ func TestNewKernel_TheConfigFieldsReachTheKernel(t *testing.T) {
 
     trustedProxyList[0] = "0.0.0.0/0"
 
-    if false == kernelInstance.policies.forwardedHeadersPolicy.TrustForwardedHeaders || "10.0.0.0/8" != kernelInstance.policies.forwardedHeadersPolicy.TrustedProxyList[0] {
+    if false == kernelInstance.policies.forwardedHeadersPolicy.TrustForwardedHeaders || "10.0.0.0/8" != kernelInstance.policies.forwardedHeadersPolicy.TrustedProxies[0] {
         t.Fatalf("expected the forwarded headers policy installed as a copy, got %+v", kernelInstance.policies.forwardedHeadersPolicy)
     }
 
@@ -4600,7 +4600,7 @@ func TestNewKernel_RefusesAMalformedTrustedProxyEntryInTheConfig(t *testing.T) {
                 KernelConfig{
                     ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{
                         TrustForwardedHeaders: true,
-                        TrustedProxyList:      []string{"10.0.0"},
+                        TrustedProxies:        []string{"10.0.0"},
                     },
                 },
             )
@@ -4691,7 +4691,7 @@ func TestKernel_AnObserverAtAHigherPrioritySeesTheErrorBeforeTheBuiltInAnswers(t
 
             return nil
         },
-        eventcontract.ListenerConfig{Priority: BuiltInExceptionListenerPriority+1},
+        eventcontract.ListenerConfig{Priority: BuiltInExceptionListenerPriority + 1},
     )
 
     recorder := httptest.NewRecorder()
@@ -5213,8 +5213,11 @@ func TestKernel_AListenerThatAnswersAndRefusesFailsClosed(t *testing.T) {
 
 func TestKernel_AListenerThatRecoversTheRefusalOfASecondDecisionFailsClosed(t *testing.T) {
     for name, decide := range map[string]func(requestEvent *KernelRequestEvent){
-        "a nil refusal":          func(requestEvent *KernelRequestEvent) { requestEvent.Refuse(nil) },
-        "a response then refuse": func(requestEvent *KernelRequestEvent) { requestEvent.SetResponse(TextResponse(nethttp.StatusTeapot, "x")); requestEvent.Refuse(exception.Forbidden("y")) },
+        "a nil refusal": func(requestEvent *KernelRequestEvent) { requestEvent.Refuse(nil) },
+        "a response then refuse": func(requestEvent *KernelRequestEvent) {
+            requestEvent.SetResponse(TextResponse(nethttp.StatusTeapot, "x"))
+            requestEvent.Refuse(exception.Forbidden("y"))
+        },
     } {
         serviceContainer := newHttpTestContainer()
 
@@ -5591,16 +5594,16 @@ type operationCountingSessionStorage struct {
     deletes int64
 }
 
-func (instance *operationCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *operationCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     atomic.AddInt64(&instance.loads, 1)
 
-    return instance.Storage.Load(runtimeInstance, sessionId)
+    return instance.Storage.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *operationCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *operationCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     atomic.AddInt64(&instance.saves, 1)
 
-    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *operationCountingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
@@ -5622,7 +5625,7 @@ func TestKernel_ARouteThatNeverReadsTheSessionCostsTheStorageNothing(t *testing.
 
     for name, testCase := range cases {
         storage := &operationCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
-        if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
+        if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute), sessioncontract.SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected error seeding the session: %v", saveErr)
         }
 
@@ -5689,11 +5692,11 @@ type outageCountingSessionStorage struct {
     deleteCalls int64
 }
 
-func (instance *outageCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
+func (instance *outageCountingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
+    return sessioncontract.LoadResult{}, exception.MarkInfrastructureFailure(exception.NewError("session backend down", nil, nil))
 }
 
-func (instance *outageCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *outageCountingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     atomic.AddInt64(&instance.saveCalls, 1)
 
     return nil
@@ -5858,7 +5861,7 @@ func TestKernel_AClientHangupBeforePersistenceStillRecordsTheDelete(t *testing.T
         t.Fatalf("expected the logout's delete recorded after the hangup, got %d deletes", storage.deletes.Load())
     }
 
-    if _, held, _ := storage.inner.Load(sessionRuntime(), sessionId); true == held {
+    if loadResult, _ := storage.inner.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the storage no longer to hold the session")
     }
 
@@ -5892,7 +5895,9 @@ func TestKernel_AClientHangupBeforePersistenceStillStoresTheSave(t *testing.T) {
     request.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: sessionId})
     handler.ServeHTTP(httptest.NewRecorder(), request)
 
-    data, held, _ := storage.inner.Load(sessionRuntime(), sessionId)
+    loadResult, _ := storage.inner.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+    held := loadResult.Found
+    data := loadResult.Values
     if false == held || "written" != data["cart"] {
         t.Fatalf("expected the save stored after the hangup, got %v", data)
     }
@@ -6538,7 +6543,7 @@ func TestKernel_TheSingletonsTheRequestPathBuildsFirstReadKindRequest(t *testing
     }
 }
 
-func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6550,7 +6555,7 @@ func (instance *failingSessionStorage) Admit(runtimeInstance containercontract.R
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6562,7 +6567,7 @@ func (instance *panicOnceSessionStorage) Admit(runtimeInstance containercontract
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6574,7 +6579,7 @@ func (instance *loadFailingSessionStorage) Admit(runtimeInstance containercontra
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6586,7 +6591,7 @@ func (instance *operationCountingSessionStorage) Admit(runtimeInstance container
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6652,14 +6657,14 @@ type touchCountingSessionStorage struct {
     touchErr error
 }
 
-func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     atomic.AddInt64(&instance.touches, 1)
 
     if nil != instance.touchErr {
         return false, instance.touchErr
     }
 
-    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval, options)
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func TestKernel_ARequestThatOnlyReadsItsSessionTouchesItOnce(t *testing.T) {
@@ -6681,7 +6686,7 @@ type writeFailingSessionStorage struct {
     shortens int64
 }
 
-func (instance *writeFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *writeFailingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     return exception.MarkInfrastructureFailure(errors.New("READONLY You can't write against a read only replica."))
 }
 
@@ -6693,7 +6698,7 @@ func (instance *writeFailingSessionStorage) Shorten(runtimeInstance containercon
 
 func TestKernel_AReadOfASessionPastALoweredMaximumAnswers200WhenTheStoreRefusesWrites(t *testing.T) {
     inner := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
-    if saveErr := inner.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{session.SessionKeyTtl: "720h0m0s", "userId": "u-1"}, bound.Of(720*time.Hour)); nil != saveErr {
+    if saveErr := inner.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{session.SessionKeyTtl: "720h0m0s", "userId": "u-1"}, bound.Of(720*time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected error seeding the session: %v", saveErr)
     }
 
@@ -6751,20 +6756,20 @@ type doorRefusingSessionStorage struct {
     failure     error
 }
 
-func (instance *doorRefusingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *doorRefusingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     if "Load" == instance.failingDoor {
-        return nil, false, instance.failure
+        return sessioncontract.LoadResult{}, instance.failure
     }
 
-    return instance.Storage.Load(runtimeInstance, sessionId)
+    return instance.Storage.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *doorRefusingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *doorRefusingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     if "Save" == instance.failingDoor {
         return instance.failure
     }
 
-    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *doorRefusingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
@@ -6827,7 +6832,7 @@ func TestKernel_ASessionStorageRefusalAnswers500AndAnOutage503(t *testing.T) {
     for door, act := range doors {
         for name, failureCase := range failures {
             inner := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
-            if seedErr := inner.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour)); nil != seedErr {
+            if seedErr := inner.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
                 t.Fatalf("unexpected seed error: %v", seedErr)
             }
 
@@ -6844,7 +6849,7 @@ func TestKernel_ASessionStorageRefusalAnswers500AndAnOutage503(t *testing.T) {
 
 func TestKernel_AFullSessionStorageAnswers503(t *testing.T) {
     storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{MaxSessions: bound.Of(1)})
-    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, map[string]any{"cart": "empty"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
@@ -6912,7 +6917,7 @@ func serveSessionReadOver(t *testing.T, sessionManager sessioncontract.Manager) 
 func TestKernel_AReadOnlyRequestOfACrashPendingSessionAdmitsItWithSlidingOff(t *testing.T) {
     storage := &admissionCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
     pending := map[string]any{session.SessionKeyAccount: "account-1", session.SessionKeyAdmissionPending: true, "user": "alice"}
-    if seedErr := storage.Storage.Save(newTestRuntime(), sessionOutageTestCookieValue, pending, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Storage.Save(newTestRuntime(), sessionOutageTestCookieValue, pending, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
@@ -6936,7 +6941,7 @@ func TestKernel_AReadOnlyRequestOfACrashPendingSessionAdmitsItWithSlidingOff(t *
 func TestKernel_AReadOnlyRequestOpensNoPersistenceRuntimeWithSlidingOffAndNothingOwed(t *testing.T) {
     storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
     admitted := map[string]any{session.SessionKeyAccount: "account-1", "user": "alice"}
-    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, admitted, bound.Of(time.Hour)); nil != seedErr {
+    if seedErr := storage.Save(newTestRuntime(), sessionOutageTestCookieValue, admitted, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != seedErr {
         t.Fatalf("unexpected seed error: %v", seedErr)
     }
 
@@ -6998,7 +7003,7 @@ func TestKernel_ARequestAfterTheAbsoluteLifetimeIsServedAFreshSession(t *testing
         t.Fatalf("expected a fresh session id on the cookie, got %+v", cookies)
     }
 
-    if _, exists, _ := storage.Load(newTestRuntime(), signedIn.Id()); true == exists {
+    if loadResult, _ := storage.Load(newTestRuntime(), signedIn.Id(), sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatal("expected the session past its absolute lifetime gone")
     }
 }
@@ -7073,7 +7078,7 @@ func TestKernel_ARequestInFlightAcrossAReLoginAndTheOldLifetimeKeepsTheNewCookie
             t.Fatalf("%s after the end: expected 200 and no Set-Cookie, got %d %+v", savedAfterTheEnd, recorder.Code, recorder.Result().Cookies())
         }
 
-        if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+        if loadResult, _ := storage.Load(newTestRuntime(), reLoginId, sessioncontract.LoadOptions{}); false == loadResult.Found {
             t.Fatalf("%s after the end: expected the re-signed-in session stored", savedAfterTheEnd)
         }
     }
@@ -7091,7 +7096,7 @@ func TestKernel_ASaveRefusedAtTheAbsoluteLifetimeLeavesTheCookieAlone(t *testing
         t.Fatalf("expected 200 and no Set-Cookie, got %d %+v", recorder.Code, recorder.Result().Cookies())
     }
 
-    if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+    if loadResult, _ := storage.Load(newTestRuntime(), reLoginId, sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatal("expected the re-signed-in session stored")
     }
 }
@@ -7181,7 +7186,7 @@ func TestKernel_EveryRequestInFlightAcrossAReLoginOnAnotherInstanceKeepsTheNewCo
         }
     }
 
-    if _, exists, _ := storage.Load(newTestRuntime(), reLoginId); false == exists {
+    if loadResult, _ := storage.Load(newTestRuntime(), reLoginId, sessioncontract.LoadOptions{}); false == loadResult.Found {
         t.Fatal("expected the re-signed-in session stored")
     }
 }
@@ -7240,7 +7245,7 @@ func TestKernel_ATouchOfAClampedEntryWithoutItsWriteInstantRenewsTheCookieToTheC
     frozenClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
     storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{Clock: frozenClock})
     sessionId := "0123456789abcdef0123456789abcdef"
-    if saveErr := storage.Save(newTestRuntime(), sessionId, map[string]any{session.SessionKeyTtl: "720h0m0s", "user": "account-1"}, bound.Of(720*time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(newTestRuntime(), sessionId, map[string]any{session.SessionKeyTtl: "720h0m0s", "user": "account-1"}, bound.Of(720*time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 

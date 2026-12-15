@@ -10,6 +10,7 @@ import (
     outbox "github.com/precision-soft/melody/integrations/outbox/v4"
     _ "github.com/go-sql-driver/mysql"
     "github.com/precision-soft/melody/v4/.example/message"
+    "github.com/precision-soft/melody/v4/bound"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -95,7 +96,7 @@ func TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueO
     }
 
     for _, reference := range []string{"sent", "dead"} {
-        if enqueueErr := store.Enqueue(ctx, database, message.OutboxNotice{Reference: reference}, outbox.EnqueueOptions{Headers: map[string]string{"request-id": reference}, Transport: "notices"}); nil != enqueueErr {
+        if enqueueErr := store.Enqueue(runtimeInstance, database, message.OutboxNotice{Reference: reference}, outbox.EnqueueOptions{Headers: map[string]string{"request-id": reference}, Transport: "notices"}); nil != enqueueErr {
             t.Fatalf("enqueue: %v", enqueueErr)
         }
     }
@@ -103,16 +104,16 @@ func TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueO
     /* a DATETIME column rounds the enqueue's fractional second, up as often as not, so the rows are due a second later */
     time.Sleep(1100 * time.Millisecond)
 
-    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, 10, time.Hour, outbox.ClaimOptions{Transport: "notices"})
+    claimed, claimErr := store.ClaimDueMessages(runtimeInstance, outbox.ClaimOptions{Transport: "notices", Limit: bound.Of(10), Visibility: bound.Of(time.Hour)})
     if nil != claimErr || 2 != len(claimed) || `{"request-id":"sent"}` != claimed[0].Headers {
         t.Fatalf("claim: %v (got %+v)", claimErr, claimed)
     }
 
-    if markErr := store.MarkSent(runtimeInstance, claimed[0].Id, claimed[0].ClaimToken); nil != markErr {
+    if markErr := store.MarkSent(runtimeInstance, claimed[0].Id, claimed[0].ClaimToken, outbox.MarkSentOptions{}); nil != markErr {
         t.Fatalf("mark sent: %v", markErr)
     }
 
-    if deadErr := store.MarkDead(runtimeInstance, claimed[1].Id, 1, "poison", claimed[1].ClaimToken); nil != deadErr {
+    if deadErr := store.MarkDead(runtimeInstance, claimed[1].Id, claimed[1].ClaimToken, outbox.MarkDeadOptions{Attempts: 1, LastError: "poison"}); nil != deadErr {
         t.Fatalf("mark dead: %v", deadErr)
     }
 

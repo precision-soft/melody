@@ -115,7 +115,7 @@ type fakeStorage struct {
     failWith error
 }
 
-func (instance *fakeStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *fakeStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     if nil != instance.failWith {
         return instance.failWith
     }
@@ -169,7 +169,7 @@ type recordingStorage struct {
     blocked bool
 }
 
-func (instance *recordingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *recordingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     if false == instance.blocked {
         instance.blocked = true
         close(instance.entered)
@@ -218,6 +218,10 @@ type widget struct {
     Id       int64  `bun:"id,pk"`
     Name     string `bun:"name"`
     Quantity int    `bun:"quantity"`
+}
+
+func auditTestContainer() containercontract.Container {
+    return container.NewContainer(container.ContainerConfig{})
 }
 
 func auditTestRuntime(ctx context.Context) containercontract.Runtime {

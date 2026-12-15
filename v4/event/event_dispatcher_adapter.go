@@ -244,7 +244,7 @@ func (instance *EventDispatcherAdapter) RegisteredEvents() []eventcontract.Regis
                 eventcontract.RegisteredListener{
                     Source:           entry.source,
                     Owner:            entry.owner,
-                    ListenerId:       listenerId,
+                    ListenerLabel:    listenerId,
                     ListenerName:     listenerName,
                     Config:           reportedListenerConfig(entry.config),
                     RunsAfterFailure: runsAfterFailure(entry.config.Tags, eventConfig.tagsToRunAfterFailure),

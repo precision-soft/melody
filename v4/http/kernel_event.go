@@ -227,8 +227,13 @@ func (instance *KernelControllerEvent) IsPropagationStopped() bool {
 var _ eventcontract.PropagationStopper = (*KernelControllerEvent)(nil)
 var _ eventseam.AfterFailureGuard = (*KernelControllerEvent)(nil)
 
-func NewKernelResponseEvent(request httpcontract.Request, response httpcontract.Response) *KernelResponseEvent {
+func NewKernelResponseEvent(
+    runtimeInstance containercontract.Runtime,
+    request httpcontract.Request,
+    response httpcontract.Response,
+) *KernelResponseEvent {
     return &KernelResponseEvent{
+        runtime:  runtimeInstance,
         request:  request,
         response: normalizedEventResponse(response),
     }
@@ -237,8 +242,13 @@ func NewKernelResponseEvent(request httpcontract.Request, response httpcontract.
 type KernelResponseEvent struct {
     afterFailureDoor
 
+    runtime  containercontract.Runtime
     request  httpcontract.Request
     response httpcontract.Response
+}
+
+func (instance *KernelResponseEvent) Runtime() containercontract.Runtime {
+    return instance.runtime
 }
 
 func (instance *KernelResponseEvent) Request() httpcontract.Request {

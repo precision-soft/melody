@@ -20,14 +20,14 @@ func liveService(t *testing.T) *BackendService {
 
     _, client := liveBackend(t)
 
-    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{Prefix: "melody:test:service:" + t.Name() + ":"})
+    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":"})
     if nil != serviceErr {
         t.Fatalf("NewBackendService: %v", serviceErr)
     }
 
     t.Cleanup(func() {
         /* cleared through its own backend: the test may have closed the one under test, and a closed backend refuses */
-        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: "melody:test:service:" + t.Name() + ":"})
+        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":"})
         if nil != cleanerErr {
             t.Logf("could not build the cleanup backend: %v", cleanerErr)
 
@@ -43,7 +43,7 @@ func liveService(t *testing.T) *BackendService {
 }
 
 func TestNewBackendService_RefusesANilConnection(t *testing.T) {
-    if _, err := NewBackendService(nil, BackendConfig{Prefix: "melody:"}); nil == err {
+    if _, err := NewBackendService(nil, BackendConfig{KeyPrefix: "melody:"}); nil == err {
         t.Fatal("a service over a nil connection must be refused at construction")
     }
 }
@@ -134,7 +134,7 @@ func TestBackendService_CloseRefusesLaterCallsAndLeavesTheClientOpen(t *testing.
         t.Fatalf("expected the in-memory backend's refusal, got %v", setErr)
     }
 
-    sibling, siblingErr := NewBackend(newTestConnection(backendClient(t, service.backend)), BackendConfig{Prefix: "melody:test:service:" + t.Name() + ":sibling:"})
+    sibling, siblingErr := NewBackend(newTestConnection(backendClient(t, service.backend)), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":sibling:"})
     if nil != siblingErr {
         t.Fatalf("sibling backend: %v", siblingErr)
     }

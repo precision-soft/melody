@@ -244,7 +244,7 @@ How long one call of the session manager to its storage may take: the load of th
 |-------------------------------------------|-------------------------------------------|---------|
 | `MELODY_HTTP_SESSION_STORAGE_TIMEOUT`     | `kernel.http.session_storage_timeout`     | `5s`    |
 
-The value is a Go duration string of at least one millisecond, or `unlimited` for no bound, which leaves a request held for as long as the storage hangs; zero and a negative value fail the boot. A call the bound cuts is an outage: a load, a rotation or a save answers `503` with `Retry-After`, a logout's delete answers `503` with `Retry-After` and keeps the cookie, so the retry names the session. The default is [`DefaultSessionStorageTimeout`](../../config/http.go), five seconds. The bound is cooperative: a storage that ignores its context is not interrupted (see [SESSION.md](SESSION.md#runtimes-contexts-and-deadlines)).
+The value is a Go duration string of at least one millisecond, or `unlimited` for no bound, which leaves a request held for as long as the storage hangs; zero and a negative value fail the boot. A call the bound cuts is an outage: a load, a rotation or a save answers `503` with `Retry-After`, a logout's delete answers `503` with `Retry-After` and keeps the cookie, so the retry names the session. The default is [`session.DefaultStorageTimeout`](../../session/manager.go), five seconds. The bound is cooperative: a storage that ignores its context is not interrupted (see [SESSION.md](SESSION.md#runtimes-contexts-and-deadlines)).
 
 ### Session max sessions
 
@@ -254,7 +254,7 @@ How many sessions the framework-wired [`InMemoryStorage`](../../session/in_memor
 |------------------------------------|------------------------------------|----------|
 | `MELODY_HTTP_SESSION_MAX_SESSIONS` | `kernel.http.session_max_sessions` | `100000` |
 
-The value is a count of at least one, and `unlimited` is admitted. At the count, once the lapsed sessions are swept, a new session id is refused and a stored one is still saved. The default is [`DefaultSessionMaxSessions`](../../config/http.go), 100,000. `unlimited` beside `MELODY_HTTP_SESSION_TTL=unlimited` is refused at the boot of an http process on the default storage, see [Session ttl](#session-ttl).
+The value is a count of at least one, and `unlimited` is admitted. At the count, once the lapsed sessions are swept, a new session id is refused and a stored one is still saved. The default is [`session.DefaultMaxSessions`](../../session/in_memory_storage.go), 100,000. `unlimited` beside `MELODY_HTTP_SESSION_TTL=unlimited` is refused at the boot of an http process on the default storage, see [Session ttl](#session-ttl).
 
 ### Session sliding expiry and touch interval
 

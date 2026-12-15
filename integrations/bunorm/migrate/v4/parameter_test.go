@@ -79,7 +79,7 @@ func newRuntimeWithDatabaseAndParameters(t *testing.T, database *bun.DB, values 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        DefaultManagerRegistryServiceId,
+        DefaultManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -114,12 +114,12 @@ func TestModule_DeclaresTheTwoTableKeysWithBunNamesAsDefaults(t *testing.T) {
     }
 
     migrationsKey, locksKey := registrar.keys[0], registrar.keys[1]
-    if KeyMigrationsTable != migrationsKey.Key || ParameterMigrationsTable != migrationsKey.Parameter || "bun_migrations" != migrationsKey.Default {
-        t.Fatalf("expected %s over %s defaulting to bun_migrations, got %+v", KeyMigrationsTable, ParameterMigrationsTable, migrationsKey)
+    if MigrationsTableKey != migrationsKey.Key || ParameterMigrationsTable != migrationsKey.Parameter || "bun_migrations" != migrationsKey.Default {
+        t.Fatalf("expected %s over %s defaulting to bun_migrations, got %+v", MigrationsTableKey, ParameterMigrationsTable, migrationsKey)
     }
 
-    if KeyLocksTable != locksKey.Key || ParameterLocksTable != locksKey.Parameter || "bun_migration_locks" != locksKey.Default {
-        t.Fatalf("expected %s over %s defaulting to bun_migration_locks, got %+v", KeyLocksTable, ParameterLocksTable, locksKey)
+    if LocksTableKey != locksKey.Key || ParameterLocksTable != locksKey.Parameter || "bun_migration_locks" != locksKey.Default {
+        t.Fatalf("expected %s over %s defaulting to bun_migration_locks, got %+v", LocksTableKey, ParameterLocksTable, locksKey)
     }
 
     if nil == migrationsKey.Rule || nil == locksKey.Rule {
@@ -140,18 +140,18 @@ func TestTableNameKeyRule_AdmitsAPlainIdentifierOfAtMost64Bytes(t *testing.T) {
     rule := tableNameKeyRule{}
 
     for _, admitted := range []string{"", "bun_migrations", "_t", "T1", strings.Repeat("a", 64)} {
-        if checkErr := rule.Check(admitted, KeyMigrationsTable); nil != checkErr {
+        if checkErr := rule.Check(admitted, MigrationsTableKey); nil != checkErr {
             t.Fatalf("expected %q admitted, got %v", admitted, checkErr)
         }
     }
 
     for _, refused := range []string{"1table", "app-migrations", "app migrations", "app.migrations", "app`s", strings.Repeat("a", 65)} {
-        checkErr := rule.Check(refused, KeyMigrationsTable)
+        checkErr := rule.Check(refused, MigrationsTableKey)
         if nil == checkErr {
             t.Fatalf("expected %q refused", refused)
         }
 
-        if KeyMigrationsTable != exception.LogContext(checkErr, exception.LogContextOptions{})["field"] {
+        if MigrationsTableKey != exception.LogContext(checkErr, exception.LogContextOptions{})["field"] {
             t.Fatalf("expected the refusal of %q to name the key, got %v", refused, exception.LogContext(checkErr, exception.LogContextOptions{}))
         }
     }
@@ -216,12 +216,12 @@ func TestResolveTables_RefusesTwoEqualNamesAndAnUndeclaredBadName(t *testing.T) 
     database, _ := newFakeBunDatabase()
 
     _, equalErr := resolveTables(newRuntimeWithDatabaseAndParameters(t, database, map[string]string{ParameterMigrationsTable: "App", ParameterLocksTable: "app"}))
-    if nil == equalErr || KeyMigrationsTable != exception.LogContext(equalErr, exception.LogContextOptions{})["migrationsField"] || KeyLocksTable != exception.LogContext(equalErr, exception.LogContextOptions{})["locksField"] {
+    if nil == equalErr || MigrationsTableKey != exception.LogContext(equalErr, exception.LogContextOptions{})["migrationsField"] || LocksTableKey != exception.LogContext(equalErr, exception.LogContextOptions{})["locksField"] {
         t.Fatalf("expected two equal names refused naming both keys, got %v", equalErr)
     }
 
     _, badErr := resolveTables(newRuntimeWithDatabaseAndParameters(t, database, map[string]string{ParameterLocksTable: "locks; DROP TABLE users"}))
-    if nil == badErr || KeyLocksTable != exception.LogContext(badErr, exception.LogContextOptions{})["field"] {
+    if nil == badErr || LocksTableKey != exception.LogContext(badErr, exception.LogContextOptions{})["field"] {
         t.Fatalf("expected a name outside the grammar refused naming its key, got %v", badErr)
     }
 }

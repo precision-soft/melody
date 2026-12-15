@@ -32,11 +32,11 @@ func TestModule_RegisterCliCommandsRefusesTheEmptyConfigurationByName(t *testing
         }
     }()
 
-    NewModule(ModuleConfig{}).RegisterCliCommands(nil)
+    NewModule(ModuleConfig{}).cliCommands(nil)
 }
 
 func TestModule_RegisterCliCommandsExposesMigrationCommands(t *testing.T) {
-    commands := NewModule(ModuleConfig{Migrations: migrate.NewMigrations()}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{Migrations: migrate.NewMigrations()}).cliCommands(nil)
 
     if 0 == len(commands) {
         t.Fatal("expected the migration commands to be registered")
@@ -49,7 +49,7 @@ func TestModule_RegisterCliCommandsHonorsConfiguredOptions(t *testing.T) {
         Command:    CommandConfig{CommandPrefix: "orm"},
     })
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
 
     expectedNames := map[string]bool{
         "orm:init":     false,
@@ -86,7 +86,7 @@ func TestModule_RegisterCliCommandsComposesLegacyAndContexts(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
 
     names := make(map[string]bool, len(commands))
     for _, command := range commands {
@@ -113,7 +113,7 @@ func TestModule_RegisterCliCommandsContextsOnly(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
 
     if 6 != len(commands) {
         t.Fatalf("expected one context family, got %d commands", len(commands))

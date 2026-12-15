@@ -26,7 +26,7 @@ type TokenNamespace struct {
     prefix     string
 }
 
-/* NewTokenNamespace answers the namespace of a token store built with TokenStoreConfig.Prefix: the store writes every key under "{prefix}:" */
+/* NewTokenNamespace answers the namespace of a token store built with TokenStoreConfig.KeyPrefix: the store writes every key under "{prefix}:" */
 func NewTokenNamespace(connection *melodyrueidis.Connection, prefix string) *TokenNamespace {
     return &TokenNamespace{connection: connection, prefix: prefix}
 }

@@ -88,7 +88,7 @@ func TestRenderType_SwapsTheSourceQualifierForTheGeneratedAlias(t *testing.T) {
     importAliases.reserve("github.com/acme/app/billing/contract", "billingcontract")
 
     rendered := renderType(
-        &TypeReference{
+        &referencedType{
             Expression: "contract.Logger",
             Qualifier:  "contract",
             ImportPath: "github.com/acme/app/billing/contract",
@@ -106,7 +106,7 @@ func TestRenderType_KeepsThePointerPrefix(t *testing.T) {
     importAliases.reserve("github.com/acme/app/domain", "domain")
 
     rendered := renderType(
-        &TypeReference{
+        &referencedType{
             Expression: "*domain.UserService",
             Qualifier:  "domain",
             ImportPath: "github.com/acme/app/domain",
@@ -121,26 +121,26 @@ func TestRenderType_KeepsThePointerPrefix(t *testing.T) {
 }
 
 func TestRenderType_LeavesABuiltinTypeAlone(t *testing.T) {
-    if "string" != renderType(&TypeReference{Expression: "string"}, newImportAliasTable()) {
+    if "string" != renderType(&referencedType{Expression: "string"}, newImportAliasTable()) {
         t.Fatalf("expected a builtin type to render unchanged")
     }
 }
 
 func TestScalarAccessorAndConversion_PairUpPerType(t *testing.T) {
     cases := []struct {
-        typeReference   *TypeReference
+        typeReference   *referencedType
         accessor        string
         needsConversion bool
     }{
-        {&TypeReference{Expression: "string"}, "Text()", false},
-        {&TypeReference{Expression: "bool"}, "Bool()", false},
-        {&TypeReference{Expression: "int"}, "Int()", false},
-        {&TypeReference{Expression: "int64"}, "Int()", true},
-        {&TypeReference{Expression: "float64"}, "Float()", false},
-        {&TypeReference{Expression: "float32"}, "Float()", true},
-        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "time"}, "Duration()", false},
-        {&TypeReference{Expression: "stdtime.Duration", Qualifier: "stdtime", ImportPath: "time"}, "Duration()", false},
-        {&TypeReference{Expression: "time.Duration", Qualifier: "time", ImportPath: "example.com/faketime"}, "Int()", true},
+        {&referencedType{Expression: "string"}, "Text()", false},
+        {&referencedType{Expression: "bool"}, "Bool()", false},
+        {&referencedType{Expression: "int"}, "Int()", false},
+        {&referencedType{Expression: "int64"}, "Int()", true},
+        {&referencedType{Expression: "float64"}, "Float()", false},
+        {&referencedType{Expression: "float32"}, "Float()", true},
+        {&referencedType{Expression: "time.Duration", Qualifier: "time", ImportPath: "time"}, "Duration()", false},
+        {&referencedType{Expression: "stdtime.Duration", Qualifier: "stdtime", ImportPath: "time"}, "Duration()", false},
+        {&referencedType{Expression: "time.Duration", Qualifier: "time", ImportPath: "example.com/faketime"}, "Int()", true},
     }
 
     for _, testCase := range cases {
@@ -195,14 +195,14 @@ func TestImportAliasTable_ReserveIdentifierPushesTheBaseIntoTheSuffixedForm(t *t
 func TestAssignVariableNames_StepsOverTheEmittedIdentifiers(t *testing.T) {
     importAliases := newImportAliasTable()
 
-    constructor := &Constructor{
+    constructor := &scannedConstructor{
         ImportPath: "github.com/acme/app/service",
-        ReturnType: &TypeReference{Expression: "service.Pool", Qualifier: "service", ImportPath: "github.com/acme/app/service"},
+        ReturnType: &referencedType{Expression: "service.Pool", Qualifier: "service", ImportPath: "github.com/acme/app/service"},
     }
 
     resolvedArguments := []*resolvedArgument{
-        {argument: &Argument{Name: "any", Type: &TypeReference{Expression: "contract.Logger", Qualifier: "contract", ImportPath: "github.com/acme/app/contract"}}},
-        {argument: &Argument{Name: "port", Type: &TypeReference{Expression: "uint16"}, IsScalar: true}},
+        {argument: &constructorArgument{Name: "any", Type: &referencedType{Expression: "contract.Logger", Qualifier: "contract", ImportPath: "github.com/acme/app/contract"}}},
+        {argument: &constructorArgument{Name: "port", Type: &referencedType{Expression: "uint16"}, IsScalar: true}},
     }
 
     assignVariableNames(constructor, resolvedArguments, importAliases)
@@ -219,15 +219,15 @@ func TestAssignVariableNames_StepsOverTheEmittedIdentifiers(t *testing.T) {
 func TestAssignVariableNames_KeepsTheParameterLocalOfAScalarFreeOfAnotherArgument(t *testing.T) {
     importAliases := newImportAliasTable()
 
-    constructor := &Constructor{
+    constructor := &scannedConstructor{
         ImportPath: "github.com/acme/app/service",
-        ReturnType: &TypeReference{Expression: "service.Pool", Qualifier: "service", ImportPath: "github.com/acme/app/service"},
+        ReturnType: &referencedType{Expression: "service.Pool", Qualifier: "service", ImportPath: "github.com/acme/app/service"},
     }
 
     resolvedArguments := []*resolvedArgument{
-        {argument: &Argument{Name: "host", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
-        {argument: &Argument{Name: "hostParameter", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
-        {argument: &Argument{Name: "configurationErr", Type: &TypeReference{Expression: "string"}, IsScalar: true}},
+        {argument: &constructorArgument{Name: "host", Type: &referencedType{Expression: "string"}, IsScalar: true}},
+        {argument: &constructorArgument{Name: "hostParameter", Type: &referencedType{Expression: "string"}, IsScalar: true}},
+        {argument: &constructorArgument{Name: "configurationErr", Type: &referencedType{Expression: "string"}, IsScalar: true}},
     }
 
     assignVariableNames(constructor, resolvedArguments, importAliases)

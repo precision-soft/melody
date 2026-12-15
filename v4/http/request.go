@@ -335,7 +335,7 @@ func (instance *Request) Method() string {
     return instance.httpRequest.Method
 }
 
-func (instance *Request) RuntimeInstance() containercontract.Runtime {
+func (instance *Request) Runtime() containercontract.Runtime {
     return instance.runtimeInstance
 }
 
@@ -367,7 +367,7 @@ func RequestForwardedHeadersPolicy(request httpcontract.Request) (httpcontract.F
     }
 
     policy := view.policy
-    policy.TrustedProxyList = slices.Clone(policy.TrustedProxyList)
+    policy.TrustedProxies = slices.Clone(policy.TrustedProxies)
 
     return policy, true
 }
@@ -406,9 +406,9 @@ func RequestFromTrustedProxy(request *nethttp.Request) bool {
         return false
     }
 
-    if false == view.policy.TrustForwardedHeaders || 0 == len(view.policy.TrustedProxyList) {
+    if false == view.policy.TrustForwardedHeaders || 0 == len(view.policy.TrustedProxies) {
         return false
     }
 
-    return isRequestFromTrustedProxy(request, view.policy.TrustedProxyList)
+    return isRequestFromTrustedProxy(request, view.policy.TrustedProxies)
 }

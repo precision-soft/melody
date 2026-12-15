@@ -40,8 +40,8 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpMaxRequestBodyBytesKey, KernelHttpMaxRequestBodyBytes, strconv.Itoa(DefaultHttpMaxRequestBodyBytes)),
         frameworkEnvironmentKey(HttpSessionTtlKey, KernelHttpSessionTtl, DefaultSessionTtl.String()),
         frameworkEnvironmentKey(HttpSessionTombstoneRetentionKey, KernelHttpSessionTombstoneRetention, DefaultSessionTombstoneRetention.String()),
-        frameworkEnvironmentKey(HttpSessionStorageTimeoutKey, KernelHttpSessionStorageTimeout, DefaultSessionStorageTimeout.String()),
-        frameworkEnvironmentKey(HttpSessionMaxSessionsKey, KernelHttpSessionMaxSessions, strconv.Itoa(DefaultSessionMaxSessions)),
+        frameworkEnvironmentKey(HttpSessionStorageTimeoutKey, KernelHttpSessionStorageTimeout, session.DefaultStorageTimeout.String()),
+        frameworkEnvironmentKey(HttpSessionMaxSessionsKey, KernelHttpSessionMaxSessions, strconv.Itoa(session.DefaultMaxSessions)),
         frameworkEnvironmentKey(HttpSessionMaxPerAccountKey, KernelHttpSessionMaxPerAccount, strconv.Itoa(session.DefaultMaxSessionsPerAccount)),
         frameworkEnvironmentKey(HttpSessionSlidingExpiryKey, KernelHttpSessionSlidingExpiry, "false"),
         /* empty so the manager takes half the ttl */

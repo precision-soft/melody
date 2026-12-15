@@ -78,7 +78,7 @@ func TestRoot_NormalizeVerbosityArgumentsReadsTheFlagsOfTheCommandTheLineNames(t
     }
 
     rewritten := rootCommand.NormalizeVerbosityArguments([]string{"app", "other", "--pattern", "-vv"})
-    if 4 != len(rewritten) || "--"+output.FlagNameVerbosity+"=2" != rewritten[3] {
+    if 4 != len(rewritten) || "--"+output.VerbosityFlagName+"=2" != rewritten[3] {
         t.Fatalf("expected -vv after the other command's bool flag rewritten, got %#v", rewritten)
     }
 }

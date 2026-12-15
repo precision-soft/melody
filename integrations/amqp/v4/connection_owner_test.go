@@ -16,10 +16,12 @@ import (
 
 func TestConnectionSource_TheZeroValueIsRefusedNamingBothDoors(t *testing.T) {
     for name, build := range map[string]func(){
-        "transport":                 func() { NewTransport("orders", NewMessageRegistry(), ConnectionSource{}, TransportConfig{}) },
-        "transport through provider": func() { NewProvider("melody", ProviderConfig{}).NewTransport("orders", NewMessageRegistry(), ConnectionSource{}, TransportConfig{}) },
+        "transport": func() { newTestTransport("orders", NewMessageRegistry(), ConnectionSource{}, TransportConfig{}) },
+        "transport through provider": func() {
+            NewProvider("melody", ProviderConfig{}).NewTransport("orders", NewMessageRegistry(), ConnectionSource{}, TransportConfig{})
+        },
         "backplane": func() {
-            NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ConnectionSource{}, ServerSentEventBackplaneConfig{})
+            newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ConnectionSource{}, ServerSentEventBackplaneConfig{})
         },
         "backplane through provider": func() {
             NewProvider("melody", ProviderConfig{}).NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ConnectionSource{}, ServerSentEventBackplaneConfig{})

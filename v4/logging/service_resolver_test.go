@@ -28,8 +28,8 @@ func TestLoggerFromRuntime_RefusesATypedNilLogger(t *testing.T) {
 
     resolvedLogger := LoggerFromRuntime(runtimeInstance)
 
-    if nil != resolvedLogger {
-        t.Fatalf("expected the typed-nil logger to be refused, got %T", resolvedLogger)
+    if EmergencyLogger() != resolvedLogger {
+        t.Fatalf("expected the typed-nil logger answered as the emergency logger, got %T", resolvedLogger)
     }
 }
 
@@ -89,13 +89,14 @@ func TestLoggerMustFromResolver_WithoutARegisteredLogger_Panics(t *testing.T) {
     _ = LoggerMustFromResolver(t.Context(), serviceContainer)
 }
 
-func TestLoggerFromRuntime_ResolutionError_AnswersNil(t *testing.T) {
+func TestLoggerFromRuntime_ResolutionError_AnswersTheEmergencyLogger(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    if nil != LoggerFromRuntime(runtimeInstance) {
-        t.Fatalf("expected nil when the logger cannot be resolved")
+    resolvedLogger := LoggerFromRuntime(runtimeInstance)
+    if EmergencyLogger() != resolvedLogger {
+        t.Fatalf("expected the emergency logger when the logger cannot be resolved, got %T", resolvedLogger)
     }
 }
 

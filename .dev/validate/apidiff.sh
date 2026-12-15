@@ -143,6 +143,18 @@
 # `application` both are refused naming the alias, listed `framework` both print under the grown
 # heading, and the pair reversed refuses both, the removal and the method-set change.
 #
+# The fourth major leaves out of its measured surface every door whose first parameter is a seam token:
+# a `Token` of a package under the module's `internal/` directory whose name ends in `seam`, such as
+# `kernel.NewKernel(kernelseam.Token, ...)`. No importer outside the module can build the token, so the
+# door is no surface an application reaches and its signature may move within the major. The lister
+# `.dev/validate/typecheck/interfaces -seam-doors` reads those doors on the new side and on the old one,
+# functions, methods and promoted methods spelled as apidiff spells the object, and a row on one of them
+# is left out of the report and of the baseline; a lister that does not build or a side it cannot read
+# is an error of the run. Pinned on 2026-12-15 with a planted pair under `.temp/api14-seam-fixture/`
+# (old and new `v4`, `Install(bootseam.Token, string)` gaining a parameter, `Added(bootseam.Token)`
+# added, `Ordinary(string)` gaining one): the run reports `Ordinary` alone; with the filter removed it
+# reports `Install` and `Added` too.
+#
 # Like its neighbours the band needs the development container, because the Go toolchain and apidiff live
 # there, and it needs the network on a cold module cache — it fetches the tagged version of each module,
 # which is the whole point of comparing against what was published. apidiff is installed into the
@@ -406,6 +418,11 @@ if ! command -v apidiff >/dev/null 2>&1; then
     fi
 fi
 
+# the lister of the doors a seam token guards, which the fourth major leaves out of its measured surface
+SEAM_TOOL_BINARY="/tmp/melody-seam-door-list"
+SEAM_TOOL_OUTPUT="$(cd /app/.dev/validate/typecheck && GOWORK=off go build -o "${SEAM_TOOL_BINARY}" ./interfaces 2>&1)"
+SEAM_TOOL_BUILT=$?
+
 # every workspace module, path and directory, for building the per-module workspaces below
 WORKSPACE_MODULE_TABLE="$(cd /app && go list -m -json 2>/dev/null | awk -F'"' '
     /^\t"Path": / { path = $4 }
@@ -555,11 +572,41 @@ for INPUT_LINE in "$@"; do
         continue
     fi
 
+    # a door whose first parameter is a v4 internal seam token is called by the framework alone: no importer
+    # outside the module can build the token, so the door is no surface an application can reach, and its
+    # rows are left out, read on both sides so a door added, removed or changed is left out alike
+    SEAM_DOOR_LIST=""
+    case "${MODULE_PATH}" in
+        v4|*/v4)
+            if [ 0 -ne "${SEAM_TOOL_BUILT}" ]; then
+                printf '%s\tERROR\tthe seam door lister under .dev/validate/typecheck/interfaces did not build: %s\n' "${MODULE_PATH}" "$(printf '%s' "${SEAM_TOOL_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            NEW_SEAM_OUTPUT="$(cd "/app/${MODULE_PATH}" && GOWORK=/tmp/apidiff-new-workspace/go.work "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
+            if [ 0 -ne $? ]; then
+                printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${NEW_MODULE_PATH}" "$(printf '%s' "${NEW_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            OLD_SEAM_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
+            if [ 0 -ne $? ]; then
+                printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${OLD_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            SEAM_DOOR_LIST="$(printf '%s\n%s\n' "${NEW_SEAM_OUTPUT}" "${OLD_SEAM_OUTPUT}" | awk 'NF' | sort -u)"
+            ;;
+    esac
+
     printf '%s\tOLD\t%s\n' "${MODULE_PATH}" "${OLD_SPEC}"
     printf '%s\tATTEMPTS\t%s\n' "${MODULE_PATH}" "${ATTEMPT_NUMBER}"
 
-    tr '\t' ' ' <"${REPORT_FILE}" | tr -d '\r' | awk -v module="${MODULE_PATH}" -v newpath="${NEW_MODULE_PATH}" -v oldpath="${OLD_MODULE_PATH}" -v workspace="$(printf '%s\n' "${WORKSPACE_MODULE_TABLE}" | cut -f1)" '
+    tr '\t' ' ' <"${REPORT_FILE}" | tr -d '\r' | awk -v module="${MODULE_PATH}" -v newpath="${NEW_MODULE_PATH}" -v oldpath="${OLD_MODULE_PATH}" -v workspace="$(printf '%s\n' "${WORKSPACE_MODULE_TABLE}" | cut -f1)" -v seamdoors="${SEAM_DOOR_LIST}" '
         BEGIN {
+            seamcount = split(seamdoors, seamentry, "\n")
+            for (i = 1; i <= seamcount; i++) {
+                if ("" != seamentry[i]) {
+                    seam[seamentry[i]] = 1
+                }
+            }
             count = split(workspace, entry, "\n")
             for (i = 1; i <= count; i++) {
                 if ("" == entry[i]) {
@@ -634,6 +681,10 @@ for INPUT_LINE in "$@"; do
                     object = "package ./" substr(package_path, length(base) + 2)
                 }
             }
+            if (object in seam) {
+                print module "\tSEAM\t" object
+                next
+            }
             if (newpath != oldpath) {
                 change = replace_all(change, newpath, oldpath)
             }
@@ -697,7 +748,9 @@ for INPUT_LINE in "$@"; do
                 noteFirst = replace_all(noteFirst, newpath, oldpath)
                 noteSecond = replace_all(noteSecond, newpath, oldpath)
             }
-            print module "\tDOUBLE\t" noteObject "\t" noteFirst "\t" noteSecond
+            if (!(noteObject in seam)) {
+                print module "\tDOUBLE\t" noteObject "\t" noteFirst "\t" noteSecond
+            }
             noteState = ""
             noteFirst = ""
             noteSecond = ""

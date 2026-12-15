@@ -72,7 +72,7 @@ func (instance *AuthenticationTokenCommand) Flags() []melodyclicontract.Flag {
         &melodyclicontract.IntFlag{
             Name:   "ttl",
             Usage:  "token lifetime in seconds; defaults to 3600",
-            Config: melodyclioutput.DecimalIntegerConfig,
+            Config: melodyclioutput.DecimalIntegerConfig(),
         },
     }
 }

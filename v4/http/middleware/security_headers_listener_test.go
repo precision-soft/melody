@@ -10,6 +10,7 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/http/cors"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -17,7 +18,7 @@ func securityHeadersDispatcher(t *testing.T) eventcontract.EventDispatcher {
     t.Helper()
 
     dispatcher := event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()})
-    RegisterSecurityHeadersResponseListener(dispatcher, NewSecurityHeaders(SecurityHeadersConfig{}))
+    RegisterSecurityHeadersResponseListener(bootseam.NewToken(), dispatcher, NewSecurityHeaders(SecurityHeadersConfig{}))
 
     return dispatcher
 }
@@ -28,7 +29,7 @@ func TestSecurityHeadersResponseListener_DecoratesAListenerProducedResponse(t *t
     refusal := http.EmptyResponse(nethttp.StatusForbidden)
     refusal.SetHeaders(nil)
 
-    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(securityHeadersRequest("https", nil), refusal)); nil != dispatchErr {
+    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(nil, securityHeadersRequest("https", nil), refusal)); nil != dispatchErr {
         t.Fatalf("unexpected dispatch error: %v", dispatchErr)
     }
 
@@ -54,7 +55,7 @@ func TestSecurityHeadersResponseListener_RunsAfterCors(t *testing.T) {
     )
 
     response := http.EmptyResponse(nethttp.StatusOK)
-    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(securityHeadersRequest("http", nil), response)); nil != dispatchErr {
+    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(nil, securityHeadersRequest("http", nil), response)); nil != dispatchErr {
         t.Fatalf("unexpected dispatch error: %v", dispatchErr)
     }
 
@@ -67,7 +68,7 @@ func TestSecurityHeadersResponseListener_NilResponse_Ignored(t *testing.T) {
     dispatcher := securityHeadersDispatcher(t)
 
     var typedNil *http.Response
-    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(securityHeadersRequest("http", nil), typedNil)); nil != dispatchErr {
+    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(nil, securityHeadersRequest("http", nil), typedNil)); nil != dispatchErr {
         t.Fatalf("expected a nil response ignored, got %v", dispatchErr)
     }
 }
@@ -92,7 +93,7 @@ func TestSecurityHeadersResponseListener_CarriesTheFrameworkTag(t *testing.T) {
 
 func TestRegisterSecurityHeadersResponseListener_NilSecurityHeaders_Refused(t *testing.T) {
     assertPanicsNamingArgument(t, func() {
-        RegisterSecurityHeadersResponseListener(event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), nil)
+        RegisterSecurityHeadersResponseListener(bootseam.NewToken(), event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock.NewSystemClock()}), nil)
     }, "the security headers are nil", "securityHeaders", "RegisterSecurityHeadersResponseListener")
 }
 
@@ -100,7 +101,7 @@ func TestSecurityHeadersResponseListener_AResponseWhoseHeadersAnswersACopyIsDeco
     dispatcher := securityHeadersDispatcher(t)
 
     response := &copyingHeadersResponse{}
-    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(securityHeadersRequest("https", nil), response)); nil != dispatchErr {
+    if _, dispatchErr := dispatcher.DispatchName(newRateLimitListenerTestRuntime(), kernelcontract.EventKernelResponse, http.NewKernelResponseEvent(nil, securityHeadersRequest("https", nil), response)); nil != dispatchErr {
         t.Fatalf("unexpected dispatch error: %v", dispatchErr)
     }
 

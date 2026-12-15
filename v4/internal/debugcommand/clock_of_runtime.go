@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "github.com/precision-soft/melody/v4/clock"

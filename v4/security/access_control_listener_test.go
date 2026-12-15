@@ -240,9 +240,7 @@ func TestAccessControlListener_WhenNoSecurityContext_EmitsAuthorizationDeniedAnd
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
-    )
+    registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}))
 
     deniedCount := 0
     kernel.EventDispatcher().AddListener(
@@ -294,12 +292,10 @@ func TestAccessControlListener_ReadsThePathTheRouterRoutes(t *testing.T) {
         kernel := newTestKernel()
         runtimeInstance := newTestRuntime()
 
-        registry := NewFirewallRegistry(
-            NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
-                accesscontrol.NewExactRule("/public", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
-                accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
-            })),
-        )
+        registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
+            accesscontrol.NewExactRule("/public", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+            accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+        }))
 
         deniedCount := 0
         kernel.EventDispatcher().AddListener(
@@ -341,11 +337,9 @@ func TestAccessControlListener_ReadsAnEncodedSeparatorTheEscapedPathWouldRespell
         kernel := newTestKernel()
         runtimeInstance := newTestRuntime()
 
-        registry := NewFirewallRegistry(
-            NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
-                accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
-            })),
-        )
+        registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
+            accesscontrol.NewSegmentPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+        }))
 
         deniedCount := 0
         kernel.EventDispatcher().AddListener(
@@ -394,9 +388,7 @@ func TestAccessControlListener_WhenSecurityContextHasNilToken_EmitsAuthorization
         EntryPointSource:            SourceFirewall,
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
-    )
+    registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}))
 
     SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, nil))
 
@@ -485,9 +477,7 @@ func TestAccessControlListener_WhenTokenNotAuthenticated_UsesEntryPointResponse(
     securityContext := NewSecurityContext(firewall, NewAnonymousToken())
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -534,9 +524,7 @@ func TestAccessControlListener_WhenDecisionGranted_EmitsAuthorizationGranted(t *
     securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil))
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     grantedCount := 0
     kernel.EventDispatcher().AddListener(
@@ -591,9 +579,7 @@ func TestAccessControlListener_KeepsTheRegexRuleThatDecidedOnTheSecurityContext(
         securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil))
         SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-        registry := NewFirewallRegistry(
-            NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-        )
+        registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
         RegisterKernelAccessControlListener(kernel, registry)
 
@@ -645,9 +631,7 @@ func TestAccessControlListener_WhenDecisionDenied_EmitsAuthorizationDeniedAndRef
     securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil))
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     deniedCount := 0
     kernel.EventDispatcher().AddListener(
@@ -723,7 +707,7 @@ func runDeniedByTheJsonAccessDeniedHandler(t *testing.T, deniedListenerErr error
         eventcontract.ListenerConfig{},
     )
 
-    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+    RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
     _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
 
@@ -788,7 +772,7 @@ func TestAccessControlListener_WhenEntryPointReturnsNoResponse_FailsClosed(t *te
     securityContext := NewSecurityContext(firewall, NewAnonymousToken())
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelAccessControlListener(kernel, registry)
 
     request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
@@ -834,7 +818,7 @@ func TestAccessControlListener_WhenTheEntryPointAnswersATypedNilResponse_FailsCl
     securityContext := NewSecurityContext(firewall, NewAnonymousToken())
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelAccessControlListener(kernel, registry)
 
     request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
@@ -875,7 +859,7 @@ func TestAccessControlListener_ADeniedHandlerAnsweringATypedNilIsRefusedNotServe
     securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil))
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelAccessControlListener(kernel, registry)
 
     request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
@@ -914,7 +898,7 @@ func TestAccessControlListener_AMissingDecisionManagerIsRefused(t *testing.T) {
     securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil))
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelAccessControlListener(kernel, registry)
 
     request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
@@ -934,9 +918,7 @@ func TestAccessControlListener_ATypedNilRequestIsLeftAlone(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
-    )
+    registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}))
 
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -986,9 +968,7 @@ func TestAccessControlListener_TheDecisionIsDecideAllOverTheWholeAttributeSet(t 
     securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil))
     SecurityContextSetOnRuntime(runtimeInstance, securityContext)
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     grantedCount := 0
     kernel.EventDispatcher().AddListener(
@@ -1027,7 +1007,7 @@ func TestRegisterKernelAccessControlListener_RegistersTheListenerRequiredInOneCa
 
     RegisterKernelAccessControlListener(
         kernel,
-        NewFirewallRegistry(NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}))),
+        NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
     )
 
     for _, registeredEvent := range kernel.EventDispatcher().RegisteredEvents() {
@@ -1065,7 +1045,7 @@ func TestRegisterKernelSecurityResolutionListener_ItsFailureEndsTheDispatch(t *t
         LogoutPath:         "/logout",
         LogoutHandler:      &doorLogoutHandler{},
     })
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
     RegisterKernelAccessControlListener(kernel, registry)
@@ -1120,7 +1100,7 @@ func TestAccessControlListener_AFailedDeniedHandlerKeepsItsErrorBesideTheDecisio
     kernel := newTestKernel()
 
     SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}, nil)))
-    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+    RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
     requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
     if _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != dispatchErr {
@@ -1192,7 +1172,7 @@ func TestSecurityRefusals_ReachAnApplicationListenerAndKeepTheirStatus(t *testin
         t.Run(name, func(t *testing.T) {
             newRegisteredKernel := func() *testKernel {
                 kernel := newTestKernel()
-                registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{testCase.firewall}, nil))
+                registry := NewCompiledConfiguration([]*CompiledFirewall{testCase.firewall}, nil)
                 RegisterKernelSecurityResolutionListener(kernel, registry)
                 RegisterKernelAccessControlListener(kernel, registry)
 
@@ -1237,7 +1217,7 @@ func TestSecurityRefusals_ReachAnApplicationListenerAndKeepTheirStatus(t *testin
 
 func TestAccessControlListener_AnAnonymousRefusalReachesAnApplicationListener(t *testing.T) {
     kernel := newTestKernel()
-    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(nil, newRefusalSiteAccessControl())))
+    RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration(nil, newRefusalSiteAccessControl()))
 
     var observedErr error
     kernel.EventDispatcher().AddListener(
@@ -1267,9 +1247,9 @@ func TestAccessControlListener_StandsAsideAfterAResolutionRefusal(t *testing.T) 
 
     decisionManager := &accessControlListenerTestAccessDecisionManager{}
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{
+    registry := NewCompiledConfiguration([]*CompiledFirewall{
         newRefusalSiteFirewall(CompiledFirewallConfig{TokenSource: &resolutionListenerTestTokenSource{resolveErr: errors.New("token backend down")}, AccessControl: newRefusalSiteAccessControl(), AccessDecisionManager: decisionManager}),
-    }, nil))
+    }, nil)
     RegisterKernelSecurityResolutionListener(kernel, registry)
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -1291,9 +1271,9 @@ func TestSecurityListeners_DoNotRunOnAnEarlierRefusal(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{
+    registry := NewCompiledConfiguration([]*CompiledFirewall{
         newRefusalSiteFirewall(CompiledFirewallConfig{TokenSource: &resolutionListenerTestTokenSource{resolveErr: errors.New("token backend down")}}),
-    }, newRefusalSiteAccessControl()))
+    }, newRefusalSiteAccessControl())
     RegisterKernelSecurityResolutionListener(kernel, registry)
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -1364,7 +1344,7 @@ func TestAccessControlListener_AResponseBesideAFirewallAnswerersErrorIsClosed(t 
         runtimeInstance := newTestRuntime()
 
         SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(testCase.firewall, testCase.token))
-        RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{testCase.firewall}, nil)))
+        RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{testCase.firewall}, nil))
 
         requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
         if _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, kernelcontract.EventKernelRequest, requestEvent); nil != dispatchErr {
@@ -1581,7 +1561,7 @@ func newDecisionOutageFixture(decisionManager securitycontract.AccessDecisionMan
         UnavailableRetryAfter:     retryAfter,
     })
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelSecurityResolutionListener(fixture.kernel, registry)
     RegisterKernelAccessControlListener(fixture.kernel, registry)
 
@@ -1774,9 +1754,7 @@ func TestAccessControlListener_AFailedDeniedDispatchIsTheListenersErrorOnEveryDe
                 EntryPointSource:            SourceFirewall,
             })
 
-            registry := NewFirewallRegistry(
-                NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})),
-            )
+            registry := NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}))
 
             if securityContext := securityContextOf(firewall); nil != securityContext {
                 SecurityContextSetOnRuntime(runtimeInstance, securityContext)
@@ -1831,7 +1809,7 @@ func TestAccessControlListener_HandsItsRuntimeToTheDecisionManager(t *testing.T)
 
     SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil)))
 
-    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+    RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
     request := newSecurityTestRequest("GET", "/admin", nil, newTestRuntime())
     if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", httpPkg.NewKernelRequestEvent(runtimeInstance, request)); nil != err {
@@ -1846,9 +1824,9 @@ func TestAccessControlListener_HandsItsRuntimeToTheDecisionManager(t *testing.T)
 func TestSecurityListeners_MaySkipTheRequiredListeners(t *testing.T) {
     kernel := newTestKernel()
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{
+    registry := NewCompiledConfiguration([]*CompiledFirewall{
         newRefusalSiteFirewall(CompiledFirewallConfig{TokenSource: &resolutionListenerTestTokenSource{}}),
-    }, newRefusalSiteAccessControl()))
+    }, newRefusalSiteAccessControl())
     RegisterKernelSecurityResolutionListener(kernel, registry)
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -1929,7 +1907,7 @@ func TestAccessControlListener_MarksTheResponsePrivateWhereAFirewallOrANonPublic
                 SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_ADMIN"}, nil)))
             }
 
-            RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(firewalls, testCase.globalRules)))
+            RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration(firewalls, testCase.globalRules))
 
             request := newSecurityTestRequest("GET", testCase.path, nil, runtimeInstance)
             requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
@@ -1955,9 +1933,9 @@ func TestAccessControlListener_AMarkThatCannotBeWrittenFailsTheRequestClosed(t *
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
 
-    RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
+    RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration(nil, NewAccessControl([]AccessControlRule{
         accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
-    }))))
+    })))
 
     request := &nilAttributesAccessControlRequest{Request: newSecurityTestRequest("GET", "/report.pdf", nil, runtimeInstance)}
     requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
@@ -2027,7 +2005,7 @@ func TestAccessControl_TheAnonymousRefusalCarriesTheFirewallsChallenge(t *testin
                 SecurityContextSetOnRuntime(runtimeInstance, NewSecurityContext(testCase.firewall, testCase.token))
             }
 
-            RegisterKernelAccessControlListener(kernel, NewFirewallRegistry(NewCompiledConfiguration(firewalls, newRefusalSiteAccessControl())))
+            RegisterKernelAccessControlListener(kernel, NewCompiledConfiguration(firewalls, newRefusalSiteAccessControl()))
 
             requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
             if _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != dispatchErr {

@@ -43,12 +43,12 @@ func (instance *GenerateCommand) Flags() []clicontract.Flag {
             Usage: "path to write the OpenAPI document to; prints to stdout when empty",
         },
         &clicontract.BoolFlag{
-            Name:  output.FlagNameQuiet,
+            Name:  output.QuietFlagName,
             Usage: "suppress the run banner around the document (--quiet=false brings it back)",
             Value: true,
         },
         &clicontract.BoolFlag{
-            Name:  output.FlagNameNoColor,
+            Name:  output.NoColorFlagName,
             Usage: "disable ansi colors",
             Value: false,
         },
@@ -63,7 +63,10 @@ func (instance *GenerateCommand) Run(
 
     out := commandContext.String("out")
 
-    info := InfoFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
+    info, infoErr := InfoFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
+    if nil != infoErr {
+        return infoErr
+    }
     registry := RegistryMustFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
 
     /* a container with the registry and no info service yields an empty Info; the document is still written and the run warns, on the writer when --out names a file and in the journal when the writer is the document itself */
@@ -77,7 +80,10 @@ func (instance *GenerateCommand) Run(
         }
     }
 
-    document := Generate(info, router.RouteDefinitions(), registry)
+    document, generateErr := Generate(GenerateConfig{Info: info, RouteDefinitions: router.RouteDefinitions(), Registry: registry})
+    if nil != generateErr {
+        return generateErr
+    }
 
     payload, marshalErr := json.MarshalIndent(document, "", "  ")
     if nil != marshalErr {

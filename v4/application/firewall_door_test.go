@@ -209,7 +209,7 @@ func serveCsrfApplicationWrite(t *testing.T, csrf security.CsrfConfig, headers m
     application.RegisterModule(&csrfApplicationTestModule{fakeModule: fakeModule{name: "csrf"}, csrf: csrf})
     serviceContainer := application.Boot().ServiceContainer()
 
-    manager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    manager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("identity", "u1")
     if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil != saveErr {

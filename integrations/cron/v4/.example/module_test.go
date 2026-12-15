@@ -8,7 +8,9 @@ import (
     "strings"
     "testing"
 
+    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodycli "github.com/precision-soft/melody/v4/cli"
+    melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
@@ -17,6 +19,14 @@ import (
 )
 
 const moduleTestApplicationName = "billing"
+
+type recordingCliCommandRegistrar struct {
+    commands []melodyclicontract.Command
+}
+
+func (instance *recordingCliCommandRegistrar) AddCliCommand(registration melodyapplicationcontract.CliCommandRegistration) {
+    instance.commands = append(instance.commands, registration.Command)
+}
 
 type moduleTestCliConfiguration struct{}
 
@@ -71,7 +81,9 @@ func (instance *moduleTestConfiguration) Names() []string {
 }
 
 func TestNewCronModule_TheGeneratorRendersTheAnsibleCronDialectTheModuleInstalls(t *testing.T) {
-    commands := NewCronModule().RegisterCliCommands(nil)
+    registrar := &recordingCliCommandRegistrar{}
+    NewCronModule().RegisterCliCommands(nil, registrar)
+    commands := registrar.commands
     if 1 != len(commands) || "melody:cron:generate" != commands[0].Name() {
         t.Fatalf("expected the generator from the cron module, got %v", commands)
     }
@@ -87,9 +99,8 @@ func TestNewCronModule_TheGeneratorRendersTheAnsibleCronDialectTheModuleInstalls
 
     var output bytes.Buffer
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        commands[0],
         runtimeInstance,
+        commands[0],
         []string{
             commands[0].Name(),
             "--template", TemplateNameAnsibleCron,
@@ -98,8 +109,7 @@ func TestNewCronModule_TheGeneratorRendersTheAnsibleCronDialectTheModuleInstalls
             "--binary", "/srv/app/bin/app",
             "--user", "deploy",
         },
-        &output,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: &output},
     )
     if nil != runErr {
         t.Fatalf("the generation failed: %v (%s)", runErr, output.String())

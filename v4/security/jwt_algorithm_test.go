@@ -53,7 +53,7 @@ func TestJwtTokenValidator_ADerEncodedEs256SignatureIsRefused(t *testing.T) {
         t.Fatalf("sign: %v", signErr)
     }
 
-    _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), signingInput+"."+base64.RawURLEncoding.EncodeToString(derSignature))
+    _, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{}).Validate(testRuntime(), signingInput+"."+base64.RawURLEncoding.EncodeToString(derSignature))
     if nil == validateErr || "jwt signature mismatch" != validateErr.Error() {
         t.Fatalf("expected the DER signature refused, got %v", validateErr)
     }
@@ -80,7 +80,7 @@ func jwtTestEs256Signature(t *testing.T, privateKey *ecdsa.PrivateKey, signingIn
 func TestJwtTokenValidator_AnEs256SignatureOfAnotherLengthIsRefusedNeverAPanic(t *testing.T) {
     privateKey := jwtTestEcdsaKey(t, elliptic.P256())
     ring := NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{{KeyId: "ec-1", Algorithm: JwtAlgorithmEs256, PrivateKey: privateKey}}, CurrentKeyId: "ec-1"})
-    validator := NewJwtTokenValidator(ring, JwtConfig{})
+    validator := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{})
 
     /* the 63-byte form needs an S whose first byte is zero, one signature in 256 */
     var signingInput string
@@ -154,7 +154,7 @@ func TestJwtTokenValidator_AMalformedAsymmetricKeyOfACustomSetIsTheSetsFailure(t
         t.Run(name, func(t *testing.T) {
             keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{testCase.key}}
 
-            _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), testCase.tokenString)
+            _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), testCase.tokenString)
             if nil == validateErr || "jwt key cannot verify under its algorithm" != validateErr.Error() {
                 t.Fatalf("expected the key refused as the set's failure, got %v", validateErr)
             }

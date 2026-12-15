@@ -207,10 +207,10 @@ type countingSessionStorage struct {
     saveCount int
 }
 
-func (instance *countingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *countingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options contract.SaveOptions) error {
     instance.saveCount = instance.saveCount + 1
 
-    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.Storage.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 type exceptionListenerCaptureLogger struct {
@@ -625,16 +625,16 @@ func (instance *contextBlockingSessionStorage) block(ctx context.Context, door s
     return ctx.Err()
 }
 
-func (instance *contextBlockingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *contextBlockingSessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options contract.LoadOptions) (contract.LoadResult, error) {
     ctx := runtimeInstance.Context()
     if true == instance.blockLoad.Load() {
-        return nil, false, instance.block(ctx, "Load")
+        return contract.LoadResult{}, instance.block(ctx, "Load")
     }
 
-    return instance.inner.Load(runtimeInstance, sessionId)
+    return instance.inner.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *contextBlockingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *contextBlockingSessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options contract.SaveOptions) error {
     ctx := runtimeInstance.Context()
     instance.saves.Add(1)
 
@@ -642,7 +642,7 @@ func (instance *contextBlockingSessionStorage) Save(runtimeInstance containercon
         return instance.block(ctx, "Save")
     }
 
-    return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.inner.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *contextBlockingSessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
@@ -819,8 +819,8 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
     return string(written)
 }
 
-func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
+func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -1096,7 +1096,7 @@ func newTouchCountingSessionManager(t *testing.T, touchErr error) (sessioncontra
     t.Helper()
 
     storage := &touchCountingSessionStorage{Storage: session.NewInMemoryStorage(session.InMemoryStorageConfig{}), touchErr: touchErr}
-    if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute)); nil != saveErr {
+    if saveErr := storage.Storage.Save(sessionRuntime(), sessionOutageTestCookieValue, map[string]any{"userId": "u-1"}, bound.Of(time.Minute), contract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected error seeding the session: %v", saveErr)
     }
 
@@ -1127,7 +1127,7 @@ func (instance *nilAttributesRequest) RouteName() string { return "" }
 
 func (instance *nilAttributesRequest) RoutePattern() string { return "" }
 
-func (instance *nilAttributesRequest) RuntimeInstance() containercontract.Runtime { return nil }
+func (instance *nilAttributesRequest) Runtime() containercontract.Runtime { return nil }
 
 func (instance *nilAttributesRequest) RequestContext() httpcontract.RequestContext {
     return instance.requestContext

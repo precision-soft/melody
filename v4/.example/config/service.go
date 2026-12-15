@@ -399,7 +399,7 @@ func (instance *Module) registerStoreCaches(registrar melodyapplicationcontract.
         }
 
         backend, backendErr := melodyrueidiscache.NewBackend(connection, melodyrueidiscache.BackendConfig{
-            Prefix:      cache.StoreKeyPrefix(namespace, store),
+            KeyPrefix:   cache.StoreKeyPrefix(namespace, store),
             CallTimeout: bound.Of(time.Second),
         })
         if nil != backendErr {

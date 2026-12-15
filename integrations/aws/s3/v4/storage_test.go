@@ -65,7 +65,7 @@ func TestObjectStorage_PutGetExistsPresignDelete(t *testing.T) {
         t.Fatalf("put: %v", putErr)
     }
 
-    exists, existsErr := melodystorage.Exists(melodystorage.For(runtimeInstance, store), key)
+    exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
     if nil != existsErr || false == exists {
         t.Fatalf("expected object to exist: %v %v", exists, existsErr)
     }
@@ -123,7 +123,7 @@ func TestObjectStorage_PutGetExistsPresignDelete(t *testing.T) {
         t.Fatalf("delete: %v", deleteErr)
     }
 
-    existsAfter, _ := melodystorage.Exists(melodystorage.For(runtimeInstance, store), key)
+    existsAfter, _ := melodystorage.For(runtimeInstance, store).Exists(key)
     if true == existsAfter {
         t.Fatalf("expected object to be gone after delete")
     }
@@ -756,7 +756,7 @@ func TestObjectStorage_RejectedPutPreservesTheStoredObject(t *testing.T) {
             t.Fatalf("%s: expected a body longer than the declared size to be rejected", testCase.name)
         }
 
-        exists, existsErr := melodystorage.Exists(melodystorage.For(runtimeInstance, store), key)
+        exists, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
         if nil != existsErr || false == exists {
             t.Fatalf("%s: the stored object must survive a rejected put: %v %v", testCase.name, exists, existsErr)
         }
@@ -1022,7 +1022,7 @@ func TestObjectStorage_CancelledMultipartPutLeavesNoIncompleteUpload(t *testing.
 
     key := "uploads/disconnected.bin"
 
-    if removeErr := client.RemoveIncompleteUpload(context.Background(), bucket, key); nil != removeErr {
+    if removeErr := client.Raw().RemoveIncompleteUpload(context.Background(), bucket, key); nil != removeErr {
         t.Fatalf("clear incomplete uploads: %v", removeErr)
     }
 
@@ -1055,8 +1055,10 @@ func TestObjectStorage_CancelledMultipartPutLeavesNoIncompleteUpload(t *testing.
     }
 }
 
-func countIncompleteUploads(t *testing.T, client *minio.Client, bucket string, key string) int {
+func countIncompleteUploads(t *testing.T, objectStorageClient *Client, bucket string, key string) int {
     t.Helper()
+
+    client := objectStorageClient.Raw()
 
     listContext, cancelList := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancelList()
@@ -1149,7 +1151,7 @@ func TestStorage_RefusesAParentSegmentAtEveryDoorBeforeTouchingTheBucket(t *test
     _, statErr := store.Stat(runtimeInstance, key, storagecontract.StatOptions{})
     putErr := store.Put(runtimeInstance, key, strings.NewReader("B"), 1, storagecontract.PutOptions{})
     deleteErr := store.Delete(runtimeInstance, key, storagecontract.DeleteOptions{})
-    _, existsErr := melodystorage.Exists(melodystorage.For(runtimeInstance, store), key)
+    _, existsErr := melodystorage.For(runtimeInstance, store).Exists(key)
     _, presignErr := store.PresignedUrl(runtimeInstance, key, storagecontract.PresignOptions{Expiry: bound.Of(time.Minute)})
     _, unsupportedPresignErr := store.PresignedUrl(runtimeInstance, key, storagecontract.PresignOptions{Method: http.MethodDelete, Expiry: bound.UnlimitedDuration()})
 
@@ -1213,7 +1215,7 @@ func TestNewStorage_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
                 }
             }()
 
-            NewStorage(&minio.Client{}, "bucket", testCase.config)
+            NewStorage(&Client{raw: &minio.Client{}}, "bucket", testCase.config)
         }()
     }
 }
@@ -1826,12 +1828,12 @@ func TestObjectStorage_AFailedMultipartPutAbortsItsOwnUploadAndLeavesAConcurrent
     }
 
     key := "uploads/concurrent.bin"
-    if removeErr := client.RemoveIncompleteUpload(context.Background(), bucket, key); nil != removeErr {
+    if removeErr := client.Raw().RemoveIncompleteUpload(context.Background(), bucket, key); nil != removeErr {
         t.Fatalf("clear incomplete uploads: %v", removeErr)
     }
-    t.Cleanup(func() { _ = client.RemoveIncompleteUpload(context.Background(), bucket, key) })
+    t.Cleanup(func() { _ = client.Raw().RemoveIncompleteUpload(context.Background(), bucket, key) })
 
-    concurrentUploadId, initiateErr := minio.Core{Client: client}.NewMultipartUpload(context.Background(), bucket, key, minio.PutObjectOptions{})
+    concurrentUploadId, initiateErr := minio.Core{Client: client.Raw()}.NewMultipartUpload(context.Background(), bucket, key, minio.PutObjectOptions{})
     if nil != initiateErr {
         t.Fatalf("start the concurrent upload: %v", initiateErr)
     }
@@ -1849,7 +1851,7 @@ func TestObjectStorage_AFailedMultipartPutAbortsItsOwnUploadAndLeavesAConcurrent
     remaining := []string{}
     listContext, cancelList := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancelList()
-    for upload := range client.ListIncompleteUploads(listContext, bucket, key, true) {
+    for upload := range client.Raw().ListIncompleteUploads(listContext, bucket, key, true) {
         if nil != upload.Err {
             t.Fatalf("list incomplete uploads: %v", upload.Err)
         }
@@ -1931,8 +1933,8 @@ func TestObjectStorage_AMultipartPutThatCannotCompleteCommitsNothingAndLeavesNoU
         },
     } {
         key := "uploads/" + strings.ReplaceAll(name, " ", "-") + ".bin"
-        _ = client.RemoveIncompleteUpload(context.Background(), bucket, key)
-        _ = client.RemoveObject(context.Background(), bucket, key, minio.RemoveObjectOptions{})
+        _ = client.Raw().RemoveIncompleteUpload(context.Background(), bucket, key)
+        _ = client.Raw().RemoveObject(context.Background(), bucket, key, minio.RemoveObjectOptions{})
 
         requestContext, cancelRequest := context.WithCancel(context.Background())
         putErr := NewStorage(client, bucket, StorageConfig{PutSpoolLimit: bound.Of(1024)}).Put(runtime.NewRun(requestContext, container.NewContainer(container.ContainerConfig{}).NewScope()), key, body(cancelRequest), declared, storagecontract.PutOptions{})
@@ -1942,7 +1944,7 @@ func TestObjectStorage_AMultipartPutThatCannotCompleteCommitsNothingAndLeavesNoU
             t.Fatalf("%s: expected the put refused", name)
         }
 
-        if _, statErr := client.StatObject(context.Background(), bucket, key, minio.StatObjectOptions{}); nil == statErr {
+        if _, statErr := client.Raw().StatObject(context.Background(), bucket, key, minio.StatObjectOptions{}); nil == statErr {
             t.Fatalf("%s: expected nothing committed at the key", name)
         }
 

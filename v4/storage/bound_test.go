@@ -69,7 +69,8 @@ func TestBound_ForwardsEveryRuntimeDoorOfTheContract(t *testing.T) {
 
     for index := 0; index < boundType.NumMethod(); index = index + 1 {
         methodName := boundType.Method(index).Name
-        if false == doorNames[methodName] && "Runtime" != methodName && "Storage" != methodName {
+        /* Exists is derived from Stat, the one door of the view that forwards none of its own */
+        if false == doorNames[methodName] && "Runtime" != methodName && "Storage" != methodName && "Exists" != methodName {
             t.Fatalf("the view declares %s, which forwards no door of the contract", methodName)
         }
     }
@@ -164,7 +165,7 @@ func TestBound_AViewOverNoStorageRefusesEveryDoor(t *testing.T) {
         object, getErr := boundStorage.Get("key", storagecontract.GetOptions{})
         objectInfo, statErr := boundStorage.Stat("key", storagecontract.StatOptions{})
         deleteErr := boundStorage.Delete("key", storagecontract.DeleteOptions{})
-        exists, existsErr := Exists(boundStorage, "key")
+        exists, existsErr := boundStorage.Exists("key")
         url, presignErr := boundStorage.PresignedUrl("key", storagecontract.PresignOptions{})
 
         for doorName, doorErr := range map[string]error{"Put": putErr, "Get": getErr, "Stat": statErr, "Delete": deleteErr, "Exists": existsErr, "PresignedUrl": presignErr} {

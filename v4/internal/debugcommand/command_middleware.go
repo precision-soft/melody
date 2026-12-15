@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "fmt"
@@ -9,6 +9,7 @@ import (
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     middlewarepipeline "github.com/precision-soft/melody/v4/http/middleware/pipeline"
@@ -49,11 +50,8 @@ type MiddlewareCommand struct {
     buildProvider       MiddlewareBuildProvider
 }
 
-/* MiddlewareCommandName is the name the command registers under */
-const MiddlewareCommandName = "debug:middleware"
-
 func (instance *MiddlewareCommand) Name() string {
-    return MiddlewareCommandName
+    return debug.MiddlewareCommandName
 }
 
 func (instance *MiddlewareCommand) Description() string {
@@ -89,7 +87,7 @@ func (instance *MiddlewareCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )

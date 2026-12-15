@@ -50,7 +50,7 @@ func resolveJwtSubjectClaim(subjectClaim string, field string) (string, error) {
 const jwtNumericDateResolution = time.Second
 
 var jwtMaxCandidateKeysRule = bound.Rule[int]{
-    Name:    "JwtConfig.MaxCandidateKeys",
+    Name:    "JwtTokenValidatorConfig.MaxCandidateKeys",
     Default: defaultJwtMaxCandidateKeys,
     Minimum: 1,
 }
@@ -59,13 +59,13 @@ var jwtMaxCandidateKeysRule = bound.Rule[int]{
 const defaultJwtMaxCandidateKeys = 8
 
 var jwtLeewayRule = bound.Rule[time.Duration]{
-    Name:    "JwtConfig.Leeway",
+    Name:    "JwtTokenValidatorConfig.Leeway",
     Default: defaultLeeway,
     Maximum: maximumLeeway,
 }
 
 /* NewJwtTokenValidator builds the validator over the key set its tokens are verified with, panicking on a nil or typed-nil key set by the argument's name, and on a typed-nil revocation generation store and a candidate-key cap or leeway its rule refuses, each by the field's name. */
-func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *JwtTokenValidator {
+func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtTokenValidatorConfig) *JwtTokenValidator {
     if true == exception.IsNil(keySet) {
         exception.Panic(exception.NewError("jwt key set is nil", exceptioncontract.Context{"argument": "keySet"}, nil))
     }
@@ -78,7 +78,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
     if nil != config.RevocationGenerationStore && true == exception.IsNil(config.RevocationGenerationStore) {
         exception.Panic(exception.NewError(
             "jwt revocation generation store is a typed nil",
-            exceptioncontract.Context{"field": "JwtConfig.RevocationGenerationStore"},
+            exceptioncontract.Context{"field": "JwtTokenValidatorConfig.RevocationGenerationStore"},
             nil,
         ))
     }
@@ -90,7 +90,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
 
     rejectFutureIssuedAt := false == config.AllowFutureIssuedAt
 
-    subjectClaim, subjectClaimErr := resolveJwtSubjectClaim(config.SubjectClaim, "JwtConfig.SubjectClaim")
+    subjectClaim, subjectClaimErr := resolveJwtSubjectClaim(config.SubjectClaim, "JwtTokenValidatorConfig.SubjectClaim")
     if nil != subjectClaimErr {
         exception.Panic(exception.FromError(subjectClaimErr))
     }
@@ -100,7 +100,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
         rolesClaim = jwtDefaultRoles
     }
 
-    clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "jwt token validator", "JwtConfig.Clock")
+    clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "jwt token validator", "JwtTokenValidatorConfig.Clock")
     if nil != clockErr {
         exception.Panic(exception.FromError(clockErr))
     }
@@ -112,7 +112,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
             if "" == strings.TrimSpace(acceptedType) || acceptedType != strings.TrimSpace(acceptedType) {
                 exception.Panic(exception.NewError(
                     "jwt accepted type is blank or carries surrounding whitespace",
-                    exceptioncontract.Context{"field": "JwtConfig.AcceptedTypes", "index": index},
+                    exceptioncontract.Context{"field": "JwtTokenValidatorConfig.AcceptedTypes", "index": index},
                     nil,
                 ))
             }
@@ -139,7 +139,7 @@ func NewJwtTokenValidator(keySet securitycontract.JwtKeySet, config JwtConfig) *
     }
 }
 
-type JwtConfig struct {
+type JwtTokenValidatorConfig struct {
     /* MaxCandidateKeys is the most keys of the key set one token is tried against: 8 when left out, at least 1, unlimited refused; a set answering more is refused as unavailable. */
     MaxCandidateKeys bound.Count
 
@@ -377,7 +377,7 @@ func (instance *JwtTokenValidator) verifyRevocationGeneration(
     if 0 != carried.Device && "" == claims.DeviceIdentifier {
         return exception.NewError(
             "jwt carries a device revocation generation the validator reads no device for",
-            map[string]any{"field": "JwtConfig.DeviceClaim", "carriedDevice": carried.Device},
+            map[string]any{"field": "JwtTokenValidatorConfig.DeviceClaim", "carriedDevice": carried.Device},
             nil,
         )
     }

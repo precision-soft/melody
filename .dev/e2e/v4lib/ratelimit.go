@@ -68,7 +68,7 @@ func runRateLimitCheck(address string) {
     }
     pass("v4 rate limiter failed closed on an unreachable store and answered the failure")
 
-    openLimiter := melodyrueidis.NewRateLimiter(brokenConnection, "e2e-open", 10, time.Minute, melodyrueidis.RateLimiterConfig{KeyPrefix: prefix, FailureMode: melodyrueidis.FailureModeOpen})
+    openLimiter := melodyrueidis.NewRateLimiter(brokenConnection, "e2e-open", 10, time.Minute, melodyrueidis.RateLimiterConfig{KeyPrefix: prefix, FailureMode: melodyrueidis.RateLimiterFailureOpen})
     openDecision, openErr := openLimiter.Allow(runtimeInstance, "actor-open", httpcontract.AllowOptions{})
     if false == openDecision.Allowed || nil == openErr {
         fail("v4 rate limit: an unreachable store answered %+v (%v) under the declared open mode, wanted an admission beside the error", openDecision, openErr)

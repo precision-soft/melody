@@ -258,7 +258,7 @@ func TestModule_ATransportProviderBuildsOverTheResolvedConnection(t *testing.T) 
             return NewConnection(raw, ConnectionConfig{}), nil
         },
         Transports: transportProviders{"melody.amqp.v4.orders": func(resolver containercontract.Resolver) (*Transport, error) {
-            return NewTransport("melody.amqp.v4.orders", NewMessageRegistry(), FromConnection(ConnectionMustFromResolver(resolver.Runtime().Context(), resolver)), TransportConfig{}), nil
+            return newTestTransport("melody.amqp.v4.orders", NewMessageRegistry(), FromConnection(ConnectionMustFromResolver(resolver.Runtime().Context(), resolver)), TransportConfig{}), nil
         }},
     }).RegisterServices(&containerRegistrar{serviceContainer: serviceContainer})
 
@@ -313,14 +313,14 @@ func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string,
 }
 
 func TestModule_RegistersTheDeadLetterReplayCommand(t *testing.T) {
-    commands := NewModule(ModuleConfig{}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{}).cliCommands(nil)
     if 1 != len(commands) || DeadLetterReplayCommandName != commands[0].Name() {
         t.Fatalf("expected the dead-letter replay command, got %v", commands)
     }
 }
 
 func TestModule_RegistersNoDeadLetterReplayCommandWhenItIsDisabled(t *testing.T) {
-    commands := NewModule(ModuleConfig{DeadLetterReplayCommand: DeadLetterReplayCommandConfig{Disabled: true}}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{DeadLetterReplayCommand: DeadLetterReplayCommandConfig{Disabled: true}}).cliCommands(nil)
     if 0 != len(commands) {
         t.Fatalf("expected no command, got %v", commands)
     }

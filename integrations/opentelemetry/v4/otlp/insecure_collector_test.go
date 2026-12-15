@@ -49,7 +49,7 @@ func TestInsecureCollectorWarningOf_NamesAnInsecureExportOffThisMachineOnly(t *t
             t.Fatalf("%q insecure=%v: expected warns=%v, got %v", testCase.endpoint, testCase.insecure, testCase.warns, warns)
         }
 
-        if true == warns && (InsecureCollectorBootWarningName != warning.Name || insecureCollectorWarningMessage != warning.Message || testCase.endpoint != warning.Context["endpoint"] || 1 != len(warning.Context)) {
+        if true == warns && (BootWarningNameInsecureCollector != warning.Name || insecureCollectorWarningMessage != warning.Message || testCase.endpoint != warning.Context["endpoint"] || 1 != len(warning.Context)) {
             t.Fatalf("expected the warning naming the endpoint alone, got %v", warning)
         }
     }
@@ -103,7 +103,7 @@ func TestNewTracerProvider_JournalsAnInsecureExportOffThisMachine(t *testing.T) 
         expected int
     }{
         "by hand, insecure off this machine": {endpoint: "collector.internal:4317", config: Config{Insecure: true}, expected: 1},
-        "by hand, the code ignored":          {endpoint: "collector.internal:4317", config: Config{Insecure: true}, values: map[string]string{melodyconfig.BootWarningsIgnoredKey: InsecureCollectorBootWarningName}, expected: 0},
+        "by hand, the code ignored":          {endpoint: "collector.internal:4317", config: Config{Insecure: true}, values: map[string]string{melodyconfig.BootWarningsIgnoredKey: BootWarningNameInsecureCollector}, expected: 0},
         "by hand, another code ignored":      {endpoint: "collector.internal:4317", config: Config{Insecure: true}, values: map[string]string{melodyconfig.BootWarningsIgnoredKey: "security.firewallDoorReachUnknown"}, expected: 1},
         "by hand, loopback":                  {endpoint: "127.0.0.1:4317", config: Config{Insecure: true}, expected: 0},
         "by hand, secure":                    {endpoint: "collector.internal:4317", config: Config{}, expected: 0},
@@ -128,7 +128,7 @@ func TestNewTracerProvider_JournalsAnInsecureExportOffThisMachine(t *testing.T) 
             t.Fatalf("%s: expected the build refused under a done context", name)
         }
 
-        if testCase.expected != strings.Count(journal.String(), InsecureCollectorBootWarningName) {
+        if testCase.expected != strings.Count(journal.String(), BootWarningNameInsecureCollector) {
             t.Fatalf("%s: expected %d warnings, got %q", name, testCase.expected, journal.String())
         }
 
@@ -184,7 +184,7 @@ func TestJournalBootWarning_AConfigurationNamingNoKernelStillJournalsTheWarning(
     warning, _ := insecureCollectorWarningOf("collector.internal:4317", Config{Insecure: true})
     journalBootWarning(runtime.NewRun(context.Background(), serviceContainer.NewScope()), warning)
 
-    if false == strings.Contains(journal.String(), InsecureCollectorBootWarningName) {
+    if false == strings.Contains(journal.String(), BootWarningNameInsecureCollector) {
         t.Fatalf("expected the warning journalled, got %q", journal.String())
     }
 }

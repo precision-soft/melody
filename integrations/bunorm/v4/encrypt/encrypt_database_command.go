@@ -39,9 +39,9 @@ const (
 
 /* EncryptDatabaseCommandConfig declares the database and the name of the bulk command; see the README. */
 type EncryptDatabaseCommandConfig struct {
-    Database         *bun.DB
-    DatabaseResolver func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
-    CommandName      string
+    Database        *bun.DB
+    DatabaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
+    CommandName     string
 
     /* SealBindings are the bound columns of the command's compartment; see the README. */
     SealBindings []SealBindingConfig
@@ -58,11 +58,11 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
 
     refuseMalformedCipherChain(cipher, map[string]any{"argument": "cipher"})
 
-    if (nil == config.Database) == (nil == config.DatabaseResolver) {
+    if (nil == config.Database) == (nil == config.DatabaseFactory) {
         exception.Panic(
             exception.NewError(
                 "encrypt database command needs exactly one of a database and a database resolver",
-                map[string]any{"fields": []string{"EncryptDatabaseCommandConfig.Database", "EncryptDatabaseCommandConfig.DatabaseResolver"}},
+                map[string]any{"fields": []string{"EncryptDatabaseCommandConfig.Database", "EncryptDatabaseCommandConfig.DatabaseFactory"}},
                 nil,
             ),
         )
@@ -91,7 +91,7 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
     }
 
     command := &EncryptDatabaseCommand{
-        databaseResolver:        config.DatabaseResolver,
+        databaseResolver:        config.DatabaseFactory,
         cipher:                  cipher,
         commandName:             config.CommandName,
         sealBindingsByLabel:     sealBindingsByLabel,
@@ -132,7 +132,7 @@ func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containe
     if nil == database {
         return nil, exception.NewError(
             "encrypt database command resolver returned no database and no error",
-            map[string]any{"field": "EncryptDatabaseCommandConfig.DatabaseResolver"},
+            map[string]any{"field": "EncryptDatabaseCommandConfig.DatabaseFactory"},
             nil,
         )
     }
@@ -164,7 +164,7 @@ func (instance *EncryptDatabaseCommand) Flags() []clicontract.Flag {
         &clicontract.StringSliceFlag{Name: EncryptDatabaseColumnFlagName, Usage: "encrypted column to process (repeatable)"},
         &clicontract.StringFlag{Name: EncryptDatabaseModeFlagName, Value: EncryptDatabaseModeEncrypt, Usage: "encrypt | reencrypt | decrypt"},
         &clicontract.StringFlag{Name: EncryptDatabaseTargetKeyFlagName, Usage: "key id to re-encrypt under (mode=reencrypt)"},
-        &clicontract.IntFlag{Name: EncryptDatabaseBatchFlagName, Value: defaultMigrateBatchSize, Usage: "rows per batch", Config: output.DecimalIntegerConfig},
+        &clicontract.IntFlag{Name: EncryptDatabaseBatchFlagName, Value: defaultMigrateBatchSize, Usage: "rows per batch", Config: output.DecimalIntegerConfig()},
         &clicontract.BoolFlag{Name: EncryptDatabaseDeterministicFlagName, Usage: "seal the columns deterministically (searchable); without it a rotation keeps each stored value's mode and leaves a value already under the target key as it is"},
         &clicontract.BoolFlag{Name: EncryptDatabaseRandomizeFlagName, Usage: "re-seal with a random nonce a deterministic value already under the target key, which leaves the column unsearchable (mode=reencrypt, not with --deterministic)"},
         &clicontract.StringSliceFlag{Name: EncryptDatabaseSealBindingFlagName, Usage: "column=label binding a --column to a declared seal binding whose label is not <table>.<column> (repeatable)"},
@@ -281,19 +281,18 @@ func (instance *EncryptDatabaseCommand) Run(
         escapeControlCharacters(fmt.Sprintf("encrypt database migration finished: table %s, mode %s, %d rows", recorded.Table, mode, processed), false),
     )
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Info(
-            "encrypt database migration finished",
-            map[string]any{
-                "table":               recorded.Table,
-                "mode":                mode,
-                "rows":                processed,
-                "boundFromUnbound":    stats.boundFromUnbound,
-                "sealedFromPlaintext": stats.sealedFromPlaintext,
-                "sealBindings":        boundLabels(recorded.SealBindings),
-            },
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Info(
+        "encrypt database migration finished",
+        map[string]any{
+            "table":               recorded.Table,
+            "mode":                mode,
+            "rows":                processed,
+            "boundFromUnbound":    stats.boundFromUnbound,
+            "sealedFromPlaintext": stats.sealedFromPlaintext,
+            "sealBindings":        boundLabels(recorded.SealBindings),
+        },
+    )
 
     return nil
 }
@@ -522,7 +521,6 @@ func isDriverOrConnectorType(fieldType reflect.Type) bool {
 func warnPgdriverStatementText(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext, table string) {
     _, _ = fmt.Fprintln(commandErrorWriter(commandContext), pgdriverStatementTextWarning)
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Warning(pgdriverStatementTextWarning, map[string]any{"table": table, "driver": pgdriverPackagePath})
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(pgdriverStatementTextWarning, map[string]any{"table": table, "driver": pgdriverPackagePath})
 }

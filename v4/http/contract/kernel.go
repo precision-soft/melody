@@ -7,7 +7,7 @@ import (
 /* ForwardedHeadersPolicy decides whether forwarded headers from the direct peer are believed; see .documentation/package/HTTP.md. */
 type ForwardedHeadersPolicy struct {
     TrustForwardedHeaders bool
-    TrustedProxyList      []string
+    TrustedProxies        []string
 }
 
 /* SessionCookieSecurePolicy decides the Secure attribute of the session cookie; see .documentation/package/HTTP.md. */

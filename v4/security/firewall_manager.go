@@ -6,7 +6,7 @@ import (
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-func NewFirewallManager(compiledConfiguration *CompiledConfiguration) *FirewallManager {
+func newFirewallManager(compiledConfiguration *CompiledConfiguration) *FirewallManager {
     if nil == compiledConfiguration {
         exception.Panic(exception.NewError("compiled security configuration is nil", nil, nil))
     }

@@ -19,6 +19,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -349,7 +350,7 @@ func TestCompressedCache_AnUnwritableDirectoryServesIdentityAndIsReported(t *tes
         CompressedCache: CompressedCacheConfig{Enabled: true, Directory: missing},
     }
 
-    if nil == CompressedCacheUnavailable(config) {
+    if nil == CompressedCacheUnavailable(bootseam.NewToken(), config) {
         t.Fatalf("expected the missing directory reported")
     }
 
@@ -366,12 +367,12 @@ func TestCompressedCache_AnUnwritableDirectoryServesIdentityAndIsReported(t *tes
     }()
 
     config.CompressedCache.Directory = readOnly
-    if nil == CompressedCacheUnavailable(config) && 0 != os.Geteuid() {
+    if nil == CompressedCacheUnavailable(bootseam.NewToken(), config) && 0 != os.Geteuid() {
         t.Fatalf("expected the unwritable directory reported")
     }
 
     config.CompressedCache.Directory = t.TempDir()
-    if nil != CompressedCacheUnavailable(config) || nil != CompressedCacheUnavailable(Config{}) {
+    if nil != CompressedCacheUnavailable(bootseam.NewToken(), config) || nil != CompressedCacheUnavailable(bootseam.NewToken(), Config{}) {
         t.Fatalf("expected a usable directory and a disabled cache to report nothing")
     }
 }

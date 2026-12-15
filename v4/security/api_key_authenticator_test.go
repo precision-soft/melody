@@ -64,7 +64,7 @@ func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAnonymousOnMismatch(t *tes
         nil,
     )
 
-    token, err := auth.Authenticate(request.RuntimeInstance(), request)
+    token, err := auth.Authenticate(request.Runtime(), request)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -87,7 +87,7 @@ func TestApiKeyHeaderAuthenticator_AuthenticateReturnsAuthenticatedOnMatch(t *te
         nil,
     )
 
-    token, err := auth.Authenticate(request.RuntimeInstance(), request)
+    token, err := auth.Authenticate(request.Runtime(), request)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }

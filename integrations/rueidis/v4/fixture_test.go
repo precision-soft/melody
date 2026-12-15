@@ -100,7 +100,7 @@ func openRuntime(t *testing.T) containercontract.Runtime {
 }
 
 func connectionOver(client redisclient.Client) func(resolver containercontract.Resolver) (*Connection, error) {
-    connection := NewConnection(client, "melody")
+    connection := NewConnection(client, "melody", ConnectionConfig{})
 
     return func(resolver containercontract.Resolver) (*Connection, error) {
         return connection, nil
@@ -568,7 +568,7 @@ func mustCreateLock(lock lockcontract.Lock, createErr error) lockcontract.Lock {
 }
 
 func newTestConnection(client redisclient.Client) *Connection {
-    return NewConnection(client, "melody")
+    return NewConnection(client, "melody", ConnectionConfig{})
 }
 
 func expectPanicNamingTheArgument(t *testing.T, argument string, callback func()) {

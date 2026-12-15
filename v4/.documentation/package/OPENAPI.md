@@ -16,7 +16,7 @@ OpenAPI generation is opt-in. The generator reads route metadata from the [`http
     - [`Response[T]`, `ResponseDescription`](../../openapi/registry.go)
 - Generate the document:
     - [`Generate`](../../openapi/generator.go)
-    - [`VerifyDescriptors`](../../openapi/generator.go) — the refusal `Generate` would panic with, answered as an error; the application's boot runs it
+    - [`VerifyDescriptors`](../../openapi/generator.go) — the refusal `Generate` would answer, without building the document; the application's boot runs it
     - [`Document`](../../openapi/document.go) and the OpenAPI 3.0 object model (`Document`/`Schema` carry `servers`/`security`/`tags`/`externalDocs` and `description`/`maximum`/`exclusiveMaximum`)
 - Build schemas from Go types:
     - [`schemaFromType`](../../openapi/schema.go) (internal; reads `json` and `validate` tags)
@@ -174,9 +174,9 @@ The example application registers a registry (`config/openapi.go`) and the comma
 - [`(*Registry).DescribeSecurityScheme(schemeName string, scheme SecurityScheme) *Registry`](../../openapi/registry.go) — publishes a scheme under `components.securitySchemes`, refused under an empty name and once the registry serves; [`(*Registry).SecurityScheme(schemeName string) (SecurityScheme, bool)`](../../openapi/registry.go) reads it back
 - [`TypeOf[T any]() reflect.Type`](../../openapi/registry.go)
 - [`Response[T any](status int) ResponseDescription`](../../openapi/registry.go) — builds one entry of `Descriptor.Responses`, a status repeating another replacing it; `Describe` panics with `an openapi response status is outside 100-599`, naming the route and the status, for a status below 100 or above 599, the zero of a `ResponseDescription` written without one included
-- [`Generate(info Info, routeDefinitions []httpcontract.RouteDefinition, registry *Registry) *Document`](../../openapi/generator.go)
+- [`Generate(config GenerateConfig) (*Document, error)`](../../openapi/generator.go) — [`GenerateConfig`](../../openapi/generator.go) carries the `Info`, the `RouteDefinitions`, the `Registry` (nil generates every route undescribed) and the document's top-level `Servers`, `Tags` and `Security`, published as given; a descriptor the routes refuse is answered as the error, the same refusal `VerifyDescriptors` answers, and no document
 - [`NewGenerateCommand() *GenerateCommand`](../../openapi/generate_command.go) — resolves the `Info` and the `Registry` from the run's scope at run time; the framework registers it when the registry is registered
 - [`const GenerateCommandName`](../../openapi/generate_command.go) (`melody:openapi:generate`) — the name the generate command registers under
 - [`SpecificationHandler() httpcontract.Handler`](../../openapi/spec_handler.go) — resolves the `Registry` and the `Info` from the first request's scope and builds the document once, an absent info serving an empty info block
 - [`RegistryMustFromResolver(...)`](../../openapi/service_resolver.go) — resolve the registry registered under `ServiceOpenApiRegistry`
-- [`InfoFromResolver(ctx context.Context, resolver containercontract.Resolver) Info`](../../openapi/service_resolver.go) — the tolerant reader of `ServiceOpenApiInfo`, answering an empty `Info` when none is registered
+- [`InfoFromResolver(ctx context.Context, resolver containercontract.Resolver) (Info, error)`](../../openapi/service_resolver.go) — the tolerant reader of `ServiceOpenApiInfo`, answering an empty `Info` and no error when none is registered and the resolution's error when the registered one cannot be built

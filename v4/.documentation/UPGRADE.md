@@ -10,6 +10,8 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 
 **After `v4.0.0`.** A PATCH repairs a defect, and nothing else ships until the first MINOR. A MINOR adds: a struct field, which is why configuration travels in structs, a function, an optional capability. No exported signature changes, no symbol leaves, and no default that protects is lowered.
 
+**Framework-only doors.** A function or method whose first parameter is a token of an `internal/…seam` package, such as `kernel.NewKernel(kernelseam.Token, …)` or `http.(*Kernel).InstallMiddlewares`, cannot be called from outside the module that declares it: no importer can build the token. It is no part of the frozen surface, its signature may change in any release, and the api surface band leaves it out of the measured differences.
+
 **Interfaces.** Every exported interface of the major is listed in [`CONTRACT.md`](./CONTRACT.md) with who implements it. An `application` interface, one an application or a module outside this repository is expected to implement, gains no method, loses none and changes none within v4: a new capability is a new small interface the framework probes by type assertion and documents. A `framework` interface, one only the framework ships implementations of, may gain a method in a MINOR, marked `**Breaking**` for whoever implemented it anyway, and never loses or changes one. "Within v4" starts at the tag `v4.0.0`: until then a capability the framework prefers, or refuses to run without, is a method of its contract, which is why the slices before the tag folded their optional interfaces into the contracts they probed.
 
 **Behaviour.** After the tag a behavioural change is a defect repair, or it waits for v5. A hardening that would refuse what a released v4 accepted ships as a warning in v4 and as a refusal in v5. Every protection on by default has a documented door that turns it off.
@@ -17,9 +19,21 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 **What a v4 signature looks like**, so the rule can be checked by a reader: a required value is an argument, configuration is a struct, a bool's zero value is the safe side, no constructor takes variadic options, and a limit is a [`bound`](../bound/limit.go) value. A few shapes are kept on purpose although they read as exceptions:
 
 - A struct a call takes each time it runs is named `…Options`; a struct a constructor takes once and keeps is named `…Config`; a registration's struct, kept by the registry for the life of the process, is constructor-like and keeps `…Config` (`ListenerConfig`, `EventConfig`, `GroupConfig`, `EntryConfig`, `BootWarningConfig`), the four older registration structs keeping the name they have (`RouteOptions`, `RegisterOptions`, `OverrideOptions`, bunorm audit's `EntityOptions`). A value constructor's struct keeps `…Config` where a call that builds the same value through that constructor takes it too: `output.ErrorConfig` is `NewError`'s, and `Envelope.SetError` hands it to `NewError`. `application.RuntimeFlagsConfig` is `NewRuntimeFlags`'s, and `ParseRuntimeFlags` reads the command line once at boot against it as defaults, so it is configuration. A per-call door carries its struct before the tag, even an empty one or one of a single field, because a parameter cannot be added to a method
-  afterwards and a field can.
+  afterwards and a field can. The doors of an `application` contract that an implementer calls on every operation are frozen without one, so a hot path stays a plain call: `messagebus.Transport`'s `Send`, `Receive` and `Ack`, the `cache.Backend` and `cache.Cache` doors that carry none, the `securitycontract.TokenStore` and `securitycontract.NonceGuard` doors that carry none, `lock.Lock`'s `Acquire` and `Release`, `encrypt.Cipher`'s `Decrypt` and `CiphertextCandidates`, `outbox.MessageCodec`, `cron.Template.OwnershipMarker` and `bunorm.Provider.Open`; each grows through a new optional interface the framework probes, as an `application` contract does.
 - The close door keeps the name `CloseWithContext`: a type with `Close(ctx)` cannot also satisfy `io.Closer`, the suffix says at the call site that the close is bounded, and it is greppable. It is the major's one close name by decision, not a leftover `…Context` double.
-- The flag and context types of [`cli/contract`](../cli/contract/type.go) are urfave/cli v3's by alias, so that library's method set is part of melody v4's surface: a urfave major is a melody major. Melody owns the command contract, `clicontract.Command`, and the output envelope, not the parser.
+- An I/O door takes the runtime it runs under, never a bare context, so the request's or the command's scope reaches what it calls. Two doors take a context because no runtime exists where they run: [`bunorm.ConnectionProber.ProbeConnection(ctx, database)`](../../integrations/bunorm/v4/provider.go), whose only caller is the read/write splitter's background probe loop, run under the registry's close signal; and [`config.EnvironmentSource.Load(ctx)`](../config/contract/environment_source.go), which `config.NewEnvironment` calls while the application is built, before the container, and so any runtime, exists.
+- A cause chain depth is a `bound.Count` where it is configuration (`JsonLoggerConfig.CauseChainDepth`, `cli.RootConfig.ErrorCauseChainDepth`) and a plain `int` in [`exception.LogContextOptions.CauseChainDepth`](../exception/utility.go) and [`loggingcontract.Logger.CauseChainDepth()`](../logging/contract/logger.go): `exception` sits below `bound` and cannot import it, and the logger answers the depth it resolved.
+- `Application.RegisterService` and `RegisterScopedService` stay beside `MustRegister` and `MustRegisterScoped` as their aliases, panicking as they do: every v3 application registers through them, and the `Must…` names are the ones that say so.
+- [`http.ServerSentEventHub`](../http/server_sent_event_hub.go) keeps its name although the websocket integration serves its topics too: the hub is the topic fan-out both transports read, and server-sent events are the one it was built for.
+- A few third-party types are part of the frozen surface, so a major of their library is a melody major; the rest stay behind melody's own types:
+  - core: the flag and context types of [`cli/contract`](../cli/contract/type.go) are urfave/cli v3's by alias. Melody owns the command contract, `clicontract.Command`, and the output envelope, not the parser.
+  - `integrations/bunorm`: bun's `*bun.DB`, `bun.IDB` and query types, which the registry, the executor and the audit doors hand out.
+  - `integrations/bunorm/pgsql`: pgdriver's `*pgdriver.Connector`, handed to `PostBuildHook`.
+  - `integrations/bunorm/mysql`: the MySQL driver's `*mysql.Config`, handed to `PostBuildHook`.
+  - `integrations/amqp`: amqp091's `*amqp091.Connection`, only through `Connection.Raw()`.
+  - `integrations/rueidis`: `rueidis.Client`, taken by `NewConnection` and answered by `Connection.Raw()`.
+  - `integrations/opentelemetry`: OpenTelemetry's `trace.Tracer`, `metric.Meter` and `*sdktrace.TracerProvider`, which the constructors take and answer.
+  - `integrations/aws/s3`: minio's `*minio.Client`, only through [`Client.Raw()`](../../integrations/aws/s3/v4/provider.go); every other door takes `*awss3.Client`.
 - The internal-auth envelope's wire key stays `app` although the Go names say `Application`: a fleet upgrades service by service, and a v3 signer must verify on a v4 verifier and back. The wire format is frozen across majors; the Go spelling is not.
 - The migration tables default to bun's own `bun_migrations` and `bun_migration_locks`, not `melody_*`: a renamed default would make `db:migrate` on an existing database see no history and replay every migration. The two `.env` keys of the migrate module are the door for an application that wants the prefix.
 - `MELODY_ENV` and its values `dev` and `prod` stay abbreviated: they are operator-facing strings in every deployed `.env`, and a rename would be a silent misconfiguration, an unknown value, where a renamed Go name fails to compile.
@@ -33,6 +47,212 @@ This section covers every change of the fourth major up to its first tag, the re
 The fourth major starts from the third: the sections the third major shipped, in the `[v3.14.0]` block of its [`CHANGELOG.md`](../../v3/CHANGELOG.md) and the patch releases after it, are kept here because an application that upgrades from an earlier third-major release meets them too. Each of those is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
+
+### Session: the storage's `Load` and `Save` carry their per-call struct, and `Touch` reads its interval from `TouchOptions`
+
+**What changed.** [`sessioncontract.Storage`](../session/contract/storage.go) declares `Load(runtimeInstance, sessionId, LoadOptions) (LoadResult, error)`, `LoadResult{Values, Found}` where it answered the values and a bool, `Save(runtimeInstance, sessionId, data, ttl, SaveOptions)`, both structs empty, and `Touch(runtimeInstance, sessionId, ttl, TouchOptions)`, the interval moved from a positional `time.Duration` into `TouchOptions.Interval`, a `bound.Duration`. An absent or zero interval moves the expiry at every touch that would move it, as a zero interval did; a negative one is refused as before, and an unlimited one is refused, each naming `TouchOptions.Interval`. [`sessioncontract.ResolveTouchInterval`](../session/contract/admission.go) takes the `bound.Duration` and answers the interval, through the new `TouchIntervalRule()`. The manager hands the storage the interval it handed before, so nothing behaves differently for an application on the framework's storages.
+
+**Symptom.** `not enough arguments in call to storage.Load` or `storage.Save`, `assignment mismatch: 3 variables but storage.Load returns 2 values`, and `too many arguments in call to storage.Touch`; a storage of the application's own no longer satisfies the contract, the compiler saying `wrong type for method Load` (`Save`, `Touch`). A call to `ResolveTouchInterval` with a `time.Duration` no longer compiles.
+
+**Remedy.** `loadResult, loadErr := storage.Load(runtimeInstance, sessionId, sessioncontract.LoadOptions{})`, then `loadResult.Values` and `loadResult.Found`; `storage.Save(runtimeInstance, sessionId, data, ttl, sessioncontract.SaveOptions{})`; `storage.Touch(runtimeInstance, sessionId, ttl, sessioncontract.TouchOptions{WrittenAt: writtenAt, Interval: bound.Of(interval)})`, leaving `Interval` out where the interval was 0. A storage of your own takes the options, answers `sessioncontract.LoadResult{}` for a missing or lapsed entry, reads its interval with `interval, intervalErr := sessioncontract.ResolveTouchInterval(options.Interval)`, and passes `storagetest.Run`; one that wraps another storage hands the options it was given on.
+
+### Translation: `Loader.Load` takes the runtime
+
+**What changed.** [`translationcontract.Loader`](../translation/contract/catalog.go) declares `Load(runtimeInstance containercontract.Runtime) ([]Catalog, error)`, where it took a bare `context.Context`, and [`JsonDirectoryLoader.Load`](../translation/json_loader.go) takes the runtime: it judges the runtime's context before it reads the directory and before each file, as it judged the context, and refuses a nil runtime, a typed-nil one and one carrying no context with `the runtime is nil or carries no context`, naming the door `translation.JsonDirectoryLoader.Load`, where it refused a nil context with `the load context is nil`.
+
+**Symptom.** `cannot use ctx (variable of interface type context.Context) as contract.Runtime value in argument to loader.Load`; a loader of the application's own no longer satisfies `translationcontract.Loader`, the compiler saying `wrong type for method Load`.
+
+**Remedy.** Hand the loader the runtime in scope, at boot the boot runtime: `catalogs, loadErr := translation.NewJsonDirectoryLoader(directory, translation.JsonDirectoryLoaderConfig{}).Load(runtimeInstance)`. A loader of your own takes the runtime, refuses a nil one with `containercontract.RefuseNilRuntime(runtimeInstance, door)` and reads under `runtimeInstance.Context()`.
+
+### Surface: what only the framework calls leaves the frozen API
+
+**What changed.** The exported symbols that only the framework itself calls are unexported, moved into the framework's internal packages, or take a first token only the application's boot can build, so they do not freeze with the major:
+
+| Was | Now |
+|---|---|
+| `wiring.Scan`, `ScanRequest`, `ScanResult`, `Constructor`, `Argument`, `TypeReference`, `FieldReference` | unexported; [`wiring.Generate`](../wiring/generator.go), `GenerateRequest`, `GenerateReport` and `SkippedConstructor` stay |
+| `http.NormalizeResultToResponse`, `WriteToHttpResponseWriter`, `NewRouteGroup`, `JoinPaths` | unexported; `Router.Group(groupConfig)` builds a group, [`WrapResultHandler`](../http/result_handler.go) normalizes a result |
+| `http.RecoverToError`, `http.IsExternalRedirectLocation` | internal |
+| `static.GenerateEtag`, `static.EtagMatchesIfNoneMatch` | unexported |
+| `http.RegisterKernelHttpProfilerListener`, `RegisterKernelResponseNormalizerListener`, `RegisterKernelTerminateAccessLogListener`, `middleware.RegisterSecurityHeadersResponseListener`, `static.VerifyConfig`, `static.CompressedCacheUnavailable` | take a first token of `v4/internal/bootseam`, which only the application's boot builds |
+| `cache.Item`, `NewItem`, `ItemConfig` | unexported: the in-memory backend's own record |
+| `debug.ContainerCommand`, `NewContainerCommand`, `EventCommand`, `NewEventCommand`, `DeferredListener`, `DeferredListenerProvider`, `MiddlewareCommand`, `NewMiddlewareCommand`, `MiddlewareDescriptionProvider`, `MiddlewareBuildProvider`, `ParameterCommand`, `RouterCommand`, `VersionCommand` | internal; [`debug`](../debug/name.go) keeps the command, flag and reason names |
+| `exception.Logged` | removed |
+| `output.DecimalIntegerConfig` (a variable) | `output.DecimalIntegerConfig()` |
+| `encrypt.NewFakeCipher()` (bunorm) | `encrypttest.NewFakeCipher()`, package `integrations/bunorm/v4/encrypt/encrypttest` |
+| `cron.CrontabForbiddenCharacters` (a variable) | `cron.CrontabForbiddenCharacters()`, a copy |
+
+The application registers every listener and debug command named above itself, as it did; an application that called a registration again registered the listener twice.
+
+**Symptom.** `undefined: wiring.Scan` (`http.NormalizeResultToResponse`, `static.GenerateEtag`, `cache.NewItem`, `debug.NewContainerCommand`, `exception.Logged`, `encrypt.NewFakeCipher`, …); `not enough arguments in call to http.RegisterKernelResponseNormalizerListener` (`static.VerifyConfig`, …); `cannot use output.DecimalIntegerConfig (value of type func() cli.IntegerConfig) as cli.IntegerConfig value`; `cannot use cron.CrontabForbiddenCharacters (value of type func() []cron.ForbiddenCharacter)`.
+
+**Remedy.** Drop the calls of the registrations, the static verification and the debug command constructors: the application's boot makes them. Generate the wiring through `wiring.Generate`; build a route group with `router.Group(groupConfig)`; serve a bare value through `http.WrapResultHandler`. Write `exception.MarkLogged(err)` for an error with a markable link, and `exception.MarkLogged(exception.FromError(err))` when `IsAlreadyLogged` still answers false after it. Write `output.DecimalIntegerConfig()` and `cron.CrontabForbiddenCharacters()`. A test of the bunorm encrypt module imports `encrypttest` and calls `encrypttest.NewFakeCipher()`.
+
+### Naming: one concept, one spelling across the modules
+
+**What changed.** The Go names of one concept take one spelling in every module. Only Go identifiers move, apart from the module name of `otlp`: the boot warning names an operator ignores, the environment keys an operator writes and the flag strings a shell types keep their values.
+
+| Was | Now |
+|---|---|
+| amqp `PlaintextDsnBootWarningName`, aws/s3 `PlaintextEndpointBootWarningName`, rueidis `PlaintextAddressBootWarningName`, `SessionUnboundedTtlBootWarningName`, opentelemetry `MetricsRouteUncoveredBootWarningName`, otlp `IgnoredEnvironmentBootWarningName`, `InsecureCollectorBootWarningName`, cron `TickDedupNoLockerBootWarningName`, `TickDedupLockerNotSharedLeaseBootWarningName`, `TickDedupLockerAskFailedBootWarningName` | `BootWarningName<What>`: `BootWarningNamePlaintextDsn`, `BootWarningNamePlaintextEndpoint`, `BootWarningNamePlaintextAddress`, `BootWarningNameSessionUnboundedTtl`, `BootWarningNameMetricsRouteUncovered`, `BootWarningNameIgnoredEnvironment`, `BootWarningNameInsecureCollector`, `BootWarningNameTickDedupNoLocker`, `BootWarningNameTickDedupLockerNotSharedLease`, `BootWarningNameTickDedupLockerAskFailed` |
+| cron `KeyUser`, `KeyLogsDirectory`, `KeyBinary`, `KeyDestinationFile`, `KeyHeartbeatPath`, `KeyHeartbeatEnabled`, `KeyTemplate`, `KeyImage`, `KeyNamespace`, `KeyRestartPolicy`; migrate `KeyMigrationsTable`, `KeyLocksTable` | `<What>Key`: `UserKey`, `LogsDirectoryKey`, `BinaryKey`, `DestinationFileKey`, `HeartbeatPathKey`, `HeartbeatEnabledKey`, `TemplateKey`, `ImageKey`, `NamespaceKey`, `RestartPolicyKey`; `MigrationsTableKey`, `LocksTableKey` |
+| `output.FlagNameFormat`, `FlagNameNoColor`, `FlagNameVerbose`, `FlagNameVerbosity`, `FlagNameQuiet`, `FlagNameOrder`, `FlagNameLimit`, `FlagNameOffset`, `FlagNameTableMaxWidth`; `messagebus.ConsumeCommandFlagTransport`, `ConsumeCommandFlagLimit`, `ConsumeCommandFlagConcurrency` | `output.FormatFlagName`, `NoColorFlagName`, `VerboseFlagName`, `VerbosityFlagName`, `QuietFlagName`, `OrderFlagName`, `LimitFlagName`, `OffsetFlagName`, `TableMaxWidthFlagName`; `messagebus.ConsumeCommandTransportFlagName`, `ConsumeCommandLimitFlagName`, `ConsumeCommandConcurrencyFlagName` |
+| rueidis `TokenStoreConfig.Prefix`, `cache.BackendConfig.Prefix` | `KeyPrefix` |
+| `httpcontract.ForwardedHeadersPolicy.TrustedProxyList`, `static.Config.ExcludedPathList`, `AllowedDotPrefixList`, `static.PrecompressedConfig.EncodingList` | `TrustedProxies`, `ExcludedPaths`, `AllowedDotPrefixes`, `Encodings` |
+| bunorm encrypt `EncryptDatabaseCommandConfig.DatabaseResolver` | `DatabaseFactory` |
+| migrate `CommandConfig.ManagerRegistryServiceId`, `DefaultManagerRegistryServiceId` | `ManagerRegistryServiceName`, `DefaultManagerRegistryServiceName`, the default defined from the new `bunorm.ServiceManagerRegistry` |
+| otlp `ModuleName` = `opentelemetry-otlp` | `opentelemetry.otlp` |
+| bunorm `DatabaseUnreachable(err)`, `ProbeInconclusive(err)` | `MarkDatabaseUnreachable(err)`, `MarkProbeInconclusive(err)` |
+| rueidis `FailureModeClosed`, `FailureModeOpen` | `RateLimiterFailureClosed`, `RateLimiterFailureOpen` |
+| `http.RedirectResponse(location, statusCode)`, `RedirectExternalResponse(location, statusCode)` | `RedirectResponse(statusCode, location)`, `RedirectExternalResponse(statusCode, location)` |
+| `middleware.UserLimitConfig` | `middleware.QuickLimitConfig`, the struct of the three quick doors |
+| amqp `NewTransport(…)`, `NewServerSentEventBackplane(…)` (package functions) | `provider.NewTransport(…)`, `provider.NewServerSentEventBackplane(…)`, which take the provider's namespace, reconnect backoff and close timeout |
+| `config.DefaultSessionStorageTimeout`, `config.DefaultSessionMaxSessions` | `session.DefaultStorageTimeout`, `session.DefaultMaxSessions` |
+
+**Symptom.** `undefined: rueidis.PlaintextAddressBootWarningName` (every other name of the left column); `unknown field Prefix in struct literal of type rueidis.TokenStoreConfig` (`TrustedProxyList`, `ExcludedPathList`, `EncodingList`, `DatabaseResolver`, `ManagerRegistryServiceId`); `cannot use location (variable of type string) as int value in argument to http.RedirectResponse`; `undefined: amqp.NewTransport`; a module lookup or a boot report that named `opentelemetry-otlp` finds nothing.
+
+**Remedy.** Rename by the table; the values, the `.env` keys, the ignored boot warnings and the command lines stay as they are. Swap the two arguments of a redirect constructor. Build an amqp transport or backplane through the provider the application already holds for its dialer: `amqp.NewProvider(namespace, amqp.ProviderConfig{}).NewTransport(queue, registry, source, config)`. Look the otlp module up as `opentelemetry.otlp`.
+
+### Naming: a name that says what the symbol is
+
+**What changed.** Eight names said something other than what their symbol does and take the name of what it is. Behaviour does not change.
+
+| Was | Now |
+|---|---|
+| `session.SessionMustFromRuntime`, `SessionMustFromResolver` (they answer the manager) | `session.SessionManagerMustFromRuntime`, `SessionManagerMustFromResolver` |
+| `middleware.SimpleRateLimit` (fixed window per address), `middleware.IpRateLimit` (sliding window per address) | `middleware.IpFixedWindowRateLimit`, `IpSlidingWindowRateLimit` |
+| migrate `RegisterCommands`, `RegisterContextCommands` (they register nothing) | `Commands`, `ContextCommands` |
+| `security.JwtConfig` | `security.JwtTokenValidatorConfig` |
+| `security.MemoryNonceGuard`, `MemoryNonceGuardConfig`, `NewMemoryNonceGuard` | `security.InMemoryNonceGuard`, `InMemoryNonceGuardConfig`, `NewInMemoryNonceGuard` |
+| rueidis `RedisTokenStore` | `TokenStore`, the type `NewTokenStore` answers |
+| bunorm `SplitterConfig` | `ReadWriteSplitterConfig` |
+| `lock.InMemoryLockerConfig.PurgeInterval`, `lock.DefaultInMemoryLockerPurgeInterval` (a count of acquisitions) | `PurgeEvery`, `DefaultInMemoryLockerPurgeEvery` |
+
+**Symptom.** `undefined: session.SessionMustFromResolver` (every type or function of the left column); `unknown field PurgeInterval in struct literal of type lock.InMemoryLockerConfig`; a refusal that named `InMemoryLockerConfig.PurgeInterval` now names `InMemoryLockerConfig.PurgeEvery`.
+
+**Remedy.** Rename by the table; arguments, values and defaults stay.
+
+### Results: a door answers a struct or an error, not a tuple
+
+**What changed.** [`openapi.Generate`](../openapi/generator.go) takes a [`GenerateConfig`](../openapi/generator.go) and answers `(*Document, error)`: a descriptor the routes refuse is the error, the refusal `VerifyDescriptors` answers, where it was a panic; `Servers`, `Tags` and `Security` reach the document's top level. [`static.FileServer.Serve`](../http/static/file_server.go) answers a `ServeResult` and `ServeReader` a `ServeReaderResult`, each with `StatusCode`, `Headers`, `Body` and `Served`. `security.CompiledFirewall.Sources()` is removed.
+
+**Symptom.** `not enough arguments in call to openapi.Generate` or `assignment mismatch: 1 variable but openapi.Generate returns 2 values`; `assignment mismatch: 4 variables but server.Serve returns 1 value`; `firewall.Sources undefined`.
+
+**Remedy.**
+
+```go
+document, generateErr := openapi.Generate(openapi.GenerateConfig{Info: info, RouteDefinitions: router.RouteDefinitions(), Registry: registry})
+if nil != generateErr {
+    return generateErr
+}
+
+result := fileServer.ServeReader(request, static.ServeOptions{})
+if true == result.Served {
+    /* result.StatusCode, result.Headers, result.Body */
+}
+```
+
+Code that recovered the panic of `Generate` checks the error instead. Read a firewall's sources from `security.NewSecurityContext(firewall, token)`: `RoleHierarchySource()`, `AccessDecisionManagerSource()`, `AccessControlSource()`, `EntryPointSource()`, `AccessDeniedHandlerSource()`.
+
+### Signatures: small ones settled before the freeze
+
+**What changed.** Nine signatures take the shape of their neighbours.
+
+| Was | Now |
+|---|---|
+| `cli.DispatchCommand(ctx, command, runtimeInstance, arguments, writer, options)` | `cli.DispatchCommand(runtimeInstance, command, arguments, cli.DispatchOptions{Writer: writer, ...})`, run under `runtimeInstance.Context()` |
+| `http.NewKernelResponseEvent(request, response)` | `http.NewKernelResponseEvent(runtimeInstance, request, response)`, with `Runtime()` |
+| `runtime.NewChildRun(parent, ctx)` | `runtime.NewChildRun(ctx, parent)` |
+| `storage.Exists(bound, key)` | `bound.Exists(key)` |
+| `openapi.InfoFromResolver(ctx, resolver) Info` | `openapi.InfoFromResolver(ctx, resolver) (Info, error)` |
+| `eventcontract.RegisteredListener.ListenerId string` (json `listenerId`) | `ListenerLabel` (json `listenerLabel`) |
+| `translation.MapCatalog.Add(domain, messageId, message)` | `Add(messageId, domain, message)` |
+| `http.ServerSentEvent.Retry int` (milliseconds) | `Retry time.Duration`; the wire still carries milliseconds |
+| `applicationcontract.HttpRouteBootWarningRegistrar` repeating `AddBootWarning` | both registrars embed `applicationcontract.BootWarningAdder` |
+
+**Symptom.** `too many arguments in call to cli.DispatchCommand`; `not enough arguments in call to http.NewKernelResponseEvent`; `cannot use ctx (variable of interface type context.Context) as containercontract.Runtime value in argument to runtime.NewChildRun`; `undefined: storage.Exists`; `assignment mismatch: 1 variable but openapi.InfoFromResolver returns 2 values`; `listener.ListenerId undefined`. Two changes compile unchanged: a `Retry: 3000` now means 3 microseconds and is refused at `Send` as below one millisecond, and a `MapCatalog.Add` with its first two arguments in the old order files every message under a domain named like the message id: `Translate` then answers the id instead of the message. A tool that parsed `listenerId` from the `debug:event` json reads `listenerLabel`.
+
+**Remedy.** Follow the table. Give `DispatchCommand` a runtime whose context is the one to run under; the writer moves into the options. Swap the first two arguments of every `MapCatalog.Add` call: the compiler does not find them, search for `.Add(` on a catalog. Write `Retry: 3 * time.Second` where it was `Retry: 3000`.
+
+### Security builder: `MustBuild`, and one boot warning type
+
+**What changed.** `securityconfig.Builder.BuildAndCompile()` is [`MustBuild()`](../security/config/security_module.go), the same panic on a declaration the compile refuses. `securityconfig.Compile` and `securityconfig.Configuration` are unexported: the configuration had no exported field and no constructor, so the only call an application could write compiled nothing. `securityconfig.BootWarning` is removed: [`applicationcontract.BootWarning`](../application/contract/boot_warning_module.go) is the one type, the one a module adds and the one `Builder.BootWarnings()` answers.
+
+**Symptom.** `builder.BuildAndCompile undefined`; `undefined: securityconfig.Compile`; `undefined: securityconfig.BootWarning`.
+
+**Remedy.** Call `builder.MustBuild()`. Name the warning type `applicationcontract.BootWarning`; a warning the builder answers can now be handed to a module's registrar as it is.
+
+### Request: `Runtime()`
+
+**What changed.** [`httpcontract.Request`](../http/contract/request.go) answers its runtime through `Runtime()`, where it was `RuntimeInstance()`, the name every other holder of a runtime uses.
+
+**Symptom.** `request.RuntimeInstance undefined (type httpcontract.Request has no field or method RuntimeInstance)`; a test double of `httpcontract.Request` no longer implements it: `missing method Runtime`.
+
+**Remedy.** Call `request.Runtime()`; rename the method of a test double.
+
+### Outbox: the maintenance limits are `bound.Count`
+
+**What changed.** `outbox.PruneSentOptions.Limit` and `outbox.RequeueDeadOptions.Limit` are `bound.Count`, as every other limit of the line. Left out and `bound.Of(0)` take the default the `0` took, `DefaultMaintenanceBatchSize` per batch and 100000 named ids; `bound.UnlimitedCount()` is refused, and the bounds do not move.
+
+**Symptom.** `cannot use 500 (untyped int constant) as bound.Count value in struct literal`.
+
+**Remedy.** `outbox.PruneSentOptions{SentBefore: cutOff, Limit: bound.Of(500)}`; leave `Limit` out for the default.
+
+### Logging: `LoggerFromRuntime` answers a logger, never nil
+
+**What changed.** [`logging.LoggerFromRuntime`](../logging/service_resolver.go) answers the emergency logger where it answered nil: a logger the runtime cannot resolve, a typed nil included, is reported through the emergency logger and then answered as it, so a line written through the answer still reaches standard error.
+
+**Symptom.** None at build time. A caller's `if nil == logger` branch no longer runs; a caller that fell back to `logging.EmergencyLogger()` there gets the same logger without the branch.
+
+**Remedy.** Drop the nil check. A caller that must tell a configured logger from the fallback, to mark an error logged only when the application's logger wrote it, resolves the logger fallibly: `logger, resolveErr := logging.LoggerFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())`.
+
+### Application: `RegisterCliCommands` and `RegisterHttpHandlerDecorators` take a registrar
+
+**What changed.** [`CliModule.RegisterCliCommands(kernelInstance, registrar)`](../application/contract/cli_module.go) and [`HttpHandlerDecoratorModule.RegisterHttpHandlerDecorators(kernelInstance, registrar)`](../application/contract/http_handler_decorator_module.go) add what they contribute through the registrar they are handed and answer nothing, as `RegisterHttpMiddlewares` does. Each registrar has one door taking a registration struct: `CliCommandRegistrar.AddCliCommand(CliCommandRegistration{Command})` and `HttpHandlerDecoratorRegistrar.AddHttpHandlerDecorator(HttpHandlerDecoratorRegistration{Decorator})`. A nil command or decorator is refused naming the module, the index and the field, and an addition after the hook returned panics naming the module and the door. The modules of `integrations/amqp`, `bunorm/encrypt`, `bunorm/migrate`, `cron`, `outbox` and `opentelemetry` implement the new forms.
+
+**Symptom.** `*Module does not implement contract.CliModule (wrong type for method RegisterCliCommands)`, or the same for `HttpHandlerDecoratorModule` and `RegisterHttpHandlerDecorators`; a boot refusal that read `a module answered a nil cli command` now reads `a module registered a nil cli command`, and `a module answered a nil http handler decorator` reads `a module registered a nil http handler decorator`.
+
+**Remedy.** Take the registrar and add each entry: `registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})` in place of returning the slice, `registrar.AddHttpHandlerDecorator(applicationcontract.HttpHandlerDecoratorRegistration{Decorator: decorator})` likewise. A slice answered by a helper such as `bunormmigrate.Commands` or `encrypt.Commands` is added one command at a time.
+
+### Security: the firewall registry and the manager's constructor leave the surface
+
+**What changed.** `security.FirewallRegistry` and `NewFirewallRegistry` are unexported, and so is `NewFirewallManager`. [`RegisterKernelSecurityResolutionListener`](../security/security_resolution_listener.go) and [`RegisterKernelAccessControlListener`](../security/access_control_listener.go) take the compiled configuration, `*CompiledConfiguration`, and match the request's firewall themselves; [`(*CompiledConfiguration).FirewallManager()`](../security/compiled_configuration.go) answers the `FirewallManager` the application publishes as `ServiceFirewallManager`.
+
+**Symptom.** `undefined: security.NewFirewallRegistry`, `undefined: security.FirewallRegistry`, `undefined: security.NewFirewallManager`; `cannot use registry (variable of type *security.FirewallRegistry) as *security.CompiledConfiguration value`.
+
+**Remedy.** Hand the listeners the compiled configuration: `security.RegisterKernelAccessControlListener(kernelInstance, compiledConfiguration)` where it read `security.NewFirewallRegistry(compiledConfiguration)`. Read a firewall by name through `compiledConfiguration.FirewallManager().Firewall(name)`, or resolve the published manager with `security.FirewallManagerFromRuntime(runtimeInstance)`.
+
+### Constructors without options take an empty config struct
+
+**What changed.** [`messagebus.NewManager`](../messagebus/manager.go), [`security.NewOpaqueTokenValidator`](../security/opaque_token_validator.go), [`translation.NewJsonDirectoryLoader`](../translation/json_loader.go), [`rueidis.NewConnection`](../../integrations/rueidis/v4/connection.go) and [`encrypt.NewCipher`](../../integrations/bunorm/v4/encrypt/cipher.go) take a config struct as their last argument, `ManagerConfig`, `OpaqueTokenValidatorConfig`, `JsonDirectoryLoaderConfig`, `ConnectionConfig` and `CipherConfig`, each empty today, so an option added later is not a breaking change. [`tokenstoretest.Run(t, factory, config)`](../security/tokenstoretest/tokenstoretest.go) takes a `Config`, and its `Factory` takes the row's `FactoryOptions`, as `session/storagetest` does: the row of a device past the bound asks for `FactoryOptions.MaxDeviceGenerations`, and `Harness.MaxDeviceGenerations` is gone.
+
+**Symptom.** `not enough arguments in call to messagebus.NewManager` (and to the four others, and to `tokenstoretest.Run`); `cannot use func(t *testing.T) tokenstoretest.Harness {…} as tokenstoretest.Factory value`; `unknown field MaxDeviceGenerations in struct literal of type tokenstoretest.Harness`.
+
+**Remedy.** Append the empty struct: `messagebus.NewManager(name, middlewares, messagebus.ManagerConfig{})`, `encrypt.NewCipher(keys, encrypt.CipherConfig{})`, and likewise for the others. A token store's conformance test takes the options and builds the store with the bound the row asks for: `tokenstoretest.Run(t, func(t *testing.T, options tokenstoretest.FactoryOptions) tokenstoretest.Harness { … MaxDeviceGenerations: options.MaxDeviceGenerations … }, tokenstoretest.Config{})`; a store without the bound sets `Config.MaxDeviceGenerationsUnsupported`.
+
+### AWS S3: `NewClient` answers an `awss3.Client`, minio's client only through `Raw()`
+
+**What changed.** [`awss3.NewClient`](../../integrations/aws/s3/v4/provider.go) answers an `*awss3.Client` where it answered `*minio.Client`, and `EnsureBucket`, `NewStorage` and `ModuleConfig.Client` take that type. `Client.Raw()` answers the `*minio.Client` under it, the one place minio's type reaches the module's surface, so a minio major no longer reaches every signature of the module. A zero `awss3.Client{}` is refused as no client, naming the argument.
+
+**Symptom.** `cannot use client (variable of type *awss3.Client) as *minio.Client value`; `cannot use minioClient (variable of type *minio.Client) as *awss3.Client value in struct literal` for `ModuleConfig.Client`, and the same at `EnsureBucket` and `NewStorage`.
+
+**Remedy.** Build the client with `awss3.NewClient(endpoint, awss3.Config{…})` and hand that to the module, `EnsureBucket` and `NewStorage`; a field of your own that held the client takes `*awss3.Client`. A call the module does not wrap goes through `client.Raw()`, for example `client.Raw().ListObjects(ctx, bucket, options)`.
+
+### Bunorm audit and outbox: the audit doors and `Enqueue` take the runtime
+
+**What changed.** The doors of [`integrations/bunorm/v4/audit`](../../integrations/bunorm/v4/audit/storage.go) take the runtime of the operation where they took a context: `Storage.Save(runtimeInstance, table, entries, audit.SaveOptions{})`, the new `SaveOptions` empty; `Recorder.RecordInsert`, `RecordUpdate` and `RecordDelete(runtimeInstance, …)`; `Tracker.Insert`, `Update` and `Delete(runtimeInstance, …)`; `audit.BeginTransaction(runtimeInstance, database, options)` and `Registry.BeginTransaction` answer the caller's runtime re-based through `runtime.WithContext` over a context carrying the transaction id, where they answered a context. The transaction an entry rides, the actor and the transaction id still travel on the context, now the runtime's: `WithActor`, `ActorFromContext` and `WithDatabase` stay context helpers. [`NewAsyncStorage(delegate, serviceContainer, config)`](../../integrations/bunorm/v4/audit/async_storage.go) takes the container as a required argument: the worker flushes under a run runtime over a fresh scope of that container, never the runtime that queued the entry. [`outbox.Store.Enqueue(runtimeInstance, executor, message, options)`](../../integrations/outbox/v4/store.go) takes the unit's runtime where it took a context. Every one of these doors refuses a nil runtime, a typed-nil one and one carrying no context with `the runtime is nil or carries no context`.
+
+**Symptom.** `cannot use ctx (variable of interface type context.Context) as contract.Runtime value in argument to recorder.RecordInsert` (`tracker.Insert`, `audit.BeginTransaction`, `store.Enqueue`); `not enough arguments in call to storage.Save`; a storage of the application's own no longer satisfies `audit.Storage`, the compiler saying `wrong type for method Save`; `not enough arguments in call to audit.NewAsyncStorage`.
+
+**Remedy.** Inside a unit of `bunorm.RunInTransaction`, hand the unit's runtime: `recorder.RecordUpdate(transactionRuntime, entity, id, before, after)`, `store.Enqueue(unitRuntime, bunorm.Executor(unitRuntime, database), message, outbox.EnqueueOptions{})`. With a bare bun transaction, re-base the runtime over it: `runtime.WithContext(runtimeInstance, audit.WithDatabase(ctx, tx))`; the actor likewise, `runtime.WithContext(runtimeInstance, audit.WithActor(runtimeInstance.Context(), actor))`. `transactionRuntime, transactionId, beginErr := audit.BeginTransaction(runtimeInstance, database, options)`, then record under `transactionRuntime`. Build the async storage with the container, `audit.NewAsyncStorage(delegate, serviceContainer, audit.AsyncStorageConfig{})`. A storage of your own takes `(runtimeInstance, table, entries, options audit.SaveOptions)`, refuses a nil runtime with `containercontract.RefuseNilRuntime(runtimeInstance, door)` and writes under `runtimeInstance.Context()`; one that wraps another hands the runtime and the options on.
+
+### Outbox: every repository door takes its options struct, and `Reschedule` absorbs `RescheduleUncharged`
+
+**What changed.** Each door of [`outbox.Repository`](../../integrations/outbox/v4/repository.go) takes one options struct last. `ClaimDueMessages(runtimeInstance, ClaimOptions{Transport, Limit, Visibility})`: the limit and the visibility are fields, a `bound.Count` and a `bound.Duration`, left out meaning `DefaultClaimLimit` (100) and `DefaultClaimVisibility` (5m), the defaults `RelayConfig.BatchSize` and `RelayConfig.VisibilityTimeout` already had; a zero, an unlimited or an out-of-range value is refused naming `ClaimOptions.Limit` or `ClaimOptions.Visibility` (the visibility's floor is 1ms). `RecordDeliveryAttempt`, `MarkSent` and `ReleaseClaims` take an empty `RecordDeliveryAttemptOptions`, `MarkSentOptions` and `ReleaseClaimsOptions`. `Reschedule(runtimeInstance, id, claimToken, RescheduleOptions{Attempts, AvailableAt, LastError, Uncharged})` replaces both `Reschedule` and `RescheduleUncharged`, which is removed: `Uncharged` hands the row back as never tried, and a non-zero `Attempts` beside it is refused naming `RescheduleOptions.Attempts`. `MarkDead(runtimeInstance, id, claimToken, MarkDeadOptions{Attempts, LastError})`. On every fenced door the claim token comes right after the row, before the options.
+
+**Symptom.** `too many arguments in call to store.ClaimDueMessages`, `not enough arguments in call to store.MarkSent` (`RecordDeliveryAttempt`, `ReleaseClaims`), `too many arguments in call to store.Reschedule` (`MarkDead`), `store.RescheduleUncharged undefined`; a repository of the application's own no longer satisfies `outbox.Repository`, the compiler saying `wrong type for method ClaimDueMessages`.
+
+**Remedy.** `store.ClaimDueMessages(runtimeInstance, outbox.ClaimOptions{Transport: name, Limit: bound.Of(limit), Visibility: bound.Of(visibility)})`, leaving `Limit` and `Visibility` out for the defaults; `store.Reschedule(runtimeInstance, id, claimToken, outbox.RescheduleOptions{Attempts: attempts, AvailableAt: availableAt, LastError: lastError})`, and for a hand-back `outbox.RescheduleOptions{AvailableAt: availableAt, LastError: lastError, Uncharged: true}`; `store.MarkDead(runtimeInstance, id, claimToken, outbox.MarkDeadOptions{Attempts: attempts, LastError: lastError})`; append `outbox.MarkSentOptions{}`, `outbox.RecordDeliveryAttemptOptions{}` and `outbox.ReleaseClaimsOptions{}`. A repository of your own takes the structs, resolves the claim bounds against its own defaults, and folds its uncharged hand-back into `Reschedule`.
 
 ### Bunorm: the read/write splitter probes a replica over a connection of its own
 
@@ -124,7 +344,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Security: a firewall rule an inherited global rule always decides first is refused
 
-**What changed.** [`Compile`](../security/config/compile.go) refuses a firewall whose empty raw prefix fallback sits beside a global `"/"` prefix rule or `^/` regex rule, and, under `AccessControlMergeGlobalFirst`, a firewall regex rule behind a global `^/` regex rule. Neither firewall rule could ever decide, so the global rule served the firewall, public under a global `PUBLIC_ACCESS` catch-all.
+**What changed.** `Compile` refuses a firewall whose empty raw prefix fallback sits beside a global `"/"` prefix rule or `^/` regex rule, and, under `AccessControlMergeGlobalFirst`, a firewall regex rule behind a global `^/` regex rule. Neither firewall rule could ever decide, so the global rule served the firewall, public under a global `PUBLIC_ACCESS` catch-all.
 
 **Symptom.** The boot fails with `security firewall access rule never decides`, naming the firewall, both rules and the merge strategy.
 
@@ -332,7 +552,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Application, wiring, event and cli: refusals of what was silently dropped
 
-**What changed.** A [`HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) a module keeps past `RegisterHttpMiddlewares` panics at `Use`, naming the module; [`wiring.Scan`](../wiring/scanner.go) refuses a `//melody:` directive in the doc comment of a function it does not take as a constructor, in a main package too, a second `//melody:service` on one constructor and a second bind of one argument, each naming its line; the event dispatcher re-raises a listener's panic with `net/http`'s `ErrAbortHandler`, matched by identity, so the http kernel aborts the connection silently; [`output.MergeFlags`](../cli/output/flag.go) refuses a flag alias meeting another flag's name or alias.
+**What changed.** A [`HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) a module keeps past `RegisterHttpMiddlewares` panics at `Use`, naming the module; `wiring.Scan` refuses a `//melody:` directive in the doc comment of a function it does not take as a constructor, in a main package too, a second `//melody:service` on one constructor and a second bind of one argument, each naming its line; the event dispatcher re-raises a listener's panic with `net/http`'s `ErrAbortHandler`, matched by identity, so the http kernel aborts the connection silently; [`output.MergeFlags`](../cli/output/flag.go) refuses a flag alias meeting another flag's name or alias.
 
 **Symptom.** A module that registers a middleware from a goroutine or a later hook panics at boot; a command whose flag alias repeats a standard flag's name (`format`, `verbose`, …) panics as `cli flag name declared twice` when its flags are merged; a scan stops on a directive above a method, `newFoo` or `BuildFoo`, or on a repeated directive; a `kernel.request` or `kernel.response` listener panicking with the sentinel closes the connection where it was answered `500` with a listener failure in the journal.
 
@@ -460,7 +680,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Security: a revocation generation carries its store's incarnation, and the json web token claim with it
 
-**What changed.** [`contract.RevocationGeneration`](../security/contract/token_store.go) carries `Incarnation`, the identity of the counters it was read from, and the `revocation_generation` claim [`JwtIssueOptions.RevocationGeneration`](../security/jwt_issuer.go) writes is `{"user":n,"device":n,"incarnation":"…"}`. [`JwtConfig.RevocationGenerationStore`](../security/jwt_token_validator.go) refuses a claim without the string member and a token whose incarnation differs from the store's, as it refuses one whose counters differ. [`NewInMemoryTokenStore`](../security/in_memory_token_store.go) draws a random incarnation at construction; the rueidis store's generation read creates the hash's incarnation when it holds none and makes the hash persistent, so a hash lost, evicted or cleared comes back under another one. [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) gains `Harness.LoseGenerations` and the rows that pin both.
+**What changed.** [`contract.RevocationGeneration`](../security/contract/token_store.go) carries `Incarnation`, the identity of the counters it was read from, and the `revocation_generation` claim [`JwtIssueOptions.RevocationGeneration`](../security/jwt_issuer.go) writes is `{"user":n,"device":n,"incarnation":"…"}`. `JwtConfig.RevocationGenerationStore` refuses a claim without the string member and a token whose incarnation differs from the store's, as it refuses one whose counters differ. [`NewInMemoryTokenStore`](../security/in_memory_token_store.go) draws a random incarnation at construction; the rueidis store's generation read creates the hash's incarnation when it holds none and makes the hash persistent, so a hash lost, evicted or cleared comes back under another one. [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) gains `Harness.LoseGenerations` and the rows that pin both.
 
 **Symptom.** A json web token minted before the upgrade carries no incarnation and is refused; every json web token issued against an in-memory store is refused once its process restarts, and one a CLI process minted against its own in-memory store is refused by the server's; after a reset, an eviction or a lost redis hash every token stamped before it is refused, where its counters, restarted from zero, handed a revoked token back.
 
@@ -572,7 +792,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Security: a token store revokes by a generation counter, `RevokeBefore` is `RevokeAll`
 
-**What changed.** A revocation raises a counter instead of publishing a time boundary, so no clock takes part in it. [`security/contract.RevocationGenerationStore`](../security/contract/token_store.go) replaces `RevocationEpochStore`: `RevokeAll(runtimeInstance, userIdentifier, options) (RevocationGeneration, error)` raises the user's generation, or the device's alone under `RevocationOptions.DeviceIdentifier`, and answers the generation it left current; `RevocationGeneration(runtimeInstance, userIdentifier, options)` reads the one a token issued now would carry. `GenerationRevocableTokenStore` replaces `EpochRevocableTokenStore`, the rueidis `GenerationRevocableTokenStoreMustFromResolver` its `EpochRevocableTokenStoreMustFromResolver`, and [`BoundTokenStore`](../security/bound_token_store.go) takes the same doors without the runtime. A store's `Put` stamps the user's and the device's current generation in the same step as the write, and `Lookup` refuses a token whose generation differs from the current one, so a token issued right after a `RevokeAll` resolves at once, where it was refused until the clock passed the boundary and the skew widening it, and a token a node whose clock runs ahead stamped before the revocation is refused, where the lead let it through. The redis entry is a hash carrying the claims and the generations, the counters live under `{<prefix>}:generation:<user>` and never expire; the in-memory store keeps them for its process's life. `InMemoryTokenStoreConfig.RevocationEpochRetention` and the rueidis `TokenStoreConfig.RevocationEpochRetention` are removed. On the JSON web token path [`JwtConfig.RevocationGenerationStore`](../security/jwt_token_validator.go) replaces `RevocationEpochStore` and compares the `revocation_generation` claim, `{"user":n,"device":n}`, which [`JwtIssueOptions.RevocationGeneration`](../security/jwt_issuer.go) writes, refusing a token without it; `JwtConfig.RevocationEpochSkew` is removed, and `AllowFutureIssuedAt` is admitted beside the store, since a future `iat` no longer outlives a revocation.
+**What changed.** A revocation raises a counter instead of publishing a time boundary, so no clock takes part in it. [`security/contract.RevocationGenerationStore`](../security/contract/token_store.go) replaces `RevocationEpochStore`: `RevokeAll(runtimeInstance, userIdentifier, options) (RevocationGeneration, error)` raises the user's generation, or the device's alone under `RevocationOptions.DeviceIdentifier`, and answers the generation it left current; `RevocationGeneration(runtimeInstance, userIdentifier, options)` reads the one a token issued now would carry. `GenerationRevocableTokenStore` replaces `EpochRevocableTokenStore`, the rueidis `GenerationRevocableTokenStoreMustFromResolver` its `EpochRevocableTokenStoreMustFromResolver`, and [`BoundTokenStore`](../security/bound_token_store.go) takes the same doors without the runtime. A store's `Put` stamps the user's and the device's current generation in the same step as the write, and `Lookup` refuses a token whose generation differs from the current one, so a token issued right after a `RevokeAll` resolves at once, where it was refused until the clock passed the boundary and the skew widening it, and a token a node whose clock runs ahead stamped before the revocation is refused, where the lead let it through. The redis entry is a hash carrying the claims and the generations, the counters live under `{<prefix>}:generation:<user>` and never expire; the in-memory store keeps them for its process's life. `InMemoryTokenStoreConfig.RevocationEpochRetention` and the rueidis `TokenStoreConfig.RevocationEpochRetention` are removed. On the JSON web token path `JwtConfig.RevocationGenerationStore` replaces `RevocationEpochStore` and compares the `revocation_generation` claim, `{"user":n,"device":n}`, which [`JwtIssueOptions.RevocationGeneration`](../security/jwt_issuer.go) writes, refusing a token without it; `JwtConfig.RevocationEpochSkew` is removed, and `AllowFutureIssuedAt` is admitted beside the store, since a future `iat` no longer outlives a revocation.
 
 **Symptom.** `store.RevokeBefore undefined`, `store.RevocationEpoch undefined`, `undefined: securitycontract.EpochRevocableTokenStore`, `unknown field RevocationEpochStore in struct literal of type security.JwtConfig`, `unknown field RevocationEpochRetention` and `unknown field RevocationEpochSkew` no longer compile. A token stored before the upgrade carries no generation and is refused as revoked, and a JSON web token minted without the claim is refused by a validator that holds a store, `jwt has no revocation generation claim and a revocation generation store is configured`.
 
@@ -1603,7 +1823,7 @@ logger when `DiscardedBodyOptions.Logger` is left out, where a nil logger droppe
 
 ### Security: an access control states what a path no rule names gets
 
-**What changed.** `BuildAndCompile` and [`Compile`](../security/config/compile.go) refuse an access control in which no rule claims every path, `security access control holds no rule claiming every path, …`: the global control, naming `GlobalConfig.AccessControl`, since it answers every path outside the firewalls, and the control a firewall enforces after the merge, naming the firewall and `FirewallConfig.Override.AccessControl`. Such a path reached its handler without an authorization decision. The fallback is a segment or raw prefix rule on `/`, the empty raw prefix, a last `^/` regex rule, or, in a firewall behind a prefix matcher, a prefix rule claiming the firewall's whole prefix. An empty control, `security.NewAccessControl(nil)`, is refused the same way, where it was the open firewall.
+**What changed.** `BuildAndCompile` and `Compile` refuse an access control in which no rule claims every path, `security access control holds no rule claiming every path, …`: the global control, naming `GlobalConfig.AccessControl`, since it answers every path outside the firewalls, and the control a firewall enforces after the merge, naming the firewall and `FirewallConfig.Override.AccessControl`. Such a path reached its handler without an authorization decision. The fallback is a segment or raw prefix rule on `/`, the empty raw prefix, a last `^/` regex rule, or, in a firewall behind a prefix matcher, a prefix rule claiming the firewall's whole prefix. An empty control, `security.NewAccessControl(nil)`, is refused the same way, where it was the open firewall.
 
 **Symptom.** The boot panics with `security access control holds no rule claiming every path`.
 
@@ -2049,7 +2269,7 @@ kernel](package/APPLICATION.md#http-kernel).
 - [`httpclient.NewResponse`](../httpclient/response.go): `NewResponse(statusCode, status, headers, body, request)` is `NewResponse(statusCode, httpclient.ResponseConfig{Status, Headers, Body, Request})`.
 - [`httpclient.NewStreamResponse`](../httpclient/stream_response.go): `NewStreamResponse(statusCode, headers, body)` is `NewStreamResponse(statusCode, body, httpclient.StreamResponseConfig{Headers})`.
 - [`security.NewActor`](../security/actor.go): `NewActor(identifier, actorType, roles, attributes, impersonator)` is `NewActor(identifier, actorType, security.ActorConfig{Roles, Attributes, Impersonator})`; a typed-nil impersonator is refused naming `ActorConfig.Impersonator`.
-- [`cache.NewItem`](../cache/item.go): `NewItem(key, payload, createdAt, expiresAt)` is `NewItem(key, payload, cache.ItemConfig{CreatedAt, ExpiresAt})`.
+- `cache.NewItem`: `NewItem(key, payload, createdAt, expiresAt)` is `NewItem(key, payload, cache.ItemConfig{CreatedAt, ExpiresAt})`.
 - [`security.NewBearerTokenSource`](../security/bearer_token_source.go): `NewBearerTokenSource(validator, enricher)` is `NewBearerTokenSource(validator, security.BearerTokenSourceConfig{Enricher})`; a typed-nil enricher is refused naming `BearerTokenSourceConfig.Enricher`.
 - [`security.NewJsonEntryPoint`](../security/json_entry_point.go): `NewJsonEntryPoint()` is `NewJsonEntryPoint(security.JsonEntryPointConfig{Challenge})`; the 401's `WWW-Authenticate` is the challenge, the matched firewall's `FirewallConfig.Challenge` when left out, itself `security.DefaultChallenge` (`Bearer`) when left out, and a challenge holding a control character or a line break is refused at construction naming `JsonEntryPointConfig.Challenge`.
 - [`logging.NewReopenableFileWriter`](../logging/reopenable_file_writer.go): `NewReopenableFileWriter(path)` is `NewReopenableFileWriter(path, logging.ReopenableFileWriterConfig{})`; the struct carries the [creation modes](#logging-a-new-journal-is-created-0640-under-0750-directories).
@@ -2085,8 +2305,8 @@ build them.
 - [`security.NewApiKeyHeaderAuthenticator`](../security/api_key_authenticator.go) and [`security.NewApiKeyHeaderRule`](../security/rule.go): `ExpectedValue` is `NewApiKeyHeaderAuthenticator(expectedValue, config)` and `NewApiKeyHeaderRule(matcher, expectedValue, config)`; `HeaderName` stays in the struct and is `security.DefaultApiKeyHeaderName` (`X-Api-Key`) when empty instead of refused.
 - [`mailer.NewSmtpTransport`](../mailer/smtp_transport.go): `SmtpConfig.Address` is `NewSmtpTransport(address, SmtpConfig{…})`.
 - [`middleware.SimpleRateLimit`, `IpRateLimit` and `UserRateLimit`](../http/middleware/rate_limit.go): `QuickLimitConfig.RequestsPerMinute` is `SimpleRateLimit(limit, config)` and `IpRateLimit(limit, config)`; `UserLimitConfig.RequestsPerMinute` and `UserId` are `UserRateLimit(limit, userId, config)`, the budget counted per `Window`, one minute when left out.
-- [`amqp.NewTransport`](../../integrations/amqp/v4/transport.go) and `Provider.NewTransport`: `Queue` and `Registry` are `NewTransport(queue, registry, source, TransportConfig{…})`, the connection source the third argument.
-- [`amqp.NewServerSentEventBackplane`](../../integrations/amqp/v4/server_sent_event_backplane.go) and `Provider.NewServerSentEventBackplane`: `Hub` is `NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{…})`.
+- `amqp.NewTransport` and `Provider.NewTransport`: `Queue` and `Registry` are `NewTransport(queue, registry, source, TransportConfig{…})`, the connection source the third argument.
+- `amqp.NewServerSentEventBackplane` and `Provider.NewServerSentEventBackplane`: `Hub` is `NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{…})`.
 - [`outbox.NewRelay`](../../integrations/outbox/v4/relay.go): `Repository`, `Transport` and `Codec` are `NewRelay(repository, transport, codec, RelayConfig{…})`.
 - [`security.NewHmacEnvelopeSigner`](../security/hmac_signer.go): `HmacEnvelopeSignerConfig.Application` is `NewHmacEnvelopeSigner(runtimeInstance, secrets, application, HmacEnvelopeSignerConfig{…})`, an empty application now naming `argument: application`.
 - [`awss3.NewClient`](../../integrations/aws/s3/v4/provider.go): `Config.Endpoint` is `NewClient(endpoint, Config{…})`; `Config` no longer prints an endpoint.
@@ -2102,7 +2322,7 @@ build them.
 **What changed.** Four switches that switched a protection on are inverted, so that leaving the field out keeps the protection and setting it is the documented door:
 
 - [`SmtpConfig.RequireTls`](../mailer/smtp_transport.go) is `AllowPlaintext`: by default a relay that does not offer STARTTLS refuses the send, and `AllowPlaintext: true` sends to such a relay in clear, still upgrading when STARTTLS is offered. `AllowPlaintext` beside `ImplicitTls` is refused at construction, naming both fields.
-- [`JwtConfig.RejectFutureIssuedAt`](../security/jwt_token_validator.go) is `AllowFutureIssuedAt`: by default a token whose `iat` is ahead of the clock by more than the leeway and one second is refused as `jwt is issued in the future`. `AllowFutureIssuedAt` is admitted beside a `RevocationGenerationStore`, since revocation compares generations and reads no `iat`; the third major forced the check under a store whatever the field said.
+- `JwtConfig.RejectFutureIssuedAt` is `AllowFutureIssuedAt`: by default a token whose `iat` is ahead of the clock by more than the leeway and one second is refused as `jwt is issued in the future`. `AllowFutureIssuedAt` is admitted beside a `RevocationGenerationStore`, since revocation compares generations and reads no `iat`; the third major forced the check under a store whatever the field said.
 - [`amqp.TransportConfig.DeadLetter`](../../integrations/amqp/v4/transport.go) is `DeadLetterDisabled`: by default the transport declares `<queue>.dlx` and `<queue>.dlq` and points the main queue at them, so a poison message is kept rather than dropped.
 - [`encrypt.SealBindingConfig.RefuseUnbound`](../../integrations/bunorm/v4/encrypt/module.go) and [`encrypt.ColumnSealBinding.RefuseUnbound`](../../integrations/bunorm/v4/encrypt/migrate.go) are `UnboundAdmitted`: by default a bound column reads nothing but a seal bound to it.
 
@@ -3350,7 +3570,7 @@ expiry, and no expiry is written `unlimited`: a `0` is refused, as it is on the 
 
 ### Http: a route group is built whole from a `GroupConfig`
 
-**What changed.** [`Router.Group`](../http/router_group.go) and [`NewRouteGroup`](../http/router_group.go) take a [`GroupConfig`](../http/contract/router_group.go) struct, `PathPrefix`, `NamePrefix`, `Requirements` and `Defaults`, the two maps copied, and a field left out adds nothing. A group takes no setting once built: `WithNamePrefix`, `WithRequirements` and `WithDefaults`, void setters under a builder's name, are removed from `RouteGroup`.
+**What changed.** [`Router.Group`](../http/router_group.go) and `NewRouteGroup` take a [`GroupConfig`](../http/contract/router_group.go) struct, `PathPrefix`, `NamePrefix`, `Requirements` and `Defaults`, the two maps copied, and a field left out adds nothing. A group takes no setting once built: `WithNamePrefix`, `WithRequirements` and `WithDefaults`, void setters under a builder's name, are removed from `RouteGroup`.
 
 **Symptom.** `router.Group("/api")` and a call of `WithNamePrefix`, `WithRequirements` or `WithDefaults` no longer compile.
 
@@ -3458,7 +3678,7 @@ the two first fields invert. A closer is a [`Closer`](../container/contract/regi
 
 The same holds for a value a module was handed and would drop, refused at the hook that would have dropped it: the amqp module's nil entry of its `Transports`, named by its transport; the outbox module's `RelayCommand` with no `Relay`; and the opentelemetry module's half-declared metrics route, a `MetricsPath` with no `Prometheus`, the reverse, or a `MetricsRouteName` with neither, refused at `RegisterHttpRoutes`. The application refuses, while it collects the modules' decorators, a nil http handler decorator a module answers, naming the module and the index, where it skipped it.
 
-**Symptom.** A boot that passed now panics naming `ModuleConfig.Locker` or its twins, one of `ModuleConfig.CloseTimeout`, `ModuleConfig.Transports`, `ModuleConfig.RelayCommand`, `ModuleConfig.MetricsPath`, `ModuleConfig.Prometheus` and `ModuleConfig.MetricsRouteName`, or "a module answered a nil http handler decorator".
+**Symptom.** A boot that passed now panics naming `ModuleConfig.Locker` or its twins, one of `ModuleConfig.CloseTimeout`, `ModuleConfig.Transports`, `ModuleConfig.RelayCommand`, `ModuleConfig.MetricsPath`, `ModuleConfig.Prometheus` and `ModuleConfig.MetricsRouteName`, or "a module registered a nil http handler decorator".
 
 **Remedy.** Hand the dependency, or leave the module out when there is none, as `if nil != client { app.RegisterModule(...) }`; drop a value the module cannot read; check the constructor error behind a nil transport or decorator.
 
@@ -3762,7 +3982,7 @@ aliases stay.
 
 ### Security: a value with one optional dependency is built through one door
 
-**What changed.** [`NewActor`](../security/actor.go) takes the impersonator as `ActorConfig.Impersonator` and [`NewBearerTokenSource`](../security/bearer_token_source.go) the enricher as `BearerTokenSourceConfig.Enricher`, left out for none and a typed nil refused naming the field, and [`NewAuthenticatedToken`](../security/authenticated_token.go) the actor it carries as its third argument, nil for none and a typed nil refused naming the argument; [`NewImpersonationToken`](../security/impersonation_token.go) takes the role mode as its third, `RoleModeImpersonated` the zero value, and refuses an unknown mode, where the third major authorized such a token with the impersonated user's roles; [`JwtConfig`](../security/jwt_token_validator.go) gains `RevocationGenerationStore`, a typed nil refused. A negative `JwtConfig.Leeway` is refused naming the field; the third major narrowed every time window by it.
+**What changed.** [`NewActor`](../security/actor.go) takes the impersonator as `ActorConfig.Impersonator` and [`NewBearerTokenSource`](../security/bearer_token_source.go) the enricher as `BearerTokenSourceConfig.Enricher`, left out for none and a typed nil refused naming the field, and [`NewAuthenticatedToken`](../security/authenticated_token.go) the actor it carries as its third argument, nil for none and a typed nil refused naming the argument; [`NewImpersonationToken`](../security/impersonation_token.go) takes the role mode as its third, `RoleModeImpersonated` the zero value, and refuses an unknown mode, where the third major authorized such a token with the impersonated user's roles; `JwtConfig` gains `RevocationGenerationStore`, a typed nil refused. A negative `JwtConfig.Leeway` is refused naming the field; the third major narrowed every time window by it.
 `NewActorWithImpersonator`, `NewAuthenticatedTokenWithActor`, `NewBearerTokenSourceWithEnricher`, `NewImpersonationTokenWithRoleMode` and `NewJwtTokenValidatorWithRevocationEpoch` are removed.
 
 **Symptom.** `NewActor(identifier, type, roles, attributes)`, `NewAuthenticatedToken(user, roles)`, `NewBearerTokenSource(validator)`, `NewImpersonationToken(impersonated, impersonator)` and the five removed doors no longer compile; a validator built with a negative leeway panics.
@@ -3823,7 +4043,7 @@ third major refused a nil one. `NewInMemoryTokenStoreWithClock` and the `WithRev
 
 ### Security: a nonce guard's ttl is a bound limit, and the in-process guard is built from one struct and bounded
 
-**What changed.** [`NonceGuard.Remember`](../security/contract/nonce_guard.go) takes the ttl as a `bound.Duration` read against `securitycontract.NonceTtlRule()` through `securitycontract.ResolveNonceTtl`: at least 1ms, the residual lifetime of an envelope presented in its last second, rather than the 1s of a stored ttl; an absent ttl, one under a millisecond and an unlimited one are answered as the error, naming `NonceGuard.Remember.ttl`, where the third major's in-process guard answered a non-positive ttl as a fresh nonce without recording it and its redis guard answered it with a read-only existence check; the redis guard's own configuration is described in the Rueidis section on the locker, the nonce guard and the token store. The hmac source refuses an envelope whose residual lifetime is under a millisecond as too close to expiry, as it refused a non-positive one. [`NewMemoryNonceGuard`](../security/memory_nonce_guard.go) takes a `MemoryNonceGuardConfig`: `MaxEntries` a
+**What changed.** [`NonceGuard.Remember`](../security/contract/nonce_guard.go) takes the ttl as a `bound.Duration` read against `securitycontract.NonceTtlRule()` through `securitycontract.ResolveNonceTtl`: at least 1ms, the residual lifetime of an envelope presented in its last second, rather than the 1s of a stored ttl; an absent ttl, one under a millisecond and an unlimited one are answered as the error, naming `NonceGuard.Remember.ttl`, where the third major's in-process guard answered a non-positive ttl as a fresh nonce without recording it and its redis guard answered it with a read-only existence check; the redis guard's own configuration is described in the Rueidis section on the locker, the nonce guard and the token store. The hmac source refuses an envelope whose residual lifetime is under a millisecond as too close to expiry, as it refused a non-positive one. `NewMemoryNonceGuard` takes a `MemoryNonceGuardConfig`: `MaxEntries` a
 `bound.Count` of 100,000 when left out, at least 1, `bound.UnlimitedCount()` for the third major's unbounded map; at the ceiling, after the lapsed entries are swept, a new nonce is answered as the error, which the hmac source journals as an infrastructure failure and refuses the request on, never evicting a live nonce; `PurgeInterval` 1s when left out, at least 1ms, unlimited refused; `Clock` nil is the system clock, where the third major refused a nil one. `NewMemoryNonceGuardWithClock` is removed.
 
 **Symptom.** `guard.Remember(runtime, nonce, ttl)` with a `time.Duration`, `NewMemoryNonceGuard()` and a guard of the application's own declaring the third major's `Remember` no longer compile. A guard holding 100,000 live nonces refuses the next one.
@@ -3867,7 +4087,7 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 ### Security: a firewall no declared access control reaches is refused
 
-**What changed.** `BuildAndCompile` refuses a firewall that neither declares an access control nor inherits one: with `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl` (the third major's `AccessControlMergeOverrideOnly` too, removed since), and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`; [`Compile`](../security/config/compile.go) answers it as its error. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
+**What changed.** `BuildAndCompile` refuses a firewall that neither declares an access control nor inherits one: with `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl` (the third major's `AccessControlMergeOverrideOnly` too, removed since), and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`; `Compile` answers it as its error. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
 
 **Symptom.** The boot panics with "security firewall declares no access control and inherits none, so it would authorize every path it claims for every token", naming the firewall.
 
@@ -5333,7 +5553,7 @@ doors, so the default service is spelled `cors.NewService(cors.Config{})`, which
 
 **Symptom.** A replica whose user was left unset, whose password the server refused or which points at a database that does not exist used to be served from the primary on every read, silently and for the life of the process; the read now fails with the replica's own refusal. An unreachable replica — a host that is down, a closed port, the retry budget spent — still falls back to the primary as before.
 
-**Remedy.** Repair the replica's configuration; the refusal names what the server refused. A provider of your own takes part in the fallback by filing an outage through [`DatabaseUnreachable`](../../integrations/bunorm/v4/errors.go) under its exception's cause — a provider that files nothing has every failure read as a refusal, the direction that surfaces a misconfiguration.
+**Remedy.** Repair the replica's configuration; the refusal names what the server refused. A provider of your own takes part in the fallback by filing an outage through `DatabaseUnreachable` under its exception's cause — a provider that files nothing has every failure read as a refusal, the direction that surfaces a misconfiguration.
 
 ### Bunorm mysql and pgsql: a refusal the server gave by name is never an outage
 
@@ -6101,7 +6321,7 @@ websocket.NewModule(websocket.ModuleConfig{
 - **`bunorm` pgsql duplicate key.** [`pgsql.IsDuplicateKey`](../../integrations/bunorm/pgsql/v4/pgsql_error.go) answers on the typed SQLSTATE `23505` a PostgreSQL protocol error carries, read through the wrapping, instead of searching the error's text. *Symptom:* an error that carries no protocol error — a hand-written message containing "duplicate key", an error stringified across a process boundary — no longer matches. *Remedy:* keep the driver's error in the chain (`%w`, or an exception's cause) where the check has to see it.
 - **`cron` busybox day fields.** The user-less crontab dialect ([`template_crontab.go`](../../integrations/cron/v4/template_crontab.go)) refuses, with `ErrBusyboxDivergentDaySchedule`, a day-of-month and day-of-week pair that busybox crond runs as a different schedule than vixie crond and the in-process runner. *Symptom:* `melody:cron:generate` fails under that dialect for an entry it used to render. *Remedy:* restate the pair so both daemons read it the same, usually by leaving one of the two day fields at `*`.
 - **`cron` shutdown of a running job.** The runner's shutdown gives a running command the entry's `ShutdownTimeout` (the runner default is five minutes) to unwind after cancelling its context, then abandons it with its scope closed and reports it at warning ([`runner_command.go`](../../integrations/cron/v4/runner_command.go)); it used to wait for it without a bound when the entry set no `Timeout`. *Symptom:* a job that ignores its cancelled context no longer holds `melody:cron:run` or `--once` open past that window. *Remedy:* have the command return when its context is cancelled, or set a `GracefulTimeout` sized for its unwinding.
-- **`rueidis` call timeout.** Every round trip of the [`Locker`](../../integrations/rueidis/v4/lock.go), the [`NonceGuard`](../../integrations/rueidis/v4/nonce_guard.go), the [`RedisTokenStore`](../../integrations/rueidis/v4/token_store.go) and the server-sent event backplane is bounded by a call timeout of one second by default, capping the caller's context; reads used to run unbounded and writes until the connection's write timeout. *Symptom:* a call a slow store used to answer in more than a second is refused with the deadline in the error's chain; the token store names `TokenStoreConfig.CallTimeout` on it. *Remedy:* size the bound with `LockerConfig.CallTimeout`, `NonceGuardConfig.CallTimeout`, `TokenStoreConfig.CallTimeout` or `ServerSentEventBackplaneConfig.CallTimeout`.
+- **`rueidis` call timeout.** Every round trip of the [`Locker`](../../integrations/rueidis/v4/lock.go), the [`NonceGuard`](../../integrations/rueidis/v4/nonce_guard.go), the `RedisTokenStore` and the server-sent event backplane is bounded by a call timeout of one second by default, capping the caller's context; reads used to run unbounded and writes until the connection's write timeout. *Symptom:* a call a slow store used to answer in more than a second is refused with the deadline in the error's chain; the token store names `TokenStoreConfig.CallTimeout` on it. *Remedy:* size the bound with `LockerConfig.CallTimeout`, `NonceGuardConfig.CallTimeout`, `TokenStoreConfig.CallTimeout` or `ServerSentEventBackplaneConfig.CallTimeout`.
 - **`amqp` backplane call timeout.** Each stretch of a server-sent event `Publish` over amqp, the wait for its turn and the write, is bounded by [`ServerSentEventBackplaneConfig.CallTimeout`](../../integrations/amqp/v4/server_sent_event_backplane.go), one second by default. *Symptom:* a broadcast a slow broker used to take in more than a second fails, and a write that outlives the timeout cuts an owned connection, which is redialed on the next publish. *Remedy:* set `CallTimeout` to the budget a broadcast may take, a `bound.Duration` in the fourth major (see the Amqp section under Unreleased).
 - **`amqp` delay buckets.** The transport refuses at construction a delay bucket below one millisecond or beyond the 32-bit millisecond wire limit ([`transport.go`](../../integrations/amqp/v4/transport.go)), as it already refused a descending pair. *Symptom:* a boot declaring such a bucket panics with `amqp transport delay buckets must be between 1ms and the 32-bit millisecond wire limit`. A bucket that is not a whole number of milliseconds (`1200µs`) is refused at construction too, where it shared a `1ms` queue with its neighbours. *Remedy:* keep every bucket inside that range, in whole milliseconds; a longer delay is not one the broker can hold.
 - **`websocket` plain requests.** A request to the stream route without `Connection: Upgrade` and `Upgrade: websocket` is answered `426 Upgrade Required` by the [`handler`](../../integrations/websocket/v4/handler.go) before the hub runs, takes no slot and writes no journal line. A handshake the library would refuse (`426`, `400` or `403`) is answered the same way. *Symptom:* a plain GET answers 426 where it took a slot, wrote a `websocket upgrade refused` warning and could answer 429 at a full hub. *Remedy:* nothing to change; a monitor that counted those warnings counts the 426 answers instead.

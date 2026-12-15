@@ -54,12 +54,12 @@ func (instance *GenerateCommand) Flags() []clicontract.Flag {
             Usage: "path to write the generated file to; prints to stdout when empty",
         },
         &clicontract.BoolFlag{
-            Name:  output.FlagNameQuiet,
+            Name:  output.QuietFlagName,
             Usage: "suppress the run banner around the document (--quiet=false brings it back)",
             Value: true,
         },
         &clicontract.BoolFlag{
-            Name:  output.FlagNameNoColor,
+            Name:  output.NoColorFlagName,
             Usage: "disable ansi colors",
             Value: false,
         },

@@ -346,8 +346,8 @@ func TestNewInMemoryLocker_ZeroConfigUsesTheSystemClockAndRefusesATypedNilClock(
         t.Fatalf("expected a clock left out to be the system clock, got %T", locker.clock)
     }
 
-    if DefaultInMemoryLockerPurgeInterval != locker.purgeInterval || true == locker.purgeIntervalUnlimited {
-        t.Fatalf("expected a purge interval left out to be %d, got %d", DefaultInMemoryLockerPurgeInterval, locker.purgeInterval)
+    if DefaultInMemoryLockerPurgeEvery != locker.purgeInterval || true == locker.purgeIntervalUnlimited {
+        t.Fatalf("expected a purge interval left out to be %d, got %d", DefaultInMemoryLockerPurgeEvery, locker.purgeInterval)
     }
 
     frozen := clock.NewFrozenClock(time.Unix(0, 0))
@@ -360,16 +360,16 @@ func TestNewInMemoryLocker_ZeroConfigUsesTheSystemClockAndRefusesATypedNilClock(
         t.Fatalf("expected a typed nil clock to be refused naming InMemoryLockerConfig.Clock, got %q", field)
     }
 
-    if field := recoveredFieldOf(t, func() { NewInMemoryLocker(InMemoryLockerConfig{PurgeInterval: bound.Of(0)}) }); "InMemoryLockerConfig.PurgeInterval" != field {
-        t.Fatalf("expected a purge interval below 1 to be refused naming InMemoryLockerConfig.PurgeInterval, got %q", field)
+    if field := recoveredFieldOf(t, func() { NewInMemoryLocker(InMemoryLockerConfig{PurgeEvery: bound.Of(0)}) }); "InMemoryLockerConfig.PurgeEvery" != field {
+        t.Fatalf("expected a purge interval below 1 to be refused naming InMemoryLockerConfig.PurgeEvery, got %q", field)
     }
 
-    unlimited := NewInMemoryLocker(InMemoryLockerConfig{PurgeInterval: bound.UnlimitedCount()})
+    unlimited := NewInMemoryLocker(InMemoryLockerConfig{PurgeEvery: bound.UnlimitedCount()})
     if false == unlimited.purgeIntervalUnlimited {
         t.Fatalf("expected an unlimited purge interval to leave the sweep to PurgeExpired")
     }
 
-    every := NewInMemoryLocker(InMemoryLockerConfig{PurgeInterval: bound.Of(1)})
+    every := NewInMemoryLocker(InMemoryLockerConfig{PurgeEvery: bound.Of(1)})
     runtimeInstance := testRuntime()
     expired := mustCreateLock(every.CreateLock("picking:expired", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Second)}))
     if acquired, acquireErr := expired.Acquire(runtimeInstance); nil != acquireErr || false == acquired {

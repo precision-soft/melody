@@ -44,7 +44,7 @@ func TestManagerRegistry_IsOutageReadsTheSignsOfADatabaseThatDoesNotAnswerOnEver
     registry := newOutageRegistry(t)
 
     for label, failure := range map[string]error{
-        "an open the provider filed unreachable": DatabaseUnreachable(errors.New("dial refused")),
+        "an open the provider filed unreachable": MarkDatabaseUnreachable(errors.New("dial refused")),
         "a broken connection":                    fmt.Errorf("query: %w", driver.ErrBadConn),
         "a connection cut mid-read":              fmt.Errorf("query: %w", io.ErrUnexpectedEOF),
         "a connection closed by the server":      io.EOF,

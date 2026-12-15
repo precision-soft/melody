@@ -8,7 +8,7 @@ import (
 )
 
 func newUnwrapperTestCipher() Cipher {
-    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
 }
 
 func TestSealerOf_ADecoratorThatDoesNotUnwrapIsStillRefused(t *testing.T) {
@@ -16,7 +16,7 @@ func TestSealerOf_ADecoratorThatDoesNotUnwrapIsStillRefused(t *testing.T) {
         t.Fatalf("expected a decorator without Unwrap to answer no sealer")
     }
 
-    if _, isSealer := sealerOf(NewFakeCipher()); true == isSealer {
+    if _, isSealer := sealerOf(newFakeCipher()); true == isSealer {
         t.Fatalf("expected the fake cipher to answer no sealer")
     }
 }

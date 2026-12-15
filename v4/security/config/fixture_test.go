@@ -138,7 +138,7 @@ func compileOneCsrfFirewall(t *testing.T, global security.CsrfConfig, tokenSourc
     builder.SetGlobal(GlobalConfig{Csrf: global})
     builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), tokenSource, csrfLoginFirewallConfig(csrf))
 
-    return builder.BuildAndCompile().Firewalls()[0]
+    return builder.MustBuild().Firewalls()[0]
 }
 
 type allowingRateLimiter struct{}

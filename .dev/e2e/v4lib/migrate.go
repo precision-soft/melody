@@ -55,7 +55,7 @@ func runMigrateContextCheck() {
     }
 
     names := map[string]bool{}
-    commands := migrate.RegisterContextCommands(contexts, migrate.CommandConfig{})
+    commands := migrate.ContextCommands(contexts, migrate.CommandConfig{})
     for _, command := range commands {
         if true == names[command.Name()] {
             fail("v4 migrate contexts: command %q was registered twice across contexts", command.Name())
@@ -72,7 +72,7 @@ func runMigrateContextCheck() {
     pass("v4 migrate registered one distinct command family per context (%d commands)", len(commands))
 
     prefixedNames := map[string]bool{}
-    for _, command := range migrate.RegisterContextCommands(contexts, migrate.CommandConfig{CommandPrefix: "schema"}) {
+    for _, command := range migrate.ContextCommands(contexts, migrate.CommandConfig{CommandPrefix: "schema"}) {
         prefixedNames[command.Name()] = true
     }
     if false == prefixedNames["schema:crm:migrate"] || false == prefixedNames["schema:billing:migrate"] {

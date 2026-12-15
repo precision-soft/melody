@@ -454,8 +454,8 @@ end
 return {1, evicted}
 `)
 
-/* SessionUnboundedTtlBootWarningName is the boot warning code written when the session ttl is unlimited, listable in MELODY_BOOT_WARNINGS_IGNORED. */
-const SessionUnboundedTtlBootWarningName = "rueidis.sessionUnboundedTtl"
+/* BootWarningNameSessionUnboundedTtl is the boot warning code written when the session ttl is unlimited, listable in MELODY_BOOT_WARNINGS_IGNORED. */
+const BootWarningNameSessionUnboundedTtl = "rueidis.sessionUnboundedTtl"
 
 const sessionUnboundedTtlWarningMessage = "the redis session storage is paired with an unbounded session ttl, so every request that arrives without a session cookie and reads the session can leave an entry no expiry removes and the store grows until an operator clears it; set the session ttl to the lifetime this deployment wants"
 
@@ -623,49 +623,49 @@ type SessionStorage struct {
     closed                  atomic.Bool
 }
 
-func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Load"); nil != nilErr {
-        return nil, false, nilErr
+        return sessioncontract.LoadResult{}, nilErr
     }
 
     if closedErr := instance.refuseClosed(); nil != closedErr {
-        return nil, false, closedErr
+        return sessioncontract.LoadResult{}, closedErr
     }
 
     if "" == sessionId {
-        return nil, false, exception.NewError("session id is required in load session", nil, session.ErrSessionIdRequired)
+        return sessioncontract.LoadResult{}, exception.NewError("session id is required in load session", nil, session.ErrSessionIdRequired)
     }
 
     if doneErr := runtimeInstance.Context().Err(); nil != doneErr {
-        return nil, false, doneErr
+        return sessioncontract.LoadResult{}, doneErr
     }
 
     callContext, client, cancel, clientErr := instance.clientWithin(runtimeInstance, "load")
     if nil != clientErr {
-        return nil, false, clientErr
+        return sessioncontract.LoadResult{}, clientErr
     }
     defer cancel()
 
     encoded, getErr := client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
     if nil != getErr {
         if true == rueidis.IsRedisNil(getErr) {
-            return nil, false, nil
+            return sessioncontract.LoadResult{}, nil
         }
 
-        return nil, false, instance.failure("load", runtimeInstance.Context(), callContext, getErr)
+        return sessioncontract.LoadResult{}, instance.failure("load", runtimeInstance.Context(), callContext, getErr)
     }
 
     values, decodeErr := session.DecodeValues(encoded, instance.supportedFormatVersions, instance.logger)
     if nil != decodeErr {
         /* a later build sharing the store reads it, so it is kept */
         if true == exception.ChainIs(decodeErr, session.ErrValuesOfALaterFormatVersion) {
-            return nil, false, nil
+            return sessioncontract.LoadResult{}, nil
         }
 
-        return nil, false, instance.removeUndecodable(runtimeInstance, callContext, client, sessionId, encoded, decodeErr)
+        return sessioncontract.LoadResult{}, instance.removeUndecodable(runtimeInstance, callContext, client, sessionId, encoded, decodeErr)
     }
 
-    return values, true, nil
+    return sessioncontract.LoadResult{Values: values, Found: true}, nil
 }
 
 /* removed so its cookie meets a fresh session rather than a failure for the entry's whole life */
@@ -691,7 +691,7 @@ func (instance *SessionStorage) removeUndecodable(runtimeInstance containercontr
 }
 
 /* Save refuses a fenced id with session.ErrSessionDeleted in the chain, and session.ErrSessionRotated after a rotation. */
-func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Save"); nil != nilErr {
         return nilErr
     }
@@ -846,7 +846,7 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
 }
 
 /* Touch moves the store's own expiry, never giving one to an entry saved without; a save landing mid-touch keeps its values. */
-func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -864,7 +864,8 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
         return false, ttlErr
     }
 
-    if intervalErr := sessioncontract.ResolveTouchInterval(interval); nil != intervalErr {
+    interval, intervalErr := sessioncontract.ResolveTouchInterval(options.Interval)
+    if nil != intervalErr {
         return false, intervalErr
     }
 
@@ -1209,12 +1210,12 @@ func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggi
         return
     }
 
-    if false == configuration.Http().SessionTtl().Unlimited || (false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), SessionUnboundedTtlBootWarningName)) {
+    if false == configuration.Http().SessionTtl().Unlimited || (false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), BootWarningNameSessionUnboundedTtl)) {
         return
     }
 
     if 0 == maxSessions {
-        logger.Warning(sessionUnboundedTtlWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: SessionUnboundedTtlBootWarningName, "configurationKey": config.HttpSessionTtlKey})
+        logger.Warning(sessionUnboundedTtlWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: BootWarningNameSessionUnboundedTtl, "configurationKey": config.HttpSessionTtlKey})
 
         return
     }
@@ -1222,7 +1223,7 @@ func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggi
     logger.Warning(
         sessionUnboundedTtlOnBoundedStorageWarningMessage,
         loggingcontract.Context{
-            applicationcontract.BootWarningContextKey: SessionUnboundedTtlBootWarningName,
+            applicationcontract.BootWarningContextKey: BootWarningNameSessionUnboundedTtl,
             "configurationKey":                        config.HttpSessionTtlKey,
             "maxSessions":                             maxSessions,
         },

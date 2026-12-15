@@ -234,8 +234,12 @@ func (instance *Store) claimIndexColumns(ctx context.Context, indexName string) 
     return columns, nil
 }
 
-/* Enqueue inserts through executor, the caller's bun.Tx, so the row commits with the business write; it takes a context since it runs inside that transaction. */
-func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message any, options EnqueueOptions) error {
+/* Enqueue inserts through executor, the caller's bun.Tx (bunorm.Executor of the unit's runtime), so the row commits with the business write. */
+func (instance *Store) Enqueue(runtimeInstance containercontract.Runtime, executor bun.IDB, message any, options EnqueueOptions) error {
+    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.Enqueue"); nil != refuseErr {
+        return refuseErr
+    }
+
     if transportErr := validateTransportName(options.Transport, "EnqueueOptions.Transport"); nil != transportErr {
         return transportErr
     }
@@ -273,7 +277,7 @@ func (instance *Store) Enqueue(ctx context.Context, executor bun.IDB, message an
         Transport:        options.Transport,
     }
 
-    if _, insertErr := executor.NewInsert().Model(row).ModelTableExpr(bareTableExpression, instance.table).Exec(ctx); nil != insertErr {
+    if _, insertErr := executor.NewInsert().Model(row).ModelTableExpr(bareTableExpression, instance.table).Exec(runtimeInstance.Context()); nil != insertErr {
         return exception.NewError("could not enqueue outbox message", nil, insertErr)
     }
 
@@ -313,7 +317,7 @@ func (instance *Store) claimCandidateIds(ctx context.Context, tx bun.Tx, now tim
 }
 
 /* ClaimDueMessages claims due rows FOR UPDATE SKIP LOCKED (PostgreSQL, MySQL 8+), hiding them for the visibility timeout; it charges no delivery attempt. */
-func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.ClaimDueMessages"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -324,10 +328,18 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
 
     ctx := runtimeInstance.Context()
 
-    limit, limitErr := claimLimit(limit)
+    resolvedLimit, limitErr := bound.Resolve(options.Limit, claimLimitRule)
     if nil != limitErr {
         return nil, limitErr
     }
+
+    resolvedVisibility, visibilityErr := bound.Resolve(options.Visibility, claimVisibilityRule)
+    if nil != visibilityErr {
+        return nil, visibilityErr
+    }
+
+    limit := resolvedLimit.Value
+    visibility := resolvedVisibility.Value
 
     claimToken, tokenErr := newClaimToken()
     if nil != tokenErr {
@@ -449,7 +461,7 @@ func newClaimToken() (string, error) {
 }
 
 /* RecordDeliveryAttempt increments under FOR UPDATE, so a concurrent claimer loses no increment. */
-func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
+func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.RecordDeliveryAttempt"); nil != refuseErr {
         return 0, false, refuseErr
     }
@@ -502,7 +514,7 @@ func (instance *Store) RecordDeliveryAttempt(runtimeInstance containercontract.R
 }
 
 /* MarkSent records the send time PruneSent judges; every resolution write is guarded on in-flight and the claim token. */
-func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error {
+func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkSentOptions) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.MarkSent"); nil != refuseErr {
         return refuseErr
     }
@@ -525,16 +537,22 @@ func (instance *Store) MarkSent(runtimeInstance containercontract.Runtime, id in
     return fencedWriteOutcome(result, id)
 }
 
-func (instance *Store) Reschedule(
-    runtimeInstance containercontract.Runtime,
-    id int64,
-    attempts int,
-    availableAt time.Time,
-    lastError string,
-    claimToken string,
-) error {
+/* Reschedule hands a claimed row back to pending, charged with options.Attempts or, Uncharged, as never tried. */
+func (instance *Store) Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.Reschedule"); nil != refuseErr {
         return refuseErr
+    }
+
+    if true == options.Uncharged {
+        if 0 != options.Attempts {
+            return exception.NewError(
+                "an uncharged reschedule keeps the row's attempts and takes no attempts count",
+                map[string]any{"field": "RescheduleOptions.Attempts", "requires": "RescheduleOptions.Uncharged false"},
+                nil,
+            )
+        }
+
+        return instance.rescheduleUncharged(runtimeInstance.Context(), id, options.AvailableAt, options.LastError, claimToken)
     }
 
     ctx := runtimeInstance.Context()
@@ -544,9 +562,9 @@ func (instance *Store) Reschedule(
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusPending).
-        Set("attempts = ?", attempts).
-        Set("available_at = ?", availableAt.UTC()).
-        Set("last_error = ?", lastError).
+        Set("attempts = ?", options.Attempts).
+        Set("available_at = ?", options.AvailableAt.UTC()).
+        Set("last_error = ?", options.LastError).
         Where("id = ?", id).
         Where("status = ?", StatusInFlight).
         Where("claim_token = ?", claimToken).
@@ -558,13 +576,7 @@ func (instance *Store) Reschedule(
     return fencedWriteOutcome(result, id)
 }
 
-func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Runtime, id int64, availableAt time.Time, lastError string, claimToken string) error {
-    if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.RescheduleUncharged"); nil != refuseErr {
-        return refuseErr
-    }
-
-    ctx := runtimeInstance.Context()
-
+func (instance *Store) rescheduleUncharged(ctx context.Context, id int64, availableAt time.Time, lastError string, claimToken string) error {
     result, updateErr := instance.database.NewUpdate().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
@@ -583,7 +595,7 @@ func (instance *Store) RescheduleUncharged(runtimeInstance containercontract.Run
     return fencedWriteOutcome(result, id)
 }
 
-func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id int64, attempts int, lastError string, claimToken string) error {
+func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkDeadOptions) error {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.MarkDead"); nil != refuseErr {
         return refuseErr
     }
@@ -594,8 +606,8 @@ func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id in
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Set("status = ?", StatusDead).
-        Set("attempts = ?", attempts).
-        Set("last_error = ?", lastError).
+        Set("attempts = ?", options.Attempts).
+        Set("last_error = ?", options.LastError).
         Where("id = ?", id).
         Where("status = ?", StatusInFlight).
         Where("claim_token = ?", claimToken).
@@ -607,7 +619,7 @@ func (instance *Store) MarkDead(runtimeInstance containercontract.Runtime, id in
     return fencedWriteOutcome(result, id)
 }
 
-func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
+func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string, options ReleaseClaimsOptions) (int, error) {
     if refuseErr := containercontract.RefuseNilRuntime(runtimeInstance, "outbox.Store.ReleaseClaims"); nil != refuseErr {
         return 0, refuseErr
     }
@@ -889,20 +901,26 @@ func maintenanceDeadlinePassed(batchContext context.Context) bool {
     return false == time.Now().Before(deadline)
 }
 
-func maintenanceLimit(limit int) (int, error) {
-    if 0 == limit {
-        return maximumBatchSize, nil
-    }
-
-    return claimLimit(limit)
+func maintenanceLimit(limit bound.Count) (int, error) {
+    return resolveMaintenanceLimit(limit, maximumBatchSize)
 }
 
-func maintenanceBatchSize(limit int) (int, error) {
-    if 0 == limit {
-        return DefaultMaintenanceBatchSize, nil
+func maintenanceBatchSize(limit bound.Count) (int, error) {
+    return resolveMaintenanceLimit(limit, DefaultMaintenanceBatchSize)
+}
+
+/* left out and 0 both take the default, as the command's --limit 0 always has */
+func resolveMaintenanceLimit(limit bound.Count, defaultLimit int) (int, error) {
+    if true == limit.IsUnlimited() {
+        return 0, exception.NewError("outbox maintenance limit may not be unlimited", map[string]any{"maximum": maximumBatchSize}, nil)
     }
 
-    return claimLimit(limit)
+    value, isSet := limit.Value()
+    if false == isSet || 0 == value {
+        return defaultLimit, nil
+    }
+
+    return claimLimit(value)
 }
 
 func affectedRows(result sql.Result) (int, error) {

@@ -18,7 +18,7 @@ import (
 )
 
 func TestNewTransport_DefaultReconnectAndBuffer(t *testing.T) {
-    instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig())
+    instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig())
 
     if defaultReconnect != instance.reconnect {
         t.Fatalf("expected the default reconnect, got %+v", instance.reconnect)
@@ -41,7 +41,7 @@ func TestNewTransport_PerTransportOverride(t *testing.T) {
     config.CallTimeout = bound.Of(3 * time.Second)
     config.CloseTimeout = bound.Of(4 * time.Second)
 
-    instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+    instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), config)
 
     if 5*time.Second != instance.reconnect.Initial {
         t.Fatalf("expected overridden initial backoff 5s, got %s", instance.reconnect.Initial)
@@ -79,7 +79,7 @@ func TestNewTransport_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
             testCase.mutate(&config)
 
             expectPanicNamingField(t, testCase.field, func() {
-                NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+                newTestTransport("orders", NewMessageRegistry(), refusingSource(), config)
             })
         })
     }
@@ -99,7 +99,7 @@ func TestNewTransport_RefusesAMissingRequiredArgumentByName(t *testing.T) {
     for _, testCase := range cases {
         t.Run(testCase.name, func(t *testing.T) {
             expectPanicNamingTheArgument(t, testCase.argument, func() {
-                NewTransport(testCase.queue, testCase.registry, FromDialer(refusingDialer), TransportConfig{})
+                newTestTransport(testCase.queue, testCase.registry, FromDialer(refusingDialer), TransportConfig{})
             })
         })
     }
@@ -109,7 +109,7 @@ func TestNewTransport_APrefetchAtTheWireLimitIsAdmitted(t *testing.T) {
     config := newTestTransportConfig()
     config.Prefetch = bound.Of(maxPrefetch)
 
-    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); maxPrefetch != instance.prefetch {
+    if instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), config); maxPrefetch != instance.prefetch {
         t.Fatalf("expected prefetch %d, got %d", maxPrefetch, instance.prefetch)
     }
 }
@@ -577,7 +577,7 @@ func TestProvider_TheBackplaneExchangeFollowsTheNamespace(t *testing.T) {
         },
         "the package's own constructor": {
             build: func(hub *melodyhttp.ServerSentEventHub) *ServerSentEventBackplane {
-                return NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+                return newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
             },
             expected: "melody.sse",
         },

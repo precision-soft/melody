@@ -9,7 +9,6 @@ import (
     "testing"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -412,10 +411,10 @@ func (instance *hookRecordingModule) RegisterHttpRoutes(kernelInstance kernelcon
     instance.httpRoutesRegistered = true
 }
 
-func (instance *hookRecordingModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *hookRecordingModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
     instance.cliCommandsRegistered = true
 
-    return []clicontract.Command{&namedTestCommand{name: "module:work"}}
+    registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: &namedTestCommand{name: "module:work"}})
 }
 
 func (instance *hookRecordingModule) RegisterSecurity(builder *securityconfig.Builder) {
@@ -500,10 +499,8 @@ func (instance orderRecordingModule) RegisterHttpRoutes(kernelInstance kernelcon
     *instance.log = append(*instance.log, instance.name+":routes")
 }
 
-func (instance orderRecordingModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance orderRecordingModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
     *instance.log = append(*instance.log, instance.name+":cli")
-
-    return nil
 }
 
 func TestBootModulesPostConfigurationResolve_RunsEachHookAcrossEveryModuleBeforeTheNextHook(t *testing.T) {
@@ -692,6 +689,57 @@ func TestCollectModuleHttpHandlerDecorators_ANilDecoratorIsRefusedNamingTheModul
     applicationInstance.collectModuleHttpHandlerDecorators()
 }
 
+type keptRegistrarModule struct {
+    fakeModule
+    cliRegistrar       applicationcontract.CliCommandRegistrar
+    decoratorRegistrar applicationcontract.HttpHandlerDecoratorRegistrar
+}
+
+func (instance *keptRegistrarModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    instance.cliRegistrar = registrar
+}
+
+func (instance *keptRegistrarModule) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpHandlerDecoratorRegistrar) {
+    instance.decoratorRegistrar = registrar
+}
+
+func TestModuleRegistrars_RefuseAnAdditionAfterTheirHookReturned(t *testing.T) {
+    keptModule := &keptRegistrarModule{fakeModule: fakeModule{name: "kept.module"}}
+    applicationInstance := newEnvironmentKeyBootApplication(t, nil)
+    applicationInstance.modules = []applicationcontract.Module{keptModule}
+    applicationInstance.bootModulesPostConfigurationResolve()
+    decoratorsBefore := len(applicationInstance.httpHandlerDecorators)
+    commandsBefore := len(applicationInstance.cliCommands)
+
+    for door, add := range map[string]func(){
+        "AddCliCommand": func() {
+            keptModule.cliRegistrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: &namedTestCommand{name: "late:command"}})
+        },
+        "AddHttpHandlerDecorator": func() {
+            keptModule.decoratorRegistrar.AddHttpHandlerDecorator(applicationcontract.HttpHandlerDecoratorRegistration{Decorator: func(next nethttp.Handler) nethttp.Handler { return next }})
+        },
+    } {
+        recovered := func() (recovered any) {
+            defer func() {
+                recovered = recover()
+            }()
+
+            add()
+
+            return nil
+        }()
+
+        recoveredErr, isError := recovered.(error)
+        if false == isError || "kept.module" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["module"] || door != exception.LogContext(recoveredErr, exception.LogContextOptions{})["door"] {
+            t.Fatalf("%s: expected a late addition refused naming the module and the door, got %v", door, recovered)
+        }
+    }
+
+    if decoratorsBefore != len(applicationInstance.httpHandlerDecorators) || commandsBefore != len(applicationInstance.cliCommands) {
+        t.Fatalf("expected nothing installed by a late addition, got %d decorators and %d commands", len(applicationInstance.httpHandlerDecorators), len(applicationInstance.cliCommands))
+    }
+}
+
 func TestRefuseDuplicateModules_RaisesTheReportNamingTheModuleAndItsCaller(t *testing.T) {
     instance := newCollisionTestApplication(t)
 
@@ -799,8 +847,9 @@ type nilCliCommandModule struct {
     fakeModule
 }
 
-func (instance *nilCliCommandModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
-    return []clicontract.Command{&namedTestCommand{name: "probe:first"}, nil}
+func (instance *nilCliCommandModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: &namedTestCommand{name: "probe:first"}})
+    registrar.AddCliCommand(applicationcontract.CliCommandRegistration{})
 }
 
 func TestBootModulesPostConfigurationResolve_ANilCliCommandIsRefusedNamingTheModuleAndTheIndex(t *testing.T) {
@@ -808,7 +857,7 @@ func TestBootModulesPostConfigurationResolve_ANilCliCommandIsRefusedNamingTheMod
     applicationInstance.modules = []applicationcontract.Module{&nilCliCommandModule{fakeModule: fakeModule{name: "commands"}}}
 
     refusal := refusalOf(t, applicationInstance.bootModulesPostConfigurationResolve)
-    if nil == refusal || "a module answered a nil cli command" != refusal.Message() || "commands" != refusal.Context()["module"] || 1 != refusal.Context()["index"] {
+    if nil == refusal || "a module registered a nil cli command" != refusal.Message() || "commands" != refusal.Context()["module"] || 1 != refusal.Context()["index"] || "CliCommandRegistration.Command" != refusal.Context()["field"] {
         t.Fatalf("expected the nil command refused naming the module and the index, got %v", refusal)
     }
 }

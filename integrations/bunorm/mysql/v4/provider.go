@@ -109,7 +109,7 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
 func (instance *Provider) ProbeConnection(ctx context.Context, database *bun.DB) error {
     probeErr := instance.probeConnectors.Probe(ctx, database)
     if true == isConnectionCapRefusal(probeErr) {
-        return bunorm.ProbeInconclusive(probeErr)
+        return bunorm.MarkProbeInconclusive(probeErr)
     }
 
     return probeErr
@@ -438,7 +438,7 @@ func isTransientServerErrorNumber(number uint16) bool {
 func unreachable(openErr error) *exception.Error {
     failure := exception.FromError(openErr)
 
-    return exception.NewError(failure.Message(), failure.Context(), bunorm.DatabaseUnreachable(failure.CauseErr()))
+    return exception.NewError(failure.Message(), failure.Context(), bunorm.MarkDatabaseUnreachable(failure.CauseErr()))
 }
 
 const transientErrorLinkLimit = 64

@@ -13,7 +13,7 @@ type RegisteredEvent struct {
 type RegisteredListener struct {
     Source     string `json:"source"`
     Owner      string `json:"owner"`
-    ListenerId string `json:"listenerId"`
+    ListenerLabel string `json:"listenerLabel"`
 
     /* ListenerName is the name inspection and the journal use: Config.Name, or the function's qualified name when that is empty. */
     ListenerName string `json:"listenerName"`

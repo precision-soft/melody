@@ -94,12 +94,12 @@ func (instance *redisInfrastructure) Modules() []melodyapplicationcontract.Modul
             Connection: instance.openConnection,
             ConnectionBuiltAtBoot: true, ConnectionBootFailure: melodycontainer.BootFailureFailsBoot,
             Locker:     &melodyrueidis.LockerConfig{},
-            TokenStore: &melodyrueidis.TokenStoreConfig{Prefix: redisTokenStoreKeyPrefix(instance.namespace)},
+            TokenStore: &melodyrueidis.TokenStoreConfig{KeyPrefix: redisTokenStoreKeyPrefix(instance.namespace)},
             Session:    instance.sessionStorage,
         }),
         melodyrueidiscache.NewModule(melodyrueidiscache.ModuleConfig{
             Backend: melodyrueidiscache.BackendConfig{
-                Prefix: cacheKeyPrefix(instance.namespace),
+                KeyPrefix: cacheKeyPrefix(instance.namespace),
                 /* the default, written out: this budget is what keeps a store that stops answering from holding a request-path read */
                 CallTimeout: bound.Of(time.Second),
             },

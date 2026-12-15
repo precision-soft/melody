@@ -108,7 +108,7 @@ func (instance *Module) buildOutboxTransport() (melodymessagebuscontract.Transpo
     amqp.RegisterMessage[message.OutboxNotice](noticeRegistry, outboxNoticeType)
 
     return &outboxRoutingTransport{
-        notice:  amqp.NewTransport(outboxNoticeQueue, noticeRegistry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{}),
+        notice:  instance.amqpProvider().NewTransport(outboxNoticeQueue, noticeRegistry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{}),
         welcome: instance.welcomeEmailAmqpTransport(dsn),
     }, nil
 }
@@ -162,7 +162,7 @@ func productDeletionNotice(storeSource func(runtimeInstance melodycontainercontr
 
 func productDeletionNoticeWriter(store *outbox.Store) persistence.ProductDeletionNoticeWriter {
     return func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, productId string, productName string) error {
-        return store.Enqueue(unitRuntime.Context(), executor, message.OutboxNotice{Reference: productId, Text: "the product " + productName + " was deleted"}, outboxEnqueueOptions(unitRuntime))
+        return store.Enqueue(unitRuntime, executor, message.OutboxNotice{Reference: productId, Text: "the product " + productName + " was deleted"}, outboxEnqueueOptions(unitRuntime))
     }
 }
 
@@ -179,7 +179,7 @@ func accountWelcomeNotice(storeSource func(runtimeInstance melodycontainercontra
 
 func accountWelcomeNoticeWriter(store *outbox.Store) persistence.AccountWelcomeNoticeWriter {
     return func(unitRuntime melodycontainercontract.Runtime, executor bun.IDB, userId string) error {
-        return store.Enqueue(unitRuntime.Context(), executor, message.WelcomeEmail{UserId: userId}, outboxEnqueueOptions(unitRuntime))
+        return store.Enqueue(unitRuntime, executor, message.WelcomeEmail{UserId: userId}, outboxEnqueueOptions(unitRuntime))
     }
 }
 

@@ -166,18 +166,18 @@ func (instance *contextBlockingStorage) block(ctx context.Context, door string) 
     return ctx.Err()
 }
 
-func (instance *contextBlockingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *contextBlockingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     ctx := runtimeInstance.Context()
     instance.record("Load")
 
     if true == instance.blockLoad {
-        return nil, false, instance.block(ctx, "Load")
+        return sessioncontract.LoadResult{}, instance.block(ctx, "Load")
     }
 
-    return instance.inner.Load(runtimeInstance, sessionId)
+    return instance.inner.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *contextBlockingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *contextBlockingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     ctx := runtimeInstance.Context()
     instance.record("Save")
 
@@ -185,7 +185,7 @@ func (instance *contextBlockingStorage) Save(runtimeInstance containercontract.R
         return instance.block(ctx, "Save")
     }
 
-    return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.inner.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *contextBlockingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
@@ -229,18 +229,18 @@ func (instance *contextRecordingStorage) recorded(door string) []context.Context
     return append([]context.Context{}, instance.contexts[door]...)
 }
 
-func (instance *contextRecordingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error) {
+func (instance *contextRecordingStorage) Load(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.LoadOptions) (sessioncontract.LoadResult, error) {
     ctx := runtimeInstance.Context()
     instance.record("Load", ctx)
 
-    return instance.inner.Load(runtimeInstance, sessionId)
+    return instance.inner.Load(runtimeInstance, sessionId, options)
 }
 
-func (instance *contextRecordingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error {
+func (instance *contextRecordingStorage) Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options sessioncontract.SaveOptions) error {
     ctx := runtimeInstance.Context()
     instance.record("Save", ctx)
 
-    return instance.inner.Save(runtimeInstance, sessionId, data, ttl)
+    return instance.inner.Save(runtimeInstance, sessionId, data, ttl, options)
 }
 
 func (instance *contextRecordingStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
@@ -313,8 +313,8 @@ func requirePermission(t *testing.T, path string, expected os.FileMode) {
     }
 }
 
-func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
+func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextBlockingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -325,8 +325,8 @@ func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
+func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, options)
 }
 
 func (instance *contextRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -359,7 +359,7 @@ func conformanceClock() *clock.FrozenClock {
 func mustStore(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl time.Duration) {
     t.Helper()
 
-    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"id": sessionId}, bound.Of(ttl)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{"id": sessionId}, bound.Of(ttl), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
     }
 }
@@ -383,7 +383,8 @@ func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[str
     t.Helper()
 
     for sessionId, held := range expected {
-        _, exists, loadErr := storage.Load(sessionRuntime(), sessionId)
+        loadResult, loadErr := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{})
+        exists := loadResult.Found
         if nil != loadErr || held != exists {
             t.Fatalf("expected %s held %t, got %t (%v)", sessionId, held, exists, loadErr)
         }
@@ -410,13 +411,13 @@ func TestStorage_Touch_AnEntryExactlyTheIntervalOldIsNotWritten(t *testing.T) {
         mustStore(t, storage, "read", time.Hour)
         frozenClock.Advance(30 * time.Minute)
 
-        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || true == touched {
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(30 * time.Minute)}); nil != touchErr || true == touched {
             t.Fatalf("expected no write at the interval itself, got %t %v", touched, touchErr)
         }
 
         frozenClock.Advance(time.Nanosecond)
 
-        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), sessioncontract.TouchOptions{Interval: bound.Of(30 * time.Minute)}); nil != touchErr || false == touched {
             t.Fatalf("expected a write once past the interval, got %t %v", touched, touchErr)
         }
     })
@@ -497,7 +498,7 @@ func journalSize(t *testing.T, path string) int64 {
 func mustSave(t *testing.T, storage *FileStorage, sessionId string, data map[string]any) {
     t.Helper()
 
-    if saveErr := storage.Save(sessionRuntime(), sessionId, data, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), sessionId, data, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error for %s: %v", sessionId, saveErr)
     }
 }

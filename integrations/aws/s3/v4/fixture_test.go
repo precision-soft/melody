@@ -24,7 +24,7 @@ func forgetJudgedPlaintextEndpoints(t *testing.T) {
     t.Cleanup(processPlaintextEndpointJudge.judged.Clear)
 }
 
-func newClientFor(t *testing.T, endpoint string, secure bool) *minio.Client {
+func newClientFor(t *testing.T, endpoint string, secure bool) *Client {
     t.Helper()
 
     client, clientErr := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4("access", "secret", ""), Secure: secure, Region: "us-east-1"})
@@ -32,7 +32,7 @@ func newClientFor(t *testing.T, endpoint string, secure bool) *minio.Client {
         t.Fatalf("client for %q: %v", endpoint, clientErr)
     }
 
-    return client
+    return &Client{raw: client}
 }
 
 type spyBootWarningRegistrar struct {

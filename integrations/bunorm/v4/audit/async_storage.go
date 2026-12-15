@@ -9,6 +9,8 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -56,6 +58,7 @@ func resolveAuditLogger(logger loggingcontract.Logger, component string, field s
 
 type AsyncStorage struct {
     delegate  Storage
+    container containercontract.Container
     queue     chan asyncEntry
     batchSize int
     logger    loggingcontract.Logger
@@ -106,10 +109,14 @@ type asyncEntry struct {
     entry Entry
 }
 
-/* NewAsyncStorage wraps a delegate so entries persist on a background worker; a nil or typed-nil delegate, a typed-nil Logger and a BufferSize outside its rule panic, the last two naming the field. */
-func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage {
+/* NewAsyncStorage wraps a delegate so entries persist on a background worker; a nil or typed-nil delegate or container, a typed-nil Logger and a BufferSize outside its rule panic, the last two naming the field. Each flush runs under a run runtime over a scope of serviceContainer of its own, since the request that queued an entry may be over by then. */
+func NewAsyncStorage(delegate Storage, serviceContainer containercontract.Container, config AsyncStorageConfig) *AsyncStorage {
     if true == exception.IsNil(delegate) {
         exception.Panic(exception.NewError("async audit storage delegate is nil", nil, nil))
+    }
+
+    if true == exception.IsNil(serviceContainer) {
+        exception.Panic(exception.NewError("async audit storage container is nil", map[string]any{"argument": "serviceContainer"}, nil))
     }
 
     bufferSize, bufferSizeErr := bound.Resolve(config.BufferSize, asyncStorageBufferSizeRule)
@@ -128,6 +135,7 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
 
     instance := &AsyncStorage{
         delegate:      delegate,
+        container:     serviceContainer,
         queue:         make(chan asyncEntry, bufferSize.Value),
         batchSize:     batchSize.Value,
         logger:        logger,
@@ -142,13 +150,17 @@ func NewAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage 
 }
 
 /* Save queues the entries for the worker, or writes them through a delegate that rides the bound transaction; see the README. */
-func (instance *AsyncStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *AsyncStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.AsyncStorage.Save"); nil != nilErr {
+        return nilErr
+    }
+
     /* queued, a bound context's rows could land after a rollback */
-    if binding, isBound := transactioncontext.From(ctx); true == isBound {
+    if binding, isBound := transactioncontext.From(runtimeInstance.Context()); true == isBound {
         if rider, isRider := instance.delegate.(TransactionRider); true == isRider {
             for ; nil != binding; binding = binding.Outer {
                 if true == rider.RidesTransactionOf(binding.Origin) {
-                    return instance.delegate.Save(ctx, table, entries)
+                    return instance.delegate.Save(runtimeInstance, table, entries, options)
                 }
             }
         }
@@ -503,7 +515,11 @@ func (instance *AsyncStorage) saveBatch(table string, entries []Entry) (failed b
         }
     }()
 
-    if saveErr := instance.delegate.Save(instance.workerContext, table, entries); nil != saveErr {
+    /* the queuing runtime is never kept: its request may be over and its scope closed */
+    flushScope := instance.container.NewScope()
+    defer instance.closeFlushScope(flushScope)
+
+    if saveErr := instance.delegate.Save(runtime.NewRun(instance.workerContext, flushScope), table, entries, SaveOptions{}); nil != saveErr {
         for _, entry := range entries {
             instance.deadLetter(table, entry, saveErr)
         }
@@ -512,6 +528,15 @@ func (instance *AsyncStorage) saveBatch(table string, entries []Entry) (failed b
     }
 
     return false
+}
+
+func (instance *AsyncStorage) closeFlushScope(flushScope containercontract.Scope) {
+    closeErr := flushScope.CloseWithContext(context.Background())
+    if nil == closeErr || nil == instance.logger {
+        return
+    }
+
+    instance.logger.Error("async audit storage could not close the scope of a flush", exception.LogContext(closeErr, exception.LogContextOptions{}))
 }
 
 func (instance *AsyncStorage) deadLetterLogger() loggingcontract.Logger {

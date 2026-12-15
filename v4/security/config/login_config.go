@@ -3,6 +3,8 @@ package config
 import (
     "strings"
 
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
@@ -183,7 +185,7 @@ func validateFirewallDoor(firewallName string, door firewallDoorDeclaration) err
         }
     }
 
-    if "" != door.targetPath && (false == strings.HasPrefix(door.targetPath, "/") || true == http.IsExternalRedirectLocation(door.targetPath)) {
+    if "" != door.targetPath && (false == strings.HasPrefix(door.targetPath, "/") || true == internal.IsExternalRedirectLocation(door.targetPath)) {
         return firewallDoorRefusal("a security firewall door target path must be a path within the application", firewallName, field+"TargetPath", door.targetPath)
     }
 
@@ -265,8 +267,8 @@ func refuseUnreachableFirewallDoors(firewalls []*security.CompiledFirewall) erro
 }
 
 /* firewallDoorReachWarnings names every door whose reach a matcher cannot state at boot. */
-func firewallDoorReachWarnings(firewalls []*security.CompiledFirewall) []BootWarning {
-    warnings := make([]BootWarning, 0)
+func firewallDoorReachWarnings(firewalls []*security.CompiledFirewall) []applicationcontract.BootWarning {
+    warnings := make([]applicationcontract.BootWarning, 0)
 
     for firewallIndex, firewall := range firewalls {
         for _, door := range firewall.Doors() {
@@ -284,7 +286,7 @@ func firewallDoorReachWarnings(firewalls []*security.CompiledFirewall) []BootWar
                 continue
             }
 
-            warnings = append(warnings, BootWarning{
+            warnings = append(warnings, applicationcontract.BootWarning{
                 Name:    internal.BootWarningNameFirewallDoorReachUnknown,
                 Message: "a firewall door's reach is not known at boot: a matcher that is no prefix may select another firewall for its path, and an unserved request there is a 404",
                 Context: loggingcontract.Context{

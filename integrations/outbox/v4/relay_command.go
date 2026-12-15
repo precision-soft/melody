@@ -111,7 +111,7 @@ func (instance *RelayCommand) Flags() []clicontract.Flag {
         &clicontract.IntFlag{
             Name:   RelayLimitFlagName,
             Usage:     "stop after draining this many batches; 0 means run until interrupted",
-            Config:    output.DecimalIntegerConfig,
+            Config:    output.DecimalIntegerConfig(),
             Validator: nonNegativeCount(RelayLimitFlagName),
         },
     }

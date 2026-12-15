@@ -19,6 +19,7 @@ import (
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/eventseam"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
@@ -54,7 +55,11 @@ func TestKernelEvents_ReportTheInstancesTheyWereBuiltWith(t *testing.T) {
         t.Fatalf("the controller event reported another request")
     }
 
-    responseEvent := NewKernelResponseEvent(request, response)
+    responseEvent := NewKernelResponseEvent(runtimeInstance, request, response)
+
+    if runtimeInstance != responseEvent.Runtime() {
+        t.Fatalf("the response event reported another runtime")
+    }
 
     if request != responseEvent.Request() {
         t.Fatalf("the response event reported another request")
@@ -134,7 +139,7 @@ func TestKernelEvents_SetResponseStoresTheNilATypedNilMeans(t *testing.T) {
         t.Fatalf("expected the exception event to store the nil a typed nil means")
     }
 
-    responseEvent := NewKernelResponseEvent(request, unassignedResponse)
+    responseEvent := NewKernelResponseEvent(nil, request, unassignedResponse)
     if nil != responseEvent.Response() {
         t.Fatalf("expected the response event constructor to store the nil a typed nil means")
     }
@@ -318,7 +323,7 @@ func TestKernelControllerEvent_AnAnswerStopsTheDispatch(t *testing.T) {
 
 func TestKernelResponseEvent_AReplacementDoesNotStopTheDispatch(t *testing.T) {
     request := testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest(nethttp.MethodGet, "/x", nil))
-    payload := NewKernelResponseEvent(request, EmptyResponse(nethttp.StatusOK))
+    payload := NewKernelResponseEvent(nil, request, EmptyResponse(nethttp.StatusOK))
 
     if false == firstResponderDispatch(t, kernelcontract.EventKernelResponse, payload, func(payload any) {
         payload.(*KernelResponseEvent).SetResponse(EmptyResponse(nethttp.StatusAccepted))
@@ -440,7 +445,7 @@ func (instance *closeRecordingBody) Close() error {
 func TestKernelResponseEvent_AReplacementAfterAFailureIsRefusedWithoutTheDoor(t *testing.T) {
     original := TextResponse(nethttp.StatusOK, "original")
     other := TextResponse(nethttp.StatusTeapot, "other")
-    payload := NewKernelResponseEvent(nil, original)
+    payload := NewKernelResponseEvent(nil, nil, original)
 
     leave := payload.EnterAfterFailureListener(eventseam.NewToken(), eventseam.AfterFailureListener{EventName: kernelcontract.EventKernelResponse, ListenerName: "late"})
     payload.SetResponse(other)
@@ -465,7 +470,7 @@ func TestKernelResponseEvent_AReplacementAfterAFailureIsRefusedWithoutTheDoor(t 
 func TestKernelResponseEvent_AReplacementAfterAFailureIsServedThroughTheDoor(t *testing.T) {
     original := TextResponse(nethttp.StatusOK, "original")
     other := TextResponse(nethttp.StatusTeapot, "other")
-    payload := NewKernelResponseEvent(nil, original)
+    payload := NewKernelResponseEvent(nil, nil, original)
 
     leave := payload.EnterAfterFailureListener(eventseam.NewToken(), eventseam.AfterFailureListener{ListenerName: "late", ReplacesResponse: true})
     payload.SetResponse(other)
@@ -479,7 +484,7 @@ func TestKernelResponseEvent_AReplacementAfterAFailureIsServedThroughTheDoor(t *
 
 func TestKernelResponseEvent_SettingTheStandingResponseAfterAFailureIsNoReplacement(t *testing.T) {
     original := TextResponse(nethttp.StatusOK, "original")
-    payload := NewKernelResponseEvent(nil, original)
+    payload := NewKernelResponseEvent(nil, nil, original)
 
     leave := payload.EnterAfterFailureListener(eventseam.NewToken(), eventseam.AfterFailureListener{ListenerName: "late"})
     payload.SetResponse(original)
@@ -621,7 +626,7 @@ func TestKernel_TheAccessLogStillRunsAfterAFailedTerminateListener(t *testing.T)
         dispatcher.AddListener(kernelcontract.EventKernelTerminate, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
             return errors.New("the terminate listener failed")
         }, eventcontract.ListenerConfig{Priority: 0})
-        RegisterKernelTerminateAccessLogListener(dispatcher, AccessLogConfig{})
+        RegisterKernelTerminateAccessLogListener(bootseam.NewToken(), dispatcher, AccessLogConfig{})
 
         recorder := httptest.NewRecorder()
         NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/logged", nil))
@@ -752,7 +757,7 @@ func TestDebugKernelRequestFailureMessage(t *testing.T) {
 
 func TestKernelResponseEvent_AZeroTokenEntersNothing(t *testing.T) {
     original := TextResponse(nethttp.StatusOK, "original")
-    payload := NewKernelResponseEvent(nil, original)
+    payload := NewKernelResponseEvent(nil, nil, original)
 
     leave := payload.EnterAfterFailureListener(eventseam.Token{}, eventseam.AfterFailureListener{ListenerName: "forged", ReplacesResponse: true})
     defer leave()
@@ -859,7 +864,7 @@ func TestKernel_AnExitAfterARefusedReplacementStillWarnsAndClosesIt(t *testing.T
 }
 
 func TestKernelResponseEvent_AnAdmittedNilResponseIsWarnedAs204(t *testing.T) {
-    payload := NewKernelResponseEvent(nil, TextResponse(nethttp.StatusOK, "original"))
+    payload := NewKernelResponseEvent(nil, nil, TextResponse(nethttp.StatusOK, "original"))
 
     leave := payload.EnterAfterFailureListener(eventseam.NewToken(), eventseam.AfterFailureListener{ListenerName: "emptying", ReplacesResponse: true})
     payload.SetResponse(nil)

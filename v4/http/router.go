@@ -134,7 +134,7 @@ func (instance *Router) RoutesClaimingPath(path string) []httpcontract.RouteDefi
 
 /* buildRouteValue validates a declaration and renders the route the registry stores. */
 func buildRouteValue(pattern string, handler httpcontract.Handler, options httpcontract.RouteOptions) route {
-    /* an empty pattern, which JoinPaths produces under a root group, splits as "/" does and registers the root route */
+    /* an empty pattern, which joinPaths produces under a root group, splits as "/" does and registers the root route */
     parts := splitPath(pattern)
     normalizedPattern := strings.Join(parts, "/")
 

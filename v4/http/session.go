@@ -25,7 +25,7 @@ func RegenerateRequestSession(request httpcontract.Request) (sessioncontract.Ses
         return nil, unavailableRequestSessionRefusal(cause)
     }
 
-    runtimeInstance := request.RuntimeInstance()
+    runtimeInstance := request.Runtime()
     if nil == runtimeInstance {
         return nil, exception.NewError("request has no runtime in regenerate request session", nil, nil)
     }
@@ -73,7 +73,7 @@ func AdmitRequestSession(request httpcontract.Request, account string) error {
         return unavailableRequestSessionRefusal(cause)
     }
 
-    runtimeInstance := request.RuntimeInstance()
+    runtimeInstance := request.Runtime()
     if nil == runtimeInstance {
         return exception.NewError("request has no runtime in admit request session", nil, nil)
     }
@@ -126,7 +126,7 @@ func SetRequestSessionTtl(request httpcontract.Request, ttl bound.Duration) erro
         return unavailableRequestSessionRefusal(cause)
     }
 
-    runtimeInstance := request.RuntimeInstance()
+    runtimeInstance := request.Runtime()
     if nil == runtimeInstance {
         return exception.NewError("request has no runtime in set request session ttl", nil, nil)
     }

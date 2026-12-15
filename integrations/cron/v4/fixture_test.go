@@ -431,12 +431,10 @@ func dispatchGenerateCommand(
     }
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        dispatched,
         runtimeInstance,
+        dispatched,
         append([]string{generateCommand.Name()}, extraArgs...),
-        &stdout,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: &stdout},
     )
 
     return stdout.String(), runErr
@@ -466,7 +464,7 @@ func (instance *runnerDispatch) Run(ctx context.Context, arguments []string) err
         runtimeInstance = newRunnerTestRuntime(ctx)
     }
 
-    return melodycli.DispatchCommand(ctx, instance.runner, runtimeInstance, arguments, instance.writer, melodycli.DispatchOptions{})
+    return melodycli.DispatchCommand(runtimeInstance, instance.runner, arguments, melodycli.DispatchOptions{Writer: instance.writer})
 }
 
 type parsedContextValues struct {

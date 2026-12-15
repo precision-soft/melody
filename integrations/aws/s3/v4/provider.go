@@ -15,8 +15,27 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
 )
 
-/* NewClient builds the minio client of endpoint, host:port without a scheme, an empty one refused naming the argument, under config's credentials. */
-func NewClient(endpoint string, config Config) (*minio.Client, error) {
+/* Client is the object storage client NewClient builds; Raw reaches the minio client under it, the one third-party type the module lets through. */
+type Client struct {
+    raw *minio.Client
+}
+
+/* Raw answers the minio client, for a call the module does not wrap. */
+func (instance *Client) Raw() *minio.Client {
+    return instance.raw
+}
+
+/* rawClientOf answers nil for a nil client and for a zero one, so both are refused as no client */
+func rawClientOf(client *Client) *minio.Client {
+    if nil == client {
+        return nil
+    }
+
+    return client.raw
+}
+
+/* NewClient builds the client of endpoint, host:port without a scheme, an empty one refused naming the argument, under config's credentials. */
+func NewClient(endpoint string, config Config) (*Client, error) {
     if "" == endpoint {
         return nil, exception.NewError("object storage endpoint is empty", exceptioncontract.Context{"argument": "endpoint"}, nil)
     }
@@ -43,7 +62,7 @@ func NewClient(endpoint string, config Config) (*minio.Client, error) {
         )
     }
 
-    return client, nil
+    return &Client{raw: client}, nil
 }
 
 func incompleteCredentialField(config Config) string {
@@ -115,11 +134,12 @@ type EnsureBucketOptions struct {
 }
 
 /* EnsureBucket creates the bucket when it does not exist, its calls bounded by the runtime's context; one that exists, or that a concurrent replica created first, is answered as success. A nil runtime, a nil client and an empty bucket are refused naming the argument. */
-func EnsureBucket(runtimeInstance containercontract.Runtime, client *minio.Client, bucket string, options EnsureBucketOptions) error {
+func EnsureBucket(runtimeInstance containercontract.Runtime, objectStorageClient *Client, bucket string, options EnsureBucketOptions) error {
     if runtimeErr := containercontract.RefuseNilRuntime(runtimeInstance, "awss3.EnsureBucket"); nil != runtimeErr {
         return runtimeErr
     }
 
+    client := rawClientOf(objectStorageClient)
     if nil == client {
         return exception.NewError("object storage client is nil", exceptioncontract.Context{"argument": "client", "door": "awss3.EnsureBucket"}, nil)
     }

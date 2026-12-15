@@ -3,15 +3,16 @@ package migrate
 import (
     "time"
 
+    "github.com/precision-soft/melody/integrations/bunorm/v4"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
 )
 
 /* The defaults a CommandConfig field takes when left out. */
 const (
-    DefaultManagerRegistryServiceId = "service.bunorm.manager_registry"
-    DefaultManagerFlagName          = "manager"
-    DefaultCommandPrefix            = "db"
+    DefaultManagerRegistryServiceName = bunorm.ServiceManagerRegistry
+    DefaultManagerFlagName            = "manager"
+    DefaultCommandPrefix              = "db"
 )
 
 /* MigrateForceFlagName is the migrate and rollback flag that runs past the marker of a migration that ran but was not recorded, or was rolled back but stayed recorded, clearing it. */
@@ -23,9 +24,9 @@ const (
 )
 
 type CommandConfig struct {
-    ManagerRegistryServiceId string
-    ManagerFlagName          string
-    CommandPrefix            string
+    ManagerRegistryServiceName string
+    ManagerFlagName            string
+    CommandPrefix              string
 
     /* ManagerName pins the registry manager these commands use when the --manager flag is absent; empty falls back to the registry default. */
     ManagerName string

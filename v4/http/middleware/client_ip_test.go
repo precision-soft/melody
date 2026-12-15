@@ -51,7 +51,7 @@ func TestForwardedClientIpResolver_FallsBackWhenPeerIsUntrusted(t *testing.T) {
 func TestForwardedClientIpResolver_FallsBackWhenHeadersNotTrusted(t *testing.T) {
     resolver := NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: false,
-        TrustedProxyList:      []string{"10.0.0.0/8"},
+        TrustedProxies:        []string{"10.0.0.0/8"},
     })
 
     ip := resolver(forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
@@ -63,7 +63,7 @@ func TestForwardedClientIpResolver_FallsBackWhenHeadersNotTrusted(t *testing.T) 
 func TestForwardedClientIpResolver_FallsBackOnEmptyTrustedList(t *testing.T) {
     resolver := NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      nil,
+        TrustedProxies:        nil,
     })
 
     ip := resolver(forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
@@ -195,7 +195,7 @@ func TestForwardedClientIpResolver_CopiesTheTrustedProxyListAtConstruction(t *te
     trustedProxyList := []string{"10.0.0.0/8"}
     resolver := NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      trustedProxyList,
+        TrustedProxies:        trustedProxyList,
     })
 
     trustedProxyList[0] = "192.0.2.0/24"
@@ -212,7 +212,7 @@ func TestNewForwardedClientIpResolver_RefusesAMalformedTrustedProxyEntry(t *test
         func() {
             NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
                 TrustForwardedHeaders: true,
-                TrustedProxyList:      []string{"10.0.0.0/8", "10.0.0.0/33"},
+                TrustedProxies:        []string{"10.0.0.0/8", "10.0.0.0/33"},
             })
         },
         "trusted proxy entry is neither a CIDR prefix nor an address",
@@ -222,7 +222,7 @@ func TestNewForwardedClientIpResolver_RefusesAMalformedTrustedProxyEntry(t *test
 func TestNewForwardedClientIpResolver_KeepsAcceptingAnEmptyEntry(t *testing.T) {
     resolver := NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      []string{"10.0.0.0/8", ""},
+        TrustedProxies:        []string{"10.0.0.0/8", ""},
     })
 
     if nil == resolver {
@@ -255,7 +255,7 @@ func TestClientIpKey_AnApplicationLimiterKeysOnThePeerBehindTheKernelsTrustedPro
         func(router *http.Router, dispatcher eventcontract.EventDispatcher) {
             router.Handle(
                 "/limited",
-                SimpleRateLimit(1, QuickLimitConfig{})(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                IpFixedWindowRateLimit(1, QuickLimitConfig{})(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
                     defaultKey = clientIpKey(nil, request)
                     attested = KernelAttestedClientIp(request)
 

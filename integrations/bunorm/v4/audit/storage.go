@@ -10,14 +10,18 @@ import (
     "time"
 
     "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
 )
 
-/* Storage persists audit entries under the context of the recording; see the README. */
+/* Storage persists audit entries under the runtime of the recording, whose context carries the bound transaction; see the README. */
 type Storage interface {
-    Save(ctx context.Context, table string, entries []Entry) error
+    Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error
 }
+
+/* SaveOptions is what one Save is asked beside its entries; empty today. */
+type SaveOptions struct{}
 
 /* WithDatabase binds a database or transaction handle onto the context for the audit writes; see the README. */
 func WithDatabase(ctx context.Context, database bun.IDB) context.Context {
@@ -84,10 +88,16 @@ type BunStorage struct {
     database *bun.DB
 }
 
-func (instance *BunStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *BunStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.BunStorage.Save"); nil != nilErr {
+        return nilErr
+    }
+
     if 0 == len(entries) {
         return nil
     }
+
+    ctx := runtimeInstance.Context()
 
     /* the table reaches ModelTableExpr unquoted and a direct caller bypasses the Registry */
     if false == auditTableNamePattern.MatchString(table) {
@@ -186,12 +196,16 @@ func newFileEntry(entry Entry) (fileEntry, error) {
 }
 
 /* Save appends the entries as json lines and syncs the file once per batch; see the README. */
-func (instance *FileStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "audit.FileStorage.Save"); nil != nilErr {
+        return nilErr
+    }
+
     if 0 == len(entries) {
         return nil
     }
 
-    if contextErr := ctx.Err(); nil != contextErr {
+    if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
         return exception.NewError("could not append to the audit file, the context is done", map[string]any{"path": instance.path}, contextErr)
     }
 

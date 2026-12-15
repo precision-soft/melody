@@ -54,7 +54,7 @@ defer func() {
 | `TlsConfig` | the client's | the TLS session of an `amqps` dsn, copied at `NewProvider` and cloned for every dial; a dsn that is not `amqps` beside it is refused naming the field |
 | `ConnectionName` | the client's | what the broker's management view shows, beside the client's own properties; at most 255 bytes with no control character |
 
-A value outside its rule panics at `NewProvider` naming the field. A plain `amqp://` dsn whose host is not `localhost` or a loopback address is named once per host of the provider by the warning `amqp.plaintextDsn` (`PlaintextDsnBootWarningName`), naming the host and never the dsn: the credentials and every message cross the network in clear. `Open` writes it in the runtime's journal; a `Dialer` writes it at a dial, in the journal of the first runtime the transport served (its first `Send` or `Receive`), and for a server-sent-event backplane, whose listener dials before any runtime reaches it, through `ServerSentEventBackplaneConfig.Logger`. The once is the provider's, so two applications in one process each write their own line. An `amqps` dsn is the remedy; the module declares the code, so `MELODY_BOOT_WARNINGS_IGNORED` may name it for a broker reached over a network the deployment trusts; the backplane's line does not read that key, having no configuration, and is left out only by
+A value outside its rule panics at `NewProvider` naming the field. A plain `amqp://` dsn whose host is not `localhost` or a loopback address is named once per host of the provider by the warning `amqp.plaintextDsn` (`BootWarningNamePlaintextDsn`), naming the host and never the dsn: the credentials and every message cross the network in clear. `Open` writes it in the runtime's journal; a `Dialer` writes it at a dial, in the journal of the first runtime the transport served (its first `Send` or `Receive`), and for a server-sent-event backplane, whose listener dials before any runtime reaches it, through `ServerSentEventBackplaneConfig.Logger`. The once is the provider's, so two applications in one process each write their own line. An `amqps` dsn is the remedy; the module declares the code, so `MELODY_BOOT_WARNINGS_IGNORED` may name it for a broker reached over a network the deployment trusts; the backplane's line does not read that key, having no configuration, and is left out only by
 an `amqps` dsn. A context already done refuses before the dial; one that ends during the dial or the handshake closes the socket, and the refusal carries the context's cause beside the redacted dial error.
 
 ### Register message types
@@ -71,10 +71,14 @@ Register the same value type your handlers are registered for (the message bus l
 ### Build a transport
 
 ```go
-transport := amqp.NewTransport("welcome_email", registry, amqp.FromConnection(connection), amqp.TransportConfig{
+provider := amqp.NewProvider(configuration.Kernel().Namespace(), amqp.ProviderConfig{})
+
+transport := provider.NewTransport("welcome_email", registry, amqp.FromConnection(connection), amqp.TransportConfig{
     Prefetch: bound.Of(10),
 })
 ```
+
+A transport and a backplane are built through the provider, `provider.NewTransport` and `provider.NewServerSentEventBackplane`, so they take the provider's namespace, reconnect backoff and close timeout.
 
 The queue, the registry and the connection source are the constructor's arguments, an empty queue, a nil registry or the zero `ConnectionSource` refused naming the argument. A source is built by exactly one of two doors: `amqp.FromConnection(connection)` lends the transport a connection it never closes, whose loss is terminal, and `amqp.FromDialer(dialer)` hands it a dialer it runs on first use and after every loss, owning and closing each connection it dials (see [Auto-reconnect](#auto-reconnect)); a nil connection or dialer is refused at the door. `Prefetch` is the unacknowledged deliveries the broker hands the consumer at once: 10 when left out, at least 1 and at most 65535, the wire's limit, refused above it since `channel.Qos` would wrap 65536 onto 0, which RabbitMQ reads as unlimited. `PublishReturnBuffer` buffers the broker's returns, 16 when left out, at least 1. A limit outside its rule panics at construction naming the field.
 
@@ -101,6 +105,7 @@ dispatchBus := messagebus.NewManager(
         messagebus.NewSendMessageMiddleware(routing),
         messagebus.NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{}),
     },
+    messagebus.ManagerConfig{},
 )
 
 dispatchBus.Dispatch(runtimeInstance, WelcomeEmail{UserId: 1, Address: "user@example.com"}, messagebuscontract.DispatchOptions{})
@@ -121,6 +126,7 @@ registrar.RegisterService(
             []messagebuscontract.Middleware{
                 messagebus.NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{}),
             },
+            messagebus.ManagerConfig{},
         ), nil
     },
     container.RegisterOptions{},
@@ -195,7 +201,7 @@ A transport handed `FromConnection` stops its consumer when that connection drop
 ```go
 provider := amqp.NewProvider(configuration.Kernel().Namespace(), amqp.ProviderConfig{})
 
-transport := amqp.NewTransport("welcome_email", registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{
+transport := provider.NewTransport("welcome_email", registry, amqp.FromDialer(provider.Dialer(dsn)), amqp.TransportConfig{
     Prefetch: bound.Of(10),
 })
 ```
@@ -203,7 +209,7 @@ transport := amqp.NewTransport("welcome_email", registry, amqp.FromDialer(provid
 The transport dials on first use. When the consume channel is lost, the delivery loop re-dials and re-subscribes with bounded exponential backoff and resumes on the **same** output channel, so the `melody:messagebus:consume` worker keeps running across a broker restart. The publish path drops a dead channel and retries once. A `Dialer` is `func(dialContext context.Context) (*amqp.Connection, error)`: the transport runs it on a goroutine of its own and cancels its context when `CloseWithContext` stops waiting for it, so a dialer of your own dials under that context; one answering neither a connection nor an error is refused as a failed dial. One dial runs at a time: a send, a consume or a backplane publish arriving while it runs waits for its outcome, under its own context (a send's `CallTimeout`; a backplane publish's caller context and `ServerSentEventBackplaneConfig.CallTimeout`, the earlier ending the wait as the publish's own refusal, not retried), and then uses the connection it
 installed; after a failure a send dials again, while a backplane publish or listener is answered the failure of the dial it waited for. The backplane runs every dial, the one a publish starts included, on a goroutine of its own, so the publish that starts it waits for it as a joining one does. `CloseWithContext` stops the reconnect loop and closes only connections the transport itself dialed — never one handed through `FromConnection`.
 
-The backoff window is tunable through a [`ReconnectConfig`](./reconnect_config.go), whose one field `Backoff` is a `bound.Backoff`: `Initial` 1s and `Max` 30s, at least 1ms, unlimited refused, and `Factor` 2, exactly 1 a constant backoff; the wait after attempt n is `Initial × Factor^(n-1)`, capped at `Max`. Set it once for every transport and backplane the provider builds with `ProviderConfig.Reconnect` — the provider-level value only reaches the ones built through `provider.NewTransport(...)` / `provider.NewServerSentEventBackplane(...)`, not the standalone `amqp.NewTransport(...)` constructor — and override it for a single transport through `TransportConfig.Reconnect`:
+The backoff window is tunable through a [`ReconnectConfig`](./reconnect_config.go), whose one field `Backoff` is a `bound.Backoff`: `Initial` 1s and `Max` 30s, at least 1ms, unlimited refused, and `Factor` 2, exactly 1 a constant backoff; the wait after attempt n is `Initial × Factor^(n-1)`, capped at `Max`. Set it once for every transport and backplane the provider builds with `ProviderConfig.Reconnect` — and override it for a single transport through `TransportConfig.Reconnect`:
 
 ```go
 provider := amqp.NewProvider(configuration.Kernel().Namespace(), amqp.ProviderConfig{
@@ -215,7 +221,7 @@ transport := provider.NewTransport("welcome_email", registry, amqp.FromDialer(pr
 })
 ```
 
-A field left out keeps what the layer under it resolved — the provider's for a component it built, the default for the provider's own and for a standalone component. The merged backoff is judged whole: an initial backoff above the cap is refused naming both fields, including a cap a transport lowers under an inherited initial, and a `Backoff.Factor` below 1 or NaN is refused, since it would decay the wait toward zero and turn an outage into a reconnect storm. The backoff only resets once a subscription has lived at least the initial backoff. `CloseTimeout` is inherited the same way: a transport or a backplane built through the provider takes the provider's when its own is left out.
+A field left out keeps what the layer under it resolved — the provider's for a component it built, the default for the provider's own. The merged backoff is judged whole: an initial backoff above the cap is refused naming both fields, including a cap a transport lowers under an inherited initial, and a `Backoff.Factor` below 1 or NaN is refused, since it would decay the wait toward zero and turn an outage into a reconnect storm. The backoff only resets once a subscription has lived at least the initial backoff. `CloseTimeout` is inherited the same way: a transport or a backplane built through the provider takes the provider's when its own is left out.
 
 The **write** of a `Send` is bounded by `TransportConfig.CallTimeout` (30s when left out, sized like the close join to a full amqp handshake, at least 1ms, unlimited refused). The amqp client discards the context it is handed for the write and holds its send locks across the blocking socket write, so a broker that stops reading its socket — a resource alarm, a half-dead peer — would otherwise hold that send, every later send and `CloseWithContext` for good; the confirmation wait that follows the write is bounded by `TransportConfig.ConfirmationTimeout`, the resolved `CallTimeout` when left out and at most it, and a confirmation cut short by it is ambiguous — the message is on the wire — and is not retried; it fails the send marked by `exception.MarkInfrastructureFailure`, as an unreachable broker does. A write that outlives the timeout fails as a channel fault: on a connection the transport dialed itself (a `Dialer`) the connection is cut with a socket deadline — the one door the
 client leaves open once its locks are held — and the send's one retry redials; on a connection you passed in, which the transport must not cut, sends are refused at once until that
@@ -293,7 +299,7 @@ A delay **below the smallest bucket** keeps the legacy `<queue>.delay` queue wit
 
 ## Server-Sent Events backplane
 
-`NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{...})` makes the core `http.ServerSentEventHub` fan its broadcasts out across every application instance behind a load balancer over a fanout exchange — without it, a `Broadcast` reaches only the clients connected to the instance that emitted it. Each instance binds its own exclusive, auto-deleted queue to the exchange (default `<namespace>.sse` through `Provider.NewServerSentEventBackplane`, `melody.sse` through the package's own constructor, an `Exchange` set used verbatim), so a published broadcast reaches every instance; the events of other instances are forwarded into the hub via `DeliverLocal`, and a tagged per-instance origin makes each instance skip the echo of its own broadcasts. Replication is best-effort in BOTH directions by design: the consumer runs auto-ack over a transient queue, and `Publish` runs no confirm mode — an event the broker discards after accepting the frame is gone with no error, so the
+`provider.NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{...})` makes the core `http.ServerSentEventHub` fan its broadcasts out across every application instance behind a load balancer over a fanout exchange — without it, a `Broadcast` reaches only the clients connected to the instance that emitted it. Each instance binds its own exclusive, auto-deleted queue to the exchange (default `<namespace>.sse` through `Provider.NewServerSentEventBackplane`, `melody.sse` through the package's own constructor, an `Exchange` set used verbatim), so a published broadcast reaches every instance; the events of other instances are forwarded into the hub via `DeliverLocal`, and a tagged per-instance origin makes each instance skip the echo of its own broadcasts. Replication is best-effort in BOTH directions by design: the consumer runs auto-ack over a transient queue, and `Publish` runs no confirm mode — an event the broker discards after accepting the frame is gone with no error, so the
 hub's
 backplane-failure counter counts local publish refusals, not broker-side outcomes (the redis backplane behaves identically over pub/sub). A server-sent event is ephemeral fan-out state; the next event or a client refresh corrects a missed one. Over `FromDialer` the subscription and publisher re-establish after a broker restart, each dial and its handshake bounded by `ServerSentEventBackplaneConfig.DialTimeout` (30s when left out, at least 1ms, unlimited refused), which ends the context the dialer is handed, so a dialer of your own that honours only its context and a broker that accepts the connection without answering the handshake do not hold every later publish; a dial past it is answered naming the field, a connection the dialer answers as it ends is kept, and one answered later is closed off the caller under `CloseTimeout`; over `FromConnection`, a lost connection stops the receive half permanently, and that terminal stop is reported through the configured `Logger` — or on the emergency stderr channel when none was configured. Each of the two stretches a publish spends time in — the wait for its turn behind the broadcasts ahead of it, and the
 write — is bounded by `ServerSentEventBackplaneConfig.CallTimeout` (1s when left out, the same budget the redis backplane gives one round trip, at least 1ms, unlimited refused), so one attempt over an open channel costs at most two of these budgets — a `Publish` that opens or reopens its channel first waits for the open, and for a dial when the connection is gone, at most `CallTimeout` each and never past its caller's context, the dial, its own or one already running, going on off the publish's path under the dialer's `DialTimeout` and installing the connection the next publish finds; a publish refused by a failed dial is not retried, a retry only dialing again, and one that retries once after a channel fault pays these waits again: the amqp client discards the context a publish is handed and a broker that stops reading its socket would otherwise hold the write — and with it every later broadcast and the hub's shutdown, which waits for the publishes in flight — for good. `Publish` runs
@@ -304,7 +310,7 @@ The wire is `http.ServerSentEventBackplaneMessage`, marked with the format versi
 
 ```go
 hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-backplane := amqp.NewServerSentEventBackplane(hub, amqp.FromDialer(provider.Dialer(dsn)), amqp.ServerSentEventBackplaneConfig{
+backplane := provider.NewServerSentEventBackplane(hub, amqp.FromDialer(provider.Dialer(dsn)), amqp.ServerSentEventBackplaneConfig{
     CallTimeout: bound.Of(2 * time.Second),
 })
 defer func() {

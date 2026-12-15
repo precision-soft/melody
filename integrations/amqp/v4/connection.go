@@ -160,16 +160,12 @@ func resolveInheritedDuration(limit bound.Duration, parent time.Duration, rule b
     return resolved.Value, nil
 }
 
-var defaultComponentParent = componentParent{
-    namespace:    melodyconfig.DefaultNamespace,
-    reconnect:    defaultReconnect,
-    closeTimeout: closeJoinTimeout,
-}
-
+/* NewTransport sends and consumes the messages registry knows over queue, on the connection source handed, under the provider's namespace, reconnect and close timeout; an empty queue, a nil registry or the zero source panics naming the argument. */
 func (instance *Provider) NewTransport(queue string, registry *MessageRegistry, source ConnectionSource, config TransportConfig) *Transport {
     return newTransport(queue, registry, source, config, instance.parent)
 }
 
+/* NewServerSentEventBackplane fans hub's broadcasts out across instances over the connection source handed, under the provider's namespace, reconnect and close timeout. */
 func (instance *Provider) NewServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source ConnectionSource, config ServerSentEventBackplaneConfig) *ServerSentEventBackplane {
     return newServerSentEventBackplane(hub, source, config, instance.parent)
 }

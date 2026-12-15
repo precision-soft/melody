@@ -6,7 +6,7 @@ Import path: `github.com/precision-soft/melody/integrations/bunorm/migrate/v4`
 
 It intentionally contains only:
 
-- command construction and flag wiring (see [`RegisterCommands`](./register.go))
+- command construction and flag wiring (see [`Commands`](./register.go))
 - Bun migrate execution per command
 
 Your application is responsible for:
@@ -41,23 +41,27 @@ Register the commands from a module that implements [`application/contract.CliMo
 package main
 
 import (
-    "your/module/database"
     "your/module/database/migrations"
 
     bunormmigrate "github.com/precision-soft/melody/integrations/bunorm/migrate/v4"
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
-func (instance *YourModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
-    return bunormmigrate.RegisterCommands(
+func (instance *YourModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
+    commands := bunormmigrate.Commands(
         migrations.Migrations,
         bunormmigrate.CommandConfig{
-            CommandPrefix:            "db",
-            ManagerFlagName:          "manager",
-            ManagerRegistryServiceId: database.ServiceManagerRegistryId,
+            CommandPrefix:              "db",
+            ManagerFlagName:            "manager",
+            ManagerRegistryServiceName: melodybunorm.ServiceManagerRegistry,
         },
     )
+
+    for _, command := range commands {
+        registrar.AddCliCommand(applicationcontract.CliCommandRegistration{Command: command})
+    }
 }
 ```
 
@@ -85,18 +89,18 @@ app.RegisterModule(bunormmigrate.NewModule(bunormmigrate.ModuleConfig{
 }))
 ```
 
-This generates `db:platform:init|migrate|rollback|status|unlock|create` and the same family under `db:payment:*`. A context name is a lower-case ascii letter followed by lower-case ascii letters, digits, `_` or `-`; any other, a space, a colon or upper case among them, panics at registration naming it, since it is typed in the command names and is the default manager name. By convention a context's pinned manager name equals the context name (override with `Command.ManagerName`) and its prefix derives from the base prefix (`db:<name>`, override with `Command.CommandPrefix`); every context resolves against the one shared `*bunorm.ManagerRegistry`, so no `TypeRegistrationDisabled` juggling is needed. The pin only replaces the registry-default fallback — an explicit `--manager` flag still wins. `Contexts` composes with the legacy single-set `Migrations` field, which keeps its unprefixed commands. For hand-wired setups, `RegisterContextCommands(contexts, baseConfig)` returns the same commands without the module wrapper. A context left with a zero `ManagerRegistryServiceId`, `ManagerFlagName`, `UnlockTimeout` or `CreateTemplatePath` inherits it from the base config, then from the defaults, and a zero `CommandPrefix` derives `<base prefix>:<context
+This generates `db:platform:init|migrate|rollback|status|unlock|create` and the same family under `db:payment:*`. A context name is a lower-case ascii letter followed by lower-case ascii letters, digits, `_` or `-`; any other, a space, a colon or upper case among them, panics at registration naming it, since it is typed in the command names and is the default manager name. By convention a context's pinned manager name equals the context name (override with `Command.ManagerName`) and its prefix derives from the base prefix (`db:<name>`, override with `Command.CommandPrefix`); every context resolves against the one shared `*bunorm.ManagerRegistry`, so no `TypeRegistrationDisabled` juggling is needed. The pin only replaces the registry-default fallback — an explicit `--manager` flag still wins. `Contexts` composes with the legacy single-set `Migrations` field, which keeps its unprefixed commands. For hand-wired setups, `ContextCommands(contexts, baseConfig)` returns the same commands without the module wrapper. A context left with a zero `ManagerRegistryServiceName`, `ManagerFlagName`, `UnlockTimeout` or `CreateTemplatePath` inherits it from the base config, then from the defaults, and a zero `CommandPrefix` derives `<base prefix>:<context
 name>`; it never inherits the base `ManagerName` pin, since a migration context must target its own database.
 
-If you deliberately keep separate registries per context, set each context's `ManagerRegistryServiceId`; note that registering a second `*bunorm.ManagerRegistry` service needs `container.RegisterOptions{TypeRegistrationRelaxed: true}` (appended; by-type resolution then refuses the type as ambiguous) or `container.RegisterOptions{TypeRegistrationDisabled: true}` because the strict default refuses a duplicate service type.
+If you deliberately keep separate registries per context, set each context's `ManagerRegistryServiceName`; note that registering a second `*bunorm.ManagerRegistry` service needs `container.RegisterOptions{TypeRegistrationRelaxed: true}` (appended; by-type resolution then refuses the type as ambiguous) or `container.RegisterOptions{TypeRegistrationDisabled: true}` because the strict default refuses a duplicate service type.
 
 ## Command config
 
-`RegisterCommands` and every command constructor accept a [`CommandConfig`](./option.go) value; a field left out takes its default, the three strings exported as `DefaultCommandPrefix`, `DefaultManagerFlagName` and `DefaultManagerRegistryServiceId`. A host that registers the registry under the default id reads the constant.
+`Commands` and every command constructor accept a [`CommandConfig`](./option.go) value; a field left out takes its default, the three strings exported as `DefaultCommandPrefix`, `DefaultManagerFlagName` and `DefaultManagerRegistryServiceName`. The default registry name is `bunorm.ServiceManagerRegistry`, the constant a host registers its registry under.
 
 - `CommandPrefix` (default `db`) controls the command namespace (`db:init`, `db:migrate`, …).
 - `ManagerFlagName` (default `manager`) controls the manager-selection flag (`--manager`).
-- `ManagerRegistryServiceId` (default `service.bunorm.manager_registry`) is the container service id of the `*bunorm.ManagerRegistry`. It selects which registry **instance** these commands resolve, not which implementation: they resolve the concrete `*bunorm.ManagerRegistry`, because `bunorm` publishes no registry contract for them to depend on instead. Point it at a second registry to give a context its own set of managers; there is no door here for substituting a registry of your own.
+- `ManagerRegistryServiceName` (default `service.bunorm.manager_registry`) is the container service id of the `*bunorm.ManagerRegistry`. It selects which registry **instance** these commands resolve, not which implementation: they resolve the concrete `*bunorm.ManagerRegistry`, because `bunorm` publishes no registry contract for them to depend on instead. Point it at a second registry to give a context its own set of managers; there is no door here for substituting a registry of your own.
 - `ManagerName` (default empty) pins the manager used when the `--manager` flag is absent; empty falls back to the registry default.
 - `UnlockTimeout` (a `bound.Duration`, 5s when left out, at least 1ms, unlimited refused) bounds the release of the migration lock after `db:migrate` and `db:rollback`, and the write of the marker of a migration that ran but was not recorded. Both run detached from the command's context, so an interrupted run still frees the lock row and still leaves its marker, and the exit waits on it, which is why it cannot be unlimited. A value outside the rule panics at registration naming `CommandConfig.UnlockTimeout`; a migration context inherits the base config's value unless its own `Command` sets one.
 
@@ -151,7 +155,7 @@ The defaults are bun's own names, not `melody_*`, on purpose: a renamed default 
 
 The keys are the one source of the names: `ModuleConfig.KeyDefaults{MigrationsTable, LocksTable}` sets only what a key reads when no `.env` file sets it, an empty field taking bun's name. A value that is not a plain identifier, `[A-Za-z_][A-Za-z0-9_]*` of at most 64 bytes, fails the boot with `a module's environment key is refused`, the error's context naming the key; `NewModule` refuses such a default, and two defaults naming one table, naming the field. Two keys naming one table, letter case aside, are refused at the command's run, before the database is opened. A host that builds the commands without the module declares the keys through `EnvironmentKeys(defaults)` from its own module; commands driven outside an application, with no configuration service, act on bun's names. Every message that names a table, the held lock, the failed release and a migration that ran but was not recorded, names the configured one.
 
-`RegisterCommands` refuses a `nil` migration set rather than answering with no commands: the silence left a caller believing it had registered the family and finding out at invocation time, as "unknown command". `NewModule` gates its own optional set before calling, so a binary that registers only `Contexts` never reaches the refusal — and a `ModuleConfig` carrying neither `Migrations` nor `Contexts` is itself refused by name at registration.
+`Commands` refuses a `nil` migration set rather than answering with no commands: the silence left a caller believing it had registered the family and finding out at invocation time, as "unknown command". `NewModule` gates its own optional set before calling, so a binary that registers only `Contexts` never reaches the refusal — and a `ModuleConfig` carrying neither `Migrations` nor `Contexts` is itself refused by name at registration.
 
 ## Commands
 

@@ -243,7 +243,7 @@ func newRuntimeWithProvider(t *testing.T, provider bunorm.Provider) containercon
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        DefaultManagerRegistryServiceId,
+        DefaultManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -329,7 +329,7 @@ type nilRegistryScope struct {
 }
 
 func (instance *nilRegistryScope) Get(ctx context.Context, serviceName string) (any, error) {
-    if DefaultManagerRegistryServiceId == serviceName {
+    if DefaultManagerRegistryServiceName == serviceName {
         return (*bunorm.ManagerRegistry)(nil), nil
     }
 
@@ -364,7 +364,7 @@ func TestCreateCommand_ALostReportWriteIsAWarningInTheJournalNotAFailure(t *test
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     container.MustRegister[*bunorm.ManagerRegistry](
         serviceContainer,
-        DefaultManagerRegistryServiceId,
+        DefaultManagerRegistryServiceName,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
             return registry, nil
         },
@@ -693,12 +693,10 @@ func TestCreateCommand_AnEmptyJoinedTemplateValueIsRefusedByTheParserWithNoFile(
     command := NewCreateCommand(migrate.NewMigrations(migrate.WithMigrationsDirectory(directory)), config)
 
     parseErr := melodycli.DispatchCommand(
-        context.Background(),
-        command,
         runtimeInstance,
+        command,
         []string{command.Name(), "--no-color", "--" + CreateTemplateFlagName + "=", "create_users"},
-        &bytes.Buffer{},
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: &bytes.Buffer{}},
     )
     if nil == parseErr || false == strings.Contains(parseErr.Error(), "flag needs an argument") {
         t.Fatalf("expected the parser's refusal, got: %v", parseErr)

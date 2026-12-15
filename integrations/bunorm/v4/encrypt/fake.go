@@ -3,18 +3,25 @@ package encrypt
 import (
     "sync/atomic"
 
+    "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt/internal/fakebridge"
     "github.com/precision-soft/melody/v4/exception"
 )
 
 var fakeCipherSequenceNumber atomic.Uint64
 
 const (
-    fakeCipherConstructorName           = "encrypt.NewFakeCipher"
+    fakeCipherConstructorName           = "encrypttest.NewFakeCipher"
     fakeCipherOutsideDevelopmentMessage = "the encrypt module is handed the fake cipher outside the development environment: it would write every encrypted column in clear"
 )
 
-/* NewFakeCipher answers an identity cipher, for tests and local development only; see the README. */
-func NewFakeCipher() Cipher {
+func init() {
+    fakebridge.NewFakeCipher = func() any {
+        return newFakeCipher()
+    }
+}
+
+/* newFakeCipher answers an identity cipher, for tests and local development only; encrypttest.NewFakeCipher is its door. */
+func newFakeCipher() Cipher {
     return &fakeCipher{
         instanceNumber: fakeCipherSequenceNumber.Add(1),
     }

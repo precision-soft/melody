@@ -436,10 +436,10 @@ func TestRegister_ACommandsOwnOffsetFlagIsNeverRefusedByTheOutputRules(t *testin
         nameValue:        "shift",
         descriptionValue: "shift command",
         flagsValue: []clicontract.Flag{
-            &clicontract.IntFlag{Name: output.FlagNameOffset},
+            &clicontract.IntFlag{Name: output.OffsetFlagName},
         },
         runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-            readOffset = commandContext.Int(output.FlagNameOffset)
+            readOffset = commandContext.Int(output.OffsetFlagName)
 
             return nil
         },

@@ -594,7 +594,7 @@ func serveLoginDoor(t *testing.T, runtimeInstance melodycontainercontract.Runtim
     dispatcher := &doorDispatcher{}
     melodysecurity.RegisterKernelSecurityResolutionListener(
         &doorKernel{dispatcher: dispatcher},
-        melodysecurity.NewFirewallRegistry(melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{firewall}, nil)),
+        melodysecurity.NewCompiledConfiguration([]*melodysecurity.CompiledFirewall{firewall}, nil),
     )
 
     requestEvent := melodyhttp.NewKernelRequestEvent(runtimeInstance, request)
@@ -807,7 +807,7 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
     secondFactor := melodysecurity.NewTotpSecondFactorAuthenticator(
         budget, enrollments, melodysecurity.TotpSecondFactorAuthenticatorConfig{
             Name:               "main",
-            ReplayGuard:        melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{Clock: clockInstance}),
+            ReplayGuard:        melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{Clock: clockInstance}),
             Clock:              clockInstance,
             FailedAttemptStore: melodysecurity.NewCacheFailedAttemptStore(melodysecurity.CacheFailedAttemptStoreConfig{Cache: failedAttemptCache, Clock: clockInstance}),
         },
@@ -1430,7 +1430,7 @@ func TestLoginDoorAuthenticator_RefusesAnOverLongCredentialAsWrongCredentialsBef
         door.Bind(chain)
 
         request := loginDoorRequest(t, loginJsonBody(t, credentials[0], credentials[1]))
-        token, authenticateErr := door.Authenticate(request.RuntimeInstance(), request)
+        token, authenticateErr := door.Authenticate(request.Runtime(), request)
         if nil != authenticateErr || nil == token || true == token.IsAuthenticated() {
             t.Fatalf("%s: expected the refused-credentials token wrong credentials earn, got %v %v", name, token, authenticateErr)
         }
@@ -1449,7 +1449,7 @@ func TestLoginDoorAuthenticator_RefusesAnOverLongCredentialAsWrongCredentialsBef
         door.Bind(chain)
 
         request := loginDoorRequest(t, loginJsonBody(t, credentials[0], credentials[1]))
-        if token, authenticateErr := door.Authenticate(request.RuntimeInstance(), request); nil != authenticateErr || false == token.IsAuthenticated() || 1 != chain.calls {
+        if token, authenticateErr := door.Authenticate(request.Runtime(), request); nil != authenticateErr || false == token.IsAuthenticated() || 1 != chain.calls {
             t.Fatalf("%s: expected the credential handed to the chain, got %v %v after %d calls", name, token, authenticateErr, chain.calls)
         }
     }
@@ -1465,7 +1465,7 @@ func TestLoginDoorAuthenticator_RefusesABodyCarryingDataAfterItsJsonValue(t *tes
         door.Bind(chain)
 
         request := loginDoorRequest(t, strings.NewReader(body))
-        _, authenticateErr := door.Authenticate(request.RuntimeInstance(), request)
+        _, authenticateErr := door.Authenticate(request.Runtime(), request)
 
         httpException := melodyexception.AsHttpException(authenticateErr)
         if nil == httpException || nethttp.StatusBadRequest != httpException.StatusCode() || 0 != chain.calls {
@@ -1478,7 +1478,7 @@ func TestLoginDoorAuthenticator_RefusesABodyCarryingDataAfterItsJsonValue(t *tes
     door.Bind(chain)
 
     request := loginDoorRequest(t, strings.NewReader("{\"username\":\"user\",\"password\":\"password\"}\n  \n"))
-    if _, authenticateErr := door.Authenticate(request.RuntimeInstance(), request); nil != authenticateErr || 1 != chain.calls {
+    if _, authenticateErr := door.Authenticate(request.Runtime(), request); nil != authenticateErr || 1 != chain.calls {
         t.Fatalf("expected trailing white space admitted, got %v after %d calls", authenticateErr, chain.calls)
     }
 }

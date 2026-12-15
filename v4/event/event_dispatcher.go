@@ -369,10 +369,10 @@ func (instance *EventDispatcher) RegisteredEvents() []eventcontract.RegisteredEv
             registeredListenerList = append(
                 registeredListenerList,
                 eventcontract.RegisteredListener{
-                    Source:       source,
-                    Owner:        owner,
-                    ListenerId:   listenerId,
-                    ListenerName: listenerName,
+                    Source:        source,
+                    Owner:         owner,
+                    ListenerLabel: listenerId,
+                    ListenerName:  listenerName,
                     Config: eventcontract.ListenerConfig{
                         Priority: entry.priority,
                         Name:     entry.name,

@@ -137,7 +137,7 @@ func TestTransport_SendReceiveAck(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.message")
 
-    transport := NewTransport("melody.amqp.v4.test", registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport("melody.amqp.v4.test", registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(10),
     })
 
@@ -212,7 +212,7 @@ func TestTransport_AnUndelayedRequeueReachesTheTransportsOwnQueueAloneOnASharedE
     RegisterMessage[testMessage](registry, "amqp.test.requeue.shared")
 
     queueName := "melody.amqp.v4.requeue.shared"
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(1),
         Exchange:   queueName + ".exchange",
         RoutingKey: "shared",
@@ -313,7 +313,7 @@ func TestTransport_RequeuePersistsRedeliveryCountThenDeadLetters(t *testing.T) {
     RegisterMessage[testMessage](registry, "amqp.test.retry")
 
     queueName := "melody.amqp.v4.retry"
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(1),
     })
 
@@ -376,7 +376,7 @@ func TestTransport_DelayStampRoutesThroughDelayQueue(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.delay")
 
-    transport := NewTransport("melody.amqp.v4.delay", registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport("melody.amqp.v4.delay", registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(1),
     })
 
@@ -446,7 +446,7 @@ func TestTransport_ReconnectsAfterConnectionDrop(t *testing.T) {
     RegisterMessage[testMessage](registry, "amqp.test.reconnect")
 
     queueName := "melody.amqp.v4.reconnect"
-    transport := NewTransport(queueName, registry, connectionThenDialerSource(connection, provider.Dialer(dsn)), TransportConfig{
+    transport := newTestTransport(queueName, registry, connectionThenDialerSource(connection, provider.Dialer(dsn)), TransportConfig{
         Prefetch:   bound.Of(1),
     })
 
@@ -474,8 +474,7 @@ func TestTransport_ReconnectsAfterConnectionDrop(t *testing.T) {
     }
     defer publisherConnection.CloseWithContext(context.Background())
 
-    publisher := NewTransport(queueName, registry, FromConnection(publisherConnection), TransportConfig{
-    })
+    publisher := newTestTransport(queueName, registry, FromConnection(publisherConnection), TransportConfig{})
     defer publisher.CloseWithContext(context.Background())
 
     if sendErr := publisher.Send(runtimeInstance, melodymessagebus.NewEnvelope(testMessage{Id: 7, Name: "after-reconnect"}, nil)); nil != sendErr {
@@ -1171,8 +1170,7 @@ func TestForwardDeliveries_CloseUnblocksGoroutineParkedOnOutput(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[closeUnblockMessage](registry, "amqp.test.close-unblock")
 
-    transport := NewTransport("melody.amqp.v4.close-unblock", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.close-unblock", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{})
 
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
@@ -1214,8 +1212,7 @@ func TestForwardDeliveries_CloseUnblocksGoroutineParkedOnOutput(t *testing.T) {
 }
 
 func TestReopenConsume_CloseUnblocksGoroutineParkedOnBackoff(t *testing.T) {
-    transport := NewTransport("melody.amqp.v4.reopen-backoff", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("broker down") }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.reopen-backoff", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("broker down") }), TransportConfig{})
 
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
@@ -1387,7 +1384,7 @@ func TestTransport_CloseJoinsTheConsumerStartedByReceive(t *testing.T) {
     queueName := "melody.amqp.v4.close-join"
     serializer := newBlockingDeserializer()
 
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(1),
         Serializer: serializer,
     })
@@ -1473,8 +1470,7 @@ func TestTransport_SendSurfacesUnroutablePublishAfterQueueDelete(t *testing.T) {
 
     queueName := "melody.amqp.v4.confirm-unroutable"
 
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
-    })
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{})
 
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
@@ -1522,8 +1518,7 @@ func TestEnsurePublishChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
     connection := connectionOwner.Raw()
     defer connectionOwner.CloseWithContext(context.Background())
 
-    transport := NewTransport("melody.amqp.v4.reopen-publish", NewMessageRegistry(), borrowedSource(connection), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.reopen-publish", NewMessageRegistry(), borrowedSource(connection), TransportConfig{})
 
     first, _, _, firstErr := transport.ensurePublishChannel(context.Background())
     if nil != firstErr {
@@ -1561,8 +1556,7 @@ func TestEnsureConsumeChannel_ReopensClosedChannelWithoutDialer(t *testing.T) {
     connection := connectionOwner.Raw()
     defer connectionOwner.CloseWithContext(context.Background())
 
-    transport := NewTransport("melody.amqp.v4.reopen-consume", NewMessageRegistry(), borrowedSource(connection), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.reopen-consume", NewMessageRegistry(), borrowedSource(connection), TransportConfig{})
 
     first, firstGeneration, firstErr := transport.ensureConsumeChannel(context.Background())
     if nil != firstErr {
@@ -1795,7 +1789,7 @@ func TestTransport_BucketedDelaysAvoidHeadOfLineBlocking(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.delay.bucket")
 
-    transport := NewTransport("melody.amqp.v4.delay.bucket", registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport("melody.amqp.v4.delay.bucket", registry, borrowedSource(connection), TransportConfig{
         Prefetch:     bound.Of(2),
         DelayBuckets: []time.Duration{2 * time.Second, 8 * time.Second},
     })
@@ -1988,7 +1982,7 @@ func TestTransport_RequeueThatCannotCarryItsCountersDeadLettersInsteadOfLooping(
     RegisterMessage[testMessage](registry, "amqp.test.uncounted")
 
     queueName := "melody.amqp.v4.uncounted"
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Prefetch:   bound.Of(1),
     })
 
@@ -2250,7 +2244,9 @@ func TestForwardDeliveries_StampsTheGenerationOfItsOwnChannelNotTheTransportCoun
 
     serializer := melodyserializer.NewJsonSerializer()
 
-    transport := NewTransport("melody.amqp.v4.paired-generation", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("no broker in this test") }), TransportConfig{
+    transport := newTestTransport("melody.amqp.v4.paired-generation", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("no broker in this test")
+    }), TransportConfig{
         Serializer: serializer,
     })
 
@@ -2315,8 +2311,9 @@ func TestForwardDeliveries_StampsTheGenerationOfItsOwnChannelNotTheTransportCoun
 }
 
 func TestEnsureConsumeChannel_AnswersTheCachedChannelWithItsOwnGeneration(t *testing.T) {
-    transport := NewTransport("melody.amqp.v4.cached-generation", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("no broker in this test") }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.cached-generation", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("no broker in this test")
+    }), TransportConfig{})
 
     cachedChannel := &amqp091.Channel{}
 
@@ -2358,7 +2355,7 @@ func newWedgeTestTransport(t *testing.T, connection *amqp091.Connection, dialer 
         source = FromDialer(dialer)
     }
 
-    transport := NewTransport("melody.amqp.v4.test.wedge", registry, source, TransportConfig{
+    transport := newTestTransport("melody.amqp.v4.test.wedge", registry, source, TransportConfig{
         CallTimeout:    bound.Of(wedgeWarmupCallTimeout),
         CloseTimeout:   bound.Of(wedgeCloseTimeout),
     })
@@ -2524,7 +2521,7 @@ func TestTransport_AnOwnedConnectionClosesUnderCloseTimeout(t *testing.T) {
     for _, testCase := range cases {
         fake := dialFakeBroker(t)
 
-        transport := NewTransport("melody.amqp.v4.test.close.stretch", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownerOf(fake.connection), nil }), TransportConfig{
+        transport := newTestTransport("melody.amqp.v4.test.close.stretch", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownerOf(fake.connection), nil }), TransportConfig{
             CallTimeout:  bound.Of(testCase.callTimeout),
             CloseTimeout: bound.Of(testCase.closeTimeout),
         })
@@ -2999,8 +2996,7 @@ func TestTransport_CloseChannelsWithinAnswersNothingToCloseAtAZeroBound(t *testi
 func TestTransport_CloseWithContextClosesAnOwnedConnectionUnderACancelledContext(t *testing.T) {
     dsn := amqpDsnOrSkip(t)
 
-    transport := NewTransport("melody.amqp.v4.test.spent.teardown", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.test.spent.teardown", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{})
 
     if _, connectErr := transport.connect(context.Background()); nil != connectErr {
         t.Fatalf("the connection was not opened, so nothing below measures a healthy close: %v", connectErr)
@@ -3025,8 +3021,7 @@ func TestTransport_CloseWithContextClosesAnOwnedConnectionUnderACancelledContext
 func TestTransport_CloseWithContextClosesAnOwnedConnectionUnderASpentDeadline(t *testing.T) {
     dsn := amqpDsnOrSkip(t)
 
-    transport := NewTransport("melody.amqp.v4.test.spent.teardown.deadline", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.test.spent.teardown.deadline", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return ownedDial(dsn) }), TransportConfig{})
 
     if _, connectErr := transport.connect(context.Background()); nil != connectErr {
         t.Fatalf("the connection was not opened, so nothing below measures a healthy close: %v", connectErr)
@@ -3192,7 +3187,7 @@ func TestTransport_SendRoutesThroughTheConfiguredExchangeAndRoutingKey(t *testin
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.message")
 
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Exchange:   exchangeName,
         RoutingKey: "orders",
     })
@@ -3266,8 +3261,9 @@ func TestTransport_CloseWithContextReturnsWithinTheDeadlineWhileTheClientShutdow
     wedge := wedgeAPublishOnAFakeBroker(t)
     wedge.beginClientShutdown(t)
 
-    transport := NewTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("the fake broker is dialed once, by the test") }), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("the fake broker is dialed once, by the test")
+    }), TransportConfig{})
 
     transport.mutex.Lock()
     transport.connection = wedge.connection
@@ -3402,9 +3398,11 @@ func TestTransport_CloseNamesTheWriteLeftBlockedOnAConnectionAnEarlierAbandonCut
     wedge := wedgeAPublishOnAFakeBroker(t)
     wedge.beginClientShutdown(t)
 
-    transport := NewTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("the fake broker is dialed once, by the test") }), TransportConfig{
-        CallTimeout:    bound.Of(200 * time.Millisecond),
-        CloseTimeout:   bound.Of(300 * time.Millisecond),
+    transport := newTestTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("the fake broker is dialed once, by the test")
+    }), TransportConfig{
+        CallTimeout:  bound.Of(200 * time.Millisecond),
+        CloseTimeout: bound.Of(300 * time.Millisecond),
     })
 
     transport.mutex.Lock()
@@ -3496,8 +3494,10 @@ func TestTransport_CloseWithContextReturnsWithinTheDeadlineWhenAnEarlierCutHasNo
     wedge := wedgeAPublishOnAFakeBroker(t)
     wedge.beginUnfreedCut(t, 4*time.Second)
 
-    transport := NewTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, errors.New("the fake broker is dialed once, by the test") }), TransportConfig{
-        CallTimeout:    bound.Of(200 * time.Millisecond),
+    transport := newTestTransport("melody.amqp.v4.test.fake.broker", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+        return nil, errors.New("the fake broker is dialed once, by the test")
+    }), TransportConfig{
+        CallTimeout: bound.Of(200 * time.Millisecond),
     })
 
     transport.mutex.Lock()
@@ -3830,7 +3830,7 @@ func TestTransport_SendReturnsOnACyclicChainFromTheDialer(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "test")
 
-    transport := NewTransport("q", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    transport := newTestTransport("q", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
             return nil, newCyclicChainError()
         }), TransportConfig{
     })
@@ -4008,8 +4008,7 @@ func TestTransport_SendOverAConnectionThatIsGoneIsMarkedUnavailable(t *testing.T
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.unavailable.message")
 
-    transport := NewTransport("melody.amqp.v4.unavailable-mark", registry, borrowedSource(connection), TransportConfig{
-    })
+    transport := newTestTransport("melody.amqp.v4.unavailable-mark", registry, borrowedSource(connection), TransportConfig{})
     defer transport.CloseWithContext(context.Background())
 
     connectionOwner.CloseWithContext(context.Background())
@@ -4134,7 +4133,7 @@ func TestConsumeLoop_AChannelLostAfterLivingTheInitialBackoffReopensAtOnce(t *te
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.reconnect.reset")
 
-    transport := NewTransport("melody.amqp.v4.reconnect.reset", registry, connectionThenDialerSource(connection, func(dialContext context.Context) (*Connection, error) {
+    transport := newTestTransport("melody.amqp.v4.reconnect.reset", registry, connectionThenDialerSource(connection, func(dialContext context.Context) (*Connection, error) {
             dialedAt <- time.Now()
 
             return providerDialer(dialContext)
@@ -4180,7 +4179,7 @@ func openTopologyWith(t *testing.T, connection *amqp091.Connection, queueName st
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.message")
 
-    transport := NewTransport(queueName, registry, borrowedSource(connection), config)
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), config)
     defer transport.CloseWithContext(context.Background())
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -4398,18 +4397,18 @@ func TestResolveDeadLetterQueueArguments_DeclaresOnlyTheCapsSetAndRefusesNamingT
     }
 
     expectPanicNamingField(t, "TransportConfig.DeadLetterMaxLength", func() {
-        NewTransport("orders", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{DeadLetterMaxLength: bound.Of(0)})
+        newTestTransport("orders", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{DeadLetterMaxLength: bound.Of(0)})
     })
 }
 
 func TestNewTransport_DeadLetterIsOnUnlessItsDoorIsSet(t *testing.T) {
     registry := NewMessageRegistry()
 
-    if false == NewTransport("orders", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{}).deadLetter {
+    if false == newTestTransport("orders", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{}).deadLetter {
         t.Fatal("expected the dead-letter topology on with the field left out")
     }
 
-    disabled := NewTransport("orders", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{DeadLetterDisabled: true})
+    disabled := newTestTransport("orders", registry, FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{DeadLetterDisabled: true})
     if true == disabled.deadLetter || false == requeueOnRejectedRepublish(disabled.deadLetter, false) {
         t.Fatal("expected the off door to drop the topology and requeue a rejected republish")
     }
@@ -4422,7 +4421,7 @@ func TestTransport_AClosedTransportCancelsADialInFlight(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.cancel.message")
 
-    transport := NewTransport("melody.amqp.v4.test.cancel", registry, FromDialer(cancellableDialer(started, observed)), TransportConfig{})
+    transport := newTestTransport("melody.amqp.v4.test.cancel", registry, FromDialer(cancellableDialer(started, observed)), TransportConfig{})
 
     sent := make(chan error, 1)
     go func() {
@@ -4459,7 +4458,7 @@ func TestTransport_AClosedTransportCancelsADialInFlight(t *testing.T) {
 }
 
 func TestTransport_ADialerAnsweringNoConnectionAndNoErrorIsRefused(t *testing.T) {
-    transport := NewTransport("melody.amqp.v4.test.nil-dial", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{})
+    transport := newTestTransport("melody.amqp.v4.test.nil-dial", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) { return nil, nil }), TransportConfig{})
     defer transport.CloseWithContext(context.Background())
 
     _, connectErr := transport.connect(context.Background())
@@ -4471,7 +4470,7 @@ func TestTransport_ADialerAnsweringNoConnectionAndNoErrorIsRefused(t *testing.T)
 func TestTransport_AStaticConnectionLostIsTerminal(t *testing.T) {
     fake := dialFakeBroker(t)
 
-    transport := NewTransport("melody.amqp.v4.test.static", NewMessageRegistry(), FromConnection(NewConnection(fake.connection, ConnectionConfig{})), TransportConfig{})
+    transport := newTestTransport("melody.amqp.v4.test.static", NewMessageRegistry(), FromConnection(NewConnection(fake.connection, ConnectionConfig{})), TransportConfig{})
 
     if nil != transport.dialer || true == transport.ownsConnection || false == transport.connectedOnce {
         t.Fatalf("expected a borrowed connection and no dialer, got dialer %v, owns %v", nil != transport.dialer, transport.ownsConnection)
@@ -4488,7 +4487,7 @@ func TestTransport_AStaticConnectionLostIsTerminal(t *testing.T) {
 func TestTransport_ADialerRedials(t *testing.T) {
     var dials atomic.Int64
 
-    transport := NewTransport("melody.amqp.v4.test.redial", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+    transport := newTestTransport("melody.amqp.v4.test.redial", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
         dials.Add(1)
 
         return nil, errors.New("no broker in this test")
@@ -4510,7 +4509,7 @@ func TestTransport_ADialerRedials(t *testing.T) {
 func TestTransport_AConnectionADialerAnsweredBesideItsErrorIsClosed(t *testing.T) {
     fake := dialFakeBroker(t)
 
-    transport := NewTransport("melody.amqp.v4.test.dial-error", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
+    transport := newTestTransport("melody.amqp.v4.test.dial-error", NewMessageRegistry(), FromDialer(func(dialContext context.Context) (*Connection, error) {
         return ownerOf(fake.connection), errors.New("the dialer failed after it connected")
     }), TransportConfig{})
     defer transport.CloseWithContext(context.Background())
@@ -4561,7 +4560,7 @@ func TestTransport_HeadersCrossTheBroker(t *testing.T) {
 
     deleteHeadersTestQueues(t, connection, "melody.amqp.v4.headers.cross")
 
-    transport := NewTransport("melody.amqp.v4.headers.cross", registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1)})
+    transport := newTestTransport("melody.amqp.v4.headers.cross", registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1)})
     defer transport.CloseWithContext(context.Background())
 
     runtimeInstance := newReconnectRuntime(t.Context())
@@ -4605,7 +4604,7 @@ func TestTransport_HeadersSurviveADelayARedeliveryAndADeadLetter(t *testing.T) {
 
     queueName := "melody.amqp.v4.headers.survive"
     deleteHeadersTestQueues(t, connection, queueName)
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1)})
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1)})
     defer transport.CloseWithContext(context.Background())
 
     runtimeInstance := newReconnectRuntime(t.Context())
@@ -4687,7 +4686,7 @@ func TestTransport_AHeaderRefusalIsNotAnOutage(t *testing.T) {
         return nil, errors.New("no broker")
     }
 
-    transport := NewTransport("melody.amqp.v4.headers.refused", registry, FromDialer(dialer), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxCount: bound.Of(1)}})
+    transport := newTestTransport("melody.amqp.v4.headers.refused", registry, FromDialer(dialer), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxCount: bound.Of(1)}})
     defer transport.CloseWithContext(context.Background())
 
     refused := melodymessagebus.NewEnvelope(
@@ -5029,10 +5028,10 @@ func TestNewTransport_RefusesAHeaderNameLengthBeyondTheKeyBehindThePrefix(t *tes
     }
 
     expectPanicNamingField(t, "TransportConfig.Headers.MaxNameLength", func() {
-        NewTransport("melody.amqp.v4.headers.name-ceiling", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxNameLength: bound.Of(HeaderNameMaximumLength + 1)}})
+        newTestTransport("melody.amqp.v4.headers.name-ceiling", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxNameLength: bound.Of(HeaderNameMaximumLength + 1)}})
     })
 
-    transport := NewTransport("melody.amqp.v4.headers.name-ceiling", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxNameLength: bound.Of(HeaderNameMaximumLength)}})
+    transport := newTestTransport("melody.amqp.v4.headers.name-ceiling", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxNameLength: bound.Of(HeaderNameMaximumLength)}})
     if HeaderNameMaximumLength != transport.headerMaxNameLength {
         t.Fatalf("expected the ceiling admitted, got %d", transport.headerMaxNameLength)
     }
@@ -5040,7 +5039,7 @@ func TestNewTransport_RefusesAHeaderNameLengthBeyondTheKeyBehindThePrefix(t *tes
 
 func TestNewTransport_RefusesUnlimitedHeaderLimitsNamingTheField(t *testing.T) {
     expectPanicNamingField(t, "TransportConfig.Headers.MaxBytes", func() {
-        NewTransport("melody.amqp.v4.headers.limits", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxBytes: bound.UnlimitedCount()}})
+        newTestTransport("melody.amqp.v4.headers.limits", NewMessageRegistry(), refusingSource(), TransportConfig{Headers: melodymessagebus.HeaderLimitsConfig{MaxBytes: bound.UnlimitedCount()}})
     })
 }
 
@@ -5060,7 +5059,7 @@ func TestTransport_ReceiveEndedByItsContextHandsItsWithheldDeliveriesToTheNextRe
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.message")
 
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{
         Prefetch: bound.Of(5),
     })
     defer transport.CloseWithContext(context.Background())
@@ -5199,7 +5198,7 @@ func TestTransport_DeclaresTheConfiguredExchangeKindAndQueueSuffixes(t *testing.
 }
 
 func TestNewTransport_ResolvesTheTopologyDefaults(t *testing.T) {
-    transport := NewTransport("melody.amqp.v4.topology.defaults", NewMessageRegistry(), refusingSource(), TransportConfig{})
+    transport := newTestTransport("melody.amqp.v4.topology.defaults", NewMessageRegistry(), refusingSource(), TransportConfig{})
 
     if DefaultExchangeKind != transport.exchangeKind {
         t.Fatalf("expected the default exchange kind, got %q", transport.exchangeKind)
@@ -5216,28 +5215,28 @@ func TestNewTransport_ResolvesTheTopologyDefaults(t *testing.T) {
 
 func TestNewTransport_RefusesATopologyConfigurationNamingTheField(t *testing.T) {
     expectPanicNamingField(t, "TransportConfig.ExchangeKind", func() {
-        NewTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{ExchangeKind: amqp091.ExchangeTopic})
+        newTestTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{ExchangeKind: amqp091.ExchangeTopic})
     })
 
     expectPanicNamingField(t, "TransportConfig.ExchangeKind", func() {
-        NewTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{Exchange: "orders", ExchangeKind: "x-consistent-hash"})
+        newTestTransport("melody.amqp.v4.topology.kind", NewMessageRegistry(), refusingSource(), TransportConfig{Exchange: "orders", ExchangeKind: "x-consistent-hash"})
     })
 
     expectPanicNamingField(t, "TransportConfig.QueueSuffixes.DeadLetterQueue", func() {
-        NewTransport("melody.amqp.v4.topology.suffix", NewMessageRegistry(), refusingSource(), TransportConfig{QueueSuffixes: QueueSuffixConfig{DeadLetterQueue: ".delay"}})
+        newTestTransport("melody.amqp.v4.topology.suffix", NewMessageRegistry(), refusingSource(), TransportConfig{QueueSuffixes: QueueSuffixConfig{DeadLetterQueue: ".delay"}})
     })
 
     expectPanicNamingField(t, "TransportConfig.RepublishAttempts", func() {
-        NewTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.Of(0)})
+        newTestTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.Of(0)})
     })
 
     expectPanicNamingField(t, "TransportConfig.RepublishAttempts", func() {
-        NewTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.UnlimitedCount()})
+        newTestTransport("melody.amqp.v4.topology.attempts", NewMessageRegistry(), refusingSource(), TransportConfig{RepublishAttempts: bound.UnlimitedCount()})
     })
 }
 
 func TestTransport_RefusesANilRuntimeAtEveryDoor(t *testing.T) {
-    transport := NewTransport("melody.amqp.v4.nil-runtime", NewMessageRegistry(), refusingSource(), TransportConfig{})
+    transport := newTestTransport("melody.amqp.v4.nil-runtime", NewMessageRegistry(), refusingSource(), TransportConfig{})
     envelopeInstance := melodymessagebus.NewEnvelope(testMessage{Id: 1}, nil)
 
     expectErrorNamingDoor := func(door string, refusal error) {
@@ -5261,16 +5260,16 @@ func TestTransport_AnAbsentConfirmationTimeoutIsTheCallTimeout(t *testing.T) {
     config := newTestTransportConfig()
     config.CallTimeout = bound.Of(3 * time.Second)
 
-    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); 3*time.Second != instance.confirmationTimeout {
+    if instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), config); 3*time.Second != instance.confirmationTimeout {
         t.Fatalf("expected the call timeout 3s, got %s", instance.confirmationTimeout)
     }
 
-    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig()); 30*time.Second != instance.confirmationTimeout {
+    if instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), newTestTransportConfig()); 30*time.Second != instance.confirmationTimeout {
         t.Fatalf("expected the default call timeout 30s, got %s", instance.confirmationTimeout)
     }
 
     config.ConfirmationTimeout = bound.Of(time.Second)
-    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); time.Second != instance.confirmationTimeout || 3*time.Second != instance.callTimeout {
+    if instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), config); time.Second != instance.confirmationTimeout || 3*time.Second != instance.callTimeout {
         t.Fatalf("expected the given 1s beside the call timeout 3s, got %s / %s", instance.confirmationTimeout, instance.callTimeout)
     }
 }
@@ -5281,7 +5280,7 @@ func TestNewTransport_RefusesAConfirmationTimeoutBelowItsMinimumByName(t *testin
         config.ConfirmationTimeout = refused
 
         expectPanicNamingField(t, "TransportConfig.ConfirmationTimeout", func() {
-            NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+            newTestTransport("orders", NewMessageRegistry(), refusingSource(), config)
         })
     }
 }
@@ -5292,11 +5291,11 @@ func TestNewTransport_RefusesAConfirmationTimeoutAboveTheCallTimeoutByName(t *te
     config.ConfirmationTimeout = bound.Of(2*time.Second + time.Millisecond)
 
     expectPanicNamingField(t, "TransportConfig.ConfirmationTimeout", func() {
-        NewTransport("orders", NewMessageRegistry(), refusingSource(), config)
+        newTestTransport("orders", NewMessageRegistry(), refusingSource(), config)
     })
 
     config.ConfirmationTimeout = bound.Of(2 * time.Second)
-    if instance := NewTransport("orders", NewMessageRegistry(), refusingSource(), config); 2*time.Second != instance.confirmationTimeout {
+    if instance := newTestTransport("orders", NewMessageRegistry(), refusingSource(), config); 2*time.Second != instance.confirmationTimeout {
         t.Fatalf("expected a confirmation timeout equal to the call timeout admitted, got %s", instance.confirmationTimeout)
     }
 }
@@ -5373,7 +5372,7 @@ func TestTransport_ASendWhoseChannelOpenIsNotAnsweredEndsWithinTheCallTimeout(t 
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.channel-open.message")
 
-    transport := NewTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(500 * time.Millisecond)})
+    transport := newTestTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(500 * time.Millisecond)})
 
     gated.HoldReplies()
     time.AfterFunc(5*time.Second, gated.ReleaseReplies)
@@ -5397,7 +5396,7 @@ func TestTransport_AChannelOpenEndsWithTheCallersContext(t *testing.T) {
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.channel-open.message")
 
-    transport := NewTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(time.Minute)})
+    transport := newTestTransport("melody.amqp.v4.test.channel-open", registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(time.Minute)})
 
     gated.HoldReplies()
     time.AfterFunc(5*time.Second, gated.ReleaseReplies)
@@ -5421,7 +5420,7 @@ func TestTransport_ASurplusChannelIsClosedWithinTheCallTimeoutOfABrokerThatStopp
     connection, gated := dialGated(t, dsn)
     defer gated.ReleaseReplies()
 
-    transport := NewTransport("amqp.test.surplus", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(200 * time.Millisecond), DeadLetterDisabled: true})
+    transport := newTestTransport("amqp.test.surplus", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(200 * time.Millisecond), DeadLetterDisabled: true})
     defer transport.CloseWithContext(context.Background())
 
     channel, channelErr := connection.Channel()
@@ -5449,7 +5448,7 @@ func TestTransport_OneChannelOpenIsLeftPendingPerConnectionAndTheNextSendsAreRef
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.channel-open-pending.message")
 
-    transport := NewTransport(queue, registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
+    transport := newTestTransport(queue, registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
     defer transport.CloseWithContext(context.Background())
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -5522,7 +5521,7 @@ func TestTransport_APendingChannelOpenNoLongerRefusesOnceItsConnectionClosed(t *
     connection, gated := dialGated(t, dsn)
     defer gated.ReleaseReplies()
 
-    transport := NewTransport("melody.amqp.v4.test.channel-open-closed", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
+    transport := newTestTransport("melody.amqp.v4.test.channel-open-closed", NewMessageRegistry(), borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
     defer transport.CloseWithContext(context.Background())
 
     gated.HoldReplies()
@@ -5575,7 +5574,7 @@ func TestTransport_AnUnansweredConsumeOrCancelEndsAtTheCallTimeoutAndResetsTheCh
     t.Cleanup(func() { startConsumer, cancelConsumer = previousStart, previousCancel })
 
     for _, call := range []string{"consume", "cancel"} {
-        transport := NewTransport("melody.amqp.v4.consumer-bound", NewMessageRegistry(), borrowedSource(connectionOwner.Raw()), TransportConfig{
+        transport := newTestTransport("melody.amqp.v4.consumer-bound", NewMessageRegistry(), borrowedSource(connectionOwner.Raw()), TransportConfig{
             CallTimeout: bound.Of(100 * time.Millisecond),
         })
 

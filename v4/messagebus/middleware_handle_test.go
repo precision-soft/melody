@@ -16,7 +16,7 @@ import (
 func TestHandle_NoHandlerIsRefusedByDefault(t *testing.T) {
     locator := NewHandlerLocator()
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     if _, dispatchErr := bus.Dispatch(newTestRuntime(), taskCreated{TaskId: 1}, messagebuscontract.DispatchOptions{}); nil == dispatchErr {
         t.Fatalf("expected the default middleware to refuse an unhandled message: on the consume path a pass-through is Acked and the message is drained")
@@ -31,6 +31,7 @@ func TestHandle_AllowMissingHandlerPassesUnhandledMessageThrough(t *testing.T) {
         []messagebuscontract.Middleware{
             NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{AllowMissingHandler: true}),
         },
+        ManagerConfig{},
     )
 
     if _, dispatchErr := bus.Dispatch(newTestRuntime(), taskCreated{TaskId: 1}, messagebuscontract.DispatchOptions{}); nil != dispatchErr {

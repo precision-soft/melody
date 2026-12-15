@@ -28,7 +28,7 @@ func TestBuilder_AddFirewall_WithoutADoorCompilesWithoutOne(t *testing.T) {
         openFirewallConfig(),
     )
 
-    compiledConfiguration := builder.BuildAndCompile()
+    compiledConfiguration := builder.MustBuild()
     if nil == compiledConfiguration {
         t.Fatalf("expected compiled configuration")
     }
@@ -61,7 +61,7 @@ func TestBuilder_AddFirewall_CarriesItsDoors(t *testing.T) {
         },
     )
 
-    firewall := builder.BuildAndCompile().Firewalls()[0]
+    firewall := builder.MustBuild().Firewalls()[0]
     if "/login" != firewall.LoginPath() || "/logout" != firewall.LogoutPath() {
         t.Fatalf("expected the login configuration carried, got %q and %q", firewall.LoginPath(), firewall.LogoutPath())
     }
@@ -90,7 +90,7 @@ func TestBuilder_RoleHierarchy_AutoUpgradesRoleVoterToRoleHierarchyVoter(t *test
         openFirewallConfig(),
     )
 
-    compiled := builder.BuildAndCompile()
+    compiled := builder.MustBuild()
     if nil == compiled {
         t.Fatalf("expected compiled configuration")
     }
@@ -155,7 +155,7 @@ func TestBuilder_ZeroValueOverrideInheritsGlobalAccessControl(t *testing.T) {
         openFirewallConfig(),
     )
 
-    compiled := builder.BuildAndCompile()
+    compiled := builder.MustBuild()
     if nil == compiled {
         t.Fatalf("expected a compiled configuration")
     }
@@ -307,7 +307,7 @@ func TestFirewallOverride_GlobalAccessControlDisabledEnforcesOnlyTheFirewallsOwn
         },
     )
 
-    firewall := builder.BuildAndCompile().Firewalls()[0]
+    firewall := builder.MustBuild().Firewalls()[0]
     if attributes, _ := firewall.AccessControl().Match("/admin"); 1 != len(attributes) || securitycontract.AttributePublicAccess != attributes[0] {
         t.Fatalf("expected the firewall to leave the global /admin rule out, but it inherited it: %v", attributes)
     }
@@ -373,10 +373,10 @@ func TestBuilder_RefusesAnUnavailableRetryAfterOutsideItsRule(t *testing.T) {
                 NewBuilder().AddFirewall("api", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Override: override})
             })
 
-            _, globalErr := Compile(Configuration{global: GlobalConfig{UnavailableRetryAfter: value}})
+            _, globalErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{UnavailableRetryAfter: value}})
             expectErrorField(t, globalErr, "GlobalConfig.UnavailableRetryAfter", "")
 
-            _, overrideErr := Compile(Configuration{
+            _, overrideErr := compileConfiguration(declaredConfiguration{
                 firewalls: []firewallDeclaration{
                     {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: override}},
                 },
@@ -392,7 +392,7 @@ func TestBuilder_RefusesAnUnavailableRetryAfterOutsideItsRule(t *testing.T) {
         NewBuilder().
             SetGlobal(GlobalConfig{UnavailableRetryAfter: bound.Of(admitted)}).
             AddFirewall("api", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Override: override}).
-            BuildAndCompile()
+            MustBuild()
     }
 }
 
@@ -494,7 +494,7 @@ func TestAddFirewall_Csrf_TokenPathMeteredOrDeclaredUnmetered_Accepted(t *testin
             builder := NewBuilder()
             builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
 
-            doors := builder.BuildAndCompile().Firewalls()[0].Doors()
+            doors := builder.MustBuild().Firewalls()[0].Doors()
             if 0 == len(doors) || "/csrf-token" != doors[len(doors)-1].Path {
                 t.Fatalf("expected the firewall compiled with its token door, got %+v", doors)
             }

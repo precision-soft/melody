@@ -56,7 +56,7 @@ func TestFileServer_Filesystem_ServesFile(t *testing.T) {
         ),
     )
 
-    statusCode, headers, body, served := server.Serve(
+    statusCode, headers, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -103,7 +103,7 @@ func TestFileServer_Embedded_ServesFile(t *testing.T) {
         ),
     )
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -147,7 +147,7 @@ func TestFileServer_ExplicitZeroCacheMaxAge_IsHonouredAsAlwaysRevalidate(t *test
         ),
     )
 
-    statusCode, headers, _, served := server.Serve(
+    statusCode, headers, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -179,7 +179,7 @@ func TestFileServer_AbsentCacheMaxAge_TakesTheDefault(t *testing.T) {
 
     server := NewFileServer(Config{Mode: ModeEmbedded, FileSystem: fs})
 
-    _, headers, _, served := server.Serve(
+    _, headers, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -203,7 +203,7 @@ func TestFileServer_CacheDisabledSendsNoValidator(t *testing.T) {
 
     server := NewFileServer(Config{Mode: ModeEmbedded, FileSystem: fs, CacheDisabled: true})
 
-    _, headers, _, served := server.Serve(
+    _, headers, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -248,7 +248,7 @@ func newMarkedPrivateTestRequest(t *testing.T) httpcontract.Request {
 func TestFileServer_AMarkedRequestIsAnsweredPrivate(t *testing.T) {
     server, _ := newPrivateMarkTestFileServer(t, Config{})
 
-    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
+    _, headers, _, served := serveTuple(server, newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
     if false == served {
         t.Fatalf("expected served")
     }
@@ -257,7 +257,7 @@ func TestFileServer_AMarkedRequestIsAnsweredPrivate(t *testing.T) {
         t.Fatalf("expected the marked request answered private, got %q", headers.Get("Cache-Control"))
     }
 
-    _, readerHeaders, bodyReader, readerServed := server.ServeReader(newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
+    _, readerHeaders, bodyReader, readerServed := serveReaderTuple(server, newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
     if false == readerServed {
         t.Fatalf("expected the reader served")
     }
@@ -273,7 +273,7 @@ func TestFileServer_AMarkedRequestIsAnsweredPrivate(t *testing.T) {
 func TestFileServer_AnUnmarkedRequestStaysPublic(t *testing.T) {
     server, _ := newPrivateMarkTestFileServer(t, Config{})
 
-    _, headers, _, served := server.Serve(
+    _, headers, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -290,16 +290,16 @@ func TestFileServer_AMarkedNotModifiedAnswerIsPrivate(t *testing.T) {
     server, modifiedAt := newPrivateMarkTestFileServer(t, Config{})
 
     request := newMarkedPrivateTestRequest(t)
-    request.HttpRequest().Header.Set("If-None-Match", GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false))
+    request.HttpRequest().Header.Set("If-None-Match", generateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false))
 
     for _, serve := range []func() (int, http.Header){
         func() (int, http.Header) {
-            statusCode, headers, _, _ := server.Serve(request, ServeOptions{Logger: logging.NewNopLogger()})
+            statusCode, headers, _, _ := serveTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
             return statusCode, headers
         },
         func() (int, http.Header) {
-            statusCode, headers, _, _ := server.ServeReader(request, ServeOptions{Logger: logging.NewNopLogger()})
+            statusCode, headers, _, _ := serveReaderTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
             return statusCode, headers
         },
@@ -318,7 +318,7 @@ func TestFileServer_AMarkedNotModifiedAnswerIsPrivate(t *testing.T) {
 func TestFileServer_AMarkedRequestWithTheCacheDisabledIsStillAnsweredPrivate(t *testing.T) {
     server, _ := newPrivateMarkTestFileServer(t, Config{CacheDisabled: true})
 
-    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
+    _, headers, _, served := serveTuple(server, newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
     if false == served {
         t.Fatalf("expected served")
     }
@@ -329,7 +329,7 @@ func TestFileServer_AMarkedRequestWithTheCacheDisabledIsStillAnsweredPrivate(t *
 
     doorServer, _ := newPrivateMarkTestFileServer(t, Config{CacheDisabled: true, PrivateMarkIgnored: true})
 
-    _, doorHeaders, _, doorServed := doorServer.Serve(newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
+    _, doorHeaders, _, doorServed := serveTuple(doorServer, newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
     if false == doorServed {
         t.Fatalf("expected served")
     }
@@ -342,7 +342,7 @@ func TestFileServer_AMarkedRequestWithTheCacheDisabledIsStillAnsweredPrivate(t *
 func TestFileServer_PrivateMarkIgnoredAnswersAMarkedRequestPublic(t *testing.T) {
     server, _ := newPrivateMarkTestFileServer(t, Config{PrivateMarkIgnored: true})
 
-    _, headers, _, served := server.Serve(newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
+    _, headers, _, served := serveTuple(server, newMarkedPrivateTestRequest(t), ServeOptions{Logger: logging.NewNopLogger()})
     if false == served {
         t.Fatalf("expected served")
     }
@@ -413,7 +413,7 @@ func TestFileServer_Head_ReturnsNoBodyAndSetsContentLength(t *testing.T) {
         ),
     )
 
-    statusCode, headers, body, served := server.Serve(
+    statusCode, headers, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodHead, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -466,7 +466,7 @@ func TestFileServer_IfModifiedSince_SubSecondModTime_ReturnsNotModified(t *testi
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-Modified-Since", modifiedAt.Truncate(time.Second).Format(http.TimeFormat))
 
-    statusCode, _, _, served := server.Serve(
+    statusCode, _, _, served := serveTuple(server,
         request,
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -508,7 +508,7 @@ func TestFileServer_IfNoneMatch_ReturnsNotModified(t *testing.T) {
         ),
     )
 
-    firstStatusCode, firstHeaders, _, firstServed := server.Serve(
+    firstStatusCode, firstHeaders, _, firstServed := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -529,7 +529,7 @@ func TestFileServer_IfNoneMatch_ReturnsNotModified(t *testing.T) {
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-None-Match", etag)
 
-    statusCode, _, _, served := server.Serve(
+    statusCode, _, _, served := serveTuple(server,
         request,
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -568,7 +568,7 @@ func TestFileServer_StripPrefix_ServesFileWhenPrefixMatches(t *testing.T) {
         ),
     )
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -611,7 +611,7 @@ func TestFileServer_StripPrefix_RejectsWhenPrefixMismatch(t *testing.T) {
         ),
     )
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -646,7 +646,7 @@ func TestFileServer_ServesIndexFileForRootPath(t *testing.T) {
         ),
     )
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -685,7 +685,7 @@ func TestFileServer_ReturnsNotServedForMissingFile(t *testing.T) {
         ),
     )
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/nonexistent.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -735,7 +735,7 @@ func TestFileServer_Embedded_StripPrefixCannotEscapeThePublicDirectory(t *testin
         "http://example.com/static/../templates/admin.html",
         "http://example.com/static/./../secret.txt",
     } {
-        _, _, body, served := server.Serve(
+        _, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -745,7 +745,7 @@ func TestFileServer_Embedded_StripPrefixCannotEscapeThePublicDirectory(t *testin
         }
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -780,7 +780,7 @@ func TestFileServer_Filesystem_DoesNotResolveAWhitespacePaddedPath(t *testing.T)
         ),
     )
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/%20app.css"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -789,7 +789,7 @@ func TestFileServer_Filesystem_DoesNotResolveAWhitespacePaddedPath(t *testing.T)
         t.Fatalf("expected the padded spelling not to be served, got status=%d body=%q", statusCode, string(body))
     }
 
-    _, _, controlBody, controlServed := server.Serve(
+    _, _, controlBody, controlServed := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/app.css"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -835,7 +835,7 @@ func TestFileServer_Embedded_RefusesANonCanonicalPath(t *testing.T) {
         "http://example.com/internal/secret.json/",
         "http://example.com//internal/secret.json",
     } {
-        _, _, body, served := server.Serve(
+        _, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -845,7 +845,7 @@ func TestFileServer_Embedded_RefusesANonCanonicalPath(t *testing.T) {
         }
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/internal/secret.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -890,7 +890,7 @@ func TestFileServer_Filesystem_RefusesANonCanonicalPath(t *testing.T) {
         "http://example.com/./internal/secret.json",
         "http://example.com/internal/secret.json/",
     } {
-        _, _, body, served := server.Serve(
+        _, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -900,7 +900,7 @@ func TestFileServer_Filesystem_RefusesANonCanonicalPath(t *testing.T) {
         }
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/internal/secret.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -935,7 +935,7 @@ func TestFileServer_StripPrefix_ResolvesTheFileFromTheSpellingTheRouterRoutes(t 
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/private%2Fsecret.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -944,7 +944,7 @@ func TestFileServer_StripPrefix_ResolvesTheFileFromTheSpellingTheRouterRoutes(t 
         t.Fatalf("expected the encoded separator not to reach the file beneath it, got body %q", string(body))
     }
 
-    _, _, body, served = server.Serve(
+    _, _, body, served = serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/private%2Fsecret.txt{"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -953,7 +953,7 @@ func TestFileServer_StripPrefix_ResolvesTheFileFromTheSpellingTheRouterRoutes(t 
         t.Fatalf("expected the encoded separator beside a byte the escaped path does not keep not to reach the file beneath it, got body %q", string(body))
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/private/secret.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -962,7 +962,7 @@ func TestFileServer_StripPrefix_ResolvesTheFileFromTheSpellingTheRouterRoutes(t 
         t.Fatalf("expected the plain spelling to stay reachable, got served=%v status=%d body=%q", served, statusCode, string(body))
     }
 
-    statusCode, _, body, served = server.Serve(
+    statusCode, _, body, served = serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/caf%C3%A9.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1009,7 +1009,7 @@ func TestFileServer_StripPrefix_RefusesANonCanonicalPath(t *testing.T) {
         "http://example.com/static/./a.txt",
         "http://example.com/static/a.txt/",
     } {
-        _, _, body, served := server.Serve(
+        _, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1019,7 +1019,7 @@ func TestFileServer_StripPrefix_RefusesANonCanonicalPath(t *testing.T) {
         }
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1028,7 +1028,7 @@ func TestFileServer_StripPrefix_RefusesANonCanonicalPath(t *testing.T) {
         t.Fatalf("expected the canonical spelling to stay reachable, got served=%v status=%d body=%q", served, statusCode, string(body))
     }
 
-    rootStatusCode, _, rootBody, rootServed := server.Serve(
+    rootStatusCode, _, rootBody, rootServed := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1044,7 +1044,7 @@ func TestFileServer_ServesTheIndexFileForTheMountRoot(t *testing.T) {
     for _, requestPath := range []string{
         "http://example.com/",
     } {
-        statusCode, _, body, served := server.Serve(
+        statusCode, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1064,7 +1064,7 @@ func TestFileServer_RefusesTheSpellingsThatFoldIntoTheRoot(t *testing.T) {
         "http://example.com//",
         "http://example.com/open/..",
     } {
-        _, _, _, served := server.Serve(
+        _, _, _, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1078,7 +1078,7 @@ func TestFileServer_RefusesTheSpellingsThatFoldIntoTheRoot(t *testing.T) {
 func TestFileServer_ServeReaderRefusesTheSpellingsThatFoldIntoTheRoot(t *testing.T) {
     server := newFoldingRootTestFileServer()
 
-    statusCode, _, bodyReader, served := server.ServeReader(
+    statusCode, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/open/.."),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1153,7 +1153,7 @@ func TestFileServer_Embedded_RefusesADotPrefixedPathElement(t *testing.T) {
         "http://example.com/.git/config",
         "http://example.com/assets/.htpasswd",
     } {
-        _, headers, body, served := server.Serve(
+        _, headers, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1163,7 +1163,7 @@ func TestFileServer_Embedded_RefusesADotPrefixedPathElement(t *testing.T) {
         }
     }
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1202,7 +1202,7 @@ func TestFileServer_Filesystem_RefusesADotPrefixedPathElement(t *testing.T) {
         ),
     )
 
-    _, headers, body, served := server.Serve(
+    _, headers, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/.env"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1211,7 +1211,7 @@ func TestFileServer_Filesystem_RefusesADotPrefixedPathElement(t *testing.T) {
         t.Fatalf("expected the dotfile not to be served, got body %q and cache-control %q", string(body), headers.Get("Cache-Control"))
     }
 
-    statusCode, _, controlBody, controlServed := server.Serve(
+    statusCode, _, controlBody, controlServed := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1253,7 +1253,7 @@ func TestFileServer_AnswersOnlyRetrievalMethods(t *testing.T) {
         http.MethodDelete,
         http.MethodOptions,
     } {
-        _, _, body, served := server.Serve(
+        _, _, body, served := serveTuple(server,
             testhelper.NewHttpTestRequest(method, "http://example.com/a.txt"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1262,7 +1262,7 @@ func TestFileServer_AnswersOnlyRetrievalMethods(t *testing.T) {
             t.Fatalf("expected %s not to be answered from the public directory, got body %q", method, string(body))
         }
 
-        _, _, bodyReader, readerServed := server.ServeReader(
+        _, _, bodyReader, readerServed := serveReaderTuple(server,
             testhelper.NewHttpTestRequest(method, "http://example.com/a.txt"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1280,7 +1280,7 @@ func TestFileServer_AnswersOnlyRetrievalMethods(t *testing.T) {
         http.MethodGet,
         http.MethodHead,
     } {
-        statusCode, _, _, served := server.Serve(
+        statusCode, _, _, served := serveTuple(server,
             testhelper.NewHttpTestRequest(method, "http://example.com/a.txt"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1323,7 +1323,7 @@ func TestFileServer_IgnoresIfModifiedSinceWhenIfNoneMatchIsPresent(t *testing.T)
     request.HttpRequest().Header.Set("If-None-Match", "\"0-0\"")
     request.HttpRequest().Header.Set("If-Modified-Since", modifiedAt.Format(http.TimeFormat))
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         request,
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1373,7 +1373,7 @@ func TestFileServer_AcceptsEveryHttpDateFormatForIfModifiedSince(t *testing.T) {
         request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
         request.HttpRequest().Header.Set("If-Modified-Since", modifiedAt.Format(layout))
 
-        statusCode, _, _, served := server.Serve(
+        statusCode, _, _, served := serveTuple(server,
             request,
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1435,7 +1435,7 @@ func TestFileServer_ServeReader_LogsTheRefusedResolution(t *testing.T) {
     } {
         output := &bytes.Buffer{}
 
-        _, _, bodyReader, served := server.ServeReader(
+        _, _, bodyReader, served := serveReaderTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, expectation.requestPath),
             ServeOptions{Logger: logging.NewJsonLogger(output, logging.JsonLoggerConfig{MinLevel: loggingcontract.LevelDebug})},
         )
@@ -1469,7 +1469,7 @@ func TestFileServer_ServeReader_CutsTheRequestPathInTheRefusedResolutionRecords(
     } {
         output := &bytes.Buffer{}
 
-        _, _, bodyReader, served := server.ServeReader(
+        _, _, bodyReader, served := serveReaderTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewJsonLogger(output, logging.JsonLoggerConfig{MinLevel: loggingcontract.LevelDebug})},
         )
@@ -1512,7 +1512,7 @@ func TestFileServer_ADirectoryUrlTheRouterServesIsAMissLoggedAtDebug(t *testing.
     for _, minimumLevel := range []loggingcontract.Level{loggingcontract.LevelInfo, loggingcontract.LevelDebug} {
         output := &bytes.Buffer{}
 
-        _, _, bodyReader, served := server.ServeReader(
+        _, _, bodyReader, served := serveReaderTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/blog/"),
             ServeOptions{Logger: logging.NewJsonLogger(output, logging.JsonLoggerConfig{MinLevel: minimumLevel})},
         )
@@ -1571,7 +1571,7 @@ func TestFileServer_Embedded_RetrievesTheAllowedDotPrefixOnly(t *testing.T) {
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/.well-known/acme-challenge/token"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1589,7 +1589,7 @@ func TestFileServer_Embedded_RetrievesTheAllowedDotPrefixOnly(t *testing.T) {
         "http://example.com/.well-known/.env",
         "http://example.com/assets/.well-known/token",
     } {
-        _, _, refusedBody, refusedServed := server.Serve(
+        _, _, refusedBody, refusedServed := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -1599,7 +1599,7 @@ func TestFileServer_Embedded_RetrievesTheAllowedDotPrefixOnly(t *testing.T) {
         }
     }
 
-    config.AllowedDotPrefixList = []string{}
+    config.AllowedDotPrefixes = []string{}
 
     clearedServer := NewFileServer(
         newTestSource(
@@ -1609,7 +1609,7 @@ func TestFileServer_Embedded_RetrievesTheAllowedDotPrefixOnly(t *testing.T) {
         ),
     )
 
-    _, _, _, servedAfterClearing := clearedServer.Serve(
+    _, _, _, servedAfterClearing := serveTuple(clearedServer,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/.well-known/acme-challenge/token"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1638,7 +1638,7 @@ func TestFileServer_Embedded_TheAllowAllEntryServesANestedDotPrefixedPath(t *tes
         3600,
         false,
     )
-    config.AllowedDotPrefixList = []string{AllowedDotPrefixAll}
+    config.AllowedDotPrefixes = []string{AllowedDotPrefixAll}
 
     server := NewFileServer(
         newTestSource(
@@ -1648,7 +1648,7 @@ func TestFileServer_Embedded_TheAllowAllEntryServesANestedDotPrefixedPath(t *tes
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/assets/.well-known/token"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1683,7 +1683,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedWithoutReadingTheDisk(t *testing
         false,
     )
 
-    config.ExcludedPathList = []string{"/private"}
+    config.ExcludedPaths = []string{"/private"}
 
     server := NewFileServer(
         newTestSource(
@@ -1693,7 +1693,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedWithoutReadingTheDisk(t *testing
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/private/report.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1702,7 +1702,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedWithoutReadingTheDisk(t *testing
         t.Fatalf("expected the excluded prefix to be declined so the rest of the chain answers, got body %q", string(body))
     }
 
-    statusCode, _, publicBody, publicServed := server.Serve(
+    statusCode, _, publicBody, publicServed := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1745,7 +1745,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedByTheStreamingResolution(t *test
         false,
     )
 
-    config.ExcludedPathList = []string{"/private"}
+    config.ExcludedPaths = []string{"/private"}
 
     server := NewFileServer(
         newTestSource(
@@ -1755,7 +1755,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedByTheStreamingResolution(t *test
         ),
     )
 
-    _, _, reader, served := server.ServeReader(
+    _, _, reader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/private/report.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1766,7 +1766,7 @@ func TestFileServer_ExcludedPathPrefixIsDeclinedByTheStreamingResolution(t *test
         t.Fatalf("expected the streaming resolution to decline the excluded prefix as well")
     }
 
-    _, _, openReader, openServed := server.ServeReader(
+    _, _, openReader, openServed := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/open.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1799,7 +1799,7 @@ func TestFileServer_ExcludedPathPrefixIsComparedBeforeTheStripPrefixIsRemoved(t 
         false,
     )
 
-    config.ExcludedPathList = []string{"/static/private"}
+    config.ExcludedPaths = []string{"/static/private"}
 
     server := NewFileServer(
         newTestSource(
@@ -1809,7 +1809,7 @@ func TestFileServer_ExcludedPathPrefixIsComparedBeforeTheStripPrefixIsRemoved(t 
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/private/report.json"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1842,7 +1842,7 @@ func TestFileServer_ExcludedPathListDefaultsToExcludingNothing(t *testing.T) {
         ),
     )
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/index.html"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -1985,11 +1985,11 @@ func TestFileServer_RootDoesNotServeAnExcludedIndexFile(t *testing.T) {
         0,
         false,
     )
-    config.ExcludedPathList = []string{"/index.html"}
+    config.ExcludedPaths = []string{"/index.html"}
 
     server := NewFileServer(newTestSource(config, "", fs))
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2020,11 +2020,11 @@ func TestFileServer_RootStillServesTheIndexFileWhenNotExcluded(t *testing.T) {
         0,
         false,
     )
-    config.ExcludedPathList = []string{"/admin/"}
+    config.ExcludedPaths = []string{"/admin/"}
 
     server := NewFileServer(newTestSource(config, "", fs))
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2160,7 +2160,7 @@ func TestNewFileServer_AnUnnamedPublicDirectoryDefaultsToPublic(t *testing.T) {
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2254,7 +2254,7 @@ func TestFileServer_ServeReader_ANilRequestIsRefusedAndRecorded(t *testing.T) {
         ),
     )
 
-    statusCode, headers, bodyReader, served := server.ServeReader(nil, ServeOptions{Logger: logger})
+    statusCode, headers, bodyReader, served := serveReaderTuple(server, nil, ServeOptions{Logger: logger})
 
     if true == served {
         t.Fatalf("expected a nil request not to be served")
@@ -2288,7 +2288,7 @@ func TestFileServer_Serve_ANilRequestIsRefusedAndRecorded(t *testing.T) {
         ),
     )
 
-    statusCode, headers, body, served := server.Serve(nil, ServeOptions{Logger: logger})
+    statusCode, headers, body, served := serveTuple(server, nil, ServeOptions{Logger: logger})
 
     if true == served {
         t.Fatalf("expected a nil request not to be served")
@@ -2362,7 +2362,7 @@ func TestFileServer_ServeReader_HeadAnswersTheLengthWithoutABodyAndClosesTheFile
         ),
     )
 
-    statusCode, headers, bodyReader, served := server.ServeReader(
+    statusCode, headers, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodHead, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2416,12 +2416,12 @@ func TestFileServer_ServeReader_ANotModifiedAnswerCarriesNoBody(t *testing.T) {
         ),
     )
 
-    etag := GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
+    etag := generateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
 
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-None-Match", etag)
 
-    statusCode, headers, bodyReader, served := server.ServeReader(request, ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, bodyReader, served := serveReaderTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
     if false == served {
         t.Fatalf("expected the conditional request to be answered")
@@ -2470,7 +2470,7 @@ func TestFileServer_TheResolutionAlwaysHandsBackAHeaderMap(t *testing.T) {
         ),
     )
 
-    etag := GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
+    etag := generateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
 
     conditional := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     conditional.HttpRequest().Header.Set("If-None-Match", etag)
@@ -2573,7 +2573,7 @@ func TestFileServer_Serve_AnIndexFileThatLeavesThePublicDirectoryIsRefused(t *te
         ),
     )
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/"),
         ServeOptions{Logger: logger},
     )
@@ -2636,7 +2636,7 @@ func TestFileServer_Serve_AFileThatCannotBeDescribedIsNotServed(t *testing.T) {
         fileSystem: fileSystem,
     }
 
-    statusCode, _, _, served := server.Serve(
+    statusCode, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2697,7 +2697,7 @@ func TestFileServer_Serve_ADirectoryIsNotServed(t *testing.T) {
         ),
     )
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/assets"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2760,7 +2760,7 @@ func TestFileServer_Serve_AFileThatCannotBeReadAnswersInternalServerError(t *tes
         fileSystem: &readFailingFileSystem{readErr: errors.New("read refused")},
     }
 
-    statusCode, headers, body, served := server.Serve(
+    statusCode, headers, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2799,7 +2799,7 @@ func TestFileServer_ServeReader_StripPrefixServesTheFileBeneathTheMount(t *testi
         ),
     )
 
-    statusCode, _, bodyReader, served := server.ServeReader(
+    statusCode, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2845,7 +2845,7 @@ func TestFileServer_ServeReader_TheMountPointAloneResolvesToTheIndexFile(t *test
         ),
     )
 
-    statusCode, _, bodyReader, served := server.ServeReader(
+    statusCode, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -2893,7 +2893,7 @@ func TestFileServer_ServeReader_APathOutsideTheMountIsDeclined(t *testing.T) {
         ),
     )
 
-    _, _, bodyReader, served := server.ServeReader(
+    _, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/elsewhere/a.txt"),
         ServeOptions{Logger: logger},
     )
@@ -2934,7 +2934,7 @@ func TestFileServer_ServeReader_AMountWithoutATrailingSlashDoesNotMatchALongerSe
         ),
     )
 
-    _, _, bodyReader, served := server.ServeReader(
+    _, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/staticky/a.txt"),
         ServeOptions{Logger: logger},
     )
@@ -2973,7 +2973,7 @@ func TestFileServer_ServeReader_TheEmbeddedPublicDirectoryIsJoinedOntoThePath(t 
         ),
     )
 
-    statusCode, _, bodyReader, served := server.ServeReader(
+    statusCode, _, bodyReader, served := serveReaderTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -3039,7 +3039,7 @@ func TestFileServer_ServeReader_ACachedAnswerCarriesTheTagTheDateAndTheCacheCont
         t.Fatalf("expected 200, got %d", statusCode)
     }
 
-    expectedEtag := GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
+    expectedEtag := generateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false)
     if expectedEtag != headers.Get("ETag") {
         t.Fatalf("expected the entity tag %q, got %q", expectedEtag, headers.Get("ETag"))
     }
@@ -3082,7 +3082,7 @@ func TestFileServer_ServeReader_AMatchingTagAnswersNotModifiedAndClosesTheFile(t
     )
 
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
-    request.HttpRequest().Header.Set("If-None-Match", GenerateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false))
+    request.HttpRequest().Header.Set("If-None-Match", generateEtag(&staticEtagFileInfo{size: 1, modTime: modifiedAt}, false))
 
     statusCode, _, file, _, served := server.serveForStreaming(request, logging.NewNopLogger())
 
@@ -3228,7 +3228,7 @@ func TestFileServer_TheBufferedAndStreamingResolutionsAgreeOnEveryRefusal(t *tes
         0,
         false,
     )
-    config.ExcludedPathList = []string{"/excluded/"}
+    config.ExcludedPaths = []string{"/excluded/"}
 
     server := NewFileServer(newTestSource(config, "", fileSystem))
 
@@ -3246,7 +3246,7 @@ func TestFileServer_TheBufferedAndStreamingResolutionsAgreeOnEveryRefusal(t *tes
         {name: "a directory", method: http.MethodGet, requestPath: "/assets", served: false},
         {name: "a name that is not there", method: http.MethodGet, requestPath: "/absent.txt", served: false},
     } {
-        _, _, _, bufferedServed := server.Serve(
+        _, _, _, bufferedServed := serveTuple(server,
             testhelper.NewHttpTestRequest(probe.method, "http://example.com"+probe.requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -3295,10 +3295,10 @@ func TestNewFileServer_CopiesBothListsOfTheConfiguration(t *testing.T) {
 
     server := NewFileServer(
         Config{
-            Mode:                 ModeEmbedded,
-            FileSystem:           fileSystem,
-            AllowedDotPrefixList: allowedDotPrefixList,
-            ExcludedPathList:     excludedPathList,
+            Mode:               ModeEmbedded,
+            FileSystem:         fileSystem,
+            AllowedDotPrefixes: allowedDotPrefixList,
+            ExcludedPaths:      excludedPathList,
         },
     )
 
@@ -3306,7 +3306,7 @@ func TestNewFileServer_CopiesBothListsOfTheConfiguration(t *testing.T) {
     excludedPathList[0] = "/"
 
     for _, requestPath := range []string{"/a.txt", "/.well-known/b.txt"} {
-        _, _, _, served := server.Serve(
+        _, _, _, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com"+requestPath),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -3349,7 +3349,7 @@ func TestFileServer_ANonRetrievalMethodIsRecordedAtDebugOnTheBufferedHalf(t *tes
 
     server := newRefusingFileServer(fs.ErrNotExist)
 
-    _, _, _, served := server.Serve(
+    _, _, _, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodPost, "http://example.com/app.css"),
         ServeOptions{Logger: logger},
     )
@@ -3436,7 +3436,7 @@ func TestFileServer_AnUndatedFileEmitsNoLastModifiedAndAnswersNoConditional304(t
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-Modified-Since", "Mon, 02 Jan 2006 15:04:05 GMT")
 
-    statusCode, headers, body, served := server.Serve(request, ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, body, served := serveTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
     if false == served {
         t.Fatalf("expected the asset to be served")
@@ -3477,7 +3477,7 @@ func TestFileServer_ServeReader_AnUndatedFileEmitsNoLastModifiedAndAnswersNoCond
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-Modified-Since", "Mon, 02 Jan 2006 15:04:05 GMT")
 
-    statusCode, headers, bodyReader, served := server.ServeReader(request, ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, bodyReader, served := serveReaderTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
     if false == served {
         t.Fatalf("expected the asset to be served")
@@ -3517,7 +3517,7 @@ func TestFileServer_ADatedFileKeepsItsLastModifiedAndItsConditional304(t *testin
     request := testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt")
     request.HttpRequest().Header.Set("If-Modified-Since", modifiedAt.Format(http.TimeFormat))
 
-    statusCode, headers, _, served := server.Serve(request, ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, _, served := serveTuple(server, request, ServeOptions{Logger: logging.NewNopLogger()})
 
     if false == served {
         t.Fatalf("expected the asset to be served")
@@ -3600,7 +3600,7 @@ func TestNewFileServer_AcceptsAnEmptyEmbeddedPublicDirectory(t *testing.T) {
         ),
     )
 
-    _, _, body, served := server.Serve(
+    _, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/app.css"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -3643,7 +3643,7 @@ func TestFileServer_RefusesAFifoInThePublicDirectory(t *testing.T) {
 
     done := make(chan bool, 1)
     go func() {
-        _, _, _, served := server.Serve(
+        _, _, _, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/pipe.html"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -3678,7 +3678,7 @@ func TestFileServer_ATypedNilRequestIsSkippedByBothDoors(t *testing.T) {
     var unassignedRequest *testhelper.HttpTestRequest
 
     serveLogger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
-    if _, _, _, served := server.Serve(unassignedRequest, ServeOptions{Logger: serveLogger}); true == served {
+    if _, _, _, served := serveTuple(server, unassignedRequest, ServeOptions{Logger: serveLogger}); true == served {
         t.Fatalf("expected Serve to skip a typed nil request")
     }
     if 1 != len(serveLogger.warningMessages) || "static serve skipped because request is nil" != serveLogger.warningMessages[0] {
@@ -3686,7 +3686,7 @@ func TestFileServer_ATypedNilRequestIsSkippedByBothDoors(t *testing.T) {
     }
 
     readerLogger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
-    if _, _, _, served := server.ServeReader(unassignedRequest, ServeOptions{Logger: readerLogger}); true == served {
+    if _, _, _, served := serveReaderTuple(server, unassignedRequest, ServeOptions{Logger: readerLogger}); true == served {
         t.Fatalf("expected ServeReader to skip a typed nil request")
     }
     if 1 != len(readerLogger.warningMessages) || "static serve reader skipped because request is nil" != readerLogger.warningMessages[0] {
@@ -3715,7 +3715,7 @@ func TestFileServer_Embedded_RefusesAnEntryThatIsNotARegularFile(t *testing.T) {
     server := NewFileServer(newTestSource(config, "", fileSystem))
     logger := &levelRecordingLogger{}
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/pipe.txt"),
         ServeOptions{Logger: logger},
     )
@@ -3752,7 +3752,7 @@ func TestFileServer_ExclusionListReadsTheSpellingTheRouterRoutes(t *testing.T) {
         false,
     )
 
-    config.ExcludedPathList = []string{"/static/assets/"}
+    config.ExcludedPaths = []string{"/static/assets/"}
 
     server := NewFileServer(
         newTestSource(
@@ -3762,7 +3762,7 @@ func TestFileServer_ExclusionListReadsTheSpellingTheRouterRoutes(t *testing.T) {
         ),
     )
 
-    statusCode, _, body, served := server.Serve(
+    statusCode, _, body, served := serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/assets%2Fx.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -3771,7 +3771,7 @@ func TestFileServer_ExclusionListReadsTheSpellingTheRouterRoutes(t *testing.T) {
         t.Fatalf("expected the one-segment resource outside the excluded directory to be served, got served=%v status=%d body=%q", served, statusCode, string(body))
     }
 
-    _, _, _, served = server.Serve(
+    _, _, _, served = serveTuple(server,
         testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/static/assets/y.txt"),
         ServeOptions{Logger: logging.NewNopLogger()},
     )
@@ -3793,7 +3793,7 @@ func TestFileServer_Embedded_ServesANewTagForAChangedAssetOfTheSameSize(t *testi
     }
 
     servedTag := func(server *FileServer) string {
-        _, headers, _, served := server.Serve(
+        _, headers, _, served := serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/app.css"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -3805,7 +3805,7 @@ func TestFileServer_Embedded_ServesANewTagForAChangedAssetOfTheSameSize(t *testi
     }
 
     streamedTag := func(server *FileServer) string {
-        _, headers, reader, served := server.ServeReader(
+        _, headers, reader, served := serveReaderTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/app.css"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
@@ -3863,7 +3863,7 @@ func TestFileServer_AFifoInThePublicDirectoryIsRefusedAndNamedByItsMode(t *testi
 
     logger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
 
-    _, _, _, served := server.Serve(testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/pipe.html"), ServeOptions{Logger: logger})
+    _, _, _, served := serveTuple(server, testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/pipe.html"), ServeOptions{Logger: logger})
     if true == served {
         t.Fatalf("expected the fifo not to be served")
     }
@@ -3973,12 +3973,12 @@ func TestFileServer_ReturnsOnACyclicChainFromTheFileSystem(t *testing.T) {
     assertReturnsOnACyclicChain(t, func() {
         logOpenFailure(logging.NewNopLogger(), "a.txt", newCyclicChainError())
 
-        server.Serve(
+        serveTuple(server,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )
 
-        pathErrorServer.Serve(
+        serveTuple(pathErrorServer,
             testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"),
             ServeOptions{Logger: logging.NewNopLogger()},
         )

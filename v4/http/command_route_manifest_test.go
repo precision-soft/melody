@@ -82,12 +82,10 @@ func runRouteManifestCommand(
     output := &bytes.Buffer{}
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        command,
         runtimeInstance,
+        command,
         append([]string{command.Name()}, arguments...),
-        output,
-        melodycli.DispatchOptions{},
+        melodycli.DispatchOptions{Writer: output},
     )
 
     return output.String(), runErr

@@ -4,6 +4,7 @@ import (
     "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/http/static"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -11,7 +12,7 @@ import (
 func withStaticServingDoors(staticConfig static.Config, applicationConfig ApplicationConfig, projectDirectory string) static.Config {
     staticConfig.Range = applicationConfig.StaticRange
     staticConfig.Precompressed = applicationConfig.StaticPrecompressed
-    staticConfig.Precompressed.EncodingList = copyEncodingList(applicationConfig.StaticPrecompressed.EncodingList)
+    staticConfig.Precompressed.Encodings = copyEncodingList(applicationConfig.StaticPrecompressed.Encodings)
     staticConfig.CompressedCache = applicationConfig.StaticCompressedCache
     staticConfig.CompressedCache.ExcludedContentTypes = copyStringList(applicationConfig.StaticCompressedCache.ExcludedContentTypes)
 
@@ -44,7 +45,7 @@ func (instance *Application) collectUnavailableStaticCompressedCache() {
         return
     }
 
-    unavailableErr := static.CompressedCacheUnavailable(instance.httpMiddlewares.staticConfig)
+    unavailableErr := static.CompressedCacheUnavailable(bootseam.NewToken(), instance.httpMiddlewares.staticConfig)
     if nil == unavailableErr {
         return
     }

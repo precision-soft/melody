@@ -161,7 +161,7 @@ func TestAnsibleCronRenderRejectsAnEmptyUser(t *testing.T) {
     err := renderAnsibleEntryError(t, func(entry *melodycron.Entry) { entry.User = "" })
 
     assertRefusal(t, err, melodycron.ErrEntryEmptyUser, "billing:cleanup")
-    assertRefusal(t, err, melodycron.ErrEntryEmptyUser, melodycron.KeyUser)
+    assertRefusal(t, err, melodycron.ErrEntryEmptyUser, melodycron.UserKey)
 }
 
 func TestAnsibleCronRenderRejectsAnEntryWithNeitherBinaryNorCommand(t *testing.T) {

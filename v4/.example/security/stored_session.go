@@ -17,7 +17,7 @@ func StoredSessionIsLive(runtimeInstance melodycontainercontract.Runtime, sessio
         return false, sessionStorageErr
     }
 
-    _, exists, loadErr := sessionStorage.Load(runtimeInstance, sessionId)
+    loadResult, loadErr := sessionStorage.Load(runtimeInstance, sessionId, melodysessioncontract.LoadOptions{})
 
-    return exists, loadErr
+    return loadResult.Found, loadErr
 }

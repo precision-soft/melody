@@ -98,7 +98,7 @@ func (instance *Kernel) OpenRequestScopes() int64 {
 }
 
 func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
-    if validationErr := internal.ValidateTrustedProxyList(kernelConfig.ForwardedHeadersPolicy.TrustedProxyList); nil != validationErr {
+    if validationErr := internal.ValidateTrustedProxyList(kernelConfig.ForwardedHeadersPolicy.TrustedProxies); nil != validationErr {
         exception.Panic(validationErr)
     }
 
@@ -136,7 +136,7 @@ func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
     }
 
     forwardedHeadersPolicy := kernelConfig.ForwardedHeadersPolicy
-    forwardedHeadersPolicy.TrustedProxyList = copyStringList(forwardedHeadersPolicy.TrustedProxyList)
+    forwardedHeadersPolicy.TrustedProxies = copyStringList(forwardedHeadersPolicy.TrustedProxies)
 
     instance.policies = kernelPolicies{
         methodPolicy:           kernelConfig.MethodPolicy,
@@ -256,7 +256,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                 panic(recoveredValue)
             }
 
-            recoveredErr := RecoverToError(recoveredValue)
+            recoveredErr := internal.RecoverToError(recoveredValue)
             if nil == recoveredErr {
                 return
             }
@@ -289,7 +289,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
             }
 
             /* not writeResponse: the request never reached its session */
-            _ = WriteToHttpResponseWriter(nil, nil, writer, JsonErrorResponse(nethttp.StatusInternalServerError, "internal server error"))
+            _ = writeToHttpResponseWriter(nil, nil, writer, JsonErrorResponse(nethttp.StatusInternalServerError, "internal server error"))
         }()
 
         /* before the first resolution, so a singleton the request path builds first reads KindRequest */
@@ -504,7 +504,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                 panic(recoveredValue)
             }
 
-            recoveredErr := RecoverToError(recoveredValue)
+            recoveredErr := internal.RecoverToError(recoveredValue)
             if nil == recoveredErr {
                 return
             }
@@ -563,7 +563,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         }()
 
         /* resolved below the recovery defer, since a replaceable container may panic */
-        sessionManager = session.SessionMustFromRuntime(runtimeInstance)
+        sessionManager = session.SessionManagerMustFromRuntime(runtimeInstance)
 
         sessionCookieName := resolveSessionCookieName(instance.policies.sessionCookiePolicy)
 
@@ -859,7 +859,7 @@ func (instance *Kernel) dispatchResponseAndWrite(
     eventDispatcher eventcontract.EventDispatcher,
     debugMode bool,
 ) {
-    kernelResponseEvent := NewKernelResponseEvent(melodyRequest, *finalResponse)
+    kernelResponseEvent := NewKernelResponseEvent(runtimeInstance, melodyRequest, *finalResponse)
 
     /* the dispatcher re-raises a listener's exit error, so the defer closes the candidate on that path */
     defer func() {
@@ -1025,7 +1025,7 @@ func renderExceptionSafely(
         requestLogger.Error(
             "the exception renderer panicked",
             exception.LogContext(
-                RecoverToError(recoveredValue),
+                internal.RecoverToError(recoveredValue),
                 exception.LogContextOptions{
                     Extra: exceptioncontract.Context{
                         "panicStack": string(debug.Stack()),

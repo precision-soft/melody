@@ -29,7 +29,7 @@ func TestBuilder_GlobalAccessControlWithoutFirewallStillCompiles(t *testing.T) {
         },
     )
 
-    compiled := builder.BuildAndCompile()
+    compiled := builder.MustBuild()
     if nil == compiled {
         t.Fatalf("expected a global-only configuration to still compile and enforce, got nil")
     }
@@ -42,7 +42,7 @@ func TestBuilder_GlobalAccessControlWithoutFirewallStillCompiles(t *testing.T) {
 func TestBuilder_NoFirewallAndNoGlobalCompilesToNil(t *testing.T) {
     builder := NewBuilder()
 
-    if nil != builder.BuildAndCompile() {
+    if nil != builder.MustBuild() {
         t.Fatalf("expected no declared security to compile to nil")
     }
 }
@@ -56,9 +56,10 @@ func TestCompile_SourceIsNoneWhenDependencyAbsent(t *testing.T) {
         openFirewallConfig(),
     )
 
-    firewall := builder.BuildAndCompile().Firewalls()[0]
+    firewall := builder.MustBuild().Firewalls()[0]
 
-    _, _, _, entryPointSource, deniedHandlerSource := firewall.Sources()
+    securityContext := security.NewSecurityContext(firewall, nil)
+    entryPointSource, deniedHandlerSource := securityContext.EntryPointSource(), securityContext.AccessDeniedHandlerSource()
     if security.SourceNone != entryPointSource {
         t.Fatalf("expected an absent entry point to read SourceNone, got %q", entryPointSource)
     }
@@ -94,7 +95,7 @@ func TestCompile_RefusesATypedNilOverrideDependency(t *testing.T) {
         },
     } {
         t.Run(testCase.name, func(t *testing.T) {
-            _, err := Compile(Configuration{
+            _, err := compileConfiguration(declaredConfiguration{
                 firewalls: []firewallDeclaration{
                     {
                         name:        "api",
@@ -112,7 +113,7 @@ func TestCompile_RefusesATypedNilOverrideDependency(t *testing.T) {
 }
 
 func TestCompile_RefusesANilRule(t *testing.T) {
-    _, err := Compile(Configuration{
+    _, err := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {
                 name:        "api",
@@ -135,11 +136,11 @@ func TestCompile_RefusesANameAlreadyDeclared(t *testing.T) {
         config:      openFirewallConfig(),
     }
 
-    if _, err := Compile(Configuration{firewalls: []firewallDeclaration{firewall}}); nil != err {
+    if _, err := compileConfiguration(declaredConfiguration{firewalls: []firewallDeclaration{firewall}}); nil != err {
         t.Fatalf("expected one firewall of the name to compile, got %v", err)
     }
 
-    _, err := Compile(Configuration{firewalls: []firewallDeclaration{firewall, firewall}})
+    _, err := compileConfiguration(declaredConfiguration{firewalls: []firewallDeclaration{firewall, firewall}})
     if nil == err || false == strings.Contains(err.Error(), "security firewall name is already declared") {
         t.Fatalf("expected the duplicate name refused, got %v", err)
     }
@@ -152,7 +153,7 @@ func TestCompile_RefusesAPartialLoginConfiguration(t *testing.T) {
         "a security firewall door declares a handler": {Login: LoginConfig{Path: "/login", LimiterDisabled: true}},
         "a security firewall door declares a path":    {Login: LoginConfig{Handler: typedNilLoginHandler, LimiterDisabled: true}},
     } {
-        _, err := Compile(Configuration{
+        _, err := compileConfiguration(declaredConfiguration{
             firewalls: []firewallDeclaration{
                 {
                     name:        "main",
@@ -174,7 +175,7 @@ func TestCompile_DescribesTheFrameworksPathPrefixMatcher(t *testing.T) {
         security.NewPathPrefixMatcher("/admin"),
         &anonymousTokenSource{},
         openFirewallConfig(),
-    ).BuildAndCompile()
+    ).MustBuild()
 
     if `path prefix "/admin"` != compiledConfiguration.Firewalls()[0].MatcherDescription() {
         t.Fatalf("expected the matcher described, got %q", compiledConfiguration.Firewalls()[0].MatcherDescription())
@@ -219,7 +220,7 @@ func compileOverrideFirewall(t *testing.T, override FirewallOverride) *security.
         },
     )
 
-    return builder.BuildAndCompile().Firewalls()[0].AccessControl()
+    return builder.MustBuild().Firewalls()[0].AccessControl()
 }
 
 func assertMergedAccessControlAnswers(t *testing.T, accessControl *security.AccessControl, path string, expected string) {
@@ -310,7 +311,7 @@ func TestCompile_BindsTheEffectiveHierarchyOfEachFirewall(t *testing.T) {
     builder.SetGlobal(GlobalConfig{RoleHierarchy: inherited})
     builder.AddFirewall("first", security.NewPathPrefixMatcher("/first"), source, firewallConfigWithHierarchy(overriding))
     builder.AddFirewall("second", security.NewPathPrefixMatcher("/second"), source, openFirewallConfig())
-    builder.BuildAndCompile()
+    builder.MustBuild()
 
     if 2 != len(source.firewallNames) || "first" != source.firewallNames[0] || "second" != source.firewallNames[1] {
         t.Fatalf("expected one bind per firewall, got %v", source.firewallNames)
@@ -326,7 +327,7 @@ func TestCompile_AFirewallWithoutAHierarchyBindsAnUntypedNil(t *testing.T) {
 
     builder := NewBuilder()
     builder.AddFirewall("api", security.NewPathPrefixMatcher("/"), source, openFirewallConfig())
-    builder.BuildAndCompile()
+    builder.MustBuild()
 
     if 1 != len(source.hierarchies) || nil != source.hierarchies[0] {
         t.Fatalf("expected an untyped nil, got %#v", source.hierarchies)
@@ -353,7 +354,7 @@ func TestCompile_RefusesASourceOnFirewallsWithDifferentHierarchies(t *testing.T)
         builder.AddFirewall("second", security.NewPathPrefixMatcher("/second"), source, firewallConfigWithHierarchy(testCase.second))
 
         expectRefusalNamingField(t, message, field, func() {
-            builder.BuildAndCompile()
+            builder.MustBuild()
         })
     }
 }
@@ -375,7 +376,7 @@ func TestCompile_AdmitsOneHierarchyOnTwoFirewallsAndAnExplicitSource(t *testing.
         builder.AddFirewall("first", security.NewPathPrefixMatcher("/first"), testCase.source, firewallConfigWithHierarchy(testCase.first))
         builder.AddFirewall("second", security.NewPathPrefixMatcher("/second"), testCase.source, firewallConfigWithHierarchy(testCase.second))
 
-        if 2 != len(builder.BuildAndCompile().Firewalls()) {
+        if 2 != len(builder.MustBuild().Firewalls()) {
             t.Fatalf("%s: expected both firewalls compiled", testCase.name)
         }
     }
@@ -384,7 +385,7 @@ func TestCompile_AdmitsOneHierarchyOnTwoFirewallsAndAnExplicitSource(t *testing.
 func TestCompile_ARefusedCompileLeavesTheImpersonationSourceUnbound(t *testing.T) {
     source := impersonationSourceForCompile(nil)
 
-    _, refusedErr := Compile(Configuration{
+    _, refusedErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "earlier", matcher: security.NewPathPrefixMatcher("/"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
             {name: "later", matcher: security.NewPathPrefixMatcher("/api"), tokenSource: &anonymousTokenSource{}, config: openFirewallConfig()},
@@ -394,7 +395,7 @@ func TestCompile_ARefusedCompileLeavesTheImpersonationSourceUnbound(t *testing.T
         t.Fatal("expected the shadowed firewall refused")
     }
 
-    _, compileErr := Compile(Configuration{
+    _, compileErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
         },
@@ -407,7 +408,7 @@ func TestCompile_ARefusedCompileLeavesTheImpersonationSourceUnbound(t *testing.T
 func TestCompile_ARefusedCompileOfASourceOnDifferentHierarchiesLeavesItUnbound(t *testing.T) {
     source := impersonationSourceForCompile(nil)
 
-    _, refusedErr := Compile(Configuration{
+    _, refusedErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
             {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: source, config: firewallConfigWithHierarchy(security.NewRoleHierarchy(nil))},
@@ -418,7 +419,7 @@ func TestCompile_ARefusedCompileOfASourceOnDifferentHierarchiesLeavesItUnbound(t
     }
 
     corrected := security.NewRoleHierarchy(nil)
-    _, compileErr := Compile(Configuration{
+    _, compileErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: source, config: firewallConfigWithHierarchy(corrected)},
             {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: source, config: firewallConfigWithHierarchy(corrected)},
@@ -434,7 +435,7 @@ func TestCompile_VerifiesEverySourceWithItsFirewallsBeforeTheFirstBind(t *testin
     refusing := &recordingBinderSource{verifyFailure: errors.New("the source refuses")}
     hierarchy := security.NewRoleHierarchy(nil)
 
-    _, compileErr := Compile(Configuration{
+    _, compileErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "first", matcher: security.NewPathPrefixMatcher("/first"), tokenSource: shared, config: firewallConfigWithHierarchy(hierarchy)},
             {name: "second", matcher: security.NewPathPrefixMatcher("/second"), tokenSource: shared, config: openFirewallConfig()},
@@ -461,7 +462,7 @@ func TestCompile_VerifiesEverySourceWithItsFirewallsBeforeTheFirstBind(t *testin
 func TestCompile_AnswersTheBinderRefusal(t *testing.T) {
     source := &recordingBinderSource{failure: errors.New("the source refuses")}
 
-    _, compileErr := Compile(Configuration{
+    _, compileErr := compileConfiguration(declaredConfiguration{
         firewalls: []firewallDeclaration{
             {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: source, config: openFirewallConfig()},
         },
@@ -499,7 +500,7 @@ func TestCompile_RefusesAFirewallAnEarlierOneShadows(t *testing.T) {
     }
 
     for _, testCase := range cases {
-        _, compileErr := Compile(Configuration{
+        _, compileErr := compileConfiguration(declaredConfiguration{
             firewalls: []firewallDeclaration{
                 {name: "earlier", matcher: testCase.earlier, tokenSource: &anonymousTokenSource{}, config: openFirewallConfig()},
                 {name: "later", matcher: testCase.later, tokenSource: &anonymousTokenSource{}, config: openFirewallConfig()},
@@ -538,7 +539,7 @@ func TestBuilder_RefusesAFirewallAnEarlierOneShadowsAtBuildAndCompile(t *testing
         }
     }()
 
-    builder.BuildAndCompile()
+    builder.MustBuild()
 }
 
 func TestCompile_RefusesADeclaredPathThatCarriesAPercentEscape(t *testing.T) {
@@ -591,7 +592,7 @@ func TestCompile_RefusesADeclaredPathThatCarriesAPercentEscape(t *testing.T) {
     }
 
     for _, testCase := range cases {
-        _, compileErr := Compile(Configuration{global: GlobalConfig{AccessControl: testCase.global, AccessDecisionManager: roleDecisionManager()}, firewalls: testCase.firewalls})
+        _, compileErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{AccessControl: testCase.global, AccessDecisionManager: roleDecisionManager()}, firewalls: testCase.firewalls})
 
         refusal, isRefusal := compileErr.(*exception.Error)
         if false == isRefusal || false == strings.HasPrefix(refusal.Message(), "security declared path carries a percent escape") {
@@ -614,7 +615,7 @@ func TestCompile_RefusesADeclaredPathThatCarriesAPercentEscape(t *testing.T) {
         accesscontrol.NewRegexRule("^/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
     })
 
-    if _, compileErr := Compile(Configuration{
+    if _, compileErr := compileConfiguration(declaredConfiguration{
         global: GlobalConfig{AccessDecisionManager: roleDecisionManager()},
         firewalls: []firewallDeclaration{
             {name: "files", matcher: security.NewPathPrefixMatcher("/files%2F"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: admitted}}},
@@ -639,7 +640,7 @@ func TestCompile_RefusesAProtectedRuleNoDecisionManagerReaches(t *testing.T) {
         "an inherited rule":  {global: GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
         "a disabled global":  {global: GlobalConfig{AccessControl: openAccessControl()}, override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, protectedRule})}},
     } {
-        _, compileErr := Compile(Configuration{
+        _, compileErr := compileConfiguration(declaredConfiguration{
             global:    declaration.global,
             firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: declaration.override}}},
         })
@@ -665,7 +666,7 @@ func TestCompile_RefusesAProtectedRuleNoDecisionManagerReaches(t *testing.T) {
         "the firewall manager":   {override: FirewallOverride{AccessDecisionManager: roleDecisionManager(), AccessControl: security.NewAccessControl([]security.AccessControlRule{protectedRule, fallbackRule})}},
         "a disabled global rule": {global: GlobalConfig{AccessControl: security.NewAccessControl([]security.AccessControlRule{protectedRule, fallbackRule})}, override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{publicRule, fallbackRule})}},
     } {
-        if _, compileErr := Compile(Configuration{
+        if _, compileErr := compileConfiguration(declaredConfiguration{
             global:    declaration.global,
             firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: declaration.override}}},
         }); nil != compileErr {
@@ -689,7 +690,7 @@ func TestCompile_TheUnavailableRetryAfterIsInheritedOverriddenAndDefaulted(t *te
             override := openFirewallConfig().Override
             override.UnavailableRetryAfter = testCase.override
 
-            compiled, compileErr := Compile(Configuration{
+            compiled, compileErr := compileConfiguration(declaredConfiguration{
                 global: GlobalConfig{UnavailableRetryAfter: testCase.global},
                 firewalls: []firewallDeclaration{
                     {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: override}},
@@ -708,7 +709,7 @@ func TestCompile_TheUnavailableRetryAfterIsInheritedOverriddenAndDefaulted(t *te
 
 func TestCompile_TheFirewallsChallengeIsHandedToTheCompiledOneAndDefaulted(t *testing.T) {
     for challenge, expected := range map[string]string{"": security.DefaultChallenge, `Basic realm="admin"`: `Basic realm="admin"`} {
-        compiled, compileErr := Compile(Configuration{
+        compiled, compileErr := compileConfiguration(declaredConfiguration{
             firewalls: []firewallDeclaration{
                 {name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Challenge: challenge, Override: openFirewallConfig().Override}},
             },
@@ -739,7 +740,7 @@ func TestCompile_TheRoleHierarchyUpgradeKeepsTheManagersStrategyAndConfig(t *tes
     builder := NewBuilder()
     builder.AddFirewall("api", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, config)
 
-    compiled, isConcrete := builder.BuildAndCompile().Firewalls()[0].AccessDecisionManager().(*security.AccessDecisionManager)
+    compiled, isConcrete := builder.MustBuild().Firewalls()[0].AccessDecisionManager().(*security.AccessDecisionManager)
     if false == isConcrete {
         t.Fatalf("expected the compiled manager to stay the framework's")
     }
@@ -856,48 +857,48 @@ func TestCompile_RefusesAnAccessControlWithoutAFallbackRule(t *testing.T) {
     withoutFallback := security.NewAccessControl([]security.AccessControlRule{adminRule, exactRootRule})
 
     for name, testCase := range map[string]struct {
-        configuration Configuration
+        configuration declaredConfiguration
         firewallName  any
         field         string
     }{
         "the global alone": {
-            configuration: Configuration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}},
             firewallName:  nil,
             field:         "GlobalConfig.AccessControl",
         },
         "an empty global alone": {
-            configuration: Configuration{global: GlobalConfig{AccessControl: security.NewAccessControl(nil)}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessControl: security.NewAccessControl(nil)}},
             firewallName:  nil,
             field:         "GlobalConfig.AccessControl",
         },
         "a firewall's own": {
-            configuration: Configuration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: withoutFallback}}}}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: withoutFallback}}}}},
             firewallName:  "admin",
             field:         "FirewallConfig.Override.AccessControl",
         },
         "a firewall's empty one": {
-            configuration: Configuration{firewalls: []firewallDeclaration{{name: "open", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl(nil)}}}}},
+            configuration: declaredConfiguration{firewalls: []firewallDeclaration{{name: "open", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl(nil)}}}}},
             firewallName:  "open",
             field:         "FirewallConfig.Override.AccessControl",
         },
         "a regex without the last catch-all": {
-            configuration: Configuration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{regexRule})}}}}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "api", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{regexRule})}}}}},
             firewallName:  "api",
             field:         "FirewallConfig.Override.AccessControl",
         },
         "a firewall rule claiming part of its prefix": {
-            configuration: Configuration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "internal", matcher: security.NewSegmentPrefixMatcher("/internal"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/internal/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})}}}}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "internal", matcher: security.NewSegmentPrefixMatcher("/internal"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/internal/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})})}}}}},
             firewallName:  "internal",
             field:         "FirewallConfig.Override.AccessControl",
         },
         "the global beside firewalls that hold their own": {
-            configuration: Configuration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/admin"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: openAccessControl()}}}}},
+            configuration: declaredConfiguration{global: GlobalConfig{AccessControl: withoutFallback, AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/admin"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: openAccessControl()}}}}},
             firewallName:  nil,
             field:         "GlobalConfig.AccessControl",
         },
     } {
         t.Run(name, func(t *testing.T) {
-            _, compileErr := Compile(testCase.configuration)
+            _, compileErr := compileConfiguration(testCase.configuration)
 
             refusal, isRefusal := compileErr.(*exception.Error)
             if false == isRefusal || accessControlWithoutFallbackRefusal != refusal.Message() {
@@ -924,11 +925,11 @@ func TestCompile_AdmitsEveryFallbackForm(t *testing.T) {
         t.Run(name, func(t *testing.T) {
             withFallback := security.NewAccessControl([]security.AccessControlRule{adminRule, fallback})
 
-            if _, compileErr := Compile(Configuration{global: GlobalConfig{AccessControl: withFallback, AccessDecisionManager: roleDecisionManager()}}); nil != compileErr {
+            if _, compileErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{AccessControl: withFallback, AccessDecisionManager: roleDecisionManager()}}); nil != compileErr {
                 t.Fatalf("expected the global alone admitted, got %v", compileErr)
             }
 
-            if _, compileErr := Compile(Configuration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: withFallback}}}}}); nil != compileErr {
+            if _, compileErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: withFallback}}}}}); nil != compileErr {
                 t.Fatalf("expected the firewall's own admitted, got %v", compileErr)
             }
         })
@@ -938,22 +939,22 @@ func TestCompile_AdmitsEveryFallbackForm(t *testing.T) {
         "a segment rule on the segment matcher's prefix": {name: "internal", matcher: security.NewSegmentPrefixMatcher("/internal"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewSegmentPrefixRule("/internal", accesscontrol.RuleConfig{Attributes: []string{"ROLE_SERVICE"}})})}}},
         "a raw rule on the path matcher's prefix":        {name: "api", matcher: security.NewPathPrefixMatcher("/api"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/api", accesscontrol.RuleConfig{Attributes: []string{"ROLE_API"}})})}}},
     } {
-        if _, compileErr := Compile(Configuration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{firewall}}); nil != compileErr {
+        if _, compileErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{AccessDecisionManager: roleDecisionManager()}, firewalls: []firewallDeclaration{firewall}}); nil != compileErr {
             t.Fatalf("%s: expected the firewall admitted, got %v", name, compileErr)
         }
     }
 
-    inheritsTheGlobalFallback := Configuration{
+    inheritsTheGlobalFallback := declaredConfiguration{
         global:    GlobalConfig{AccessControl: openAccessControl(), AccessDecisionManager: roleDecisionManager()},
         firewalls: []firewallDeclaration{{name: "admin", matcher: security.NewPathPrefixMatcher("/"), tokenSource: &anonymousTokenSource{}, config: FirewallConfig{Override: FirewallOverride{AccessControl: security.NewAccessControl([]security.AccessControlRule{adminRule})}}}},
     }
-    if _, compileErr := Compile(inheritsTheGlobalFallback); nil != compileErr {
+    if _, compileErr := compileConfiguration(inheritsTheGlobalFallback); nil != compileErr {
         t.Fatalf("expected a firewall merging the global fallback admitted, got %v", compileErr)
     }
 }
 
 func TestCompile_AMergedControlWithARegexBesideTheGlobalRootPrefixIsAnErrorNamingTheFirewall(t *testing.T) {
-    configuration := Configuration{
+    configuration := declaredConfiguration{
         global: GlobalConfig{AccessControl: openAccessControl(), AccessDecisionManager: roleDecisionManager()},
         firewalls: []firewallDeclaration{
             {
@@ -979,7 +980,7 @@ func TestCompile_AMergedControlWithARegexBesideTheGlobalRootPrefixIsAnErrorNamin
             }
         }()
 
-        _, compileErr = Compile(configuration)
+        _, compileErr = compileConfiguration(configuration)
     }()
 
     if nil == compileErr || "api" != exception.LogContext(compileErr, exception.LogContextOptions{})["firewallName"] {
@@ -988,7 +989,7 @@ func TestCompile_AMergedControlWithARegexBesideTheGlobalRootPrefixIsAnErrorNamin
 }
 
 func compileShadowedFirewall(globalRules []security.AccessControlRule, localRules []security.AccessControlRule, mergeStrategy AccessControlMergeStrategy) error {
-    configuration := Configuration{
+    configuration := declaredConfiguration{
         global: GlobalConfig{AccessControl: security.NewAccessControl(globalRules), AccessDecisionManager: roleDecisionManager()},
         firewalls: []firewallDeclaration{
             {
@@ -1005,7 +1006,7 @@ func compileShadowedFirewall(globalRules []security.AccessControlRule, localRule
         },
     }
 
-    _, compileErr := Compile(configuration)
+    _, compileErr := compileConfiguration(configuration)
 
     return compileErr
 }

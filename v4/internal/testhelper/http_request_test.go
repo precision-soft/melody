@@ -112,14 +112,14 @@ func TestHttpTestRequest_ParametersHandsOutACopyRatherThanTheLiveMap(t *testing.
 func TestHttpTestRequest_RuntimeInstanceAnswersWhatWasSeeded(t *testing.T) {
     request := NewHttpTestRequest(http.MethodGet, "/articles").(*HttpTestRequest)
 
-    if nil != request.RuntimeInstance() {
+    if nil != request.Runtime() {
         t.Fatalf("expected a freshly built request to carry no runtime")
     }
 
     seeded := &stubRuntime{ctx: context.Background()}
     request.runtimeValue = seeded
 
-    if seeded != request.RuntimeInstance() {
+    if seeded != request.Runtime() {
         t.Fatalf("expected the seeded runtime to be handed back")
     }
 }

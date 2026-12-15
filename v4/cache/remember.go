@@ -319,7 +319,7 @@ func openRememberFlightRuntime(
     leaderRuntime containercontract.Runtime,
     flightContext context.Context,
 ) (containercontract.Runtime, func(), error) {
-    flightRuntime, childErr := runtime.NewChildRun(leaderRuntime, flightContext)
+    flightRuntime, childErr := runtime.NewChildRun(flightContext, leaderRuntime)
     if nil != childErr {
         if true == errors.Is(childErr, container.ErrScopeClosed) {
             return nil, func() {}, childErr

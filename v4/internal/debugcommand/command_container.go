@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "bytes"
@@ -16,6 +16,7 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
 )
@@ -37,11 +38,8 @@ func NewContainerCommand(serviceContainer containercontract.Container) *Containe
     }
 }
 
-/* ContainerCommandName is the name the command registers under */
-const ContainerCommandName = "debug:container"
-
 func (instance *ContainerCommand) Name() string {
-    return ContainerCommandName
+    return debug.ContainerCommandName
 }
 
 func (instance *ContainerCommand) Description() string {
@@ -82,7 +80,7 @@ func (instance *ContainerCommand) Run(
         instance.Name(),
         output.MetaConfig{
             Arguments: commandContext.Args().Slice(),
-            Options:    option,
+            Options:   option,
             StartedAt: startedAt,
         },
     )
@@ -499,12 +497,6 @@ type containerServiceListItem struct {
     NotBuilt         string                        `json:"notBuilt,omitempty"`
     Teardown         *containerServiceTeardownItem `json:"teardown,omitempty"`
 }
-
-/* ContainerSweepNotBuiltNeedsRequest is the reason the --build sweep gives a scoped registration that needs a request-phase service, which a console run cannot answer: it is listed as not built and counts as no failure. */
-const ContainerSweepNotBuiltNeedsRequest = "not built: needs a request"
-
-/* ContainerSweepNotBuiltPhaseValueNotInstalled is the reason the --build sweep gives a scoped registration that needs a phase service the console run is allowed to hold but did not install, the security context of a run that set none: it is listed as not built and counts as no failure. */
-const ContainerSweepNotBuiltPhaseValueNotInstalled = "not built: needs a phase value the run did not install"
 
 type containerServiceDetails struct {
     Name             string                        `json:"name"`
@@ -1500,11 +1492,11 @@ func sweepNotBuiltReason(getErr error, lifetime string) string {
     }
 
     if true == exception.ChainIs(getErr, containercontract.ErrRuntimeKindRefused) {
-        return ContainerSweepNotBuiltNeedsRequest
+        return debug.ContainerSweepNotBuiltNeedsRequest
     }
 
     if true == exception.ChainIs(getErr, container.ErrPhaseServiceNotInstalled) {
-        return ContainerSweepNotBuiltPhaseValueNotInstalled
+        return debug.ContainerSweepNotBuiltPhaseValueNotInstalled
     }
 
     return ""

@@ -23,7 +23,7 @@ func TestJwtKeyRing_ATokenOfThePreviousKeyStillVerifiesAfterTheCurrentMoved(t *t
     }
 
     moved := NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{previous, next}, CurrentKeyId: "rsa-2"})
-    if _, validateErr := NewJwtTokenValidator(moved, JwtConfig{}).Validate(testRuntime(), previousToken); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(moved, JwtTokenValidatorConfig{}).Validate(testRuntime(), previousToken); nil != validateErr {
         t.Fatalf("expected the previous key's token to verify after the move, got %v", validateErr)
     }
 
@@ -33,7 +33,7 @@ func TestJwtKeyRing_ATokenOfThePreviousKeyStillVerifiesAfterTheCurrentMoved(t *t
     }
 
     dropped := NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{next}, CurrentKeyId: "rsa-2"})
-    if _, validateErr := NewJwtTokenValidator(dropped, JwtConfig{}).Validate(testRuntime(), previousToken); nil == validateErr || "jwt key is not known" != validateErr.Error() {
+    if _, validateErr := NewJwtTokenValidator(dropped, JwtTokenValidatorConfig{}).Validate(testRuntime(), previousToken); nil == validateErr || "jwt key is not known" != validateErr.Error() {
         t.Fatalf("expected the dropped key's token refused as unknown, got %v", validateErr)
     }
 }
@@ -135,7 +135,7 @@ func TestNewJwtKeyRing_AdmitsAVerificationOnlyKeyBesideTheCurrentOne(t *testing.
     })
 
     retiredToken, _ := NewJwtIssuer(NewJwtKeyRing(JwtKeyRingConfig{Keys: []securitycontract.JwtKey{{KeyId: "ec-retired", Algorithm: JwtAlgorithmEs256, PrivateKey: retired}}, CurrentKeyId: "ec-retired"}), JwtIssuerConfig{}).Issue(testRuntime(), JwtIssueOptions{Subject: "user-7"})
-    if _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), retiredToken); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{}).Validate(testRuntime(), retiredToken); nil != validateErr {
         t.Fatalf("expected the verification-only key to verify, got %v", validateErr)
     }
 }

@@ -118,6 +118,7 @@ func buildBus() (*melodymessagebus.Manager, *melodymessagebus.InMemoryTransport)
             melodymessagebus.NewSendMessageMiddleware(routing),
             melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{}),
         },
+        melodymessagebus.ManagerConfig{},
     )
 
     return bus, transport
@@ -198,10 +199,10 @@ A runnable end-to-end demonstration lives in the example application: [`example:
     - [`NewHandlerLocator() *HandlerLocator`](../../messagebus/locator.go)
     - [`RegisterHandler[T any](locator *HandlerLocator, handle func(runtimeInstance containercontract.Runtime, message T, envelope messagebuscontract.Envelope) error)`](../../messagebus/locator.go) — a nil function panics naming the message type; the `HandledStamp` the handle middleware leaves carries the function's own name
     - `Register(messageType reflect.Type, handler MessageHandler)` — a nil type or a nil or typed-nil handler panics at registration
-- [`const ConsumeCommandName`](../../messagebus/consume_command.go) (`melody:messagebus:consume`), `ConsumeCommandFlagTransport`, `ConsumeCommandFlagLimit`, `ConsumeCommandFlagConcurrency` — the consume command's name and flag names
+- [`const ConsumeCommandName`](../../messagebus/consume_command.go) (`melody:messagebus:consume`), `ConsumeCommandTransportFlagName`, `ConsumeCommandLimitFlagName`, `ConsumeCommandConcurrencyFlagName` — the consume command's name and flag names
 - [`const InMemoryTransportName`](../../messagebus/transport_in_memory.go) (`in_memory`) — the transport name the in-memory transport stamps on an envelope it receives without one
 - [`type Manager`](../../messagebus/manager.go)
-    - [`NewManager(name string, middlewares []messagebuscontract.Middleware) *Manager`](../../messagebus/manager.go) — nil is a bus with no middleware, a nil middleware is refused by its index; `Dispatch(runtimeInstance, message, options)` adds the stamps of its [`messagebuscontract.DispatchOptions`](../../messagebus/contract/bus.go) (`Stamps []Stamp`, in order, nil for none)
+    - [`NewManager(name string, middlewares []messagebuscontract.Middleware, config ManagerConfig) *Manager`](../../messagebus/manager.go) — nil is a bus with no middleware, a nil middleware is refused by its index; `Dispatch(runtimeInstance, message, options)` adds the stamps of its [`messagebuscontract.DispatchOptions`](../../messagebus/contract/bus.go) (`Stamps []Stamp`, in order, nil for none)
 - [`NewHandleMessageMiddleware(locator messagebuscontract.HandlerLocator, config HandleMiddlewareConfig) messagebuscontract.Middleware`](../../messagebus/middleware_handle.go) — a nil locator is refused
 - [`type HandleMiddlewareConfig`](../../messagebus/middleware_handle.go) (`AllowMissingHandler bool`) — the default REFUSES a message with no registered handler — an envelope already carrying a `HandledStamp` passes, since it was handled upstream —, because on the consume path a pass-through is immediately Acked and the queue drains; `AllowMissingHandler: true` restores the pass-through with a warning
 - [`NewSendMessageMiddleware(routing *Routing) messagebuscontract.Middleware`](../../messagebus/middleware_send.go) — a nil routing is refused

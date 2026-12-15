@@ -33,7 +33,7 @@ func doorPayloads() []doorPayload {
 
     requestEvent := NewKernelRequestEvent(newTestRuntime(), request)
     controllerEvent := NewKernelControllerEvent(newTestRuntime(), request)
-    responseEvent := NewKernelResponseEvent(request, nil)
+    responseEvent := NewKernelResponseEvent(nil, request, nil)
     exceptionEvent := NewKernelExceptionEvent(newTestRuntime(), request, errors.New("failed"), KernelExceptionEventConfig{})
 
     return []doorPayload{

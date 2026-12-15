@@ -153,9 +153,6 @@ func (instance *SecondFactorBudget) Release(runtimeInstance melodycontainercontr
 
 func journalBudgetFailure(runtimeInstance melodycontainercontract.Runtime, message string, failureErr error) {
     logger := melodylogging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     logger.Error(message, exception.LogContext(failureErr, exception.LogContextOptions{}))
 }

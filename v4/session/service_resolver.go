@@ -14,11 +14,11 @@ const (
     ServiceSessionStorage = "service.session.storage"
 )
 
-func SessionMustFromRuntime(runtimeInstance containercontract.Runtime) sessioncontract.Manager {
+func SessionManagerMustFromRuntime(runtimeInstance containercontract.Runtime) sessioncontract.Manager {
     return runtime.MustFromRuntime[sessioncontract.Manager](runtimeInstance, ServiceSessionManager)
 }
 
-func SessionMustFromResolver(ctx context.Context, resolver containercontract.Resolver) sessioncontract.Manager {
+func SessionManagerMustFromResolver(ctx context.Context, resolver containercontract.Resolver) sessioncontract.Manager {
     return container.MustFromResolver[sessioncontract.Manager](ctx, resolver, ServiceSessionManager)
 }
 

@@ -61,7 +61,7 @@ func TestJwtTokenValidator_FutureChecksTolerateTheClaimsOneSecondResolution(t *t
         {name: "fractional iat 500ms in the past", claim: "iat", value: 1000.001, now: time.Unix(1000, 501_000_000)},
         {name: "fractional nbf 500ms in the past", claim: "nbf", value: 1000.001, now: time.Unix(1000, 501_000_000)},
     } {
-        validator := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(testCase.now)})
+        validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(testCase.now)})
 
         token := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": 5000, testCase.claim: testCase.value})
         if _, validateErr := validator.Validate(testRuntime(), token); nil != validateErr {
@@ -73,7 +73,7 @@ func TestJwtTokenValidator_FutureChecksTolerateTheClaimsOneSecondResolution(t *t
 func TestJwtTokenValidator_TheResolutionToleranceIsOneSecondAndSparesTheExpiry(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
     frozen := clock.NewFrozenClock(time.Unix(998, 500_000_000))
-    validator := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway, Clock: frozen})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: strictLeeway, Clock: frozen})
 
     for claim, expected := range map[string]string{"iat": "jwt is issued in the future", "nbf": "jwt is not yet valid"} {
         token := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": 5000, claim: 1000})
@@ -84,7 +84,7 @@ func TestJwtTokenValidator_TheResolutionToleranceIsOneSecondAndSparesTheExpiry(t
         }
     }
 
-    expiredValidator := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(time.Unix(1000, 1_000_000))})
+    expiredValidator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(time.Unix(1000, 1_000_000))})
     expiredToken := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": 1000})
 
     _, expiredErr := expiredValidator.Validate(testRuntime(), expiredToken)
@@ -95,7 +95,7 @@ func TestJwtTokenValidator_TheResolutionToleranceIsOneSecondAndSparesTheExpiry(t
 
 func TestJwtTokenValidator_RejectsOutOfRangeExp(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     /* 1e15 and -1 fit an int64, so only the range guard refuses them; 1e19 would also be refused as expired after the overflow */
     for _, exp := range []float64{1e15, -1, 1e19} {
@@ -109,7 +109,7 @@ func TestJwtTokenValidator_RejectsOutOfRangeExp(t *testing.T) {
 
 func TestJwtTokenValidator_AcceptsValidToken(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub":   "user-1",
@@ -132,7 +132,7 @@ func TestJwtTokenValidator_AcceptsValidToken(t *testing.T) {
 }
 
 func TestJwtTokenValidator_RejectsBadSignature(t *testing.T) {
-    validator := newTestJwtValidator([]byte("correct-secret-padded-to-the-hs256-minimum"), JwtConfig{})
+    validator := newTestJwtValidator([]byte("correct-secret-padded-to-the-hs256-minimum"), JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256([]byte("wrong-secret-padded-to-the-hs256-minimum"), map[string]any{
         "sub": "user-1",
@@ -156,7 +156,7 @@ func signJwtSegments(secret []byte, headerSegment string, payloadSegment string)
 
 func TestJwtTokenValidator_RefusesEveryMalformedStructure(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     validHeader := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
     validPayload := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"user-1","exp":4102444800}`))
@@ -184,7 +184,7 @@ func TestJwtTokenValidator_RefusesEveryMalformedStructure(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsTokenWithoutExpByDefault(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1"})
 
@@ -196,7 +196,7 @@ func TestJwtTokenValidator_RejectsTokenWithoutExpByDefault(t *testing.T) {
 
 func TestJwtTokenValidator_AllowWithoutExpiryAcceptsTokenWithoutExp(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{AllowWithoutExpiry: true})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{AllowWithoutExpiry: true})
 
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1"})
 
@@ -207,7 +207,7 @@ func TestJwtTokenValidator_AllowWithoutExpiryAcceptsTokenWithoutExp(t *testing.T
 
 func TestJwtTokenValidator_RejectsMalformedExp(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": "not-a-number"})
 
@@ -219,7 +219,7 @@ func TestJwtTokenValidator_RejectsMalformedExp(t *testing.T) {
 
 func TestJwtTokenValidator_AcceptsMatchingAudienceAndIssuer(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{
         Issuer:   "wms",
         Audience: "picking",
     })
@@ -238,7 +238,7 @@ func TestJwtTokenValidator_AcceptsMatchingAudienceAndIssuer(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsWrongIssuer(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{Issuer: "wms"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Issuer: "wms"})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -253,7 +253,7 @@ func TestJwtTokenValidator_RejectsWrongIssuer(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsMissingAudience(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{Audience: "picking"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Audience: "picking"})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -268,7 +268,7 @@ func TestJwtTokenValidator_RejectsMissingAudience(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsTokenIssuedInTheFuture(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -283,7 +283,7 @@ func TestJwtTokenValidator_RejectsTokenIssuedInTheFuture(t *testing.T) {
 
 func TestJwtTokenValidator_AcceptsPastIssuedAt(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -298,7 +298,7 @@ func TestJwtTokenValidator_AcceptsPastIssuedAt(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsMalformedIssuedAt(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -313,7 +313,7 @@ func TestJwtTokenValidator_RejectsMalformedIssuedAt(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsExpiredToken(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -328,7 +328,7 @@ func TestJwtTokenValidator_RejectsExpiredToken(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsEmptySubject(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{AllowWithoutExpiry: true})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{AllowWithoutExpiry: true})
 
     cases := map[string]map[string]any{
         "absent subject":     {"roles": []any{"ROLE_USER"}},
@@ -349,7 +349,7 @@ func TestJwtTokenValidator_RejectsEmptySubject(t *testing.T) {
 
 func TestJwtTokenValidator_AllowFutureIssuedAtAcceptsAFutureIssuedAt(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{AllowFutureIssuedAt: true})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{AllowFutureIssuedAt: true})
 
     future := time.Now().Add(1 * time.Hour).Unix()
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": float64(future + 3600), "iat": float64(future)})
@@ -361,7 +361,7 @@ func TestJwtTokenValidator_AllowFutureIssuedAtAcceptsAFutureIssuedAt(t *testing.
 
 func TestJwtTokenValidator_ZeroConfigRefusesAFutureIssuedAt(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     future := time.Now().Add(1 * time.Hour).Unix()
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": float64(future + 3600), "iat": float64(future)})
@@ -373,7 +373,7 @@ func TestJwtTokenValidator_ZeroConfigRefusesAFutureIssuedAt(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsNoneAlgorithm(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtWithAlg(secret, "none", map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()})
 
@@ -384,7 +384,7 @@ func TestJwtTokenValidator_RejectsNoneAlgorithm(t *testing.T) {
 
 func TestJwtTokenValidator_ARefusedAlgorithmIsBoundedInTheRefusal(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtWithAlg(secret, strings.Repeat("A", 200*1024), map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()})
 
@@ -401,7 +401,7 @@ func TestJwtTokenValidator_ARefusedAlgorithmIsBoundedInTheRefusal(t *testing.T) 
 
 func TestJwtTokenValidator_ARefusedTypeIsBoundedInTheRefusal(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     headerJson, _ := json.Marshal(map[string]any{"alg": "HS256", "typ": strings.Repeat("T", 200*1024)})
     claimsJson, _ := json.Marshal(map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()})
@@ -420,7 +420,7 @@ func TestJwtTokenValidator_ARefusedTypeIsBoundedInTheRefusal(t *testing.T) {
 
 func TestJwtTokenValidator_RejectsRsaAlgorithm(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
 
     tokenString := signJwtWithAlg(secret, "RS256", map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()})
 
@@ -439,12 +439,12 @@ func TestJwtTokenValidator_ADeclaredLeewayAcceptsWhatTheDefaultRefuses(t *testin
     } {
         tokenString := signJwtHs256(secret, claims)
 
-        declared := newTestJwtValidator(secret, JwtConfig{Leeway: bound.Of(10 * time.Second), Clock: frozen})
+        declared := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: bound.Of(10 * time.Second), Clock: frozen})
         if _, validateErr := declared.Validate(testRuntime(), tokenString); nil != validateErr {
             t.Fatalf("%s: expected a token 7s off accepted under a 10s leeway: %v", name, validateErr)
         }
 
-        byDefault := newTestJwtValidator(secret, JwtConfig{Clock: frozen})
+        byDefault := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: frozen})
         if _, validateErr := byDefault.Validate(testRuntime(), tokenString); nil == validateErr {
             t.Fatalf("%s: expected a token 7s off refused under the default leeway", name)
         }
@@ -453,7 +453,7 @@ func TestJwtTokenValidator_ADeclaredLeewayAcceptsWhatTheDefaultRefuses(t *testin
 
 func TestJwtTokenValidator_WithoutAStoreTheFutureIssuedAtToleratesTheLeeway(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     admitted := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1006, "exp": 5000})
     if _, validateErr := validator.Validate(testRuntime(), admitted); nil != validateErr {
@@ -468,7 +468,7 @@ func TestJwtTokenValidator_WithoutAStoreTheFutureIssuedAtToleratesTheLeeway(t *t
 
 func TestJwtTokenValidator_PopulatesScopeClaim(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{ScopeClaim: "scope"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{ScopeClaim: "scope"})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub":   "user-1",
@@ -511,7 +511,7 @@ func signGenerationJwt(t *testing.T, secret []byte, store *revocationGenerationS
 func TestJwtTokenValidator_ATokenIssuedInTheSecondOfARevokeAllAfterItIsHonouredAndOneBeforeItIsNot(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := &revocationGenerationStoreStub{}
-    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     before := signGenerationJwt(t, secret, store, "alice", "", 1000)
     if _, validateErr := validator.Validate(testRuntime(), before); nil != validateErr {
@@ -539,7 +539,7 @@ func TestJwtTokenValidator_ATokenIssuedInTheSecondOfARevokeAllAfterItIsHonouredA
 func TestJwtTokenValidator_ADeviceRevokeAllSparesAnotherDeviceAndReadsTheTokensOwn(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := &revocationGenerationStoreStub{}
-    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     phone := signGenerationJwt(t, secret, store, "alice", "phone", 1000)
     laptop := signGenerationJwt(t, secret, store, "alice", "laptop", 1000)
@@ -562,7 +562,7 @@ func TestJwtTokenValidator_ADeviceRevokeAllSparesAnotherDeviceAndReadsTheTokensO
 func TestJwtTokenValidator_ATokenCarryingADeviceGenerationUnderNoDeviceClaimIsRefusedNamingIt(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := &revocationGenerationStoreStub{}
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     store.RevokeAll(nil, "alice", securitycontract.RevocationOptions{DeviceIdentifier: "phone"})
     phone := signGenerationJwt(t, secret, store, "alice", "phone", 1000)
@@ -576,7 +576,7 @@ func TestJwtTokenValidator_ATokenCarryingADeviceGenerationUnderNoDeviceClaimIsRe
 func TestJwtTokenValidator_ADeviceFoldPastTheStoreBoundRevokesTheUsersTokens(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{MaxDeviceGenerations: bound.Of(1)})
-    validator := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{DeviceClaim: "device_id", RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     sign := func(device string) string {
         generation, readErr := store.RevocationGeneration(testRuntime(), "alice", securitycontract.RevocationOptions{DeviceIdentifier: device})
@@ -623,7 +623,7 @@ func TestJwtTokenValidator_ATokenStampedUnderAnotherIncarnationIsRefusedThoughIt
 
     token := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1000, "exp": 4600, JwtClaimRevocationGeneration: generationClaim(stamped)})
 
-    if _, validateErr := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: previousProcess, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token); nil != validateErr {
+    if _, validateErr := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: previousProcess, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token); nil != validateErr {
         t.Fatalf("expected the token accepted by the store that stamped it, got %v", validateErr)
     }
 
@@ -637,7 +637,7 @@ func TestJwtTokenValidator_ATokenStampedUnderAnotherIncarnationIsRefusedThoughIt
         t.Fatalf("expected the restarted store at the same counters under another incarnation, got %+v against %+v", current, stamped)
     }
 
-    _, validateErr := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: restarted, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token)
+    _, validateErr := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: restarted, Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), token)
     if nil == validateErr || "jwt was issued under a revoked generation" != validateErr.Error() {
         t.Fatalf("expected the token stamped by the previous process refused, got %v", validateErr)
     }
@@ -646,7 +646,7 @@ func TestJwtTokenValidator_ATokenStampedUnderAnotherIncarnationIsRefusedThoughIt
 func TestJwtTokenValidator_UnderAStoreAnAbsentOrMalformedGenerationClaimIsRefused(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := &revocationGenerationStoreStub{}
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     for name, generation := range map[string]any{
         "absent":           nil,
@@ -671,7 +671,7 @@ func TestJwtTokenValidator_UnderAStoreAnAbsentOrMalformedGenerationClaimIsRefuse
     }
 
     unchecked := signJwtHs256(secret, map[string]any{"sub": "alice", "iat": 1000, "exp": 5000})
-    if _, validateErr := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), unchecked); nil != validateErr {
+    if _, validateErr := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: clock.NewFrozenClock(time.Unix(1000, 0))}).Validate(testRuntime(), unchecked); nil != validateErr {
         t.Fatalf("expected a token without the claim accepted when no store is wired, got %v", validateErr)
     }
 }
@@ -682,7 +682,7 @@ func TestJwtTokenValidator_MarksAGenerationStoreFailureAsInfrastructure(t *testi
     token := signGenerationJwt(t, secret, store, "alice", "", 1000)
     store.failure = errors.New("redis is down")
 
-    validator := newTestJwtValidator(secret, JwtConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
     _, validateErr := validator.Validate(testRuntime(), token)
     if nil == validateErr || "jwt revocation generation is unavailable" != validateErr.Error() || false == exception.IsInfrastructureFailure(validateErr) {
         t.Fatalf("expected the unanswered store refused and marked, got %v", validateErr)
@@ -692,7 +692,7 @@ func TestJwtTokenValidator_MarksAGenerationStoreFailureAsInfrastructure(t *testi
 func TestNewJwtTokenValidator_AdmitsAllowFutureIssuedAtBesideAGenerationStore(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     store := &revocationGenerationStoreStub{}
-    validator := newTestJwtValidator(secret, JwtConfig{AllowFutureIssuedAt: true, RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{AllowFutureIssuedAt: true, RevocationGenerationStore: store, Clock: clock.NewFrozenClock(time.Unix(1000, 0))})
 
     future := signGenerationJwt(t, secret, store, "alice", "", 2000)
     if _, validateErr := validator.Validate(testRuntime(), future); nil != validateErr {
@@ -715,7 +715,7 @@ func TestJwtTokenValidator_CarriesTheIssuedAtClaim(t *testing.T) {
         "exp": time.Now().Add(time.Hour).Unix(),
     })
 
-    claims, err := newTestJwtValidator(secret, JwtConfig{}).Validate(testRuntime(), token)
+    claims, err := newTestJwtValidator(secret, JwtTokenValidatorConfig{}).Validate(testRuntime(), token)
     if nil != err {
         t.Fatalf("validate: %v", err)
     }
@@ -734,7 +734,7 @@ func TestJwtTokenValidator_ReadsTheDeviceClaimOnlyWhenOneIsConfigured(t *testing
         "exp":       time.Now().Add(time.Hour).Unix(),
     }
 
-    unconfigured, err := newTestJwtValidator(secret, JwtConfig{}).Validate(testRuntime(), signJwtHs256(secret, payload))
+    unconfigured, err := newTestJwtValidator(secret, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256(secret, payload))
     if nil != err {
         t.Fatalf("validate without a device claim: %v", err)
     }
@@ -743,7 +743,7 @@ func TestJwtTokenValidator_ReadsTheDeviceClaimOnlyWhenOneIsConfigured(t *testing
         t.Fatalf("a device was read although no claim was configured, got %q", unconfigured.DeviceIdentifier)
     }
 
-    configured, err := newTestJwtValidator(secret, JwtConfig{DeviceClaim: "device_id"}).Validate(testRuntime(), signJwtHs256(secret, payload))
+    configured, err := newTestJwtValidator(secret, JwtTokenValidatorConfig{DeviceClaim: "device_id"}).Validate(testRuntime(), signJwtHs256(secret, payload))
     if nil != err {
         t.Fatalf("validate with a device claim: %v", err)
     }
@@ -756,44 +756,44 @@ func TestJwtTokenValidator_ReadsTheDeviceClaimOnlyWhenOneIsConfigured(t *testing
 func TestNewJwtTokenValidator_RefusesATypedNilStoreAndANegativeLeeway(t *testing.T) {
     var unassignedStore *revocationGenerationStoreStub
 
-    expectPanicNamingField(t, "JwtConfig.RevocationGenerationStore", func() {
-        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{RevocationGenerationStore: unassignedStore})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.RevocationGenerationStore", func() {
+        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtTokenValidatorConfig{RevocationGenerationStore: unassignedStore})
     })
 
-    expectPanicNamingField(t, "JwtConfig.Leeway", func() {
-        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtConfig{Leeway: bound.Of(-time.Second)})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.Leeway", func() {
+        newTestJwtValidator([]byte("secret-padded-to-the-hs256-minimum"), JwtTokenValidatorConfig{Leeway: bound.Of(-time.Second)})
     })
 }
 
 func TestNewJwtTokenValidator_RefusesAnUnlimitedOrTooWideLeeway(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
 
-    expectPanicNamingField(t, "JwtConfig.Leeway", func() {
-        newTestJwtValidator(secret, JwtConfig{Leeway: bound.UnlimitedDuration()})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.Leeway", func() {
+        newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: bound.UnlimitedDuration()})
     })
 
-    expectPanicNamingField(t, "JwtConfig.Leeway", func() {
-        newTestJwtValidator(secret, JwtConfig{Leeway: bound.Of(5*time.Minute + time.Nanosecond)})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.Leeway", func() {
+        newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: bound.Of(5*time.Minute + time.Nanosecond)})
     })
 
-    newTestJwtValidator(secret, JwtConfig{Leeway: bound.Of(5 * time.Minute)})
+    newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: bound.Of(5 * time.Minute)})
 }
 
 func TestJwtTokenValidator_TheDefaultLeewayIsFiveSeconds(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     token := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": 1000})
 
-    inside := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1005, 0))})
+    inside := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: clock.NewFrozenClock(time.Unix(1005, 0))})
     if _, validateErr := inside.Validate(testRuntime(), token); nil != validateErr {
         t.Fatalf("expected a token 5s past its exp accepted, got %v", validateErr)
     }
 
-    past := newTestJwtValidator(secret, JwtConfig{Clock: clock.NewFrozenClock(time.Unix(1005, 1))})
+    past := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: clock.NewFrozenClock(time.Unix(1005, 1))})
     if _, validateErr := past.Validate(testRuntime(), token); nil == validateErr || "jwt is expired" != validateErr.Error() {
         t.Fatalf("expected a token just over 5s past its exp refused, got %v", validateErr)
     }
 
-    strict := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(time.Unix(1000, 1))})
+    strict := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: strictLeeway, Clock: clock.NewFrozenClock(time.Unix(1000, 1))})
     if _, validateErr := strict.Validate(testRuntime(), token); nil == validateErr || "jwt is expired" != validateErr.Error() {
         t.Fatalf("expected the strict leeway to refuse a token just past its exp, got %v", validateErr)
     }
@@ -801,7 +801,7 @@ func TestJwtTokenValidator_TheDefaultLeewayIsFiveSeconds(t *testing.T) {
 
 func TestJwtTokenValidator_RefusesTheInternalAuthEnvelopeType(t *testing.T) {
     secret := []byte("shared-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{SubjectClaim: "app", AllowWithoutExpiry: true})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{SubjectClaim: "app", AllowWithoutExpiry: true})
 
     envelopeShaped := signJwtWithHeader(
         secret,
@@ -824,7 +824,7 @@ func TestJwtTokenValidator_AcceptsAbsentAndLowerCaseJwtType(t *testing.T) {
         map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()},
     )
 
-    validator := newTestJwtValidator(secret, JwtConfig{})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{})
     if _, validateErr := validator.Validate(testRuntime(), withoutType); nil != validateErr {
         t.Fatalf("RFC 7519 makes typ optional, so an absent typ must verify: %v", validateErr)
     }
@@ -843,7 +843,7 @@ func TestJwtTokenValidator_AcceptsAbsentAndLowerCaseJwtType(t *testing.T) {
 func TestJwtTokenValidator_VerifiesTimeClaimsAgainstTheInjectedClock(t *testing.T) {
     secret := []byte("secret-padded-to-the-hs256-minimum")
     frozen := clock.NewFrozenClock(time.Unix(1000, 0))
-    validator := newTestJwtValidator(secret, JwtConfig{Clock: frozen})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Clock: frozen})
 
     tokenString := signJwtHs256(secret, map[string]any{"sub": "user-1", "exp": int64(2000)})
 
@@ -860,7 +860,7 @@ func TestJwtTokenValidator_VerifiesTimeClaimsAgainstTheInjectedClock(t *testing.
 
 func TestJwtTokenValidator_RefusesANotBeforeBeyondTheLeeway(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{Leeway: strictLeeway})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{Leeway: strictLeeway})
 
     tokenString := signJwtHs256(secret, map[string]any{
         "sub": "user-1",
@@ -880,7 +880,7 @@ func TestJwtTokenValidator_RefusesANotBeforeBeyondTheLeeway(t *testing.T) {
 
 func TestJwtTokenValidator_SubjectRefusalNamesTheClaimAndItsThreeShapes(t *testing.T) {
     secret := []byte("super-secret-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{AllowWithoutExpiry: true, SubjectClaim: "user"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{AllowWithoutExpiry: true, SubjectClaim: "user"})
 
     cases := map[string]map[string]any{
         "absent subject":     {"roles": []any{"ROLE_USER"}},
@@ -913,7 +913,7 @@ func hs256Key(secret string) securitycontract.JwtKey {
 
 func TestNewJwtTokenValidator_NilKeySet_Refused(t *testing.T) {
     expectPanicNamingTheArgument(t, "keySet", func() {
-        NewJwtTokenValidator(nil, JwtConfig{})
+        NewJwtTokenValidator(nil, JwtTokenValidatorConfig{})
     })
 }
 
@@ -921,14 +921,14 @@ func TestNewJwtTokenValidator_TypedNilKeySet_Refused(t *testing.T) {
     var unassigned *JwtSecretKeySet
 
     expectPanicNamingTheArgument(t, "keySet", func() {
-        NewJwtTokenValidator(unassigned, JwtConfig{})
+        NewJwtTokenValidator(unassigned, JwtTokenValidatorConfig{})
     })
 }
 
 func TestJwtTokenValidator_HandsTheHeaderKeyIdAndAlgorithmToTheKeySet(t *testing.T) {
     secret := []byte(thirtyTwoByteSecret)
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
-    validator := NewJwtTokenValidator(keySet, JwtConfig{})
+    validator := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{})
 
     withKeyId := signJwtWithHeader(secret, map[string]any{"alg": "HS256", "typ": "JWT", "kid": "key-2026"}, keySetTestClaims())
     if _, validateErr := validator.Validate(testRuntime(), withKeyId); nil != validateErr {
@@ -950,7 +950,7 @@ func TestJwtTokenValidator_HandsTheRequestRuntimeToTheKeySet(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
     runtimeInstance := testRuntime()
 
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(runtimeInstance, signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(runtimeInstance, signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
         t.Fatalf("expected the token verified, got %v", validateErr)
     }
 
@@ -962,7 +962,7 @@ func TestJwtTokenValidator_HandsTheRequestRuntimeToTheKeySet(t *testing.T) {
 func TestJwtTokenValidator_VerifiesAgainstTheSecondAnsweredKey(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key("the-retired-key-padded-to-the-hs256-minimum"), hs256Key(thirtyTwoByteSecret)}}
 
-    claims, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
+    claims, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
     if nil != validateErr || "user-1" != claims.UserIdentifier {
         t.Fatalf("expected the token verified by the second key, got %v %v", claims, validateErr)
     }
@@ -971,7 +971,7 @@ func TestJwtTokenValidator_VerifiesAgainstTheSecondAnsweredKey(t *testing.T) {
 func TestJwtTokenValidator_SkipsAKeyOfAnotherAlgorithm(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{{Algorithm: "HS512", Secret: []byte(thirtyTwoByteSecret)}}}
 
-    _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
+    _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
     if nil == validateErr || "jwt key is not known" != validateErr.Error() {
         t.Fatalf("expected a key of another algorithm never tried, got %v", validateErr)
     }
@@ -981,7 +981,7 @@ func TestJwtTokenValidator_UnknownKey_RefusedNotAnInfrastructureFailure(t *testi
     keySet := &stubJwtKeySet{}
     tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "kid": "key-gone"}, keySetTestClaims())
 
-    _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), tokenString)
+    _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
     if nil == validateErr || "jwt key is not known" != validateErr.Error() {
         t.Fatalf("expected the key not known, got %v", validateErr)
     }
@@ -995,7 +995,7 @@ func TestJwtTokenValidator_UnknownKey_RefusedNotAnInfrastructureFailure(t *testi
     }
 
     mismatch := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key("another-key-padded-to-the-hs256-minimum")}}
-    _, mismatchErr := NewJwtTokenValidator(mismatch, JwtConfig{}).Validate(testRuntime(), tokenString)
+    _, mismatchErr := NewJwtTokenValidator(mismatch, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
     if nil == mismatchErr || "jwt signature mismatch" != mismatchErr.Error() || true == exception.IsInfrastructureFailure(mismatchErr) {
         t.Fatalf("expected a candidate that does not match answered as a mismatch, got %v", mismatchErr)
     }
@@ -1005,7 +1005,7 @@ func TestJwtTokenValidator_KeySetOutage_IsAnInfrastructureFailure(t *testing.T) 
     outage := errors.New("the key service is down")
     keySet := &stubJwtKeySet{err: outage, keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
 
-    _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
+    _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims()))
     if nil == validateErr || "jwt verification keys are unavailable" != validateErr.Error() {
         t.Fatalf("expected the key set's failure, got %v", validateErr)
     }
@@ -1023,12 +1023,12 @@ func TestJwtTokenValidator_NineKeysRefused_EightAdmitted(t *testing.T) {
     keys = append(keys, hs256Key(thirtyTwoByteSecret))
     tokenString := signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())
 
-    if _, validateErr := NewJwtTokenValidator(&stubJwtKeySet{keys: keys}, JwtConfig{}).Validate(testRuntime(), tokenString); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(&stubJwtKeySet{keys: keys}, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString); nil != validateErr {
         t.Fatalf("expected eight keys tried, got %v", validateErr)
     }
 
     nine := append([]securitycontract.JwtKey{hs256Key(strings.Repeat("z", 32))}, keys...)
-    _, nineErr := NewJwtTokenValidator(&stubJwtKeySet{keys: nine}, JwtConfig{}).Validate(testRuntime(), tokenString)
+    _, nineErr := NewJwtTokenValidator(&stubJwtKeySet{keys: nine}, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
     if nil == nineErr || false == exception.IsInfrastructureFailure(nineErr) {
         t.Fatalf("expected nine keys refused as a failure of the set, got %v", nineErr)
     }
@@ -1037,7 +1037,7 @@ func TestJwtTokenValidator_NineKeysRefused_EightAdmitted(t *testing.T) {
         t.Fatalf("expected the count and the cap named, got %v", context)
     }
 
-    if _, raisedErr := NewJwtTokenValidator(&stubJwtKeySet{keys: nine}, JwtConfig{MaxCandidateKeys: bound.Of(9)}).Validate(testRuntime(), tokenString); nil != raisedErr {
+    if _, raisedErr := NewJwtTokenValidator(&stubJwtKeySet{keys: nine}, JwtTokenValidatorConfig{MaxCandidateKeys: bound.Of(9)}).Validate(testRuntime(), tokenString); nil != raisedErr {
         t.Fatalf("expected a raised cap to try nine keys, got %v", raisedErr)
     }
 }
@@ -1045,20 +1045,20 @@ func TestJwtTokenValidator_NineKeysRefused_EightAdmitted(t *testing.T) {
 func TestJwtTokenValidator_MaxCandidateKeys_UnlimitedRefused(t *testing.T) {
     keySet := &stubJwtKeySet{}
 
-    expectPanicNamingField(t, "JwtConfig.MaxCandidateKeys", func() {
-        NewJwtTokenValidator(keySet, JwtConfig{MaxCandidateKeys: bound.UnlimitedCount()})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.MaxCandidateKeys", func() {
+        NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{MaxCandidateKeys: bound.UnlimitedCount()})
     })
 
-    expectPanicNamingField(t, "JwtConfig.MaxCandidateKeys", func() {
-        NewJwtTokenValidator(keySet, JwtConfig{MaxCandidateKeys: bound.Of(0)})
+    expectPanicNamingField(t, "JwtTokenValidatorConfig.MaxCandidateKeys", func() {
+        NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{MaxCandidateKeys: bound.Of(0)})
     })
 
-    NewJwtTokenValidator(keySet, JwtConfig{MaxCandidateKeys: bound.Of(1)})
+    NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{MaxCandidateKeys: bound.Of(1)})
 }
 
 func TestJwtTokenValidator_UnsupportedAlgorithm_KeySetNotAsked(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{{Algorithm: "none"}, {Algorithm: "HS512", Secret: []byte(thirtyTwoByteSecret)}, {Algorithm: "PS256", Secret: []byte(thirtyTwoByteSecret)}}}
-    validator := NewJwtTokenValidator(keySet, JwtConfig{})
+    validator := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{})
 
     for _, algorithm := range []string{"none", "NONE", "HS512", "PS256", ""} {
         _, validateErr := validator.Validate(testRuntime(), signJwtWithAlg([]byte(thirtyTwoByteSecret), algorithm, keySetTestClaims()))
@@ -1076,7 +1076,7 @@ func TestJwtTokenValidator_RefusedType_KeySetNotAsked(t *testing.T) {
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
     tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "typ": "melody-hmac"}, keySetTestClaims())
 
-    _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), tokenString)
+    _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
     if nil == validateErr || "jwt type is not accepted" != validateErr.Error() {
         t.Fatalf("expected the type refused, got %v", validateErr)
     }
@@ -1090,7 +1090,7 @@ func TestJwtTokenValidator_AShortKeyOfACustomSetVerifiesNothing(t *testing.T) {
     for _, secret := range []string{"", "short-custom-secret"} {
         keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{{KeyId: "key-custom", Algorithm: JwtAlgorithmHs256, Secret: []byte(secret)}}}
 
-        _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(secret), keySetTestClaims()))
+        _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256([]byte(secret), keySetTestClaims()))
         if nil == validateErr || false == exception.IsInfrastructureFailure(validateErr) {
             t.Fatalf("secret %q: expected the short key refused as a failure of the set, got %v", secret, validateErr)
         }
@@ -1102,7 +1102,7 @@ func TestJwtTokenValidator_AShortKeyOfACustomSetVerifiesNothing(t *testing.T) {
     }
 
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), signJwtHs256([]byte(thirtyTwoByteSecret), keySetTestClaims())); nil != validateErr {
         t.Fatalf("expected a 32-byte key to verify, got %v", validateErr)
     }
 }
@@ -1121,7 +1121,7 @@ func TestJwtTokenValidator_AnHs256TokenOverAnAsymmetricKeyIsRefused(t *testing.T
     for name, secret := range map[string][]byte{"the der public key": publicDer, "the pem public key": publicPem} {
         tokenString := signJwtWithHeader(secret, map[string]any{"alg": JwtAlgorithmHs256, "typ": "JWT", "kid": "rsa-1"}, keySetTestClaims())
 
-        _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), tokenString)
+        _, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
         if nil == validateErr || "jwt key is not known" != validateErr.Error() {
             t.Fatalf("%s: expected the HS256 token refused against an RS256 key, got %v", name, validateErr)
         }
@@ -1134,7 +1134,7 @@ func TestJwtTokenValidator_AlgNoneIsRefusedWhateverTheKey(t *testing.T) {
     for _, algorithm := range []string{"none", "None", "NONE"} {
         tokenString := jwtTestSigningInput(map[string]any{"alg": algorithm, "typ": "JWT", "kid": "hmac-1"}, keySetTestClaims()) + "."
 
-        _, validateErr := NewJwtTokenValidator(ring, JwtConfig{}).Validate(testRuntime(), tokenString)
+        _, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString)
         if nil == validateErr || "jwt algorithm is not supported" != validateErr.Error() {
             t.Fatalf("%s: expected alg none refused, got %v", algorithm, validateErr)
         }
@@ -1142,7 +1142,7 @@ func TestJwtTokenValidator_AlgNoneIsRefusedWhateverTheKey(t *testing.T) {
 }
 
 func TestJwtTokenValidator_ACriticalHeaderExtensionIsRefused(t *testing.T) {
-    validator := newTestJwtValidator([]byte(thirtyTwoByteSecret), JwtConfig{})
+    validator := newTestJwtValidator([]byte(thirtyTwoByteSecret), JwtTokenValidatorConfig{})
 
     for name, critical := range map[string]any{
         "an extension it does not understand": []string{"http://example.com/ext"},
@@ -1174,8 +1174,8 @@ func TestResolveJwtSubjectClaim_TheIssuerAndTheValidatorJudgeTheSubjectClaimAlik
             NewJwtIssuer(ring, JwtIssuerConfig{SubjectClaim: refusedClaim})
         })
 
-        expectPanicNamingField(t, "JwtConfig.SubjectClaim", func() {
-            NewJwtTokenValidator(ring, JwtConfig{SubjectClaim: refusedClaim})
+        expectPanicNamingField(t, "JwtTokenValidatorConfig.SubjectClaim", func() {
+            NewJwtTokenValidator(ring, JwtTokenValidatorConfig{SubjectClaim: refusedClaim})
         })
     }
 
@@ -1186,7 +1186,7 @@ func TestResolveJwtSubjectClaim_TheIssuerAndTheValidatorJudgeTheSubjectClaimAlik
             t.Fatalf("%q: unexpected issue error: %v", admittedClaim, issueErr)
         }
 
-        claims, validateErr := NewJwtTokenValidator(ring, JwtConfig{SubjectClaim: admittedClaim}).Validate(testRuntime(), tokenString)
+        claims, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{SubjectClaim: admittedClaim}).Validate(testRuntime(), tokenString)
         if nil != validateErr || "user-7" != claims.UserIdentifier {
             t.Fatalf("%q: expected the subject read back under the same claim, got %+v %v", admittedClaim, claims, validateErr)
         }
@@ -1197,16 +1197,16 @@ func TestJwtTokenValidator_AcceptedTypes_DefaultRefusesAtJwtAndTheDoorAdmitsIt(t
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
     tokenString := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "typ": "at+jwt"}, keySetTestClaims())
 
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{}).Validate(testRuntime(), tokenString); nil == validateErr || "jwt type is not accepted" != validateErr.Error() {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{}).Validate(testRuntime(), tokenString); nil == validateErr || "jwt type is not accepted" != validateErr.Error() {
         t.Fatalf("expected at+jwt refused by default, got %v", validateErr)
     }
 
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"JWT", "AT+JWT"}}).Validate(testRuntime(), tokenString); nil != validateErr {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{AcceptedTypes: []string{"JWT", "AT+JWT"}}).Validate(testRuntime(), tokenString); nil != validateErr {
         t.Fatalf("expected at+jwt admitted through the door, got %v", validateErr)
     }
 
     plainToken := signJwtWithHeader([]byte(thirtyTwoByteSecret), map[string]any{"alg": "HS256", "typ": "JWT"}, keySetTestClaims())
-    if _, validateErr := NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"at+jwt"}}).Validate(testRuntime(), plainToken); nil == validateErr {
+    if _, validateErr := NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{AcceptedTypes: []string{"at+jwt"}}).Validate(testRuntime(), plainToken); nil == validateErr {
         t.Fatalf("expected JWT refused once the door lists at+jwt alone")
     }
 }
@@ -1215,8 +1215,8 @@ func TestNewJwtTokenValidator_AcceptedTypes_ABlankOrPaddedValue_PanicsNamingFiel
     keySet := &stubJwtKeySet{keys: []securitycontract.JwtKey{hs256Key(thirtyTwoByteSecret)}}
 
     for _, acceptedType := range []string{"", " ", " at+jwt"} {
-        expectPanicNamingField(t, "JwtConfig.AcceptedTypes", func() {
-            NewJwtTokenValidator(keySet, JwtConfig{AcceptedTypes: []string{"JWT", acceptedType}})
+        expectPanicNamingField(t, "JwtTokenValidatorConfig.AcceptedTypes", func() {
+            NewJwtTokenValidator(keySet, JwtTokenValidatorConfig{AcceptedTypes: []string{"JWT", acceptedType}})
         })
     }
 }

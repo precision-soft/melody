@@ -17,16 +17,16 @@ func StaticMiddleware(config static.Config) httpcontract.Middleware {
         return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
             logger := logging.LoggerMustFromRuntime(runtimeInstance)
 
-            statusCode, headers, bodyReader, ok := staticServer.ServeReader(request, static.ServeOptions{Logger: logger})
-            if true == ok {
-                response := http.EmptyResponse(statusCode)
+            served := staticServer.ServeReader(request, static.ServeOptions{Logger: logger})
+            if true == served.Served {
+                response := http.EmptyResponse(served.StatusCode)
 
-                if nil != bodyReader {
-                    response.SetBodyReader(bodyReader)
+                if nil != served.Body {
+                    response.SetBodyReader(served.Body)
                 }
 
-                if nil != headers {
-                    for key, values := range headers {
+                if nil != served.Headers {
+                    for key, values := range served.Headers {
                         for index, value := range values {
                             if 0 == index {
                                 response.Headers().Set(key, value)

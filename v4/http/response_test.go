@@ -27,7 +27,7 @@ func TestTextResponse_WritesBodyAndStatus(t *testing.T) {
 
     recorder := httptest.NewRecorder()
 
-    err := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    err := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -54,7 +54,7 @@ func TestJsonResponse_WritesJson(t *testing.T) {
 
     recorder := httptest.NewRecorder()
 
-    err = WriteToHttpResponseWriter(nil, nil, recorder, response)
+    err = writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -276,7 +276,7 @@ func TestHtmlResponse_ContentType(t *testing.T) {
     response := HtmlResponse(200, "<h1>Hello</h1>")
 
     recorder := httptest.NewRecorder()
-    err := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    err := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -299,7 +299,7 @@ func TestJsonErrorResponse_ContainsErrorField(t *testing.T) {
     response := JsonErrorResponse(500, "something went wrong")
 
     recorder := httptest.NewRecorder()
-    err := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    err := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -359,7 +359,7 @@ func TestRedirectResponse_RefusesTheLocationsThatLeaveTheApplication(t *testing.
                 }
             }()
 
-            _ = RedirectResponse(location, 0)
+            _ = RedirectResponse(0, location)
         }()
     }
 }
@@ -377,7 +377,7 @@ func TestRedirectResponse_RefusedLocation_ContextIsRedactedAndBounded(t *testing
         }
     }()
 
-    _ = RedirectResponse("https://user:secret@evil.example.com/"+strings.Repeat("a", 4*internal.DiagnosticTextMaxLength)+"?token=token-value", 0)
+    _ = RedirectResponse(0, "https://user:secret@evil.example.com/"+strings.Repeat("a", 4*internal.DiagnosticTextMaxLength)+"?token=token-value")
 }
 
 func TestConfinedFileResponse_RefusedName_ContextIsBounded(t *testing.T) {
@@ -458,14 +458,14 @@ func TestRedirectResponse_RefusesALocationThePaddingWouldHideFromTheGuard(t *tes
                 }
             }()
 
-            _ = RedirectResponse(testCase.location, 0)
+            _ = RedirectResponse(0, testCase.location)
         }()
     }
 }
 
 func TestRedirectResponse_AnswersTheRelativeLocations(t *testing.T) {
     for _, location := range []string{"/login", "/products?page=2", "login", "../up", "/a/b#frag"} {
-        response := RedirectResponse(location, 0)
+        response := RedirectResponse(0, location)
 
         if 302 != response.StatusCode() {
             t.Fatalf("expected the zero status to read as 302 for %q, got %d", location, response.StatusCode())
@@ -477,7 +477,7 @@ func TestRedirectResponse_AnswersTheRelativeLocations(t *testing.T) {
 }
 
 func TestRedirectExternalResponse_AnswersAnAbsoluteLocation(t *testing.T) {
-    response := RedirectExternalResponse("https://partner.example.com/checkout", 0)
+    response := RedirectExternalResponse(0, "https://partner.example.com/checkout")
 
     if "https://partner.example.com/checkout" != response.Headers().Get("Location") {
         t.Fatalf("expected the absolute location, got %q", response.Headers().Get("Location"))

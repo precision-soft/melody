@@ -404,7 +404,6 @@ type Cache interface {
 - **cache.RememberOptions** ([`cache/remember.go`](../../cache/remember.go)) — `Ttl` required, `StampedeProtectionDisabled`, `WaitTimeout` (30s, 0 no wait, unlimited) and `Detached`
 - **cache.RememberItem** ([`cache/remember_item.go`](../../cache/remember_item.go)) — `SetTtl(ttl)`, `SkipStore()`, `Ttl()` and `IsStoreSkipped()`; the zero value and a nil item say nothing
 - **cache.DeserializationError** ([`cache/deserialization_error.go`](../../cache/deserialization_error.go)) — the typed error a read answers when the payload does not deserialize; `Remember` treats it as a miss.
-- **cache.Item** ([`cache/item.go`](../../cache/item.go)) — the entry representation `InMemoryBackend` keeps internally. Carries key, payload, creation/expiration timestamps, last-access time, and hit count; `cachecontract.Backend.Get` itself returns the raw payload bytes, not an `Item`.
 
 ### Constructors
 
@@ -416,7 +415,6 @@ type Cache interface {
 - `cache.NewNamespacedBackend(backend, namespace, config) (*cache.NamespacedBackend, error)` ([`cache/namespaced_backend.go`](../../cache/namespaced_backend.go)) — a nil backend, an empty namespace and one holding the separator, whitespace, a control character or invalid UTF-8, or leaving no byte for a key under the inner backend's limit refused
 - `cache.NewDeserializationError(keys, causeErr) *cache.DeserializationError` ([`cache/deserialization_error.go`](../../cache/deserialization_error.go)) — the context names the keys in the order given, each cut at 128 bytes as every cache refusal quotes a key, at most 32 of them, `keyCount` the whole count when there are more
 - `cache.NewJsonSerializer() cachecontract.Serializer` ([`cache/json_serializer.go`](../../cache/json_serializer.go))
-- `cache.NewItem(key string, payload []byte, config cache.ItemConfig) *cache.Item` ([`cache/item.go`](../../cache/item.go)) — `CreatedAt` and `ExpiresAt`, nil for an item that does not expire, for a `Backend` of the application's own
 
 ### Retrieval helpers
 

@@ -64,9 +64,7 @@ func TestSecurityResolutionListener_SetsSecurityContextOnRuntime_OnSuccess(t *te
         AccessControlSource:         SourceFirewall,
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -124,9 +122,7 @@ func TestSecurityResolutionListener_WhenFirewallRuleFails_SetsSecurityContextWit
         LogoutHandler: &doorLogoutHandler{},
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -176,9 +172,7 @@ func TestSecurityResolutionListener_WhenTokenSourceErrors_SetsSecurityContextWit
         LogoutHandler: &doorLogoutHandler{},
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -225,9 +219,7 @@ func TestSecurityResolutionListener_WhenTokenSourcePanics_SetsSecurityContextWit
         LogoutHandler:      &doorLogoutHandler{},
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -277,9 +269,7 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsNilToken_SetsAnonymous
         LogoutHandler: &doorLogoutHandler{},
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -432,9 +422,7 @@ func dispatchResolutionFailureWithSourceAtPath(t *testing.T, tokenSourceErr erro
         AccessControlSource:         SourceFirewall,
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -535,9 +523,7 @@ func TestSecurityResolutionListener_MarksTheRecordItWrites(t *testing.T) {
         AccessControlSource:         SourceFirewall,
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -582,9 +568,7 @@ func TestSecurityResolutionListener_WhenTokenSourceReturnsATypedNilToken_SetsAno
         LogoutHandler: &doorLogoutHandler{},
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -643,9 +627,7 @@ func TestSecurityResolutionListener_AnAbsoluteFormTargetIsResolvedByTheRootFirew
         AccessControlSource:         SourceFirewall,
     })
 
-    registry := NewFirewallRegistry(
-        NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-    )
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -717,9 +699,7 @@ func TestSecurityResolutionListener_AnAsteriskFormTargetIsResolvedByTheRootFirew
             AccessControlSource:         SourceFirewall,
         })
 
-        registry := NewFirewallRegistry(
-            NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil),
-        )
+        registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 
             RegisterKernelSecurityResolutionListener(kernel, registry)
 
@@ -771,7 +751,7 @@ func dispatchResolutionThrough(t *testing.T, tokenSource securitycontract.TokenS
         MatcherDescription: "matcher:main",
         TokenSource:        tokenSource,
     })
-    RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+    RegisterKernelSecurityResolutionListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
     requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, newSecurityTestRequest("GET", "/admin", nil, runtimeInstance))
     if _, dispatchErr := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent); nil != dispatchErr {
@@ -907,7 +887,7 @@ func TestSecurityResolutionListener_HandsItsRuntimeToTheFirewallRules(t *testing
         LogoutHandler:      &doorLogoutHandler{},
     })
 
-    RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+    RegisterKernelSecurityResolutionListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
     request := newSecurityTestRequest("GET", "/admin", nil, newTestRuntime())
     if _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", httpPkg.NewKernelRequestEvent(runtimeInstance, request)); nil != err {
@@ -1012,7 +992,7 @@ func TestSecurityResolutionListener_AFirewallRuleThatAdmittedTheRequestMarksItsA
             TokenSource:        &resolutionListenerTestTokenSource{resolveToken: NewAnonymousToken()},
         })
 
-        RegisterKernelSecurityResolutionListener(kernel, NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)))
+        RegisterKernelSecurityResolutionListener(kernel, NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
 
         request := newSecurityTestRequest("GET", "/partner/pricelist.pdf", nil, runtimeInstance)
         requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)

@@ -113,7 +113,7 @@ const httptestPeerRange = "192.0.2.0/24"
 
 func inboundTraceKernel(trustedProxyList []string) *melodyhttp.Kernel {
     return melodyhttp.NewKernel(melodyhttp.NewRouter(), melodyhttp.KernelConfig{
-        ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: trustedProxyList},
+        ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: trustedProxyList},
     })
 }
 

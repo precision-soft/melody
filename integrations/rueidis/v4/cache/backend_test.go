@@ -49,17 +49,17 @@ func TestBackend_EveryDoorIsRuntimeFirstWithAPlainName(t *testing.T) {
 }
 
 var (
-    _ func(*Backend, containercontract.Runtime, string) ([]byte, bool, error)            = (*Backend).Get
-    _ func(*Backend, containercontract.Runtime, string, []byte, bound.Duration, cachecontract.SetOptions) error = (*Backend).Set
-    _ func(*Backend, containercontract.Runtime, string) error                            = (*Backend).Delete
-    _ func(*Backend, containercontract.Runtime, string) (bool, error)                    = (*Backend).Has
-    _ func(*Backend, containercontract.Runtime) error                                    = (*Backend).Clear
-    _ func(*Backend, containercontract.Runtime, string) error                            = (*Backend).ClearByPrefix
-    _ func(*Backend, containercontract.Runtime, []string) (map[string][]byte, error)     = (*Backend).Many
+    _ func(*Backend, containercontract.Runtime, string) ([]byte, bool, error)                                      = (*Backend).Get
+    _ func(*Backend, containercontract.Runtime, string, []byte, bound.Duration, cachecontract.SetOptions) error    = (*Backend).Set
+    _ func(*Backend, containercontract.Runtime, string) error                                                      = (*Backend).Delete
+    _ func(*Backend, containercontract.Runtime, string) (bool, error)                                              = (*Backend).Has
+    _ func(*Backend, containercontract.Runtime) error                                                              = (*Backend).Clear
+    _ func(*Backend, containercontract.Runtime, string) error                                                      = (*Backend).ClearByPrefix
+    _ func(*Backend, containercontract.Runtime, []string) (map[string][]byte, error)                               = (*Backend).Many
     _ func(*Backend, containercontract.Runtime, map[string][]byte, bound.Duration, cachecontract.SetOptions) error = (*Backend).SetMultiple
-    _ func(*Backend, containercontract.Runtime, []string) error                          = (*Backend).DeleteMultiple
-    _ func(*Backend, containercontract.Runtime, string, int64, cachecontract.CounterOptions) (int64, error) = (*Backend).Increment
-    _ func(*Backend, containercontract.Runtime, string, int64, cachecontract.CounterOptions) (int64, error) = (*Backend).Decrement
+    _ func(*Backend, containercontract.Runtime, []string) error                                                    = (*Backend).DeleteMultiple
+    _ func(*Backend, containercontract.Runtime, string, int64, cachecontract.CounterOptions) (int64, error)        = (*Backend).Increment
+    _ func(*Backend, containercontract.Runtime, string, int64, cachecontract.CounterOptions) (int64, error)        = (*Backend).Decrement
 )
 
 type closeTrackingClient struct {
@@ -361,7 +361,7 @@ func TestClear_WalksEveryPageOfTheScan(t *testing.T) {
     _, client := liveBackend(t)
 
     prefix := "melody:test:paged:" + t.Name() + ":"
-    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix, ScanCount: bound.Of(1), DeleteBatch: bound.Of(1)})
+    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix, ScanCount: bound.Of(1), DeleteBatch: bound.Of(1)})
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
     }
@@ -453,7 +453,7 @@ func TestBackend_ClearByPrefix_EscapesGlobCharactersInThePrefix(t *testing.T) {
         "abc":      []byte("neighbour"),
         "a[b]":     []byte("class"),
         "ab]":      []byte("neighbour"),
-        "a\\b":   []byte("backslash"),
+        "a\\b":     []byte("backslash"),
         "ab-other": []byte("neighbour"),
     }, bound.Of(time.Minute), cachecontract.SetOptions{}); nil != setErr {
         t.Fatalf("SetMultiple: %v", setErr)
@@ -479,12 +479,12 @@ func TestBackend_ClearByPrefix_StaysInsideTheBackendsOwnPrefix(t *testing.T) {
     _, client := liveBackend(t)
 
     root := "melody:test:" + t.Name() + ":"
-    own, ownErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: root + "a*:"})
+    own, ownErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: root + "a*:"})
     if nil != ownErr {
         t.Fatalf("NewBackend: %v", ownErr)
     }
 
-    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: root + "ab:"})
+    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: root + "ab:"})
     if nil != siblingErr {
         t.Fatalf("NewBackend: %v", siblingErr)
     }
@@ -691,14 +691,14 @@ func TestNewBackend_RefusesANilConnection(t *testing.T) {
 }
 
 func TestNewBackend_TheDefaultPrefixFollowsTheNamespaceAndAnExplicitOneIsVerbatim(t *testing.T) {
-    connection := melodyrueidis.NewConnection(&closeTrackingClient{}, "shop")
+    connection := melodyrueidis.NewConnection(&closeTrackingClient{}, "shop", melodyrueidis.ConnectionConfig{})
 
     derived, derivedErr := NewBackend(connection, BackendConfig{})
     if nil != derivedErr || "shop:cache:" != derived.prefix {
         t.Fatalf("expected the namespace's prefix shop:cache:, got %v %v", derived, derivedErr)
     }
 
-    explicit, explicitErr := NewBackend(connection, BackendConfig{Prefix: "legacy:cache:"})
+    explicit, explicitErr := NewBackend(connection, BackendConfig{KeyPrefix: "legacy:cache:"})
     if nil != explicitErr || "legacy:cache:" != explicit.prefix {
         t.Fatalf("expected the explicit prefix verbatim, got %v %v", explicit, explicitErr)
     }
@@ -720,12 +720,12 @@ func TestNewBackend_RefusesALimitOutsideItsRuleNamingTheField(t *testing.T) {
         config BackendConfig
         field  string
     }{
-        "zero scan count":                 {config: BackendConfig{ScanCount: bound.Of(0)}, field: "BackendConfig.ScanCount"},
-        "unlimited scan count":            {config: BackendConfig{ScanCount: bound.UnlimitedCount()}, field: "BackendConfig.ScanCount"},
-        "zero delete batch":               {config: BackendConfig{DeleteBatch: bound.Of(0)}, field: "BackendConfig.DeleteBatch"},
-        "unlimited delete batch":          {config: BackendConfig{DeleteBatch: bound.UnlimitedCount()}, field: "BackendConfig.DeleteBatch"},
-        "zero max key length":             {config: BackendConfig{MaxKeyLength: bound.Of(0)}, field: "BackendConfig.MaxKeyLength"},
-        "unlimited max key length":        {config: BackendConfig{MaxKeyLength: bound.UnlimitedCount()}, field: "BackendConfig.MaxKeyLength"},
+        "zero scan count":              {config: BackendConfig{ScanCount: bound.Of(0)}, field: "BackendConfig.ScanCount"},
+        "unlimited scan count":         {config: BackendConfig{ScanCount: bound.UnlimitedCount()}, field: "BackendConfig.ScanCount"},
+        "zero delete batch":            {config: BackendConfig{DeleteBatch: bound.Of(0)}, field: "BackendConfig.DeleteBatch"},
+        "unlimited delete batch":       {config: BackendConfig{DeleteBatch: bound.UnlimitedCount()}, field: "BackendConfig.DeleteBatch"},
+        "zero max key length":          {config: BackendConfig{MaxKeyLength: bound.Of(0)}, field: "BackendConfig.MaxKeyLength"},
+        "unlimited max key length":     {config: BackendConfig{MaxKeyLength: bound.UnlimitedCount()}, field: "BackendConfig.MaxKeyLength"},
         "sub-millisecond call timeout": {config: BackendConfig{CallTimeout: bound.Of(time.Microsecond)}, field: "BackendConfig.CallTimeout"},
         "unlimited call timeout":       {config: BackendConfig{CallTimeout: bound.UnlimitedDuration()}, field: "BackendConfig.CallTimeout"},
     }
@@ -890,7 +890,7 @@ func TestClose_RefusesLaterOperationsAndLeavesTheSharedClientOpen(t *testing.T) 
         t.Fatalf("expected the in-memory backend's refusal, got %v", setErr)
     }
 
-    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: "melody:test:" + t.Name() + ":sibling:"})
+    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":sibling:"})
     if nil != siblingErr {
         t.Fatalf("sibling backend: %v", siblingErr)
     }
@@ -971,7 +971,7 @@ func TestIncrement_WrapsTheStoreRefusalWithTheKey(t *testing.T) {
 func TestCallTimeout_BoundsTheContractCalls(t *testing.T) {
     _, client := liveBackend(t)
 
-    bounded, boundedErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: "melody:test:" + t.Name() + ":"})
+    bounded, boundedErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":"})
     if nil != boundedErr {
         t.Fatalf("backend: %v", boundedErr)
     }
@@ -1203,17 +1203,27 @@ func TestBackend_CloseRefusesEveryLaterDoor(t *testing.T) {
     ctx := context.Background()
 
     for door, call := range map[string]func() error{
-        "Get":            func() error { _, _, err := backend.Get(testRuntimeUnder(ctx), "key"); return err },
-        "Set":            func() error { return backend.Set(testRuntimeUnder(ctx), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{}) },
-        "Delete":         func() error { return backend.Delete(testRuntimeUnder(ctx), "key") },
-        "Has":            func() error { _, err := backend.Has(testRuntimeUnder(ctx), "key"); return err },
-        "Clear":          func() error { return backend.Clear(testRuntimeUnder(ctx)) },
-        "ClearByPrefix":  func() error { return backend.ClearByPrefix(testRuntimeUnder(ctx), "prefix") },
-        "Many":           func() error { _, err := backend.Many(testRuntimeUnder(ctx), []string{"key"}); return err },
-        "SetMultiple":    func() error { return backend.SetMultiple(testRuntimeUnder(ctx), map[string][]byte{"key": []byte("value")}, bound.Of(time.Minute), cachecontract.SetOptions{}) },
+        "Get": func() error { _, _, err := backend.Get(testRuntimeUnder(ctx), "key"); return err },
+        "Set": func() error {
+            return backend.Set(testRuntimeUnder(ctx), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{})
+        },
+        "Delete":        func() error { return backend.Delete(testRuntimeUnder(ctx), "key") },
+        "Has":           func() error { _, err := backend.Has(testRuntimeUnder(ctx), "key"); return err },
+        "Clear":         func() error { return backend.Clear(testRuntimeUnder(ctx)) },
+        "ClearByPrefix": func() error { return backend.ClearByPrefix(testRuntimeUnder(ctx), "prefix") },
+        "Many":          func() error { _, err := backend.Many(testRuntimeUnder(ctx), []string{"key"}); return err },
+        "SetMultiple": func() error {
+            return backend.SetMultiple(testRuntimeUnder(ctx), map[string][]byte{"key": []byte("value")}, bound.Of(time.Minute), cachecontract.SetOptions{})
+        },
         "DeleteMultiple": func() error { return backend.DeleteMultiple(testRuntimeUnder(ctx), []string{"key"}) },
-        "Increment":      func() error { _, err := backend.Increment(testRuntimeUnder(ctx), "counter", 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()}); return err },
-        "Decrement":      func() error { _, err := backend.Decrement(testRuntimeUnder(ctx), "counter", 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()}); return err },
+        "Increment": func() error {
+            _, err := backend.Increment(testRuntimeUnder(ctx), "counter", 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()})
+            return err
+        },
+        "Decrement": func() error {
+            _, err := backend.Decrement(testRuntimeUnder(ctx), "counter", 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()})
+            return err
+        },
     } {
         if closedErr := call(); nil == closedErr || false == strings.Contains(closedErr.Error(), "cache backend is closed") {
             t.Fatalf("expected %s refused after Close, got %v", door, closedErr)
@@ -1263,7 +1273,7 @@ func newDelayedNamespaceBackend(t *testing.T, delay time.Duration, callTimeout t
 
     prefix := "melody:test:wide:" + t.Name() + ":"
 
-    filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+    filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
     if nil != fillerErr {
         t.Fatalf("NewBackend: %v", fillerErr)
     }
@@ -1287,10 +1297,10 @@ func newDelayedNamespaceBackend(t *testing.T, delay time.Duration, callTimeout t
     })
 
     backend, backendErr := NewBackend(newTestConnection(&delayedClient{Client: client, delay: delay}), BackendConfig{
-        Prefix:         prefix,
-        ScanCount:      bound.Of(1),
-        DeleteBatch:    bound.Of(1),
-        CallTimeout:    bound.Of(callTimeout),
+        KeyPrefix:   prefix,
+        ScanCount:   bound.Of(1),
+        DeleteBatch: bound.Of(1),
+        CallTimeout: bound.Of(callTimeout),
     })
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
@@ -1476,8 +1486,8 @@ func TestBackend_ARoundTripCutByTheCallTimeoutNamesTheField(t *testing.T) {
     _, client := liveBackend(t)
 
     backend, backendErr := NewBackend(newTestConnection(&delayedClient{Client: client, delay: time.Hour}), BackendConfig{
-        Prefix:         "melody:test:" + t.Name() + ":",
-        CallTimeout:    bound.Of(50 * time.Millisecond),
+        KeyPrefix:   "melody:test:" + t.Name() + ":",
+        CallTimeout: bound.Of(50 * time.Millisecond),
     })
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
@@ -1534,7 +1544,7 @@ func TestClear_ADeleteRoundTripCutByTheCallTimeoutNamesTheField(t *testing.T) {
     for _, operation := range []string{"Clear", "ClearByPrefix"} {
         prefix := "melody:test:" + t.Name() + ":" + operation + ":"
 
-        filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+        filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
         if nil != fillerErr {
             t.Fatalf("NewBackend: %v", fillerErr)
         }
@@ -1543,7 +1553,7 @@ func TestClear_ADeleteRoundTripCutByTheCallTimeoutNamesTheField(t *testing.T) {
         }
         t.Cleanup(func() { _ = filler.Clear(testRuntime()) })
 
-        backend, backendErr := NewBackend(newTestConnection(&deleteDelayedClient{Client: client}), BackendConfig{Prefix: prefix, CallTimeout: bound.Of(50 * time.Millisecond)})
+        backend, backendErr := NewBackend(newTestConnection(&deleteDelayedClient{Client: client}), BackendConfig{KeyPrefix: prefix, CallTimeout: bound.Of(50 * time.Millisecond)})
         if nil != backendErr {
             t.Fatalf("NewBackend: %v", backendErr)
         }
@@ -1567,8 +1577,8 @@ func runWedgedOperations(t *testing.T, callTimeout time.Duration, callerContext 
     _, client := liveBackend(t)
 
     backend, backendErr := NewBackend(newTestConnection(&delayedClient{Client: client, delay: time.Hour}), BackendConfig{
-        Prefix:         "melody:test:" + t.Name() + ":",
-        CallTimeout:    bound.Of(callTimeout),
+        KeyPrefix:   "melody:test:" + t.Name() + ":",
+        CallTimeout: bound.Of(callTimeout),
     })
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
@@ -1776,7 +1786,7 @@ func TestBackend_ADoneContextSendsNoCommandToTheClient(t *testing.T) {
     _, client := liveBackend(t)
 
     countingClient := &commandCountingClient{Client: client, commands: &atomic.Int64{}}
-    backend, backendErr := NewBackend(newTestConnection(countingClient), BackendConfig{Prefix: "melody:test:" + t.Name() + ":"})
+    backend, backendErr := NewBackend(newTestConnection(countingClient), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":"})
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
     }
@@ -1971,7 +1981,7 @@ func TestBackend_ACounterRefusesAnAbsentTtlBeforeACancelledContext(t *testing.T)
 func TestFailedAttemptStore_TwoInstancesOverOneRedisShareOneCount(t *testing.T) {
     backend, client := liveBackend(t)
 
-    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: "melody:test:" + t.Name() + ":"})
+    sibling, siblingErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":"})
     if nil != siblingErr {
         t.Fatalf("could not build the sibling backend: %v", siblingErr)
     }
@@ -2137,7 +2147,7 @@ func recordingBackend(t *testing.T, mode rueidis.ClientMode, deleteBatch int) (*
     _, client := liveBackend(t)
     recording := &unlinkRecordingClient{Client: client, mode: mode}
 
-    backend, backendErr := NewBackend(newTestConnection(recording), BackendConfig{Prefix: "melody:test:" + t.Name() + ":", DeleteBatch: bound.Of(deleteBatch)})
+    backend, backendErr := NewBackend(newTestConnection(recording), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":", DeleteBatch: bound.Of(deleteBatch)})
     if nil != backendErr {
         t.Fatalf("could not build the recording backend: %v", backendErr)
     }
@@ -2237,7 +2247,7 @@ func TestUnlinkKeys_AFailedUnlinkIsAnsweredForEveryKeyOfItsCommand(t *testing.T)
 func TestBackend_AnswersItsKeyLimitAndWhetherItIsClosed(t *testing.T) {
     _, client := liveBackend(t)
 
-    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{Prefix: "melody:test:" + t.Name() + ":", MaxKeyLength: bound.Of(32)})
+    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":", MaxKeyLength: bound.Of(32)})
     if nil != serviceErr {
         t.Fatalf("NewBackendService: %v", serviceErr)
     }
@@ -2299,7 +2309,9 @@ func TestBackend_EveryDoorOverALazyConnectionToAnUnreachableStoreAnswersTheDialE
         call func() error
     }{
         {"Get", func() error { _, _, err := backend.Get(testRuntime(), "key"); return err }},
-        {"Set", func() error { return backend.Set(testRuntime(), "key", []byte("x"), bound.Of(time.Second), cachecontract.SetOptions{}) }},
+        {"Set", func() error {
+            return backend.Set(testRuntime(), "key", []byte("x"), bound.Of(time.Second), cachecontract.SetOptions{})
+        }},
         {"Delete", func() error { return backend.Delete(testRuntime(), "key") }},
         {"Has", func() error { _, err := backend.Has(testRuntime(), "key"); return err }},
         {"Clear", func() error { return backend.Clear(testRuntime()) }},
@@ -2309,8 +2321,14 @@ func TestBackend_EveryDoorOverALazyConnectionToAnUnreachableStoreAnswersTheDialE
             return backend.SetMultiple(testRuntime(), map[string][]byte{"key": []byte("x")}, bound.Of(time.Second), cachecontract.SetOptions{})
         }},
         {"DeleteMultiple", func() error { return backend.DeleteMultiple(testRuntime(), []string{"key"}) }},
-        {"Increment", func() error { _, err := backend.Increment(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Second)}); return err }},
-        {"Decrement", func() error { _, err := backend.Decrement(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Second)}); return err }},
+        {"Increment", func() error {
+            _, err := backend.Increment(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Second)})
+            return err
+        }},
+        {"Decrement", func() error {
+            _, err := backend.Decrement(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Second)})
+            return err
+        }},
     } {
         t.Run(door.name, func(t *testing.T) {
             doorErr := door.call()
@@ -2327,7 +2345,7 @@ func TestBackend_ALazyConnectionDialsAtTheFirstDoorAndServesTheNext(t *testing.T
         t.Skip("REDIS_ADDRESS not set; skipping the live redis suite")
     }
 
-    backend, backendErr := NewBackend(lazyConnection(t, address), BackendConfig{Prefix: "melody:test:" + t.Name() + ":"})
+    backend, backendErr := NewBackend(lazyConnection(t, address), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":"})
     if nil != backendErr {
         t.Fatalf("backend: %v", backendErr)
     }
@@ -2478,7 +2496,7 @@ func newReplicaStandInBackend(t *testing.T, unreachable bool) (*Backend, *standI
     _, client := liveBackend(t)
 
     prefix := "melody:test:replica:" + t.Name() + ":"
-    filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+    filler, fillerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
     if nil != fillerErr {
         t.Fatalf("NewBackend: %v", fillerErr)
     }
@@ -2498,7 +2516,7 @@ func newReplicaStandInBackend(t *testing.T, unreachable bool) (*Backend, *standI
     }
 
     replica := &standInReplicaNode{Client: liveNode, unreachable: unreachable}
-    backend, backendErr := NewBackend(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), BackendConfig{Prefix: prefix})
+    backend, backendErr := NewBackend(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), BackendConfig{KeyPrefix: prefix})
     if nil != backendErr {
         t.Fatalf("NewBackend: %v", backendErr)
     }

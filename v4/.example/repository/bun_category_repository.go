@@ -182,7 +182,7 @@ func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercon
             return nil
         },
         func(executor bun.IDB) error {
-            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityCategory, category.Id, newCategoryRow(category))
+            return auditedInsert(auditRuntime(runtimeInstance), executor, instance.tracker, instance.recorder, persistence.AuditEntityCategory, category.Id, newCategoryRow(category))
         },
     )
 }
@@ -228,7 +228,7 @@ func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercon
             return updateErr
         }
 
-        return recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityCategory, id, before, after)
+        return recordUpdateWhenChanged(transactionRuntime, instance.recorder, persistence.AuditEntityCategory, id, before, after)
     })
     if nil != txErr {
         return false, txErr
@@ -271,7 +271,7 @@ func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontaine
 
         deleted = true
 
-        return instance.recorder.RecordDelete(ctx, persistence.AuditEntityCategory, normalizedId, row)
+        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCategory, normalizedId, row)
     })
     if nil != txErr {
         return false, txErr

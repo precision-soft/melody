@@ -19,7 +19,7 @@ func LoggerMustFromRuntime(runtimeInstance containercontract.Runtime) loggingcon
     return runtime.MustFromRuntime[loggingcontract.Logger](runtimeInstance, ServiceLogger)
 }
 
-/* LoggerFromRuntime resolves the logger and answers nil when it cannot, recording the failure through the emergency logger. A typed nil, which the container refuses today, is answered nil too, since it would panic on the first call. */
+/* LoggerFromRuntime resolves the logger and answers the emergency logger when it cannot, after recording the failure through it, so it never answers nil and drops no line; a typed nil resolved is answered as the emergency logger too. */
 func LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontract.Logger {
     loggerInstance, err := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, ServiceLogger)
     if nil != err {
@@ -35,7 +35,7 @@ func LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontrac
             ),
         )
 
-        return nil
+        return EmergencyLogger()
     }
 
     if true == exception.IsNil(loggerInstance) {
@@ -46,7 +46,7 @@ func LoggerFromRuntime(runtimeInstance containercontract.Runtime) loggingcontrac
             },
         )
 
-        return nil
+        return EmergencyLogger()
     }
 
     return loggerInstance

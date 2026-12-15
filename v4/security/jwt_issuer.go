@@ -26,7 +26,7 @@ var jwtIssueTtlRule = bound.Rule[time.Duration]{
     Minimum: bound.TtlMinimum,
 }
 
-/* JwtClaimRevocationGeneration is the claim JwtIssuer writes JwtIssueOptions.RevocationGeneration under, {"user": n, "device": n, "incarnation": s}, and JwtConfig.RevocationGenerationStore reads. */
+/* JwtClaimRevocationGeneration is the claim JwtIssuer writes JwtIssueOptions.RevocationGeneration under, {"user": n, "device": n, "incarnation": s}, and JwtTokenValidatorConfig.RevocationGenerationStore reads. */
 const JwtClaimRevocationGeneration = "revocation_generation"
 
 /* jwtRegisteredClaims are the claims the issuer writes itself beside its subject claim; a caller's claim of one of these names is refused, not overwritten */
@@ -39,7 +39,7 @@ type JwtIssuerConfig struct {
     /* Audience is written as aud when set: one entry as a string, several as an array. */
     Audience []string
 
-    /* SubjectClaim is the claim the subject is written under, the one JwtConfig.SubjectClaim reads, judged alike: sub when left out; a blank name, one with surrounding whitespace and iss, aud, exp, nbf, iat or jti are refused. */
+    /* SubjectClaim is the claim the subject is written under, the one JwtTokenValidatorConfig.SubjectClaim reads, judged alike: sub when left out; a blank name, one with surrounding whitespace and iss, aud, exp, nbf, iat or jti are refused. */
     SubjectClaim string
 
     /* Ttl is how long a token stays valid from its issue: 15m when left out, at least 1s, unlimited refused. */

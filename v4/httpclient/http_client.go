@@ -251,7 +251,7 @@ type requestSigning struct {
     runtimeInstance containercontract.Runtime
     requestOptions  resolvedRequestOptions
     sentBody        []byte
-    headerName      string
+    headerNames     []string
 }
 
 /* signRedirectHop signs a same-origin hop over its own method, target and body, since each hop is built from the first request's headers and the first signature binds the first target: a 307 or a 308 sends the body again, a hop turned into a GET sends none. */
@@ -261,7 +261,9 @@ func (instance *HttpClient) signRedirectHop(request *nethttp.Request) error {
         return nil
     }
 
-    request.Header.Del(signing.headerName)
+    for _, headerName := range signing.headerNames {
+        request.Header.Del(headerName)
+    }
 
     var hopBody []byte
     if nil != request.GetBody {
@@ -744,12 +746,12 @@ func (instance *HttpClient) buildRequest(
         return withRequestCredentialHeaders(request, credentialHeaderNames), nil
     }
 
-    signedHeaderName, signErr := instance.signRequest(runtimeInstance, request, sentBody, requestOptions)
+    signedHeaderNames, signErr := instance.signRequest(runtimeInstance, request, sentBody, requestOptions)
     if nil != signErr {
         return nil, signErr
     }
 
-    credentialHeaderNames = append(credentialHeaderNames, signedHeaderName)
+    credentialHeaderNames = append(credentialHeaderNames, signedHeaderNames...)
     request = withRequestCredentialHeaders(request, credentialHeaderNames)
 
     return request.WithContext(
@@ -757,23 +759,25 @@ func (instance *HttpClient) buildRequest(
             runtimeInstance: runtimeInstance,
             requestOptions:  requestOptions,
             sentBody:        sentBody,
-            headerName:      signedHeaderName,
+            headerNames:     signedHeaderNames,
         }),
     ), nil
 }
 
-/* a header the transport drops, rewrites or consumes would send the request unsigned, so it is refused naming the signer */
-func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtime, request *nethttp.Request, sentBody []byte, requestOptions resolvedRequestOptions) (string, error) {
-    signedHeader, signErr := requestOptions.signer.SignRequest(
+/* a header the transport drops, rewrites or consumes would send the request unsigned, so it is refused naming the signer; every answered header is checked before any is written */
+func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtime, request *nethttp.Request, sentBody []byte, requestOptions resolvedRequestOptions) ([]string, error) {
+    signedRequest, signErr := requestOptions.signer.SignRequest(
         runtimeInstance,
         httpclientcontract.SignableRequest{
-            Method: request.Method,
-            Path:   request.URL.RequestURI(),
-            Body:   bytes.Clone(sentBody),
+            Method:  request.Method,
+            Host:    request.URL.Host,
+            Path:    request.URL.RequestURI(),
+            Headers: request.Header.Clone(),
+            Body:    bytes.Clone(sentBody),
         },
     )
     if nil != signErr {
-        return "", exception.NewError(
+        return nil, exception.NewError(
             "the request signer refused the request",
             exceptioncontract.Context{
                 "method": request.Method,
@@ -784,7 +788,42 @@ func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtim
         )
     }
 
-    trimmedName := strings.TrimSpace(signedHeader.Name)
+    if 0 == len(signedRequest.Headers) {
+        return nil, exception.NewError("the request signer answered no header", exceptioncontract.Context{"field": requestOptions.signerField}, nil)
+    }
+
+    signedHeaders := make(nethttp.Header, len(signedRequest.Headers))
+    for name, values := range signedRequest.Headers {
+        headerName, headerErr := instance.checkSignedHeader(request, name, values, requestOptions)
+        if nil != headerErr {
+            return nil, headerErr
+        }
+
+        if _, repeated := signedHeaders[headerName]; true == repeated {
+            return nil, exception.NewError(
+                "the request signer answered one header under two spellings",
+                exceptioncontract.Context{"field": requestOptions.signerField, "headerName": headerName},
+                nil,
+            )
+        }
+
+        signedHeaders[headerName] = values
+    }
+
+    headerNames := make([]string, 0, len(signedHeaders))
+    for headerName, values := range signedHeaders {
+        for _, value := range values {
+            request.Header.Add(headerName, value)
+        }
+
+        headerNames = append(headerNames, headerName)
+    }
+
+    return headerNames, nil
+}
+
+func (instance *HttpClient) checkSignedHeader(request *nethttp.Request, name string, values []string, requestOptions resolvedRequestOptions) (string, error) {
+    trimmedName := strings.TrimSpace(name)
     if "" == trimmedName {
         return "", exception.NewError("the request signer answered no header name", exceptioncontract.Context{"field": requestOptions.signerField}, nil)
     }
@@ -806,12 +845,22 @@ func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtim
         )
     }
 
-    if "" == strings.TrimSpace(signedHeader.Value) || false == isHeaderFieldValue(signedHeader.Value) {
+    if 0 == len(values) {
         return "", exception.NewError(
             "the request signer answered an empty header value or one holding a control character",
             exceptioncontract.Context{"field": requestOptions.signerField, "headerName": headerName},
             nil,
         )
+    }
+
+    for _, value := range values {
+        if "" == strings.TrimSpace(value) || false == isHeaderFieldValue(value) {
+            return "", exception.NewError(
+                "the request signer answered an empty header value or one holding a control character",
+                exceptioncontract.Context{"field": requestOptions.signerField, "headerName": headerName},
+                nil,
+            )
+        }
     }
 
     if _, exists := request.Header[headerName]; true == exists {
@@ -825,8 +874,6 @@ func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtim
             nil,
         )
     }
-
-    request.Header.Set(headerName, signedHeader.Value)
 
     return headerName, nil
 }

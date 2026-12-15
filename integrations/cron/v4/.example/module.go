@@ -3,7 +3,6 @@ package example
 import (
     melodycron "github.com/precision-soft/melody/integrations/cron/v4"
     melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
     melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -36,10 +35,8 @@ func (instance *Module) Description() string {
     return "billing CLI commands with cron scheduling"
 }
 
-func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.Kernel) []melodyclicontract.Command {
-    return []melodyclicontract.Command{
-        NewBillingCleanupCommand(),
-    }
+func (instance *Module) RegisterCliCommands(kernelInstance melodykernelcontract.Kernel, registrar melodyapplicationcontract.CliCommandRegistrar) {
+    registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{Command: NewBillingCleanupCommand()})
 }
 
 var _ melodyapplicationcontract.Module = (*Module)(nil)

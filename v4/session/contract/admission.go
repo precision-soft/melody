@@ -41,16 +41,19 @@ func ResolveAdmissionLimit(limit bound.Count) (int, error) {
     return resolved.Value, nil
 }
 
-func ResolveTouchInterval(interval time.Duration) error {
-    if 0 > interval {
-        return exception.NewError(
-            "the touch interval is negative",
-            exceptioncontract.Context{
-                "argument": "interval",
-            },
-            nil,
-        )
+/* TouchIntervalRule is the reading every storage gives TouchOptions.Interval: zero by default, at least zero, unlimited refused. */
+func TouchIntervalRule() bound.Rule[time.Duration] {
+    return bound.Rule[time.Duration]{
+        Name: "TouchOptions.Interval",
+    }
+}
+
+/* ResolveTouchInterval answers the interval TouchOptions.Interval names, zero for an absent one. */
+func ResolveTouchInterval(interval bound.Duration) (time.Duration, error) {
+    resolved, err := bound.Resolve(interval, TouchIntervalRule())
+    if nil != err {
+        return 0, err
     }
 
-    return nil
+    return resolved.Value, nil
 }

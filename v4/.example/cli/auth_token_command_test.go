@@ -169,7 +169,7 @@ func TestAuthenticationTokenCommand_IntegerFlagsParseInBaseTen(t *testing.T) {
 func TestAuthenticationTokenCommand_SignsUnderTheCurrentKeyAndAKeyIdItIsGiven(t *testing.T) {
     validator := melodysecurity.NewJwtTokenValidator(
         melodysecurity.NewJwtKeyRing(melodysecurity.JwtKeyRingConfig{Keys: authTokenTestKeys(), CurrentKeyId: "test-2"}),
-        melodysecurity.JwtConfig{},
+        melodysecurity.JwtTokenValidatorConfig{},
     )
 
     for keyId, expectedKeyId := range map[string]string{"": "test-2", "test-1": "test-1"} {

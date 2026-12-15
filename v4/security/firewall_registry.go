@@ -5,19 +5,19 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
-type FirewallRegistry struct {
+type firewallRegistry struct {
     compiledConfiguration *CompiledConfiguration
 }
 
-func NewFirewallRegistry(compiledConfiguration *CompiledConfiguration) *FirewallRegistry {
+func newFirewallRegistry(compiledConfiguration *CompiledConfiguration) *firewallRegistry {
     if nil == compiledConfiguration {
         exception.Panic(exception.NewError("compiled security configuration is nil", nil, nil))
     }
 
-    return &FirewallRegistry{compiledConfiguration: compiledConfiguration}
+    return &firewallRegistry{compiledConfiguration: compiledConfiguration}
 }
 
-func (instance *FirewallRegistry) Match(request httpcontract.Request) (*CompiledFirewall, bool) {
+func (instance *firewallRegistry) Match(request httpcontract.Request) (*CompiledFirewall, bool) {
     /* IsNil: a request that cannot be read selects no firewall rather than crashing the walk */
     if true == exception.IsNil(request) {
         return nil, false
@@ -37,6 +37,6 @@ func (instance *FirewallRegistry) Match(request httpcontract.Request) (*Compiled
     return nil, false
 }
 
-func (instance *FirewallRegistry) GlobalAccessControl() *AccessControl {
+func (instance *firewallRegistry) GlobalAccessControl() *AccessControl {
     return instance.compiledConfiguration.GlobalAccessControl()
 }

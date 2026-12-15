@@ -14,8 +14,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* InsecureCollectorBootWarningName is the code of the warning a module exporting without transport security to a collector off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
-const InsecureCollectorBootWarningName = "opentelemetry.otlp.insecureCollector"
+/* BootWarningNameInsecureCollector is the code of the warning a module exporting without transport security to a collector off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+const BootWarningNameInsecureCollector = "opentelemetry.otlp.insecureCollector"
 
 const insecureCollectorWarningMessage = "otlp collector is reached without transport security off this machine: spans, their attributes and Config.Headers, an authentication token among them, cross the network in clear; leave Config.Insecure unset for a collector behind tls"
 
@@ -44,7 +44,7 @@ func insecureCollectorWarningOf(endpoint string, config Config) (applicationcont
     }
 
     return applicationcontract.BootWarning{
-        Name:    InsecureCollectorBootWarningName,
+        Name:    BootWarningNameInsecureCollector,
         Message: insecureCollectorWarningMessage,
         Context: loggingcontract.Context{"endpoint": diagnosticEndpoint(endpoint)},
     }, true

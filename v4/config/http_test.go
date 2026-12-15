@@ -89,7 +89,7 @@ func TestConfigurationHttpSessionMaxSessionsAdmitsUnlimitedAndRefusesZero(t *tes
 
 func TestConfigurationHttpSessionStorageTimeoutLeftEmptyIsTheDefault(t *testing.T) {
     storageTimeout := mustConfigurationFromValues(t, map[string]string{HttpSessionStorageTimeoutKey: ""}).Http().SessionStorageTimeout()
-    if (bound.Resolved[time.Duration]{Value: DefaultSessionStorageTimeout}) != storageTimeout {
+    if (bound.Resolved[time.Duration]{Value: session.DefaultStorageTimeout}) != storageTimeout {
         t.Fatalf("expected an empty value to take the 5s default, got %+v", storageTimeout)
     }
 }
@@ -485,8 +485,8 @@ func TestNewHttpConfiguration_RefusesEveryValueItCannotAct(t *testing.T) {
                 testCase.staticExcludedPaths,
                 bound.Resolved[time.Duration]{Value: DefaultSessionTtl},
                 bound.Resolved[time.Duration]{Value: DefaultSessionTombstoneRetention},
-                bound.Resolved[time.Duration]{Value: DefaultSessionStorageTimeout},
-                bound.Resolved[int]{Value: DefaultSessionMaxSessions},
+                bound.Resolved[time.Duration]{Value: session.DefaultStorageTimeout},
+                bound.Resolved[int]{Value: session.DefaultMaxSessions},
                 bound.Duration{},
                 httpServerLimits{},
             )
@@ -526,7 +526,7 @@ func TestNewHttpConfiguration_CompletesABarePortAndKeepsEveryAcceptedValue(t *te
         []string{"/internal"},
         bound.Resolved[time.Duration]{Value: time.Minute},
         bound.Resolved[time.Duration]{Value: 11 * time.Minute},
-        bound.Resolved[time.Duration]{Value: DefaultSessionStorageTimeout},
+        bound.Resolved[time.Duration]{Value: session.DefaultStorageTimeout},
         bound.Resolved[int]{Value: 13},
         bound.Of(7 * time.Second),
         httpServerLimits{readTimeout: bound.Of(time.Second)},

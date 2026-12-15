@@ -93,7 +93,7 @@ func TestTokenNamespace_ClearDeletesEveryKeyOfTheNamespaceAcrossScanPagesAndNoNe
 
     runtimeInstance := melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
 
-    removed, clearErr := NewTokenNamespace(melodyrueidis.NewConnection(client, "melody-example-v4-test"), prefix).Clear(runtimeInstance)
+    removed, clearErr := NewTokenNamespace(melodyrueidis.NewConnection(client, "melody-example-v4-test", melodyrueidis.ConnectionConfig{}), prefix).Clear(runtimeInstance)
     if nil != clearErr || keyCount != removed {
         t.Fatalf("expected %d keys removed, got %d err=%v", keyCount, removed, clearErr)
     }
@@ -110,8 +110,8 @@ func TestTokenNamespace_ClearDeletesEveryKeyOfTheNamespaceAcrossScanPagesAndNoNe
 func TestTokenNamespace_ClearForgetsTheRedisTokenStoresTokensAndStartsANewIncarnation(t *testing.T) {
     client := tokenNamespaceRedisClient(t)
     prefix := tokenNamespaceTestPrefix(t)
-    connection := melodyrueidis.NewConnection(client, "melody-example-v4-test")
-    store := melodyrueidis.NewTokenStore(connection, melodyrueidis.TokenStoreConfig{Prefix: prefix})
+    connection := melodyrueidis.NewConnection(client, "melody-example-v4-test", melodyrueidis.ConnectionConfig{})
+    store := melodyrueidis.NewTokenStore(connection, melodyrueidis.TokenStoreConfig{KeyPrefix: prefix})
     runtimeInstance := melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
     namespace := NewTokenNamespace(connection, prefix)
     t.Cleanup(func() {

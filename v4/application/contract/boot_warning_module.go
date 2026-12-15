@@ -2,7 +2,6 @@ package contract
 
 import (
     "github.com/precision-soft/melody/v4/internal"
-    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
@@ -31,21 +30,22 @@ const (
     BootWarningNameTeardownCollaboratorFiledAfterBoot         = internal.BootWarningNameTeardownCollaboratorFiledAfterBoot
 )
 
-/* BootWarning is a hazard a module's configuration admits, written once beside the framework's boot warnings. */
-type BootWarning struct {
-    Name    string
-    Message string
-    Context loggingcontract.Context
-}
+/* BootWarning is a hazard a configuration admits, written once beside the framework's boot warnings: the one type a module adds, the security builder answers and the framework writes. */
+type BootWarning = internal.BootWarning
 
 /* BootWarningConfig is how a declared boot warning code is written; it holds no field yet, and every zero value is the default. */
 type BootWarningConfig struct{}
 
+/* BootWarningAdder adds a warning under a code its module declared; both boot warning registrars carry it. */
+type BootWarningAdder interface {
+    AddBootWarning(warning BootWarning)
+}
+
 /* BootWarningRegistrar is handed to a module before the configuration resolves. */
 type BootWarningRegistrar interface {
-    DeclareBootWarning(name string, config BootWarningConfig)
+    BootWarningAdder
 
-    AddBootWarning(warning BootWarning)
+    DeclareBootWarning(name string, config BootWarningConfig)
 }
 
 /* BootWarningModule declares the boot warning codes a module writes and adds its warnings. */
@@ -54,9 +54,9 @@ type BootWarningModule interface {
     RegisterBootWarnings(registrar BootWarningRegistrar)
 }
 
-/* HttpRouteBootWarningRegistrar is handed to a module once the routes and the security configuration are compiled. */
+/* HttpRouteBootWarningRegistrar is handed to a module once the routes and the security configuration are compiled; it declares no code, since MELODY_BOOT_WARNINGS_IGNORED was judged against the codes declared before. */
 type HttpRouteBootWarningRegistrar interface {
-    AddBootWarning(warning BootWarning)
+    BootWarningAdder
 
     PathCoverage(path string) securitycontract.PathCoverage
 }

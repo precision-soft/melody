@@ -43,7 +43,7 @@ func TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider(t *testing.T) {
     containerInstance.MustRegister(
         melodyrueidis.ServiceConnection,
         func(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
-            return melodyrueidis.NewConnection(client, "melody-example-v4"), nil
+            return melodyrueidis.NewConnection(client, "melody-example-v4", melodyrueidis.ConnectionConfig{}), nil
         },
         melodycontainer.RegisterOptions{},
     )
@@ -165,7 +165,7 @@ func TestEventStreamRevision_ReReadsTheDirectoryAndTheSessionStorage(t *testing.
     }, melodycontainer.RegisterOptions{})
     runtimeInstance := melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
 
-    if saveErr := sessionStorage.Save(runtimeInstance, "session-live", map[string]any{}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := sessionStorage.Save(runtimeInstance, "session-live", map[string]any{}, bound.Of(time.Hour), melodysessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("saving the session failed: %v", saveErr)
     }
 

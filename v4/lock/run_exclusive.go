@@ -7,6 +7,8 @@ import (
     "sync"
     "time"
 
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -589,8 +591,8 @@ func releaseDetached(runtimeInstance containercontract.Runtime, lock lockcontrac
         return
     }
 
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == exception.IsNil(logger) {
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

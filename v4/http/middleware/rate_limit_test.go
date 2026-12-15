@@ -1064,7 +1064,7 @@ func allowingNext() httpcontract.Handler {
 
 func TestIpRateLimit_ChargesTheForwardedClient(t *testing.T) {
     resolver := NewForwardedClientIpResolver(trustingPolicy("10.0.0.0/8"))
-    handler := IpRateLimit(1, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
+    handler := IpSlidingWindowRateLimit(1, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1083,7 +1083,7 @@ func TestIpRateLimit_ChargesTheForwardedClient(t *testing.T) {
 }
 
 func TestIpRateLimit_StillChargesTheDirectPeer(t *testing.T) {
-    handler := IpRateLimit(1, QuickLimitConfig{})(allowingNext())
+    handler := IpSlidingWindowRateLimit(1, QuickLimitConfig{})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1098,7 +1098,7 @@ func TestIpRateLimit_StillChargesTheDirectPeer(t *testing.T) {
 
 func TestSimpleRateLimit_ChargesTheForwardedClient(t *testing.T) {
     resolver := NewForwardedClientIpResolver(trustingPolicy("10.0.0.0/8"))
-    handler := SimpleRateLimit(1, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
+    handler := IpFixedWindowRateLimit(1, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1119,7 +1119,7 @@ func TestSimpleRateLimit_ChargesTheForwardedClient(t *testing.T) {
 func TestUserRateLimit_ChargesTheForwardedClientWhenAnonymous(t *testing.T) {
     resolver := NewForwardedClientIpResolver(trustingPolicy("10.0.0.0/8"))
     anonymous := func(request httpcontract.Request) string { return "" }
-    handler := UserRateLimit(1, anonymous, UserLimitConfig{ClientIpResolver: resolver})(allowingNext())
+    handler := UserRateLimit(1, anonymous, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1140,7 +1140,7 @@ func TestUserRateLimit_ChargesTheForwardedClientWhenAnonymous(t *testing.T) {
 func TestUserRateLimit_KeepsKeyingIdentifiedUsersById(t *testing.T) {
     resolver := NewForwardedClientIpResolver(trustingPolicy("10.0.0.0/8"))
     identified := func(request httpcontract.Request) string { return "user-1" }
-    handler := UserRateLimit(1, identified, UserLimitConfig{ClientIpResolver: resolver})(allowingNext())
+    handler := UserRateLimit(1, identified, QuickLimitConfig{ClientIpResolver: resolver})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1154,7 +1154,7 @@ func TestUserRateLimit_KeepsKeyingIdentifiedUsersById(t *testing.T) {
 }
 
 func TestQuickRateLimits_NilResolverKeepsTheDirectPeer(t *testing.T) {
-    handler := IpRateLimit(1, QuickLimitConfig{})(allowingNext())
+    handler := IpSlidingWindowRateLimit(1, QuickLimitConfig{})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1198,7 +1198,7 @@ func TestSlidingWindowLimiter_MaxDurationWindowSurvivesIdlePrune(t *testing.T) {
 }
 
 func TestSimpleRateLimit_ChargesTheDirectPeer(t *testing.T) {
-    handler := SimpleRateLimit(1, QuickLimitConfig{})(allowingNext())
+    handler := IpFixedWindowRateLimit(1, QuickLimitConfig{})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", "203.0.113.7"))
     if nil != firstErr {
@@ -1216,13 +1216,13 @@ func TestQuickRateLimits_CountTheBudgetOverTheConfiguredWindowAndClock(t *testin
 
     for name, build := range map[string]func(frozenClock clockcontract.Clock) httpcontract.Middleware{
         "simple": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
-            return SimpleRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+            return IpFixedWindowRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
         },
         "ip": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
-            return IpRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+            return IpSlidingWindowRateLimit(1, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
         },
         "user": func(frozenClock clockcontract.Clock) httpcontract.Middleware {
-            return UserRateLimit(1, userId, UserLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
+            return UserRateLimit(1, userId, QuickLimitConfig{Window: bound.Of(time.Hour), Limiter: LimiterConfig{Clock: frozenClock}})
         },
     } {
         frozenClock := clock.NewFrozenClock(time.Now())
@@ -1241,7 +1241,7 @@ func TestQuickRateLimits_CountTheBudgetOverTheConfiguredWindowAndClock(t *testin
 }
 
 func TestSimpleRateLimit_RefusesWithTooManyRequests(t *testing.T) {
-    handler := SimpleRateLimit(1, QuickLimitConfig{})(allowingNext())
+    handler := IpFixedWindowRateLimit(1, QuickLimitConfig{})(allowingNext())
 
     peer := func() httpcontract.Request {
         request := httptest.NewRequest(nethttp.MethodGet, "/x", nil)
@@ -1278,10 +1278,10 @@ func TestQuickRateLimits_RefuseAMissingRequiredArgumentByName(t *testing.T) {
         message  string
         argument string
     }{
-        {"simple budget of zero", func() { SimpleRateLimit(0, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
-        {"ip budget below zero", func() { IpRateLimit(-1, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
-        {"user budget of zero", func() { UserRateLimit(0, userId, UserLimitConfig{}) }, "the limit is below its minimum", "limit"},
-        {"nil user id callback", func() { UserRateLimit(1, nil, UserLimitConfig{}) }, "get user id callback is required for user rate limit middleware", "userId"},
+        {"simple budget of zero", func() { IpFixedWindowRateLimit(0, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
+        {"ip budget below zero", func() { IpSlidingWindowRateLimit(-1, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
+        {"user budget of zero", func() { UserRateLimit(0, userId, QuickLimitConfig{}) }, "the limit is below its minimum", "limit"},
+        {"nil user id callback", func() { UserRateLimit(1, nil, QuickLimitConfig{}) }, "get user id callback is required for user rate limit middleware", "userId"},
     }
 
     for _, testCase := range cases {
@@ -1345,7 +1345,7 @@ func TestUserRateLimit_KeysOnTheIdentityRatherThanTheAddress(t *testing.T) {
     identity := "alice"
     getUserId := func(request httpcontract.Request) string { return identity }
 
-    handler := UserRateLimit(1, getUserId, UserLimitConfig{})(allowingNext())
+    handler := UserRateLimit(1, getUserId, QuickLimitConfig{})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", ""))
     if nil != firstErr {
@@ -1368,7 +1368,7 @@ func TestUserRateLimit_KeysOnTheIdentityRatherThanTheAddress(t *testing.T) {
 func TestUserRateLimit_FallsBackToTheAddressWhenAnonymous(t *testing.T) {
     anonymous := func(request httpcontract.Request) string { return "" }
 
-    handler := UserRateLimit(1, anonymous, UserLimitConfig{})(allowingNext())
+    handler := UserRateLimit(1, anonymous, QuickLimitConfig{})(allowingNext())
 
     _, firstErr := handler(rateLimitTestRuntime(), httptest.NewRecorder(), forwardedRequest("10.0.0.1:5555", ""))
     if nil != firstErr {
@@ -1595,7 +1595,7 @@ func TestRateLimitConfig_ClientIpResolver_AnIpv6AddressItResolvesKeysOnItsSlash6
     config := RateLimitConfig{}
     config.ClientIpResolver = NewForwardedClientIpResolver(httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      []string{"10.0.0.0/8"},
+        TrustedProxies:        []string{"10.0.0.0/8"},
     })
     key := resolveRateLimitConfig(limiter, config, "", "").keyExtractor(testhelper.NewHttpTestRequestFromHttpRequest(request))
     if "2001:db8:aa:bb::/64" != key {
@@ -1619,7 +1619,7 @@ func TestLimiters_ResolveTheMaxKeys(t *testing.T) {
 
 func TestUserRateLimit_AdmitsTheBudgetPerUser(t *testing.T) {
     identified := func(request httpcontract.Request) string { return "42" }
-    handler := UserRateLimit(2, identified, UserLimitConfig{})(allowingNext())
+    handler := UserRateLimit(2, identified, QuickLimitConfig{})(allowingNext())
 
     for attempt := 1; attempt <= 3; attempt++ {
         request := httptest.NewRequest(nethttp.MethodGet, "/x", nil)

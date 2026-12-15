@@ -38,7 +38,7 @@ func TestEncryptedDeterministicString_MarshalJSONRedactsPlaintext(t *testing.T) 
 
 func TestEncryptedDeterministicString_ValuePreservesMarkerBytes(t *testing.T) {
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}})
-    installCipher(t, defaultCipherName, NewCipher(provider))
+    installCipher(t, defaultCipherName, NewCipher(provider, CipherConfig{}))
 
     original := EncryptedDeterministicString("alice@example.com")
 
@@ -94,7 +94,7 @@ func TestBunormDeterministicEncryption_SearchableAtRest(t *testing.T) {
         t.Fatalf("create lookup_record: %v", createErr)
     }
 
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipher)
 
     for _, email := range []string{"alice@example.com", "bob@example.com", "alice@example.com"} {
@@ -182,7 +182,7 @@ func TestEncryptedDeterministicString_FormatRedactsNumericVerbs(t *testing.T) {
 }
 
 func TestEncryptedDeterministicString_ASealWrittenAsDataIsSealedAndReadBackAsTheSeal(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     otherRowsSeal, sealErr := cipherInstance.EncryptDeterministic("another account's email", EncryptOptions{})
@@ -210,7 +210,7 @@ func TestEncryptedDeterministicString_ASealWrittenAsDataIsSealedAndReadBackAsThe
 }
 
 func TestEncryptedDeterministicString_ScanRefusesABoundSeal(t *testing.T) {
-    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}))
+    cipherInstance := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
     installCipher(t, defaultCipherName, cipherInstance)
 
     bound, _ := cipherInstance.(*aes256Cipher).sealBoundValue("personal data", sealBinding{label: "users.email"}, true)

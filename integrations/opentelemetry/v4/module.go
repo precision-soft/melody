@@ -15,8 +15,8 @@ import (
 /* DefaultMetricsRouteName names the metrics route when ModuleConfig.MetricsRouteName is left out. */
 const DefaultMetricsRouteName = "melody.metrics"
 
-/* MetricsRouteUncoveredBootWarningName is the boot warning the module writes when it registers the metrics route on a path no firewall claims and no global access rule matches, or on a path whose cover a firewall matcher that is no prefix leaves unknown; MELODY_BOOT_WARNINGS_IGNORED may name it. */
-const MetricsRouteUncoveredBootWarningName = "opentelemetry.metricsRouteUncovered"
+/* BootWarningNameMetricsRouteUncovered is the boot warning the module writes when it registers the metrics route on a path no firewall claims and no global access rule matches, or on a path whose cover a firewall matcher that is no prefix leaves unknown; MELODY_BOOT_WARNINGS_IGNORED may name it. */
+const BootWarningNameMetricsRouteUncovered = "opentelemetry.metricsRouteUncovered"
 
 const (
     metricsRouteUncoveredMessage    = "the metrics route is decided by no access rule that names it: every client that reaches the application's http listener reads every route and its traffic; cover the path with an access rule, PUBLIC_ACCESS to keep it open on purpose"
@@ -66,17 +66,16 @@ func (instance *Module) RegisterHttpMiddlewares(kernelInstance kernelcontract.Ke
     registrar.Use(applicationcontract.MiddlewareRegistration{Middlewares: instance.config.Middlewares})
 }
 
-func (instance *Module) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel) []applicationcontract.HttpHandlerDecorator {
-    decorators := make([]applicationcontract.HttpHandlerDecorator, 0, len(instance.config.HandlerDecorators))
+func (instance *Module) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpHandlerDecoratorRegistrar) {
     for index, decorator := range instance.config.HandlerDecorators {
         if nil == decorator {
             exception.Panic(exception.NewError("opentelemetry module received a nil handler decorator - a discarded constructor error leaves the app silently uninstrumented", map[string]any{"field": "ModuleConfig.HandlerDecorators", "index": index}, nil))
         }
-
-        decorators = append(decorators, decorator)
     }
 
-    return decorators
+    for _, decorator := range instance.config.HandlerDecorators {
+        registrar.AddHttpHandlerDecorator(applicationcontract.HttpHandlerDecoratorRegistration{Decorator: decorator})
+    }
 }
 
 /* RegisterServices registers ModuleConfig.Prometheus, built by the application, so the container's teardown reaches its CloseWithContext. */
@@ -97,7 +96,7 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
 
 /* the code is declared whether or not the route is registered, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(MetricsRouteUncoveredBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameMetricsRouteUncovered, applicationcontract.BootWarningConfig{})
 }
 
 func (instance *Module) RegisterHttpRouteBootWarnings(registrar applicationcontract.HttpRouteBootWarningRegistrar) {
@@ -122,7 +121,7 @@ func (instance *Module) RegisterHttpRouteBootWarnings(registrar applicationcontr
     }
 
     registrar.AddBootWarning(applicationcontract.BootWarning{
-        Name:    MetricsRouteUncoveredBootWarningName,
+        Name:    BootWarningNameMetricsRouteUncovered,
         Message: message,
         Context: context,
     })

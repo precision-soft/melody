@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
 )
 
@@ -131,12 +132,11 @@ func jsonHandlerError(
 
     /* the responder's answer or its own error keeps the failure from the kernel's journal, so a server failure is filed here; a panicking responder hands the refusal itself back, which the kernel files */
     if nethttp.StatusInternalServerError <= status && responderErr != refusalErr {
-        if loggerInstance := logging.LoggerFromRuntime(runtimeInstance); nil != loggerInstance {
-            loggerInstance.Error(
-                "json handler error responder answered a server failure",
-                exception.LogContext(refusalErr, exception.LogContextOptions{}),
-            )
-        }
+        loggerInstance := logging.LoggerFromRuntime(runtimeInstance)
+        loggerInstance.Error(
+            "json handler error responder answered a server failure",
+            exception.LogContext(refusalErr, exception.LogContextOptions{}),
+        )
     }
 
     if nil != responderErr {
@@ -165,14 +165,11 @@ func invokeJsonHandlerErrorResponderSafely(
         err = cause
 
         loggerInstance := logging.LoggerFromRuntime(runtimeInstance)
-        if nil == loggerInstance {
-            return
-        }
 
         loggerInstance.Error(
             "json handler error responder panicked",
             exception.LogContext(
-                RecoverToError(recoveredValue),
+                internal.RecoverToError(recoveredValue),
                 exception.LogContextOptions{
                     Extra: exceptioncontract.Context{
                         "panicStack": string(debug.Stack()),

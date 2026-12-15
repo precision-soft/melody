@@ -98,7 +98,7 @@ func TestModule_RegisterServicesSkipsNilServices(t *testing.T) {
 func TestModule_RegisterCliCommandsExposesRelayCommand(t *testing.T) {
     module := NewModule(ModuleConfig{Relay: newModuleTestRelayFactory()})
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
     if 1 != len(commands) {
         t.Fatalf("expected exactly one command, got %d", len(commands))
     }
@@ -111,7 +111,7 @@ func TestModule_RegisterCliCommandsExposesRelayCommand(t *testing.T) {
 func TestModule_RegisterCliCommandsHandsTheCommandItsConfig(t *testing.T) {
     config := RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(3 * time.Second)}}
 
-    commands := NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: config}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: config}).cliCommands(nil)
     if 1 != len(commands) || 3*time.Second != commands[0].(*RelayCommand).errorBackoff.Max {
         t.Fatalf("expected the relay command to carry the given 3s cap, got %v", commands)
     }
@@ -119,14 +119,14 @@ func TestModule_RegisterCliCommandsHandsTheCommandItsConfig(t *testing.T) {
 
 func TestModule_RegisterCliCommandsRefusesAnErrorBackoffOutsideItsRule(t *testing.T) {
     expectPanicNamingField(t, "RelayCommandConfig.ErrorBackoff.Max", func() {
-        NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(time.Microsecond)}}}).RegisterCliCommands(nil)
+        NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(time.Microsecond)}}}).cliCommands(nil)
     })
 }
 
 func TestModule_RegisterCliCommandsSkipsWithoutRelay(t *testing.T) {
     module := NewModule(ModuleConfig{})
 
-    if commands := module.RegisterCliCommands(nil); 0 != len(commands) {
+    if commands := module.cliCommands(nil); 0 != len(commands) {
         t.Fatalf("expected no commands without a relay, got %d", len(commands))
     }
 }
@@ -265,7 +265,7 @@ func TestModule_ARelayCommandConfigurationBesideARelayReachesTheCommand(t *testi
     module := NewModule(ModuleConfig{Relay: newModuleTestRelayFactory(), RelayCommand: RelayCommandConfig{ErrorBackoff: bound.Backoff{Max: bound.Of(3 * time.Second)}}})
     module.RegisterServices(&spyServiceRegistrar{})
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
     if 1 != len(commands) {
         t.Fatalf("expected the relay command alone, got %d commands", len(commands))
     }
@@ -295,7 +295,7 @@ func (instance *spyServiceRegistrar) ReservePhaseServiceType(serviceName string,
 func TestModule_RegistersTheMaintenanceCommandsBesideAStore(t *testing.T) {
     storeFactory := func(resolver containercontract.Resolver) (*Store, error) { return nil, nil }
 
-    commands := NewModule(ModuleConfig{Store: storeFactory, Relay: newModuleTestRelayFactory()}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{Store: storeFactory, Relay: newModuleTestRelayFactory()}).cliCommands(nil)
 
     names := []string{}
     for _, command := range commands {
@@ -306,7 +306,7 @@ func TestModule_RegistersTheMaintenanceCommandsBesideAStore(t *testing.T) {
         t.Fatalf("expected the relay and the two maintenance commands, got %v", names)
     }
 
-    if commands := NewModule(ModuleConfig{Store: storeFactory}).RegisterCliCommands(nil); 2 != len(commands) {
+    if commands := NewModule(ModuleConfig{Store: storeFactory}).cliCommands(nil); 2 != len(commands) {
         t.Fatalf("expected the two maintenance commands beside a store alone, got %d", len(commands))
     }
 }
@@ -323,7 +323,7 @@ func TestModule_RegistersNoMaintenanceCommandItsConfigDisables(t *testing.T) {
         {ModuleConfig{Store: storeFactory, RequeueDeadCommand: RequeueDeadCommandConfig{Disabled: true}, PruneSentCommand: PruneSentCommandConfig{Disabled: true}}, []string{}},
     } {
         names := []string{}
-        for _, command := range NewModule(testCase.config).RegisterCliCommands(nil) {
+        for _, command := range NewModule(testCase.config).cliCommands(nil) {
             names = append(names, command.Name())
         }
 

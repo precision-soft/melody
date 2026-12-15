@@ -1859,7 +1859,7 @@ func (instance *bootRuntimeProbeModule) RegisterServices(registrar applicationco
     }, containercontract.RegisterOptions{})
 }
 
-func (instance *bootRuntimeProbeModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *bootRuntimeProbeModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
     bootRuntime := kernelInstance.BootRuntime()
     instance.seenRuntime = bootRuntime
     instance.liveInsideBoot = nil == bootRuntime.Context().Err() && containercontract.KindBoot == bootRuntime.Kind()
@@ -1875,8 +1875,6 @@ func (instance *bootRuntimeProbeModule) RegisterCliCommands(kernelInstance kerne
     if true == instance.failingBootCloser {
         bootRuntime.Scope().MustOverrideInstance("app.boot.closer", &failingBootScopeCloser{}, containercontract.OverrideOptions{ClosedWithScope: true})
     }
-
-    return nil
 }
 
 func TestBoot_AHookReadsALiveBootRuntimeAndBootFinishesItBeforeReturning(t *testing.T) {

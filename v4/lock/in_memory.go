@@ -18,28 +18,28 @@ type InMemoryLockerConfig struct {
     /* Clock reads the time a lease is judged against: nil is the system clock. */
     Clock clockcontract.Clock
 
-    /* PurgeInterval is how many acquisitions pass between two sweeps of the expired holders: 512 by default, at least 1, unlimited leaving the sweep to PurgeExpired. */
-    PurgeInterval bound.Count
+    /* PurgeEvery is how many acquisitions pass between two sweeps of the expired holders: 512 by default, at least 1, unlimited leaving the sweep to PurgeExpired. */
+    PurgeEvery bound.Count
 }
 
-/* DefaultInMemoryLockerPurgeInterval is the PurgeInterval an InMemoryLockerConfig that leaves it out takes. */
-const DefaultInMemoryLockerPurgeInterval = 512
+/* DefaultInMemoryLockerPurgeEvery is the PurgeEvery an InMemoryLockerConfig that leaves it out takes. */
+const DefaultInMemoryLockerPurgeEvery = 512
 
-var inMemoryLockerPurgeIntervalRule = bound.Rule[int]{
-    Name:              "InMemoryLockerConfig.PurgeInterval",
-    Default:           DefaultInMemoryLockerPurgeInterval,
+var inMemoryLockerPurgeEveryRule = bound.Rule[int]{
+    Name:              "InMemoryLockerConfig.PurgeEvery",
+    Default:           DefaultInMemoryLockerPurgeEvery,
     Minimum:           1,
     UnlimitedAdmitted: true,
 }
 
-/* NewInMemoryLocker answers a locker holding its leases in the process, not shared by replicas, so it does not answer SharedLeaseLocker; a typed nil clock and a PurgeInterval its rule does not admit panic naming the field. */
+/* NewInMemoryLocker answers a locker holding its leases in the process, not shared by replicas, so it does not answer SharedLeaseLocker; a typed nil clock and a PurgeEvery its rule does not admit panic naming the field. */
 func NewInMemoryLocker(config InMemoryLockerConfig) *InMemoryLocker {
     clockInstance, clockErr := clock.ResolveOptionalClock(config.Clock, "in-memory locker", "InMemoryLockerConfig.Clock")
     if nil != clockErr {
         exception.Panic(exception.FromError(clockErr))
     }
 
-    purgeInterval, purgeIntervalErr := bound.Resolve(config.PurgeInterval, inMemoryLockerPurgeIntervalRule)
+    purgeInterval, purgeIntervalErr := bound.Resolve(config.PurgeEvery, inMemoryLockerPurgeEveryRule)
     if nil != purgeIntervalErr {
         exception.Panic(exception.FromError(purgeIntervalErr))
     }

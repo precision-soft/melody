@@ -7,13 +7,13 @@ The [`wiring`](../../wiring) package renders container service registrations fro
 The wiring generator is responsible for:
 
 - declaring which packages to scan and how scalar constructor arguments are filled ([`BindSet`](../../wiring/bind_set.go)),
-- discovering every `NewX` constructor under those packages, `New` alone or followed by an upper-case letter, so `NewsFeed` and `NewestOrder` are not constructors, and describing what it returns and needs ([`Scan`](../../wiring/scanner.go)),
+- discovering every `NewX` constructor under those packages, `New` alone or followed by an upper-case letter, so `NewsFeed` and `NewestOrder` are not constructors, and describing what it returns and needs (the scan behind `Generate`, unexported: its model is the generator's own),
 - rendering type-correct registration source that a normal build compiles ([`Generate`](../../wiring/generator.go)),
 - exposing the generation as the in-application command [`melody:wiring:generate`](../../wiring/generate_command.go).
 
 ## Subpackages
 
-None. The package exposes `BindSet`/`PackageBinding`, the `Generate`/`Scan` entry points and the `GenerateCommand`.
+None. The package exposes `BindSet`/`PackageBinding`, the `Generate` entry point and the `GenerateCommand`.
 
 ## How it works
 
@@ -109,7 +109,6 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
 - [`NewGenerateCommand(bindSet *BindSet, config GenerateConfig) *GenerateCommand`](../../wiring/generate_command.go) — the target declared once in Go: [`GenerateConfig{PackageName, FunctionName, ScopedFunctionName, BuildTags}`](../../wiring/generator.go), the package `config` when it names none, defaulted and checked by `Generate`; the bootstrap program hands the same config to `GenerateRequest.Config`
 - [`const GenerateCommandName`](../../wiring/generate_command.go) (`melody:wiring:generate`) — the name the generate command registers under
 - [`Generate(request *GenerateRequest) (string, *GenerateReport, error)`](../../wiring/generator.go)
-- [`Scan(request ScanRequest) (*ScanResult, error)`](../../wiring/scanner.go) — `ScanRequest` names `ProjectDirectory`, `PackageBinding` and `BuildTags`, mirroring `GenerateRequest`; the scan reads the files a build carrying the tags would compile, nil tags reading as none, and a nil binding is refused by name
 
 ### Directives
 

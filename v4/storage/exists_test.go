@@ -26,13 +26,13 @@ func TestExists_ReadsStat(t *testing.T) {
         "prefix":                  false,
         "prefix/object.bin/child": false,
     } {
-        exists, existsErr := Exists(boundStorage, key)
+        exists, existsErr := boundStorage.Exists(key)
         if nil != existsErr || expected != exists {
             t.Fatalf("%q: expected %v and no error, got %v %v", key, expected, exists, existsErr)
         }
     }
 
-    exists, existsErr := Exists(boundStorage, "../prefix/object.bin")
+    exists, existsErr := boundStorage.Exists("../prefix/object.bin")
     if true == exists || nil == existsErr || false == strings.Contains(existsErr.Error(), `".." segment`) {
         t.Fatalf("expected a parent segment answered false beside its refusal, got %v %v", exists, existsErr)
     }
@@ -41,7 +41,7 @@ func TestExists_ReadsStat(t *testing.T) {
         t.Fatalf("remove: %v", removeErr)
     }
 
-    if exists, existsErr := Exists(boundStorage, "prefix/object.bin"); nil != existsErr || true == exists {
+    if exists, existsErr := boundStorage.Exists("prefix/object.bin"); nil != existsErr || true == exists {
         t.Fatalf("expected a base directory that is gone to hold nothing, got %v %v", exists, existsErr)
     }
 }
@@ -63,7 +63,7 @@ func TestExists_AnswersAFailureOfStatAsAFailure(t *testing.T) {
     runtimeInstance := testRuntime()
     scriptedStorage := &existsScriptedStorage{statErr: existsScriptedStatErr}
 
-    exists, existsErr := Exists(For(runtimeInstance, scriptedStorage), "object.bin")
+    exists, existsErr := For(runtimeInstance, scriptedStorage).Exists("object.bin")
     if true == exists || existsScriptedStatErr != existsErr {
         t.Fatalf("expected false beside the error Stat answered, by identity, got %v %v", exists, existsErr)
     }
@@ -75,13 +75,13 @@ func TestExists_AnswersAFailureOfStatAsAFailure(t *testing.T) {
     for _, absence := range []error{storagecontract.ErrObjectNotFound, storagecontract.ErrKeyIsDirectory} {
         scriptedStorage.statErr = errors.Join(errors.New("wrapped"), absence)
 
-        if exists, existsErr := Exists(For(runtimeInstance, scriptedStorage), "object.bin"); true == exists || nil != existsErr {
+        if exists, existsErr := For(runtimeInstance, scriptedStorage).Exists("object.bin"); true == exists || nil != existsErr {
             t.Fatalf("%v: expected false and no error, got %v %v", absence, exists, existsErr)
         }
     }
 
     scriptedStorage.statErr = nil
-    if exists, existsErr := Exists(For(runtimeInstance, scriptedStorage), "object.bin"); false == exists || nil != existsErr {
+    if exists, existsErr := For(runtimeInstance, scriptedStorage).Exists("object.bin"); false == exists || nil != existsErr {
         t.Fatalf("expected true for a Stat that answered, got %v %v", exists, existsErr)
     }
 }

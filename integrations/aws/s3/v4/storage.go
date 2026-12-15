@@ -129,7 +129,8 @@ func resolveStorageConfig(config StorageConfig) (resolvedStorageConfig, error) {
 }
 
 /* NewStorage builds the storage over a bucket; a nil client, an empty bucket and a limit outside its rule panic, naming what they refuse. */
-func NewStorage(client *minio.Client, bucket string, config StorageConfig) *Storage {
+func NewStorage(objectStorageClient *Client, bucket string, config StorageConfig) *Storage {
+    client := rawClientOf(objectStorageClient)
     if nil == client {
         exception.Panic(exception.NewError("object storage client is nil", exceptioncontract.Context{"argument": "client"}, nil))
     }

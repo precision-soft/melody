@@ -157,12 +157,12 @@ func resolveRetryPolicy(retryPolicy RetryPolicy) (resolvedRetryPolicy, error) {
 const (
     /* ConsumeCommandName is the name the consume command registers under. */
     ConsumeCommandName = "melody:messagebus:consume"
-    /* ConsumeCommandFlagTransport names the flag of the transport the command consumes from. */
-    ConsumeCommandFlagTransport = "transport"
-    /* ConsumeCommandFlagLimit names the flag of the message count after which the command stops. */
-    ConsumeCommandFlagLimit = "limit"
-    /* ConsumeCommandFlagConcurrency names the flag of the messages handled at once. */
-    ConsumeCommandFlagConcurrency = "concurrency"
+    /* ConsumeCommandTransportFlagName names the flag of the transport the command consumes from. */
+    ConsumeCommandTransportFlagName = "transport"
+    /* ConsumeCommandLimitFlagName names the flag of the message count after which the command stops. */
+    ConsumeCommandLimitFlagName = "limit"
+    /* ConsumeCommandConcurrencyFlagName names the flag of the messages handled at once. */
+    ConsumeCommandConcurrencyFlagName = "concurrency"
 )
 
 type ConsumeCommand struct {
@@ -181,18 +181,18 @@ func (instance *ConsumeCommand) Description() string {
 func (instance *ConsumeCommand) Flags() []clicontract.Flag {
     return []clicontract.Flag{
         &clicontract.StringFlag{
-            Name:  ConsumeCommandFlagTransport,
+            Name:  ConsumeCommandTransportFlagName,
             Usage: "name of the registered transport to consume from",
         },
         &clicontract.IntFlag{
-            Name:   ConsumeCommandFlagLimit,
+            Name:   ConsumeCommandLimitFlagName,
             Usage:  "stop after consuming this many messages; 0 means run until interrupted, a negative count is refused",
-            Config: output.DecimalIntegerConfig,
+            Config: output.DecimalIntegerConfig(),
         },
         &clicontract.IntFlag{
-            Name:   ConsumeCommandFlagConcurrency,
+            Name:   ConsumeCommandConcurrencyFlagName,
             Usage:  "number of messages handled concurrently; 0 or 1 means sequential, a negative count is refused",
-            Config: output.DecimalIntegerConfig,
+            Config: output.DecimalIntegerConfig(),
         },
     }
 }
@@ -207,7 +207,7 @@ func (instance *ConsumeCommand) Run(
         return sessionErr
     }
 
-    transportName := commandContext.String(ConsumeCommandFlagTransport)
+    transportName := commandContext.String(ConsumeCommandTransportFlagName)
     if "" == transportName {
         return exception.NewError("a transport name is required", nil, nil)
     }
@@ -224,14 +224,14 @@ func (instance *ConsumeCommand) Run(
 
     session.consumedTransportName = transportName
 
-    limit := commandContext.Int(ConsumeCommandFlagLimit)
+    limit := commandContext.Int(ConsumeCommandLimitFlagName)
     if 0 > limit {
-        return exception.NewError("the message limit is negative", map[string]any{"flag": ConsumeCommandFlagLimit, "value": limit}, nil)
+        return exception.NewError("the message limit is negative", map[string]any{"flag": ConsumeCommandLimitFlagName, "value": limit}, nil)
     }
 
-    concurrency := commandContext.Int(ConsumeCommandFlagConcurrency)
+    concurrency := commandContext.Int(ConsumeCommandConcurrencyFlagName)
     if 0 > concurrency {
-        return exception.NewError("the concurrency is negative", map[string]any{"flag": ConsumeCommandFlagConcurrency, "value": concurrency}, nil)
+        return exception.NewError("the concurrency is negative", map[string]any{"flag": ConsumeCommandConcurrencyFlagName, "value": concurrency}, nil)
     }
 
     if 0 == concurrency {
@@ -499,12 +499,11 @@ func (instance *consumeSession) consumeSettling(
 
     /* a message carrying a dead-letter attempt is routed again, not dispatched: its handlers spent their retries already */
     if deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance); 0 < deadLetterAttempts {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-            logger.Warning(
-                "the message carries a dead-letter attempt stamp; it is routed to the failure transport without running its handlers",
-                loggingcontract.Context{"deadLetterAttempts": deadLetterAttempts},
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Warning(
+            "the message carries a dead-letter attempt stamp; it is routed to the failure transport without running its handlers",
+            loggingcontract.Context{"deadLetterAttempts": deadLetterAttempts},
+        )
 
         settlement.attempted = true
         instance.deadLetter(runtimeInstance, transport, envelopeInstance)
@@ -563,12 +562,11 @@ func (instance *consumeSession) deadLetter(
 ) {
     /* a message dead-lettered on the failure transport itself is not sent back to it: it would be received and dead-lettered again, without end */
     if true == instance.consumesTheFailureTransport(transport) {
-        if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-            logger.Warning(
-                "the message is dead-lettered on the failure transport it was consumed from; it is discarded unless the transport dead-letters it",
-                nil,
-            )
-        }
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Warning(
+            "the message is dead-lettered on the failure transport it was consumed from; it is discarded unless the transport dead-letters it",
+            nil,
+        )
 
         if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); nil != nackErr {
             instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
@@ -612,12 +610,11 @@ func (instance *consumeSession) deadLetter(
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-        logger.Warning(
-            "no failure transport configured; the dead-lettered message is discarded unless the transport dead-letters it",
-            nil,
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(
+        "no failure transport configured; the dead-lettered message is discarded unless the transport dead-letters it",
+        nil,
+    )
 
     if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); nil != nackErr {
         instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
@@ -655,7 +652,7 @@ func (instance *consumeSession) messageRuntime(
 ) (containercontract.Runtime, func()) {
     noopClose := func() {}
 
-    messageRuntime, childErr := runtime.NewChildRun(runtimeInstance, runtimeInstance.Context())
+    messageRuntime, childErr := runtime.NewChildRun(runtimeInstance.Context(), runtimeInstance)
     if nil != childErr {
         /* a closed run scope is the run ending, whose logger it cannot resolve: journaled on the emergency logger, and the delivery's first resolution refuses on it */
         if true == errors.Is(childErr, container.ErrScopeClosed) {
@@ -668,8 +665,8 @@ func (instance *consumeSession) messageRuntime(
         }
 
         /* any other refusal leaves the delivery on the run scope, shared with the deliveries in flight, so it is journaled */
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        if true == exception.IsNil(logger) {
+        logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+        if nil != loggerErr || true == exception.IsNil(logger) {
             logger = logging.EmergencyLogger()
         }
         logger.Error(
@@ -770,8 +767,8 @@ func (instance *consumeSession) logError(
     message string,
     err error,
 ) {
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == exception.IsNil(logger) {
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
         /* these records include the only trace of a recovered panic outside the handler, so a runtime without a logger falls back rather than dropping them */
         logger = logging.EmergencyLogger()
     }

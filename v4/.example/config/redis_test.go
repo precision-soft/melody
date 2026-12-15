@@ -81,7 +81,7 @@ func TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys(t *testing.T) {
         containerInstance.MustRegister(
             melodyrueidis.ServiceConnection,
             func(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
-                return melodyrueidis.NewConnection(client, namespace), nil
+                return melodyrueidis.NewConnection(client, namespace, melodyrueidis.ConnectionConfig{}), nil
             },
             melodycontainer.RegisterOptions{},
         )
@@ -129,7 +129,7 @@ func TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken(t *testing.
     containerInstance.MustRegister(
         melodyrueidis.ServiceConnection,
         func(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
-            return melodyrueidis.NewConnection(client, namespace), nil
+            return melodyrueidis.NewConnection(client, namespace, melodyrueidis.ConnectionConfig{}), nil
         },
         melodycontainer.RegisterOptions{},
     )

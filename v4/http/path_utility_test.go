@@ -3,27 +3,27 @@ package http
 import "testing"
 
 func TestJoinPaths(t *testing.T) {
-    if "/api/user" != JoinPaths("/api", "/user") {
+    if "/api/user" != joinPaths("/api", "/user") {
         t.Fatalf("unexpected join result")
     }
 
-    if "/api/user" != JoinPaths("/api/", "user") {
+    if "/api/user" != joinPaths("/api/", "user") {
         t.Fatalf("unexpected join result")
     }
 
-    if "/api/user" != JoinPaths("api", "user") {
+    if "/api/user" != joinPaths("api", "user") {
         t.Fatalf("unexpected join result")
     }
 
-    if "" != JoinPaths("", "") {
+    if "" != joinPaths("", "") {
         t.Fatalf("unexpected join result")
     }
 
-    if "/api" != JoinPaths("/api", "") {
+    if "/api" != joinPaths("/api", "") {
         t.Fatalf("unexpected join result")
     }
 
-    if "/user" != JoinPaths("", "/user") {
+    if "/user" != joinPaths("", "/user") {
         t.Fatalf("unexpected join result")
     }
 }

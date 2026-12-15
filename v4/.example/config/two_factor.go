@@ -83,7 +83,7 @@ var twoFactorPendingLifetimeRule = melodybound.Rule[time.Duration]{
 
 func (instance *Module) buildSecondFactorReplayGuard(clockInstance melodyclockcontract.Clock) melodysecuritycontract.NonceGuard {
     if false == instance.redisConfigured() {
-        return melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{Clock: clockInstance})
+        return melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{Clock: clockInstance})
     }
 
     return &runtimeResolvedNonceGuard{serviceName: serviceSecondFactorReplayGuard}
@@ -145,5 +145,5 @@ func recordTwoFactorChange(transactionRuntime melodycontainercontract.Runtime, u
         return resolveErr
     }
 
-    return storage.RecordTwoFactorChange(transactionRuntime.Context(), userIdentifier, userIdentifier, string(change), twofactor.ChangeFactorEnrolled == change)
+    return storage.RecordTwoFactorChange(transactionRuntime, userIdentifier, userIdentifier, string(change), twofactor.ChangeFactorEnrolled == change)
 }

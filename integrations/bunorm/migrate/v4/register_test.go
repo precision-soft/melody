@@ -47,7 +47,7 @@ func TestRegisterCommands_NilMigrationsIsRefused(t *testing.T) {
         }
     }()
 
-    RegisterCommands(nil, CommandConfig{})
+    Commands(nil, CommandConfig{})
 }
 
 func TestModule_WithContextsOnlyDoesNotReachTheRegistrarsRefusal(t *testing.T) {
@@ -59,14 +59,14 @@ func TestModule_WithContextsOnlyDoesNotReachTheRegistrarsRefusal(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
     if 0 == len(commands) {
         t.Fatal("expected the context commands to be registered")
     }
 }
 
 func TestRegisterCommands_EmptyOptionsResolveToDefaults(t *testing.T) {
-    commands := RegisterCommands(migrate.NewMigrations(), CommandConfig{})
+    commands := Commands(migrate.NewMigrations(), CommandConfig{})
 
     expectedNames := []string{"db:init", "db:migrate", "db:rollback", "db:status", "db:unlock", "db:create"}
     names := commandNames(commands)
@@ -87,19 +87,19 @@ func TestRegisterCommands_EmptyOptionsResolveToDefaults(t *testing.T) {
         }
     }
 
-    if migrateCommand := commands[1].(*MigrateCommand); DefaultManagerRegistryServiceId != migrateCommand.base.config.ManagerRegistryServiceId {
-        t.Fatalf("expected the registry service id to default to %q, got %q", DefaultManagerRegistryServiceId, migrateCommand.base.config.ManagerRegistryServiceId)
+    if migrateCommand := commands[1].(*MigrateCommand); DefaultManagerRegistryServiceName != migrateCommand.base.config.ManagerRegistryServiceName {
+        t.Fatalf("expected the registry service id to default to %q, got %q", DefaultManagerRegistryServiceName, migrateCommand.base.config.ManagerRegistryServiceName)
     }
 }
 
 func TestRegisterCommands_CustomPrefixAndManagerFlagName(t *testing.T) {
     options := CommandConfig{
-        ManagerRegistryServiceId: "service.custom.registry",
-        ManagerFlagName:          "connection",
-        CommandPrefix:            "database",
+        ManagerRegistryServiceName: "service.custom.registry",
+        ManagerFlagName:            "connection",
+        CommandPrefix:              "database",
     }
 
-    commands := RegisterCommands(migrate.NewMigrations(), options)
+    commands := Commands(migrate.NewMigrations(), options)
 
     if 6 != len(commands) {
         t.Fatalf("expected 6 commands, got %d", len(commands))
@@ -121,7 +121,7 @@ func TestRegisterCommands_CustomPrefixAndManagerFlagName(t *testing.T) {
 }
 
 func TestRegisterCommands_MetadataIsComplete(t *testing.T) {
-    commands := RegisterCommands(migrate.NewMigrations(), CommandConfig{})
+    commands := Commands(migrate.NewMigrations(), CommandConfig{})
 
     for _, command := range commands {
         if "" == command.Name() {
@@ -149,7 +149,7 @@ func TestRegisterCommands_MetadataIsComplete(t *testing.T) {
 }
 
 func TestRegisterContextCommands_BuildsOneFamilyPerContext(t *testing.T) {
-    commands := RegisterContextCommands(
+    commands := ContextCommands(
         []ContextConfig{
             {Name: "platform", Migrations: migrate.NewMigrations()},
             {Name: "payment", Migrations: migrate.NewMigrations()},
@@ -191,7 +191,7 @@ func TestRegisterContextCommands_BuildsOneFamilyPerContext(t *testing.T) {
 }
 
 func TestRegisterContextCommands_EmptyContextsBuildNothing(t *testing.T) {
-    if commands := RegisterContextCommands(nil, CommandConfig{}); 0 != len(commands) {
+    if commands := ContextCommands(nil, CommandConfig{}); 0 != len(commands) {
         t.Fatalf("expected no commands, got %d", len(commands))
     }
 }
@@ -214,7 +214,7 @@ func TestRegisterCommands_RefusesAnUnlockTimeoutOutsideItsRuleNamingTheField(t *
                 }
             }()
 
-            RegisterCommands(migrate.NewMigrations(), CommandConfig{UnlockTimeout: unlockTimeout})
+            Commands(migrate.NewMigrations(), CommandConfig{UnlockTimeout: unlockTimeout})
         })
     }
 }

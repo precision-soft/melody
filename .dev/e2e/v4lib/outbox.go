@@ -118,7 +118,7 @@ func runOutboxCheck(dsn string) {
     }
 
     for _, message := range []any{orderMessage{Order: "SO-1"}, orderMessage{Order: "SO-2"}, poisonMessage{}} {
-        if enqueueErr := store.Enqueue(ctx, database, message, outbox.EnqueueOptions{}); nil != enqueueErr {
+        if enqueueErr := store.Enqueue(runtimeInstance, database, message, outbox.EnqueueOptions{}); nil != enqueueErr {
             fail("v4 outbox: enqueue %T: %v", message, enqueueErr)
         }
     }
@@ -149,7 +149,7 @@ func runOutboxCheck(dsn string) {
 func assertOutboxRetriesARefusedSendAfterItsBackoff(ctx context.Context, database *bun.DB, store *outbox.Store, codec *e2eCodec) {
     const initialBackoff = 2 * time.Second
 
-    if enqueueErr := store.Enqueue(ctx, database, orderMessage{Order: "SO-RETRY"}, outbox.EnqueueOptions{}); nil != enqueueErr {
+    if enqueueErr := store.Enqueue(newRuntime(), database, orderMessage{Order: "SO-RETRY"}, outbox.EnqueueOptions{}); nil != enqueueErr {
         fail("v4 outbox: enqueue the retry probe: %v", enqueueErr)
     }
 
@@ -179,7 +179,7 @@ func assertOutboxRetriesARefusedSendAfterItsBackoff(ctx context.Context, databas
 
 /* a send marked as an infrastructure failure is an outage, not a refusal of the message: the row is rescheduled after the outage backoff with no attempt charged, so a broker down for hours does not walk its rows to the dead letter */
 func assertOutboxChargesAnOutageNoAttempt(ctx context.Context, database *bun.DB, store *outbox.Store, codec *e2eCodec) {
-    if enqueueErr := store.Enqueue(ctx, database, orderMessage{Order: "SO-OUTAGE"}, outbox.EnqueueOptions{}); nil != enqueueErr {
+    if enqueueErr := store.Enqueue(newRuntime(), database, orderMessage{Order: "SO-OUTAGE"}, outbox.EnqueueOptions{}); nil != enqueueErr {
         fail("v4 outbox: enqueue the outage probe: %v", enqueueErr)
     }
 

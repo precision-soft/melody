@@ -178,7 +178,7 @@ func TestSession_ClearedSessionIsDeletedRatherThanSavedAfterALaterSet(t *testing
         t.Fatalf("unexpected error saving the cleared session")
     }
 
-    if _, exists, _ := storage.Load(sessionRuntime(), sessionId); true == exists {
+    if loadResult, _ := storage.Load(sessionRuntime(), sessionId, sessioncontract.LoadOptions{}); true == loadResult.Found {
         t.Fatalf("expected the cleared session to be deleted from storage rather than written back under the same id")
     }
 }
@@ -332,7 +332,7 @@ func TestSessionAdmissionOwed_IsTrueOnlyForAConcreteSessionLoadedPending(t *test
     manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour)})
 
     sessionId := "0123456789abcdef0123456789abcdef"
-    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{SessionKeyAccount: "account-1", SessionKeyAdmissionPending: true}, bound.Of(time.Hour)); nil != saveErr {
+    if saveErr := storage.Save(sessionRuntime(), sessionId, map[string]any{SessionKeyAccount: "account-1", SessionKeyAdmissionPending: true}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 

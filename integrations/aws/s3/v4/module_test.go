@@ -48,7 +48,7 @@ func (instance *spyServiceRegistrar) MustRegister(serviceName string, provider a
 func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAPlaintextEndpointOffThisMachine(t *testing.T) {
     for _, testCase := range []struct {
         name     string
-        client   *minio.Client
+        client   *Client
         expected int
     }{
         {"no client", nil, 0},
@@ -61,7 +61,7 @@ func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAPlaintex
         registrar := &spyBootWarningRegistrar{}
         NewModule(ModuleConfig{Client: testCase.client, Bucket: "bucket"}).RegisterBootWarnings(registrar)
 
-        if _, declared := registrar.declared[PlaintextEndpointBootWarningName]; false == declared || 1 != len(registrar.declared) {
+        if _, declared := registrar.declared[BootWarningNamePlaintextEndpoint]; false == declared || 1 != len(registrar.declared) {
             t.Fatalf("%s: expected the code declared, got %v", testCase.name, registrar.declared)
         }
 
@@ -71,7 +71,7 @@ func TestModule_RegisterBootWarningsDeclaresTheCodeAndAddsTheWarningForAPlaintex
 
         if 1 == testCase.expected {
             warning := registrar.warnings[0]
-            if PlaintextEndpointBootWarningName != warning.Name || "s3.example.com" != warning.Context["endpoint"] || 1 != len(warning.Context) || plaintextEndpointWarningMessage != warning.Message {
+            if BootWarningNamePlaintextEndpoint != warning.Name || "s3.example.com" != warning.Context["endpoint"] || 1 != len(warning.Context) || plaintextEndpointWarningMessage != warning.Message {
                 t.Fatalf("%s: expected the warning naming the endpoint alone, got %v", testCase.name, warning)
             }
         }
@@ -96,8 +96,8 @@ func TestModule_NameAndDescription(t *testing.T) {
         t.Fatalf("Name() = %q, want %q", module.Name(), "aws.s3")
     }
 
-    if "aws.s3.plaintextEndpoint" != PlaintextEndpointBootWarningName {
-        t.Fatalf("PlaintextEndpointBootWarningName = %q, want %q", PlaintextEndpointBootWarningName, "aws.s3.plaintextEndpoint")
+    if "aws.s3.plaintextEndpoint" != BootWarningNamePlaintextEndpoint {
+        t.Fatalf("BootWarningNamePlaintextEndpoint = %q, want %q", BootWarningNamePlaintextEndpoint, "aws.s3.plaintextEndpoint")
     }
 
     if "" == module.Description() {
@@ -113,7 +113,7 @@ func TestModule_RegisterServices(t *testing.T) {
     }
 
     registrar = &spyServiceRegistrar{}
-    NewModule(ModuleConfig{Client: &minio.Client{}, Bucket: "bucket"}).RegisterServices(registrar)
+    NewModule(ModuleConfig{Client: &Client{raw: &minio.Client{}}, Bucket: "bucket"}).RegisterServices(registrar)
     if 1 != len(registrar.names) || melodystorage.ServiceStorage != registrar.names[0] {
         t.Fatalf("expected the storage service, got %v", registrar.names)
     }
@@ -126,7 +126,7 @@ func TestModule_TheStorageConfigReachesTheRegistration(t *testing.T) {
         }
     }()
 
-    NewModule(ModuleConfig{Client: &minio.Client{}, Bucket: "bucket", Storage: StorageConfig{PutSpoolLimit: bound.UnlimitedCount()}}).RegisterServices(&spyServiceRegistrar{})
+    NewModule(ModuleConfig{Client: &Client{raw: &minio.Client{}}, Bucket: "bucket", Storage: StorageConfig{PutSpoolLimit: bound.UnlimitedCount()}}).RegisterServices(&spyServiceRegistrar{})
 }
 
 func TestModule_ABucketOrAStorageWithNoClientIsRefusedNamingIt(t *testing.T) {

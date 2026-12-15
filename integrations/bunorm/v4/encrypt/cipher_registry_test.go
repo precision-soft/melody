@@ -17,8 +17,8 @@ func TestCipherByName_UnconfiguredNamesError(t *testing.T) {
 }
 
 func TestCipherRegistry_NamedAndDefaultEntriesAreIndependent(t *testing.T) {
-    defaultCipher := NewFakeCipher()
-    namedCipher := NewFakeCipher()
+    defaultCipher := newFakeCipher()
+    namedCipher := newFakeCipher()
 
     installCipher(t, defaultCipherName, defaultCipher)
     installCipher(t, "crm", namedCipher)
@@ -62,8 +62,8 @@ func TestStoreCipher_RefusesABareNilCipher(t *testing.T) {
 }
 
 func TestStoreCipher_ASecondInstallReplacesTheFirst(t *testing.T) {
-    first := NewFakeCipher()
-    second := NewFakeCipher()
+    first := newFakeCipher()
+    second := newFakeCipher()
 
     installCipher(t, defaultCipherName, first)
     storeCipher(defaultCipherName, second)

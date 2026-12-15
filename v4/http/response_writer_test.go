@@ -94,7 +94,7 @@ func TestWriteToHttpResponseWriter_ReadsATypedNilResponseAsAbsent(t *testing.T) 
 
     recorder := httptest.NewRecorder()
 
-    err := WriteToHttpResponseWriter(nil, nil, recorder, unassignedResponse)
+    err := writeToHttpResponseWriter(nil, nil, recorder, unassignedResponse)
     if nil != err {
         t.Fatalf("expected no error, got %v", err)
     }
@@ -112,7 +112,7 @@ func TestWriteToHttpResponseWriter_ResponseOwnedKeyReplacesTheWriterValue(t *tes
     response := TextResponse(nethttp.StatusOK, "body")
     response.Headers().Set(HeaderRequestId, "response-id")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != writeErr {
         t.Fatalf("unexpected write error: %v", writeErr)
     }
@@ -221,7 +221,7 @@ func TestWriteToHttpResponseWriter_RefusesAStatusOutsideTheWritableRangeByName(t
 
     response := NewResponse(1000, []byte("body"))
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil == writeErr {
         t.Fatal("expected the out-of-range status to be refused")
     }
@@ -242,7 +242,7 @@ func TestWriteToHttpResponseWriter_ARefusedStatusLeavesNoHeaderOnTheWriter(t *te
     response.Headers().Set("Set-Cookie", "session=abc")
     response.Headers().Set("X-Refused", "left-behind")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil == writeErr {
         t.Fatal("expected the out-of-range status to be refused")
     }
@@ -262,7 +262,7 @@ func TestWriteToHttpResponseWriter_RefusesAStatusBelowTheWritableRange(t *testin
     response := NewResponse(99, []byte("body"))
     response.Headers().Set("X-Refused", "left-behind")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil == writeErr {
         t.Fatal("expected the below-range status to be refused")
     }
@@ -278,7 +278,7 @@ func TestWriteToHttpResponseWriter_AnAcceptedStatusStillCarriesItsHeaders(t *tes
     response := NewResponse(nethttp.StatusCreated, []byte("body"))
     response.Headers().Set("X-Accepted", "carried")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != writeErr {
         t.Fatalf("unexpected write error: %v", writeErr)
     }
@@ -299,7 +299,7 @@ func TestWriteToHttpResponseWriter_KeepsACookieTheHandlerWroteOnTheWriter(t *tes
     response := NewResponse(nethttp.StatusOK, []byte("body"))
     SetCookie(response, &nethttp.Cookie{Name: "melody_session", Value: "abc", Path: "/"})
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != writeErr {
         t.Fatalf("unexpected error: %v", writeErr)
     }
@@ -336,7 +336,7 @@ func TestWriteToHttpResponseWriter_StillReplacesANonCookieHeaderTheResponseNames
     response := NewResponse(nethttp.StatusOK, []byte("body"))
     response.Headers().Set(HeaderRequestId, "from-the-response")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
     if nil != writeErr {
         t.Fatalf("unexpected error: %v", writeErr)
     }
@@ -465,7 +465,7 @@ func TestWriteToHttpResponseWriter_RefusesAnInformationalFinalStatus(t *testing.
         response.Headers().Set("X-Trace", "1")
         response.Headers().Add("Set-Cookie", "session=abc")
 
-        writeErr := WriteToHttpResponseWriter(nil, nil, recorder, response)
+        writeErr := writeToHttpResponseWriter(nil, nil, recorder, response)
         if nil == writeErr || false == strings.Contains(writeErr.Error(), "status code is not a final status") {
             t.Fatalf("%d: expected the informational final status refused, got %v", statusCode, writeErr)
         }
@@ -496,7 +496,7 @@ func TestWriteResponse_RefusesSwitchingProtocolsBeforeAnythingIsWritten(t *testi
     response := &Response{statusCode: nethttp.StatusSwitchingProtocols, headers: make(nethttp.Header), bodyReader: body}
     response.Headers().Add("Set-Cookie", "session=abc")
 
-    writeErr := WriteToHttpResponseWriter(nil, nil, countingWriter, response)
+    writeErr := writeToHttpResponseWriter(nil, nil, countingWriter, response)
     if nil == writeErr || false == strings.Contains(writeErr.Error(), "status code is not a final status") {
         t.Fatalf("expected 101 refused, got %v", writeErr)
     }
@@ -526,7 +526,7 @@ func TestWriteToHttpResponseWriter_AnswersABodilessStatusWithoutItsBodyOverAReal
         server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, httpRequest *nethttp.Request) {
             response := &Response{statusCode: statusCode, headers: make(nethttp.Header), bodyReader: body}
             response.Headers().Set("X-Trace", "1")
-            writeErrs <- WriteToHttpResponseWriter(nil, nil, writer, response)
+            writeErrs <- writeToHttpResponseWriter(nil, nil, writer, response)
         }))
 
         clientResponse, requestErr := server.Client().Get(server.URL)

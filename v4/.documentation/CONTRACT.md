@@ -9,7 +9,9 @@ This document lists every exported interface of the fourth major — the core mo
 
 An interface an application implements only in its tests, such as a clock, an http client or a logger, is `application`: a broken test build is a broken build. A registrar a module hook is handed is the exception: the framework builds it, so it is `framework`, and a test spy that implements one does so at its own risk, following the method a MINOR adds.
 
-"Within v4" starts at the tag `v4.0.0`. Until then a capability the framework prefers, or refuses to run without, is a method of its contract rather than an optional interface.
+"Within v4" starts at the tag `v4.0.0`. Until then a capability the framework prefers, or refuses to run without, is a method of its contract rather than an optional interface. A door of an `application` contract frozen without a per-call struct, the hot-path doors the [versioning policy](./UPGRADE.md#versioning-policy-for-breaking-changes) names, grows the same way after the tag: through an optional interface, never a new parameter.
+
+The class, not the package, carries the promise. Four `application` interfaces of the core live beside the code that calls them rather than in a `contract` package: `http.ServerSentEventBackplane` (the hub's own seam), `security.HmacSecretProvider` and `security.HmacApplicationRegistry` (read only by the hmac signer and authenticator of the same package) and `application.SecurityModule` (a module hook read only by the application builder). Moving them would rename what every implementer writes for no change in what it promises, so they stay where they are and their rows below hold them to the same rule.
 
 Moving an interface from `application` to `framework` is itself a break of the promise its implementers were given: it ships only with a `**Breaking**` entry in the changelog, which is the record of the move.
 
@@ -25,9 +27,11 @@ Every module below has one section, headed by its directory, and one row per exp
 |---|---|---|
 | [`application.SecurityModule`](../application/security_module.go) | application | a module hook an application module implements to hand the security configuration to the boot |
 | [`application/contract.BootWarningModule`](../application/contract/boot_warning_module.go) | application | a module hook: an application module implements it to add boot warnings |
+| [`application/contract.BootWarningAdder`](../application/contract/boot_warning_module.go) | framework | the door both boot warning registrars carry; only the application builder implements it |
 | [`application/contract.BootWarningRegistrar`](../application/contract/boot_warning_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.HttpRouteBootWarningModule`](../application/contract/boot_warning_module.go) | application | a module hook: an application module implements it to add boot warnings that read the compiled security configuration |
 | [`application/contract.HttpRouteBootWarningRegistrar`](../application/contract/boot_warning_module.go) | framework | the boot hands it to a module; only the application builder implements it |
+| [`application/contract.CliCommandRegistrar`](../application/contract/cli_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.CliModule`](../application/contract/cli_module.go) | application | a module hook: an application module implements it to register its commands |
 | [`application/contract.ConfigModule`](../application/contract/config_module.go) | application | a module hook: an application module implements it to declare its configuration |
 | [`application/contract.ConfigRegistrar`](../application/contract/config_module.go) | framework | the boot hands it to a module; only the application builder implements it |
@@ -35,6 +39,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`application/contract.EnvironmentKeyRegistrar`](../application/contract/environment_key_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.EventModule`](../application/contract/event_module.go) | application | a module hook: an application module implements it to register its listeners and subscribers |
 | [`application/contract.HttpHandlerDecoratorModule`](../application/contract/http_handler_decorator_module.go) | application | a module hook: an application module implements it to decorate the route handlers |
+| [`application/contract.HttpHandlerDecoratorRegistrar`](../application/contract/http_handler_decorator_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.HttpMiddlewareModule`](../application/contract/http_middleware_module.go) | application | a module hook: an application module implements it to add middleware |
 | [`application/contract.HttpMiddlewareRegistrar`](../application/contract/http_middleware_module.go) | framework | the boot hands it to a module; only the application builder implements it |
 | [`application/contract.HttpModule`](../application/contract/http_module.go) | application | a module hook: an application module implements it to register its routes |
@@ -100,7 +105,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`httpclient/contract.Response`](../httpclient/contract/response.go) | framework | the framework's client builds every response |
 | [`httpclient/contract.StreamResponse`](../httpclient/contract/stream_response.go) | framework | the framework's client builds every stream response |
 | [`kernel/contract.Kernel`](../kernel/contract/kernel.go) | framework | the framework's kernel |
-| [`lock/contract.Lock`](../lock/contract/lock.go) | framework | a locker returns it; the framework's lockers build every one |
+| [`lock/contract.Lock`](../lock/contract/lock.go) | application | a locker returns it, so a locker written by the application or an integration implements it too |
 | [`lock/contract.Locker`](../lock/contract/lock.go) | application | a shared-store locker is written by the application or an integration |
 | [`lock/contract.SharedLeaseLocker`](../lock/contract/lock.go) | application | a locker the application or an integration writes answers it when its locks are leases every replica reaches; optional, read by the cron tick dedup alone |
 | [`logging/contract.Logger`](../logging/contract/logger.go) | application | an application implements it to route the log, and in its tests to read it |
@@ -120,8 +125,8 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.AccessDecisionManager`](../security/contract/access_decision_manager.go) | framework | the framework's access decision manager |
 | [`security/contract.AccessDeniedHandler`](../security/contract/access_denied_handler.go) | application | an application writes the answer a refused request receives |
 | [`security/contract.Actor`](../security/contract/actor.go) | framework | the framework builds the actor a token carries |
-| [`security/contract.ActorAware`](../security/contract/actor.go) | application | a token trait an application token implements |
-| [`security/contract.ActorImpersonating`](../security/contract/actor.go) | application | a token trait an application token implements |
+| [`security/contract.ActorAware`](../security/contract/actor.go) | application | a token trait of the tokens an application builds through the framework's constructors; an application reads it |
+| [`security/contract.ActorImpersonating`](../security/contract/actor.go) | application | a token trait of the tokens an application builds through the framework's constructors; an application reads it |
 | [`security/contract.AuthenticationUnavailable`](../security/contract/token.go) | application | a token trait the token a source or an authenticator answers implements, an application's included, read off that token as `CredentialRefused` is |
 | [`security/contract.Authenticator`](../security/contract/authenticator.go) | application | every authenticator of an application implements it |
 | [`security/contract.CredentialRefused`](../security/contract/token.go) | application | a token trait the token a source answers implements, an application's included, read off that token as `AuthenticationUnavailable` is |
@@ -131,7 +136,7 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.Firewall`](../security/contract/firewall.go) | framework | the framework builds every firewall from its configuration |
 | [`security/contract.FirewallManager`](../security/contract/firewall_manager.go) | framework | the framework's firewall manager |
 | [`security/contract.ImpersonatedUserResolver`](../security/contract/impersonation.go) | application | the application resolves the user it impersonates |
-| [`security/contract.Impersonating`](../security/contract/impersonation.go) | application | a token trait an application token implements |
+| [`security/contract.Impersonating`](../security/contract/impersonation.go) | application | a token trait of the tokens an application builds through the framework's constructors; an application reads it |
 | [`security/contract.JwtKeySet`](../security/contract/jwt_key_set.go) | application | the application supplies the keys a token is verified with |
 | [`security/contract.JwtSigningKeySource`](../security/contract/jwt_key_set.go) | application | the application supplies the key a token is issued with |
 | [`security/contract.LoginHandler`](../security/contract/login_handler.go) | application | an application writes its login answer |
@@ -144,13 +149,13 @@ Every module below has one section, headed by its directory, and one row per exp
 | [`security/contract.RoleHierarchy`](../security/contract/role_hierarchy.go) | framework | the framework builds the role hierarchy from its configuration |
 | [`security/contract.RoleHierarchyBinder`](../security/contract/role_hierarchy.go) | framework | the framework binds the role hierarchy |
 | [`security/contract.Rule`](../security/contract/rule.go) | application | an application writes its own access rule |
-| [`security/contract.Token`](../security/contract/token.go) | framework | the framework's authenticators and token sources build every token; an application reads it |
+| [`security/contract.Token`](../security/contract/token.go) | framework | the framework's authenticators and token sources build every token, and an application builds its own through the framework's constructors; an application reads it |
 | [`security/contract.TokenEnricher`](../security/contract/token_enricher.go) | application | an application enriches the token it validated |
 | [`security/contract.TokenSource`](../security/contract/token_source.go) | application | an application reads its token from its own source |
 | [`security/contract.TokenStore`](../security/contract/token_store.go) | application | a token store is written by the application or an integration |
 | [`security/contract.TokenValidator`](../security/contract/token_validator.go) | application | an application validates its own token format |
 | [`security/contract.TwoFactorEnrollmentStore`](../security/contract/two_factor.go) | application | the application stores its two-factor enrollments |
-| [`security/contract.TwoFactorPending`](../security/contract/two_factor.go) | application | a token trait an application token implements |
+| [`security/contract.TwoFactorPending`](../security/contract/two_factor.go) | application | a token trait of the tokens an application builds through the framework's constructors; an application reads it |
 | [`security/contract.TwoFactorRecoveryStore`](../security/contract/two_factor.go) | application | the application stores its two-factor recovery codes |
 | [`security/contract.TwoFactorRejection`](../security/contract/two_factor.go) | framework | a marker the framework's two-factor refusal carries |
 | [`security/contract.Voter`](../security/contract/voter.go) | application | every voter of an application implements it |

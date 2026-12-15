@@ -19,8 +19,8 @@ import (
 func TestConsumeBusFromResolver_PrefersDedicatedConsumeBus(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    dispatchBus := NewManager("dispatch", nil)
-    consumeBus := NewManager("consume", nil)
+    dispatchBus := NewManager("dispatch", nil, ManagerConfig{})
+    consumeBus := NewManager("consume", nil, ManagerConfig{})
 
     serviceContainer.MustRegister(ServiceBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
         return dispatchBus, nil
@@ -37,7 +37,7 @@ func TestConsumeBusFromResolver_PrefersDedicatedConsumeBus(t *testing.T) {
 func TestConsumeBusFromResolver_FallsBackToSharedBus(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 
-    dispatchBus := NewManager("dispatch", nil)
+    dispatchBus := NewManager("dispatch", nil, ManagerConfig{})
     serviceContainer.MustRegister(ServiceBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
         return dispatchBus, nil
     }, container.RegisterOptions{})
@@ -63,7 +63,7 @@ func TestNewConsumeCommand_ResolvesTheBusAndTransportsAtRunAndKeepsTheConfigsRet
 
         return nil
     })
-    consumeBus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    consumeBus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     serviceContainer.MustRegister(ServiceConsumeBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
         return consumeBus, nil

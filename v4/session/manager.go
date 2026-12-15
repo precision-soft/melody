@@ -637,7 +637,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         return nil, contextEndedError(ctx, "Session", sessionId)
     }
 
-    data, exists, err := instance.storage.Load(runtimeInstance, sessionId)
+    loadResult, err := instance.storage.Load(runtimeInstance, sessionId, sessioncontract.LoadOptions{})
     if nil != err {
         return nil, storageFailure(
             runtimeInstance,
@@ -649,10 +649,11 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         )
     }
 
-    if false == exists {
+    if false == loadResult.Found {
         return nil, nil
     }
 
+    data := loadResult.Values
     if nil == data {
         data = make(map[string]any)
     }
@@ -1020,7 +1021,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         return refusalErr
     }
 
-    saveErr := instance.storage.Save(runtimeInstance, sessionId, values, sessionTtl)
+    saveErr := instance.storage.Save(runtimeInstance, sessionId, values, sessionTtl, sessioncontract.SaveOptions{})
 
     if true == isConcrete {
         if nil == saveErr {
@@ -1155,7 +1156,7 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         }
     }
 
-    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, touchTtl, instance.touchIntervalOf(sessionInstance, remainderCut), sessioncontract.TouchOptions{WrittenAt: instance.clock.Now()})
+    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, touchTtl, sessioncontract.TouchOptions{WrittenAt: instance.clock.Now(), Interval: bound.Of(instance.touchIntervalOf(sessionInstance, remainderCut))})
     if nil != touchErr {
         return false, storageFailure(
             runtimeInstance,
@@ -1505,9 +1506,9 @@ func (instance *Manager) entryWentAfterFailedRemoval(runtimeInstance containerco
     burialRuntime, releaseBurialRuntime := instance.burialRuntime(runtimeInstance)
     defer releaseBurialRuntime()
 
-    _, stillHeld, readErr := instance.storage.Load(burialRuntime, sessionId)
+    loadResult, readErr := instance.storage.Load(burialRuntime, sessionId, sessioncontract.LoadOptions{})
 
-    return nil == readErr && false == stillHeld
+    return nil == readErr && false == loadResult.Found
 }
 
 /* the burial read derives a runtime over the caller's scope, which a runtime of another implementation may not carry */
@@ -1654,12 +1655,12 @@ func (instance *Manager) uniqueSessionId(runtimeInstance containercontract.Runti
 
         candidateId := generateSessionId()
 
-        _, exists, err := instance.storage.Load(runtimeInstance, candidateId)
+        loadResult, err := instance.storage.Load(runtimeInstance, candidateId, sessioncontract.LoadOptions{})
         if nil != err {
             return "", storageFailure(runtimeInstance, "could not probe a session id", nil, err)
         }
 
-        if true == exists {
+        if true == loadResult.Found {
             continue
         }
 

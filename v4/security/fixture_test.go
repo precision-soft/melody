@@ -612,7 +612,7 @@ func (instance *fallibleTestVoter) Vote(runtimeInstance containercontract.Runtim
 var _ securitycontract.Voter = (*fallibleTestVoter)(nil)
 
 func withItsRuntime(request httpcontract.Request) (containercontract.Runtime, httpcontract.Request) {
-    return request.RuntimeInstance(), request
+    return request.Runtime(), request
 }
 
 func sessionRuntime() containercontract.Runtime {
@@ -667,7 +667,7 @@ func (instance *csrfStatelessTokenSource) Resolve(runtimeInstance containercontr
 }
 
 type csrfFixture struct {
-    registry  *FirewallRegistry
+    registry  *CompiledConfiguration
     kernel    *testKernel
     container containercontract.Container
     manager   sessioncontract.Manager
@@ -728,7 +728,7 @@ func newCsrfFixture(t *testing.T, mutate func(*CompiledFirewallConfig)) *csrfFix
         mutate(&config)
     }
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil)
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
     logger := &recordingLogger{}
@@ -738,7 +738,7 @@ func newCsrfFixture(t *testing.T, mutate func(*CompiledFirewallConfig)) *csrfFix
         registry:  registry,
         kernel:    kernel,
         container: serviceContainer,
-        manager:   session.SessionMustFromResolver(t.Context(), serviceContainer),
+        manager:   session.SessionManagerMustFromResolver(t.Context(), serviceContainer),
         logger:    logger,
         served:    &served,
     }
@@ -925,7 +925,7 @@ func runtimeWithCache(t *testing.T, cacheInstance cachecontract.Cache) (containe
     return runtime.NewRequest(context.Background(), scope), logger
 }
 
-func newTestJwtValidator(secret []byte, config JwtConfig) *JwtTokenValidator {
+func newTestJwtValidator(secret []byte, config JwtTokenValidatorConfig) *JwtTokenValidator {
     return NewJwtTokenValidator(NewJwtSecretKeySet(secret, JwtSecretKeySetConfig{}), config)
 }
 
@@ -1401,7 +1401,7 @@ func newDoorFixture(t *testing.T, mutate func(*CompiledFirewallConfig)) *doorFix
     }
 
     kernel := newTestKernel()
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(config)}, nil)
     RegisterKernelSecurityResolutionListener(kernel, registry)
 
     failures := 0
@@ -1481,7 +1481,7 @@ func newUnavailableRouteFixtureOver(tokenSource securitycontract.TokenSource, re
         UnavailableRetryAfter: retryAfter,
     })
 
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelSecurityResolutionListener(fixture.kernel, registry)
     RegisterKernelAccessControlListener(fixture.kernel, registry)
 

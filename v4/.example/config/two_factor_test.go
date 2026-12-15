@@ -115,7 +115,7 @@ func TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked(t *testin
     containerInstance.MustRegister(
         melodyrueidis.ServiceConnection,
         func(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
-            return melodyrueidis.NewConnection(client, "melody-example-v4"), nil
+            return melodyrueidis.NewConnection(client, "melody-example-v4", melodyrueidis.ConnectionConfig{}), nil
         },
         melodycontainer.RegisterOptions{},
     )

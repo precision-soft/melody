@@ -407,7 +407,7 @@ func TestLogoutDoor_EndsTheSessionEvenWhenTheHandlerDidNot(t *testing.T) {
     fixture := newDoorFixture(t, nil)
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     live := mustSession(sessionManager.NewSession(sessionRuntime()))
     live.Set("identity", "u1")
@@ -468,7 +468,7 @@ func TestLogoutDoor_AFailedSuccessListenerStillEndsTheSession(t *testing.T) {
     }, eventcontract.ListenerConfig{})
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
-    sessionManager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    sessionManager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     live := mustSession(sessionManager.NewSession(sessionRuntime()))
     live.Set("identity", "u1")
@@ -588,7 +588,7 @@ func TestDoor_AccessControlStandsAsideForAServedDoor(t *testing.T) {
     })
 
     kernel := newTestKernel()
-    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
     RegisterKernelSecurityResolutionListener(kernel, registry)
     RegisterKernelAccessControlListener(kernel, registry)
 
@@ -884,7 +884,7 @@ func serveDoorUnderRequestContext(t *testing.T, requestContext context.Context, 
     if nil != wrap {
         serviceContainer.MustOverrideProtectedInstance(
             session.ServiceSessionManager,
-            wrap(session.SessionMustFromResolver(t.Context(), serviceContainer)),
+            wrap(session.SessionManagerMustFromResolver(t.Context(), serviceContainer)),
             container.OverrideOptions{},
         )
     }
@@ -1158,7 +1158,7 @@ func TestLogoutDoor_EndsTheSessionItsHandlerRotated(t *testing.T) {
     fixture.logout.rotate = true
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
-    manager := session.SessionMustFromResolver(t.Context(), serviceContainer)
+    manager := session.SessionManagerMustFromResolver(t.Context(), serviceContainer)
 
     stored, mintErr := manager.NewSession(sessionRuntime())
     if nil != mintErr {
@@ -1420,7 +1420,7 @@ func newStoredLogoutSession(t *testing.T, fixture *doorFixture, failures int) *s
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
     manager := &deleteFailingSessionManager{
-        Manager:  session.SessionMustFromResolver(t.Context(), serviceContainer),
+        Manager:  session.SessionManagerMustFromResolver(t.Context(), serviceContainer),
         failures: failures,
         err:      exception.MarkInfrastructureFailure(exception.NewError("session store is down", nil, nil)),
     }
@@ -1709,7 +1709,7 @@ func TestCsrfTokenDoor_AnswersAVerifyingTokenNoStore(t *testing.T) {
         t.Fatalf("expected the answered token to verify, got %d over %q", write.Code, recorder.Body.String())
     }
 
-    doors := fixture.registry.compiledConfiguration.Firewalls()[0].Doors()
+    doors := fixture.registry.Firewalls()[0].Doors()
     if 3 != len(doors) || csrfTokenPath != doors[2].Path || nethttp.MethodGet != doors[2].Methods[0] || "security.main.csrfToken" != doors[2].Name {
         t.Fatalf("expected the token door published among the doors, got %+v", doors)
     }
@@ -2126,7 +2126,7 @@ func serveLoginDoorOverAdmissionRecorder(t *testing.T, admitErr error, mutate fu
     fixture := newDoorFixture(t, mutate)
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
-    manager := &admissionRecordingSessionManager{Manager: session.SessionMustFromResolver(t.Context(), serviceContainer), err: admitErr}
+    manager := &admissionRecordingSessionManager{Manager: session.SessionManagerMustFromResolver(t.Context(), serviceContainer), err: admitErr}
     serviceContainer.MustOverrideProtectedInstance(session.ServiceSessionManager, manager, container.OverrideOptions{})
 
     request := httptest.NewRequest(nethttp.MethodPost, doorLoginPath, nil)
@@ -2169,7 +2169,7 @@ func TestSignIn_APendingSecondFactorAdmitsNothing(t *testing.T) {
     })
 
     serviceContainer := servedSecurityContainer(t, fixture.kernel, fixture.logger)
-    manager := &admissionRecordingSessionManager{Manager: session.SessionMustFromResolver(t.Context(), serviceContainer)}
+    manager := &admissionRecordingSessionManager{Manager: session.SessionManagerMustFromResolver(t.Context(), serviceContainer)}
     serviceContainer.MustOverrideProtectedInstance(session.ServiceSessionManager, manager, container.OverrideOptions{})
 
     request := httptest.NewRequest(nethttp.MethodPost, doorLoginPath, nil)
@@ -2303,7 +2303,7 @@ func TestLoginDoor_ASignInStartsTheAbsoluteLifetimeAndASecondOneRestartsIt(t *te
 }
 
 func TestLoginDoor_TheLimiterKeysTheClientTheKernelsTrustedProxyAttests(t *testing.T) {
-    trusting := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+    trusting := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}
 
     for _, testCase := range []struct {
         name             string

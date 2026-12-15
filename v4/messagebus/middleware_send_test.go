@@ -14,7 +14,7 @@ func TestSendMiddleware_RoutesToTransportAndWorkerHandles(t *testing.T) {
     routing := NewRouting()
     RouteType[taskCreated](routing, "async", transport)
 
-    dispatchBus := NewManager("default", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)})
+    dispatchBus := NewManager("default", []messagebuscontract.Middleware{NewSendMessageMiddleware(routing)}, ManagerConfig{})
 
     runtimeInstance := newTestRuntime()
 
@@ -35,7 +35,7 @@ func TestSendMiddleware_RoutesToTransportAndWorkerHandles(t *testing.T) {
         return nil
     })
 
-    consumeBus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    consumeBus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     queueSubscription, receiveErr := transport.Receive(runtimeInstance)
 

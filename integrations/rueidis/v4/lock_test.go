@@ -835,7 +835,7 @@ func defaultLockKey(name string) string {
 }
 
 func TestLocker_TheKeyIsPrefixedByTheNamespaceOrTheGivenPrefix(t *testing.T) {
-    connection := NewConnection(&stubClient{}, "shop")
+    connection := NewConnection(&stubClient{}, "shop", ConnectionConfig{})
 
     for label, testCase := range map[string]struct {
         config   LockerConfig

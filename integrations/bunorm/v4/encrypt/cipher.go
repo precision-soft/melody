@@ -57,7 +57,10 @@ type Cipher interface {
     Decrypt(encoded string) (string, error)
 }
 
-func NewCipher(keys KeyProvider) Cipher {
+/* CipherConfig is empty; it keeps the constructor open to a later option. */
+type CipherConfig struct{}
+
+func NewCipher(keys KeyProvider, config CipherConfig) Cipher {
     if nil == keys {
         exception.Panic(exception.NewError("cipher key provider is nil", nil, nil))
     }

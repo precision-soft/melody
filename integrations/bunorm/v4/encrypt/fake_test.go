@@ -5,7 +5,7 @@ import (
 )
 
 func TestFakeCipher_IsIdentity(t *testing.T) {
-    cipher := NewFakeCipher()
+    cipher := newFakeCipher()
 
     encoded, _ := cipher.Encrypt("value", EncryptOptions{})
     if "value" != encoded {
@@ -19,7 +19,7 @@ func TestFakeCipher_IsIdentity(t *testing.T) {
 }
 
 func TestFakeCipher_ServesABoundColumnAsIdentity(t *testing.T) {
-    installCipher(t, crmCipherReference{}.CipherName(), NewFakeCipher())
+    installCipher(t, crmCipherReference{}.CipherName(), newFakeCipher())
     installSealBinding(t, crmIbanBinding{}, true)
 
     stored, valueErr := EncryptedStringFor[crmIbanBinding]("value").Value()
@@ -38,7 +38,7 @@ func TestFakeCipher_ServesABoundColumnAsIdentity(t *testing.T) {
 }
 
 func TestIsFakeCipher_SeesAFakeBehindADecorator(t *testing.T) {
-    fake := NewFakeCipher()
+    fake := newFakeCipher()
 
     for _, currentCase := range []struct {
         name     string

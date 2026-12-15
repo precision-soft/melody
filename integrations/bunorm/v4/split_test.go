@@ -31,7 +31,7 @@ func (instance *unreachableSplitProvider) ProbeConnection(ctx context.Context, d
 }
 
 func (instance *unreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
+    return nil, exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(errors.New("replica is down")))
 }
 
 func (instance *unreachableSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -120,10 +120,10 @@ func TestNewReadWriteSplitter_RefusesAPrimaryOrReplicaNameTheRegistryHoldsNoDefi
     }
 
     for field, build := range map[string]func(){
-        "SplitterConfig.ReplicaNames": func() {
-            NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"misspelled-replica"}})
+        "ReadWriteSplitterConfig.ReplicaNames": func() {
+            NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"misspelled-replica"}})
         },
-        "primaryName": func() { NewReadWriteSplitter(registry, "misspelled-primary", SplitterConfig{}) },
+        "primaryName": func() { NewReadWriteSplitter(registry, "misspelled-primary", ReadWriteSplitterConfig{}) },
     } {
         t.Run(field, func(t *testing.T) {
             defer func() {
@@ -152,7 +152,7 @@ func TestReadWriteSplitter_ReaderFallsBackToPrimaryWhenTheReplicaIsUnreachable(t
         t.Fatalf("registry: %v", registryErr)
     }
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     database, readerErr := splitter.Reader(testRuntime())
     if nil != readerErr {
@@ -181,7 +181,7 @@ func TestReadWriteSplitter_ReaderNamesBothFailuresWhenThePrimaryFailsToo(t *test
         t.Fatalf("registry: %v", registryErr)
     }
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     _, readerErr := splitter.Reader(testRuntime())
     if nil == readerErr {
@@ -215,7 +215,7 @@ func TestNewReadWriteSplitter_RefusesAReplicaWhoseProviderCannotProbe(t *testing
         t.Fatalf("registry: %v", registryErr)
     }
 
-    NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"primary"}, HealthProbeDisabled: true})
+    NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"primary"}, HealthProbeDisabled: true})
 
     defer func() {
         recoveredErr, isError := recover().(error)
@@ -224,7 +224,7 @@ func TestNewReadWriteSplitter_RefusesAReplicaWhoseProviderCannotProbe(t *testing
         }
     }()
 
-    NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
 }
 
 func TestNewReadWriteSplitter_RefusesAnEmptyReplicaName(t *testing.T) {
@@ -249,7 +249,7 @@ func TestNewReadWriteSplitter_RefusesAnEmptyReplicaName(t *testing.T) {
         }
     }()
 
-    NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"primary", ""}})
+    NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"primary", ""}})
 }
 
 type noDatabaseSplitProvider struct{}
@@ -279,7 +279,7 @@ func TestReadWriteSplitter_ReaderRefusesAReplicaWhoseProviderAnsweredNoDatabase(
     }
     t.Cleanup(func() { _ = registry.CloseWithContext(context.Background()) })
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     _, _ = readSettled(splitter, testRuntime())
 
@@ -306,7 +306,7 @@ func TestReadWriteSplitter_ReaderRefusesAReplicaWhoseProviderRefused(t *testing.
     }
     t.Cleanup(func() { _ = registry.CloseWithContext(context.Background()) })
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     _, _ = readSettled(splitter, testRuntime())
 
@@ -331,7 +331,7 @@ func (instance *journaledUnreachableSplitProvider) ProbeConnection(ctx context.C
 }
 
 func (instance *journaledUnreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
-    return nil, exception.MarkLogged(exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("primary is down"))))
+    return nil, exception.MarkLogged(exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(errors.New("primary is down"))))
 }
 
 func (instance *journaledUnreachableSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -356,7 +356,7 @@ func TestReadWriteSplitter_ADoubleFailureOverAJournaledPrimaryStaysMarkedLogged(
             t.Fatalf("registry: %v", registryErr)
         }
 
-        _, readerErr := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}}).Reader(testRuntime())
+        _, readerErr := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}}).Reader(testRuntime())
         if nil == readerErr {
             t.Fatal("expected the double failure refused")
         }
@@ -379,7 +379,7 @@ func (instance *switchableSplitProvider) ProbeConnection(ctx context.Context, da
 func (instance *switchableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     instance.openCount++
     if true == instance.down {
-        return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
+        return nil, exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(errors.New("replica is down")))
     }
 
     database, _ := newCloseRaceDatabase()
@@ -405,7 +405,7 @@ func TestReadWriteSplitter_AnUnreachableReplicaIsRememberedForTheInterval(t *tes
     }
 
     now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
     splitter.now = func() time.Time { return now }
 
     for range 2 {
@@ -442,7 +442,7 @@ func TestReadWriteSplitter_PrimaryFallbackDisabledRefusesTheReadOfAnUnreachableR
         t.Fatalf("registry: %v", registryErr)
     }
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), PrimaryFallbackDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), PrimaryFallbackDisabled: true})
 
     for range 2 {
         database, readerErr := splitter.Reader(testRuntime())
@@ -451,7 +451,7 @@ func TestReadWriteSplitter_PrimaryFallbackDisabledRefusesTheReadOfAnUnreachableR
         }
 
         var exceptionErr *exception.Error
-        if false == errors.As(readerErr, &exceptionErr) || "SplitterConfig.PrimaryFallbackDisabled" != exceptionErr.Context()["field"] {
+        if false == errors.As(readerErr, &exceptionErr) || "ReadWriteSplitterConfig.PrimaryFallbackDisabled" != exceptionErr.Context()["field"] {
             t.Fatalf("expected the refusal to name the field, got %v", readerErr)
         }
     }
@@ -476,7 +476,7 @@ func TestReadWriteSplitter_WritesOneWarningPerTransition(t *testing.T) {
     }
 
     now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
     splitter.now = func() time.Time { return now }
 
     for range 3 {
@@ -509,7 +509,7 @@ func TestNewReadWriteSplitter_AnAbsentReplicaRetryIntervalTakesFiveSeconds(t *te
         t.Fatalf("registry: %v", registryErr)
     }
 
-    if splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{}); 5*time.Second != splitter.replicaRetryInterval {
+    if splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{}); 5*time.Second != splitter.replicaRetryInterval {
         t.Fatalf("expected an absent interval to take 5s, got %s", splitter.replicaRetryInterval)
     }
 }
@@ -527,13 +527,13 @@ func TestNewReadWriteSplitter_RefusesAReplicaRetryIntervalOutsideItsRuleNamingTh
         "unlimited":         bound.UnlimitedDuration(),
     } {
         t.Run(name, func(t *testing.T) {
-            expectPanicNamingField(t, "SplitterConfig.ReplicaRetryInterval", func() {
-                NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaRetryInterval: interval})
+            expectPanicNamingField(t, "ReadWriteSplitterConfig.ReplicaRetryInterval", func() {
+                NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaRetryInterval: interval})
             })
         })
     }
 
-    if splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaRetryInterval: bound.Of(time.Millisecond)}); time.Millisecond != splitter.replicaRetryInterval {
+    if splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaRetryInterval: bound.Of(time.Millisecond)}); time.Millisecond != splitter.replicaRetryInterval {
         t.Fatalf("expected the 1ms minimum admitted, got %s", splitter.replicaRetryInterval)
     }
 }
@@ -564,7 +564,7 @@ func TestReadWriteSplitter_ReaderReturnsOnACyclicChainFromAProvider(t *testing.T
         t.Fatalf("registry: %v", registryErr)
     }
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     assertReturnsOnACyclicChain(t, func() {
         _, _ = readSettled(splitter, testRuntime())
@@ -591,7 +591,7 @@ func (instance *stallingSplitProvider) Open(runtimeInstance containercontract.Ru
         <-instance.stall
     }
 
-    return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
+    return nil, exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(errors.New("replica is down")))
 }
 
 func (instance *stallingSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -613,7 +613,7 @@ func TestReadWriteSplitter_OneReaderProbesALapsedReplicaWhileTheOthersKeepThePri
 
     var clock atomic.Int64
     start := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
     splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
 
     if _, readerErr := readSettled(splitter, testRuntime()); nil != readerErr {
@@ -681,14 +681,14 @@ func (instance *departingCallerReplicaProvider) Open(runtimeInstance containerco
     close(instance.entered)
     <-runtimeInstance.Context().Done()
 
-    return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(runtimeInstance.Context().Err()))
+    return nil, exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(runtimeInstance.Context().Err()))
 }
 
 func (instance *departingCallerReplicaProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return instance.Open(runtimeInstance, parameters, logger)
 }
 
-func newBlackholedReplicaSplitter(t *testing.T, config SplitterConfig) (*ReadWriteSplitter, *fakeProvider, *departingCallerReplicaProvider, *ManagerRegistry) {
+func newBlackholedReplicaSplitter(t *testing.T, config ReadWriteSplitterConfig) (*ReadWriteSplitter, *fakeProvider, *departingCallerReplicaProvider, *ManagerRegistry) {
     t.Helper()
 
     primary := &fakeProvider{}
@@ -722,7 +722,7 @@ func dialInFlight(splitter *ReadWriteSplitter, replicaName string) bool {
 }
 
 func TestReadWriteSplitter_AnUnopenedBlackholedReplicaNeitherHoldsNorFailsAReaderUnderAShortDeadline(t *testing.T) {
-    splitter, primary, replica, registry := newBlackholedReplicaSplitter(t, SplitterConfig{})
+    splitter, primary, replica, registry := newBlackholedReplicaSplitter(t, ReadWriteSplitterConfig{})
 
     for index := range 3 {
         readerContext, cancelReader := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -760,7 +760,7 @@ func TestReadWriteSplitter_AnUnopenedBlackholedReplicaNeitherHoldsNorFailsAReade
 }
 
 func TestReadWriteSplitter_PrimaryFallbackDisabledWaitsForTheDialUntilTheReadersOwnContextEnds(t *testing.T) {
-    splitter, primary, replica, registry := newBlackholedReplicaSplitter(t, SplitterConfig{PrimaryFallbackDisabled: true})
+    splitter, primary, replica, registry := newBlackholedReplicaSplitter(t, ReadWriteSplitterConfig{PrimaryFallbackDisabled: true})
     t.Cleanup(func() {
         _ = registry.CloseWithContext(context.Background())
         waitForReplicaDials(splitter)
@@ -795,7 +795,7 @@ func TestReadWriteSplitter_AProbeOutlastingTheIntervalIsNotJoinedByAnotherReader
 
     var clock atomic.Int64
     start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
     splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
 
     if _, readerErr := readSettled(splitter, testRuntime()); nil != readerErr {
@@ -865,7 +865,7 @@ func TestReadWriteSplitter_ARefusedDialLetsTheNextIntervalProbe(t *testing.T) {
     }
 
     now := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
     splitter.now = func() time.Time { return now }
     splitter.unreachableReplicas["replica"] = unreachableReplica{failedAt: now.Add(-time.Minute), err: errors.New("replica is down")}
 
@@ -1003,7 +1003,7 @@ func (instance *healthProvider) Open(runtimeInstance containercontract.Runtime, 
     }
 
     if nil != openErr {
-        return nil, DatabaseUnreachable(openErr)
+        return nil, MarkDatabaseUnreachable(openErr)
     }
 
     return bun.NewDB(sql.OpenDB(&healthConnector{state: instance.state}), newCloseRaceDialect()), nil
@@ -1115,7 +1115,7 @@ func TestReadWriteSplitter_AConnectionFailureMarksTheReplicaOnlyWhenItsPingFails
     state := &healthDriverState{}
     logger := &capturingDiagnosticLogger{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, logger)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     state.setQuery(driver.ErrBadConn)
     _ = queryReplica(t, splitter)
@@ -1181,7 +1181,7 @@ func TestIsConnectionFailure_ReadsTheShapesADeadReplicaAnswersAndNotACancel(t *t
 func TestReadWriteSplitter_ACancelledQueryAsksForNoPing(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     state.setQuery(context.Canceled)
     _ = queryReplica(t, splitter)
@@ -1195,7 +1195,7 @@ func TestReadWriteSplitter_ACancelledQueryAsksForNoPing(t *testing.T) {
 func TestReadWriteSplitter_ABlackholedReplicaIsMarkedWithinTheProbeTimeout(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
 
     state.setPing(nil, true)
     state.setQuery(context.DeadlineExceeded)
@@ -1213,7 +1213,7 @@ func TestReadWriteSplitter_TheHealthProbeMarksAndForgetsAnOpenReplicaWithoutAQue
     state := &healthDriverState{}
     logger := &capturingDiagnosticLogger{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, logger)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(5 * time.Millisecond), QueryFailureWatchDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(5 * time.Millisecond), QueryFailureWatchDisabled: true})
 
     if _, readerErr := splitter.Reader(testRuntime()); nil != readerErr {
         t.Fatalf("reader: %v", readerErr)
@@ -1245,7 +1245,7 @@ func TestReadWriteSplitter_TheHealthProbeMarksAndForgetsAnOpenReplicaWithoutAQue
 func TestReadWriteSplitter_AConcurrentReaderDoesNotForgetAMarkOnAMemoizedPool(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     _ = mustReplicaOpen(t, splitter, registry)
 
@@ -1291,13 +1291,13 @@ func mustReplicaOpen(t *testing.T, splitter *ReadWriteSplitter, registry *Manage
 func TestReadWriteSplitter_ALapsedMarkOnAnOpenReplicaIsPingedWhileTheReaderKeepsThePrimary(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
 
     now := time.Date(2026, 12, 2, 23, 0, 0, 0, time.UTC)
     splitter.now = func() time.Time { return now }
 
     replicaDatabase := mustReplicaOpen(t, splitter, registry)
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("down")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("down")), false)
 
     now = now.Add(time.Minute)
     database, readerErr := splitter.Reader(testRuntime())
@@ -1333,7 +1333,7 @@ func TestReadWriteSplitter_ASplitterBuiltDuringAFailingOpenWatchesTheNextOpen(t 
         return opening
     })
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
     close(provider.openGate)
     if openErr := <-firstOpen; nil == openErr {
         t.Fatalf("expected the first open to fail")
@@ -1366,7 +1366,7 @@ func TestReadWriteSplitter_AReplicaOpenBeforeTheSplitterIsNotWatchedAndIsNamed(t
         t.Fatalf("open: %v", openErr)
     }
 
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     state.setQuery(driver.ErrBadConn)
     _ = queryReplica(t, splitter)
@@ -1384,7 +1384,7 @@ func TestReadWriteSplitter_AReplicaOpenBeforeTheSplitterIsNotWatchedAndIsNamed(t
 func TestReadWriteSplitter_TheTwoOffDoorsStopTheWatchAndTheProbe(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Millisecond), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Millisecond), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
 
     state.setQuery(driver.ErrBadConn)
     _ = queryReplica(t, splitter)
@@ -1439,13 +1439,13 @@ func TestManagerRegistry_APoolSharedWithAMigrationConnectionSkipsTheOpenHooks(t 
 func TestNewReadWriteSplitter_AnAbsentProbeTimeoutTakesOneSecondAndOneOutsideItsRuleIsRefusedNamingTheField(t *testing.T) {
     registry := newHealthRegistry(t, &healthProvider{state: &healthDriverState{}}, &fakeLogger{})
 
-    if splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{HealthProbeDisabled: true}); time.Second != splitter.probeTimeout {
+    if splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{HealthProbeDisabled: true}); time.Second != splitter.probeTimeout {
         t.Fatalf("expected 1s, got %s", splitter.probeTimeout)
     }
 
     for _, probeTimeout := range []bound.Duration{bound.Of(time.Nanosecond), bound.Of(-time.Second), bound.UnlimitedDuration()} {
-        expectPanicNamingField(t, "SplitterConfig.ProbeTimeout", func() {
-            NewReadWriteSplitter(registry, "primary", SplitterConfig{ProbeTimeout: probeTimeout, HealthProbeDisabled: true})
+        expectPanicNamingField(t, "ReadWriteSplitterConfig.ProbeTimeout", func() {
+            NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ProbeTimeout: probeTimeout, HealthProbeDisabled: true})
         })
     }
 }
@@ -1474,7 +1474,7 @@ func TestIsConnectionFailure_NoFailureAndACancelThroughTheNetworkAreNoSignEvenTo
 func TestReadWriteSplitter_ConcurrentFailedQueriesAskForOnePing(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(300 * time.Millisecond), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(300 * time.Millisecond), HealthProbeDisabled: true})
 
     replicaDatabase := mustReplicaOpen(t, splitter, registry)
     state.setPing(nil, true)
@@ -1502,7 +1502,7 @@ func TestReadWriteSplitter_AReaderThatReservedNoProbeDoesNotForgetAMarkFiledDuri
     state := &healthDriverState{}
     provider := &healthProvider{state: state, openGate: make(chan struct{})}
     registry := newHealthRegistry(t, provider, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     readerDone := make(chan error, 1)
     go func() {
@@ -1519,7 +1519,7 @@ func TestReadWriteSplitter_AReaderThatReservedNoProbeDoesNotForgetAMarkFiledDuri
         return opening
     })
 
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("ping failed")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("ping failed")), false)
     close(provider.openGate)
 
     if readerErr := <-readerDone; nil != readerErr {
@@ -1535,7 +1535,7 @@ func TestReadWriteSplitter_AReservationJoiningAnUnreservedDialIsEndedWhenTheDial
     state := &healthDriverState{}
     provider := &healthProvider{state: state, openGate: make(chan struct{})}
     registry := newHealthRegistry(t, provider, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
 
     var clock atomic.Int64
     start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -1556,7 +1556,7 @@ func TestReadWriteSplitter_AReservationJoiningAnUnreservedDialIsEndedWhenTheDial
         return opening
     })
 
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("ping failed")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("ping failed")), false)
     clock.Store(int64(2 * time.Minute))
 
     if _, joinerErr := splitter.Reader(testRuntime()); nil != joinerErr {
@@ -1593,7 +1593,7 @@ func TestReadWriteSplitter_TheHealthProbeEndsWithTheRegistry(t *testing.T) {
     before := probeLoopsRunning()
 
     registry := newHealthRegistry(t, &healthProvider{state: &healthDriverState{}}, &fakeLogger{})
-    _ = NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Millisecond)})
+    _ = NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Millisecond)})
 
     eventually(t, "the probe started", func() bool { return before < probeLoopsRunning() })
 
@@ -1617,7 +1617,7 @@ func TestManagerRegistry_AClosedRegistryAnswersNoOpenedDatabase(t *testing.T) {
 func TestReadWriteSplitter_AHealthyReplicaBehindASaturatedPoolIsNotMarked(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
 
     replicaDatabase := mustReplicaOpen(t, splitter, registry)
     replicaDatabase.SetMaxOpenConns(1)
@@ -1638,7 +1638,7 @@ func TestReadWriteSplitter_AHealthyReplicaBehindASaturatedPoolIsNotMarked(t *tes
 func TestReadWriteSplitter_ADeadReplicaBehindASaturatedPoolIsMarkedUnreachable(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
 
     replicaDatabase := mustReplicaOpen(t, splitter, registry)
     replicaDatabase.SetMaxOpenConns(1)
@@ -1661,18 +1661,18 @@ func TestReadWriteSplitter_ADeadReplicaBehindASaturatedPoolIsMarkedUnreachable(t
 func TestReadWriteSplitter_AProbeTheServerRefusedAtItsConnectionCapMovesNoMark(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
 
     replicaDatabase := mustReplicaOpen(t, splitter, registry)
 
-    state.setPing(ProbeInconclusive(errors.New("Error 1040: Too many connections")), false)
+    state.setPing(MarkProbeInconclusive(errors.New("Error 1040: Too many connections")), false)
 
     splitter.pingReplica("replica", replicaDatabase)
     if true == splitter.isRememberedUnreachable("replica") {
         t.Fatalf("expected a serving replica whose server refused the probe at its connection cap left unmarked")
     }
 
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("down")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("down")), false)
     splitter.pingReplica("replica", replicaDatabase)
     if false == splitter.isRememberedUnreachable("replica") {
         t.Fatalf("expected an inconclusive probe to leave a marked replica marked")
@@ -1682,13 +1682,13 @@ func TestReadWriteSplitter_AProbeTheServerRefusedAtItsConnectionCapMovesNoMark(t
 func TestReadWriteSplitter_AReservationHandedToAPingIsClearedWhenAFailureReDatedTheReplica(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true})
 
     now := time.Date(2026, 12, 2, 23, 0, 0, 0, time.UTC)
     splitter.now = func() time.Time { return now }
 
     _ = mustReplicaOpen(t, splitter, registry)
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("down")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("down")), false)
 
     now = now.Add(time.Minute)
     reservation, _, rememberedErr := splitter.rememberedUnreachable("replica")
@@ -1696,7 +1696,7 @@ func TestReadWriteSplitter_AReservationHandedToAPingIsClearedWhenAFailureReDated
         t.Fatalf("expected the lapsed reader to reserve, got %v", rememberedErr)
     }
 
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("ping failed")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("ping failed")), false)
     splitter.clearProbe("replica")
 
     now = now.Add(time.Minute)
@@ -1715,11 +1715,11 @@ func (instance *panickingHealthProvider) Open(containercontract.Runtime, Connect
 
 func TestReadWriteSplitter_AProviderPanickingDuringTheReservedDialLeavesNoReservation(t *testing.T) {
     registry := newHealthRegistry(t, &panickingHealthProvider{}, &fakeLogger{})
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
 
     now := time.Date(2026, 12, 2, 23, 0, 0, 0, time.UTC)
     splitter.now = func() time.Time { return now }
-    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("down")), false)
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("down")), false)
     now = now.Add(time.Minute)
 
     if _, readerErr := readSettled(splitter, testRuntime()); nil != readerErr {
@@ -1787,7 +1787,7 @@ func TestReadWriteSplitter_TheReplicaDialOutlivesTheReadersScope(t *testing.T) {
     }, container.RegisterOptions{})
 
     readerScope := serviceContainer.NewScope()
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     if _, readerErr := splitter.Reader(melodyruntime.NewRequest(context.Background(), readerScope)); nil != readerErr {
         t.Fatalf("expected the first read served by the primary, got %v", readerErr)
@@ -1828,7 +1828,7 @@ func TestReadWriteSplitter_AClosedScopeIsNotRememberedAsARefusedReplica(t *testi
     t.Cleanup(func() { _ = registry.CloseWithContext(context.Background()) })
 
     readerScope := container.NewContainer(container.ContainerConfig{}).NewScope()
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}})
 
     if _, readerErr := splitter.Reader(melodyruntime.NewRequest(context.Background(), childlessScope{Scope: readerScope})); nil != readerErr {
         t.Fatalf("expected the first read served by the primary, got %v", readerErr)
@@ -1858,7 +1858,7 @@ func TestReadWriteSplitter_TheReaderJudgingARefusedReplicaIsRefusedToo(t *testin
     t.Cleanup(func() { _ = registry.CloseWithContext(context.Background()) })
 
     now := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute)})
     splitter.now = func() time.Time { return now }
 
     _, _ = readSettled(splitter, testRuntime())
@@ -1880,7 +1880,7 @@ func (instance *countingUnreachableSplitProvider) ProbeConnection(ctx context.Co
 func (instance *countingUnreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     instance.opens.Add(1)
 
-    return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
+    return nil, exception.NewError("database connection failed", nil, MarkDatabaseUnreachable(errors.New("replica is down")))
 }
 
 func (instance *countingUnreachableSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -1913,7 +1913,7 @@ func TestReadWriteSplitter_AReaderArrivingAsAFailedDialIsFiledLeavesNoReservatio
 
     var clock atomic.Int64
     start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
     splitter.now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
 
     hooked := make(chan struct{})

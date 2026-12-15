@@ -534,8 +534,8 @@ func TestEventDispatcherAdapter_RegisteredEvents_BreaksEqualPrioritiesByRegistra
     }
 
     for index, expectedListenerId := range expectedOrder {
-        if fmt.Sprintf("%d", expectedListenerId) != reported[index].ListenerId {
-            t.Fatalf("expected listener %d at position %d, got %q", expectedListenerId, index, reported[index].ListenerId)
+        if fmt.Sprintf("%d", expectedListenerId) != reported[index].ListenerLabel {
+            t.Fatalf("expected listener %d at position %d, got %q", expectedListenerId, index, reported[index].ListenerLabel)
         }
     }
 }
@@ -626,8 +626,8 @@ func TestEventDispatcherAdapter_InspectorTiebreakFollowsTheDispatchOrder(t *test
     }
 
     expectedFirst := fmt.Sprintf("%d", firstRegistration.ListenerId)
-    if expectedFirst != registered[0].Listeners[0].ListenerId {
-        t.Fatalf("expected the inspector to rank listener id %s first, got %s", expectedFirst, registered[0].Listeners[0].ListenerId)
+    if expectedFirst != registered[0].Listeners[0].ListenerLabel {
+        t.Fatalf("expected the inspector to rank listener id %s first, got %s", expectedFirst, registered[0].Listeners[0].ListenerLabel)
     }
 }
 

@@ -3,12 +3,13 @@ package http
 import (
     "errors"
     "testing"
+    "time"
 
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
 
 func TestServerSentEventBackplaneMessage_RoundTripsMarked(t *testing.T) {
-    message := ServerSentEventBackplaneMessage{Origin: "o", Topic: "t", Event: ServerSentEvent{Id: "1", Event: "e", Data: "d", Retry: 5}}
+    message := ServerSentEventBackplaneMessage{Origin: "o", Topic: "t", Event: ServerSentEvent{Id: "1", Event: "e", Data: "d", Retry: 5 * time.Millisecond}}
 
     payload, encodeErr := EncodeServerSentEventBackplaneMessage(message)
     if nil != encodeErr || `{"_melody":4,"origin":"o","topic":"t","event":{"id":"1","event":"e","data":"d","retry":5}}` != string(payload) {
@@ -37,7 +38,7 @@ func TestServerSentEventBackplaneMessage_AThirdMajorMessageIsTranslatedOnlyWhenS
     thirdMajor := []byte(`{"origin":"o","topic":"t","event":{"Id":"1","Event":"e","Data":"d","Retry":5}}`)
 
     decoded, decodeErr := DecodeServerSentEventBackplaneMessage(thirdMajor, []serializercontract.FormatVersion{serializercontract.FormatVersion4, serializercontract.FormatVersion3}, nil)
-    if nil != decodeErr || (ServerSentEvent{Id: "1", Event: "e", Data: "d", Retry: 5}) != decoded.Event || "t" != decoded.Topic {
+    if nil != decodeErr || (ServerSentEvent{Id: "1", Event: "e", Data: "d", Retry: 5 * time.Millisecond}) != decoded.Event || "t" != decoded.Topic {
         t.Fatalf("expected the third major's message translated, got %+v %v", decoded, decodeErr)
     }
 

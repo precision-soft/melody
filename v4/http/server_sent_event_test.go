@@ -157,7 +157,7 @@ func TestServerSentEventWriter_EmptyDataEmitsNoDataLine(t *testing.T) {
         t.Fatalf("new sse writer: %v", writerErr)
     }
 
-    sendErr := writer.Send(ServerSentEvent{Id: "5", Retry: 3000})
+    sendErr := writer.Send(ServerSentEvent{Id: "5", Retry: 3 * time.Second})
     if nil != sendErr {
         t.Fatalf("send: %v", sendErr)
     }
@@ -268,7 +268,7 @@ func TestServerSentEventWriter_RefusesANegativeRetry(t *testing.T) {
         t.Fatalf("new sse writer: %v", writerErr)
     }
 
-    sendErr := writer.Send(ServerSentEvent{Data: "payload", Retry: -1})
+    sendErr := writer.Send(ServerSentEvent{Data: "payload", Retry: -time.Millisecond})
     if nil == sendErr {
         t.Fatalf("expected a negative retry to be refused rather than dropped")
     }
@@ -769,5 +769,33 @@ func TestServerSentEventWriter_AFlushFailingBehindTheKernelsRecordingWriterIsNot
     responseWriter.flushErr = errors.New("client stopped reading")
     if sendErr := writer.Send(ServerSentEvent{Data: "one"}); false == errors.Is(sendErr, responseWriter.flushErr) {
         t.Fatalf("expected the flush error read through the recording writer, got %v", sendErr)
+    }
+}
+
+func TestServerSentEventWriter_WritesTheRetryInWholeMilliseconds(t *testing.T) {
+    recorder := httptest.NewRecorder()
+    writer, writerErr := NewServerSentEventWriter(recorder, ServerSentEventWriterConfig{})
+    if nil != writerErr {
+        t.Fatalf("new sse writer: %v", writerErr)
+    }
+
+    if sendErr := writer.Send(ServerSentEvent{Data: "payload", Retry: 1500 * time.Millisecond}); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    if false == strings.Contains(recorder.Body.String(), "retry: 1500\r\n") && false == strings.Contains(recorder.Body.String(), "retry: 1500\n") {
+        t.Fatalf("expected the retry written as 1500 milliseconds, got %q", recorder.Body.String())
+    }
+}
+
+func TestServerSentEventWriter_RefusesARetryBelowOneMillisecond(t *testing.T) {
+    writer, writerErr := NewServerSentEventWriter(httptest.NewRecorder(), ServerSentEventWriterConfig{})
+    if nil != writerErr {
+        t.Fatalf("new sse writer: %v", writerErr)
+    }
+
+    sendErr := writer.Send(ServerSentEvent{Data: "payload", Retry: 500 * time.Microsecond})
+    if nil == sendErr || false == strings.Contains(sendErr.Error(), "retry is below one millisecond") {
+        t.Fatalf("expected a retry below one millisecond refused, got %v", sendErr)
     }
 }

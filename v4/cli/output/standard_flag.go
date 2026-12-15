@@ -42,14 +42,16 @@ func nonNegativeIntValidator(flagName string) func(value int) error {
     }
 }
 
-/* DecimalIntegerConfig pins an integer flag to base ten. */
-var DecimalIntegerConfig = urfavecli.IntegerConfig{Base: 10}
+/* DecimalIntegerConfig answers the config that pins an integer flag to base ten, a value so no caller can change it for every other flag. */
+func DecimalIntegerConfig() urfavecli.IntegerConfig {
+    return urfavecli.IntegerConfig{Base: 10}
+}
 
 /* StandardFlags returns the flag set every melody command accepts, quiet by default; see .documentation/package/CLI.md. */
 func StandardFlags() []clicontract.Flag {
     return []clicontract.Flag{
         &clicontract.StringFlag{
-            Name:  FlagNameFormat,
+            Name:  FormatFlagName,
             Usage: "output format: table|json|json-pretty (json is one document per line)",
             Value: string(FormatTable),
             Validator: func(value string) error {
@@ -59,29 +61,29 @@ func StandardFlags() []clicontract.Flag {
             },
         },
         &clicontract.BoolFlag{
-            Name:  FlagNameNoColor,
+            Name:  NoColorFlagName,
             Usage: "disable ansi colors",
             Value: false,
         },
         &clicontract.BoolFlag{
-            Name:  FlagNameVerbose,
+            Name:  VerboseFlagName,
             Usage: "include advanced details",
             Value: false,
         },
         &clicontract.IntFlag{
-            Name:      FlagNameVerbosity,
+            Name:      VerbosityFlagName,
             Usage:     "verbosity level (0..n). supports -v/-vv/-vvv via argument normalization",
             Value:     0,
-            Validator: nonNegativeIntValidator(FlagNameVerbosity),
-            Config:    DecimalIntegerConfig,
+            Validator: nonNegativeIntValidator(VerbosityFlagName),
+            Config:    DecimalIntegerConfig(),
         },
         &clicontract.BoolFlag{
-            Name:  FlagNameQuiet,
+            Name:  QuietFlagName,
             Usage: "suppress headers and non-essential output",
             Value: true,
         },
         &clicontract.StringFlag{
-            Name:  FlagNameOrder,
+            Name:  OrderFlagName,
             Usage: "sort order: asc|desc",
             Value: string(SortOrderAscending),
             Validator: func(value string) error {
@@ -91,25 +93,25 @@ func StandardFlags() []clicontract.Flag {
             },
         },
         &clicontract.IntFlag{
-            Name:      FlagNameLimit,
+            Name:      LimitFlagName,
             Usage:     "max number of items (left out = no limit)",
             Value:     0,
-            Validator: nonNegativeIntValidator(FlagNameLimit),
-            Config:    DecimalIntegerConfig,
+            Validator: nonNegativeIntValidator(LimitFlagName),
+            Config:    DecimalIntegerConfig(),
         },
         &clicontract.IntFlag{
-            Name:      FlagNameOffset,
+            Name:      OffsetFlagName,
             Usage:     "offset for item list pagination",
             Value:     0,
-            Validator: nonNegativeIntValidator(FlagNameOffset),
-            Config:    DecimalIntegerConfig,
+            Validator: nonNegativeIntValidator(OffsetFlagName),
+            Config:    DecimalIntegerConfig(),
         },
         &clicontract.IntFlag{
-            Name:      FlagNameTableMaxWidth,
+            Name:      TableMaxWidthFlagName,
             Usage:     fmt.Sprintf("max table width in characters, at least 1 (left out = %d)", defaultTableMaxWidth),
             Value:     defaultTableMaxWidth,
-            Validator: positiveIntValidator(FlagNameTableMaxWidth),
-            Config:    DecimalIntegerConfig,
+            Validator: positiveIntValidator(TableMaxWidthFlagName),
+            Config:    DecimalIntegerConfig(),
         },
     }
 }
@@ -124,7 +126,7 @@ func DebugFlags() []clicontract.Flag {
             continue
         }
 
-        if FlagNameQuiet == boolFlag.Name {
+        if QuietFlagName == boolFlag.Name {
             boolFlag.Value = false
         }
     }

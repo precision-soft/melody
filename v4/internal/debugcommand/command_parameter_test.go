@@ -1,4 +1,4 @@
-package debug
+package debugcommand
 
 import (
     "context"
@@ -12,6 +12,7 @@ import (
     configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/debug"
 )
 
 func TestRedactedParameterValue_HidesASecretButStillReportsWhetherItIsSet(t *testing.T) {
@@ -567,7 +568,7 @@ func TestParameterCommand_RevealPrintsASecretValueInDevelopment(t *testing.T) {
     rendered, runErr := runDebugCommand(
         &ParameterCommand{},
         newParameterTestRuntime(t),
-        []string{"--format=json", "--" + ParameterCommandRevealFlagName},
+        []string{"--format=json", "--" + debug.ParameterCommandRevealFlagName},
     )
     if nil != runErr {
         t.Fatalf("expected no error, got %v", runErr)
@@ -583,7 +584,7 @@ func TestParameterCommand_RevealIsRefusedOutsideDevelopment(t *testing.T) {
     rendered, runErr := runDebugCommand(
         &ParameterCommand{},
         newParameterTestRuntimeWith(t, map[string]string{config.EnvironmentNameKey: config.EnvironmentProduction, config.SecretKey: "0123456789abcdef0123456789abcdef"}, config.ConfigurationConfig{}),
-        []string{"--format=json", "--" + ParameterCommandRevealFlagName},
+        []string{"--format=json", "--" + debug.ParameterCommandRevealFlagName},
     )
     if nil == runErr {
         t.Fatalf("expected --reveal refused in production, got %q", rendered)
@@ -602,7 +603,7 @@ func TestParameterCommand_RevealIsRefusedOutsideDevelopment(t *testing.T) {
     }
 
     errorContext := exceptionContextOf(t, runErr)
-    if ParameterCommandRevealFlagName != errorContext["flag"] || config.EnvironmentProduction != errorContext["environment"] {
+    if debug.ParameterCommandRevealFlagName != errorContext["flag"] || config.EnvironmentProduction != errorContext["environment"] {
         t.Fatalf("expected the refusal context to name the flag and the environment, got %v", errorContext)
     }
 }

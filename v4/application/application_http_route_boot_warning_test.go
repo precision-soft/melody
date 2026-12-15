@@ -9,7 +9,6 @@ import (
     "testing"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -69,10 +68,8 @@ func (instance *routeCoverageTestModule) RegisterHttpRoutes(kernelInstance kerne
     instance.routesRegistered = true
 }
 
-func (instance *routeCoverageTestModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
+func (instance *routeCoverageTestModule) RegisterCliCommands(kernelInstance kernelcontract.Kernel, registrar applicationcontract.CliCommandRegistrar) {
     instance.cliCommandsRegistered = true
-
-    return nil
 }
 
 func (instance *routeCoverageTestModule) RegisterHttpRouteBootWarnings(registrar applicationcontract.HttpRouteBootWarningRegistrar) {

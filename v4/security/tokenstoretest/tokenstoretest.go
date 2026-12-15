@@ -26,9 +26,6 @@ type Harness struct {
     /* ClockLead moves the clock the store stamps its issue instants from ahead of the true time by lead, 0 putting it back, as a node whose clock runs ahead would stamp; the lead the table asks for stays inside the store's default future-issue tolerance. Required. */
     ClockLead func(lead time.Duration)
 
-    /* MaxDeviceGenerations is the device counter bound the store was built with, a small one such as 4 keeping its row short; 0, a store without the bound, leaves that row out. */
-    MaxDeviceGenerations int
-
     /* Elapse moves the time the store expires its tokens by forward by duration, as a frozen clock advanced; nil, a store on the true time, has the table sleep it. */
     Elapse func(duration time.Duration)
 
@@ -36,11 +33,26 @@ type Harness struct {
     LoseGenerations func(userIdentifier string)
 }
 
+/* FactoryOptions is what a row asks of the store it is handed. */
+type FactoryOptions struct {
+    /* MaxDeviceGenerations is the device counter bound the row needs; absent is the implementation's default. */
+    MaxDeviceGenerations bound.Count
+}
+
 /* Factory builds one Harness per row, on the row's own t. */
-type Factory func(t *testing.T) Harness
+type Factory func(t *testing.T, options FactoryOptions) Harness
+
+/* Config states what the implementation under test honestly differs in. */
+type Config struct {
+    /* MaxDeviceGenerationsUnsupported leaves out the row of a device past the device counter bound, for a store without the bound. */
+    MaxDeviceGenerationsUnsupported bool
+}
+
+/* foldDeviceBound is the device counter bound the fold row asks for, small to keep the row short. */
+const foldDeviceBound = 4
 
 /* Run runs the revocation conformance table, one subtest per row, each on a fresh Harness. A token store of an application's own passes it before it is registered. */
-func Run(t *testing.T, factory Factory) {
+func Run(t *testing.T, factory Factory, config Config) {
     t.Helper()
 
     if nil == factory {
@@ -49,7 +61,11 @@ func Run(t *testing.T, factory Factory) {
 
     for _, row := range conformanceRows() {
         t.Run(row.name, func(t *testing.T) {
-            harness := factory(t)
+            if nil != row.unsupported && true == row.unsupported(config) {
+                t.Skip("the implementation declares the row unsupported")
+            }
+
+            harness := factory(t, row.options)
             if nil == harness.Store || nil == harness.ClockLead {
                 t.Fatalf("tokenstoretest.Run: the factory answered a harness without a store or a clock lead")
             }
@@ -60,8 +76,10 @@ func Run(t *testing.T, factory Factory) {
 }
 
 type conformanceRow struct {
-    name string
-    run  func(t *testing.T, harness Harness)
+    name        string
+    run         func(t *testing.T, harness Harness)
+    options     FactoryOptions
+    unsupported func(config Config) bool
 }
 
 func conformanceRows() []conformanceRow {
@@ -77,7 +95,12 @@ func conformanceRows() []conformanceRow {
         {name: "a device revoke-all spares another device and a user revoke-all covers every device", run: aDeviceRevokeAllSparesAnotherDevice},
         {name: "revoke-all answers the generation it left current", run: aRevokeAllAnswersTheGenerationItLeftCurrent},
         {name: "concurrent issue and revoke leave no token issued before the last revoke alive", run: concurrentIssueAndRevokeLeaveNoPreRevocationTokenAlive},
-        {name: "a device past the device bound folds the oldest device counter into the user's", run: aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser},
+        {
+            name:        "a device past the device bound folds the oldest device counter into the user's",
+            run:         aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser,
+            options:     FactoryOptions{MaxDeviceGenerations: bound.Of(foldDeviceBound)},
+            unsupported: func(config Config) bool { return config.MaxDeviceGenerationsUnsupported },
+        },
         {name: "a put over a revoked token stamps it with the current generation", run: aPutOverARevokedTokenRestampsIt},
         {name: "the generation read answers an identifier no write accepts", run: theGenerationReadAnswersAnIdentifierNoWriteAccepts},
         {name: "every door refuses a done context", run: everyDoorRefusesADoneContext},
@@ -504,16 +527,12 @@ func readGeneration(t *testing.T, store securitycontract.GenerationRevocableToke
 }
 
 func aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser(t *testing.T, harness Harness) {
-    if 0 == harness.MaxDeviceGenerations {
-        t.Skip("the store declares no device counter bound")
-    }
-
     const userIdentifier = "user-fold"
     device := func(index int) string {
         return fmt.Sprintf("device-%d", index)
     }
 
-    for index := range harness.MaxDeviceGenerations {
+    for index := range foldDeviceBound {
         revokeAll(t, harness.Store, userIdentifier, device(index))
         put(t, harness.Store, "token-"+device(index), userIdentifier, device(index))
     }
@@ -526,18 +545,18 @@ func aDevicePastTheBoundFoldsTheOldestDeviceIntoTheUser(t *testing.T, harness Ha
 
     /* the first device is raised again, so the second, not the first created, is the least recently revoked */
     folded, kept := device(0), ""
-    if 1 < harness.MaxDeviceGenerations {
+    if 1 < foldDeviceBound {
         revokeAll(t, harness.Store, userIdentifier, device(0))
         put(t, harness.Store, "token-"+device(0), userIdentifier, device(0))
         folded, kept = device(1), device(0)
     }
 
-    answered := revokeAll(t, harness.Store, userIdentifier, device(harness.MaxDeviceGenerations))
+    answered := revokeAll(t, harness.Store, userIdentifier, device(foldDeviceBound))
     if (securitycontract.RevocationGeneration{User: 1, Device: 1}) != counters(answered) {
         t.Fatalf("the revoke-all past the bound answered %+v, expected the user's counter folded to 1 beside the new device's 1", answered)
     }
 
-    for index := range harness.MaxDeviceGenerations {
+    for index := range foldDeviceBound {
         requireResolves(t, harness.Store, "token-"+device(index), false, "a device's token after the fold")
     }
 

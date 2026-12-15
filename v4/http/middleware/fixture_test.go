@@ -309,6 +309,6 @@ func securityHeadersRequest(scheme string, protection *httpcontract.RouteProtect
 func trustingPolicy(trustedProxies ...string) httpcontract.ForwardedHeadersPolicy {
     return httpcontract.ForwardedHeadersPolicy{
         TrustForwardedHeaders: true,
-        TrustedProxyList:      trustedProxies,
+        TrustedProxies:        trustedProxies,
     }
 }

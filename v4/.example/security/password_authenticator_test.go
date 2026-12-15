@@ -37,7 +37,7 @@ func TestPasswordAuthenticator_PublishesTheAcceptedAccountUnderItsIdentity(t *te
 
     request := passwordRequest(t, "editor", "secret")
 
-    token, authenticateErr := authenticator.Authenticate(request.RuntimeInstance(), request)
+    token, authenticateErr := authenticator.Authenticate(request.Runtime(), request)
     if nil != authenticateErr {
         t.Fatalf("authenticate: %v", authenticateErr)
     }
@@ -59,7 +59,7 @@ func TestPasswordAuthenticator_AnswersAnonymousAndPublishesNothingForARefusedPas
 
     request := passwordRequest(t, "editor", "wrong")
 
-    token, authenticateErr := authenticator.Authenticate(request.RuntimeInstance(), request)
+    token, authenticateErr := authenticator.Authenticate(request.Runtime(), request)
     if nil != authenticateErr {
         t.Fatalf("authenticate: %v", authenticateErr)
     }
@@ -94,7 +94,7 @@ func TestPasswordAuthenticator_ChecksThroughTheRuntimeItWasHanded(t *testing.T) 
         return nil, false, nil
     })
 
-    handed := plainRequest(t).RuntimeInstance()
+    handed := plainRequest(t).Runtime()
     if _, authenticateErr := authenticator.Authenticate(handed, passwordRequest(t, "editor", "secret")); nil != authenticateErr {
         t.Fatalf("authenticate: %v", authenticateErr)
     }

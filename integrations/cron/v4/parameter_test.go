@@ -49,16 +49,16 @@ func TestEnvironmentKeys_DeclaresTheTenKeysAndTheirParameters(t *testing.T) {
         value     string
         ruled     bool
     }{
-        {KeyUser, ParameterUser, "cron.KeyDefaults.User", "", false},
-        {KeyLogsDirectory, ParameterLogsDirectory, "cron.KeyDefaults.LogsDirectory", "%kernel.logs_directory%/cron", false},
-        {KeyBinary, ParameterBinary, "cron.KeyDefaults.Binary", "", false},
-        {KeyDestinationFile, ParameterDestinationFile, "cron.KeyDefaults.DestinationFile", "%kernel.project_directory%/generated_conf/cron/crontab", false},
-        {KeyHeartbeatPath, ParameterHeartbeatPath, "cron.KeyDefaults.HeartbeatPath", "", false},
-        {KeyHeartbeatEnabled, ParameterHeartbeatEnabled, "cron.KeyDefaults.HeartbeatEnabled", "", true},
-        {KeyTemplate, ParameterTemplate, "cron.KeyDefaults.Template", TemplateNameCrontab, false},
-        {KeyImage, ParameterImage, "cron.KeyDefaults.Image", "", false},
-        {KeyNamespace, ParameterNamespace, "cron.KeyDefaults.Namespace", "", true},
-        {KeyRestartPolicy, ParameterRestartPolicy, "cron.KeyDefaults.RestartPolicy", "", true},
+        {UserKey, ParameterUser, "cron.KeyDefaults.User", "", false},
+        {LogsDirectoryKey, ParameterLogsDirectory, "cron.KeyDefaults.LogsDirectory", "%kernel.logs_directory%/cron", false},
+        {BinaryKey, ParameterBinary, "cron.KeyDefaults.Binary", "", false},
+        {DestinationFileKey, ParameterDestinationFile, "cron.KeyDefaults.DestinationFile", "%kernel.project_directory%/generated_conf/cron/crontab", false},
+        {HeartbeatPathKey, ParameterHeartbeatPath, "cron.KeyDefaults.HeartbeatPath", "", false},
+        {HeartbeatEnabledKey, ParameterHeartbeatEnabled, "cron.KeyDefaults.HeartbeatEnabled", "", true},
+        {TemplateKey, ParameterTemplate, "cron.KeyDefaults.Template", TemplateNameCrontab, false},
+        {ImageKey, ParameterImage, "cron.KeyDefaults.Image", "", false},
+        {NamespaceKey, ParameterNamespace, "cron.KeyDefaults.Namespace", "", true},
+        {RestartPolicyKey, ParameterRestartPolicy, "cron.KeyDefaults.RestartPolicy", "", true},
     }
 
     keys := environmentKeys(KeyDefaults{})
@@ -81,8 +81,8 @@ func TestEnvironmentKeys_DeclaresTheTenKeysAndTheirParameters(t *testing.T) {
 }
 
 func TestEnvironmentKeys_TheLogsDirectoryIsSpelledOut(t *testing.T) {
-    if "MELODY_CRON_LOGS_DIRECTORY" != KeyLogsDirectory || "melody.cron.logs_directory" != ParameterLogsDirectory || "logs-directory" != LogsDirectoryFlagName {
-        t.Fatalf("expected the spelled-out key, parameter and flag, got %q, %q, %q", KeyLogsDirectory, ParameterLogsDirectory, LogsDirectoryFlagName)
+    if "MELODY_CRON_LOGS_DIRECTORY" != LogsDirectoryKey || "melody.cron.logs_directory" != ParameterLogsDirectory || "logs-directory" != LogsDirectoryFlagName {
+        t.Fatalf("expected the spelled-out key, parameter and flag, got %q, %q, %q", LogsDirectoryKey, ParameterLogsDirectory, LogsDirectoryFlagName)
     }
 
     for _, key := range environmentKeys(KeyDefaults{}) {
@@ -155,21 +155,21 @@ func TestNamespaceRule_ReadsTheRfc1123Label(t *testing.T) {
 }
 
 func TestEnvironmentKeys_TheBootCheckRefusesARestartPolicyNamingTheField(t *testing.T) {
-    configuration := newDeclaringConfiguration(t, map[string]string{KeyRestartPolicy: "Always"}, KeyDefaults{})
+    configuration := newDeclaringConfiguration(t, map[string]string{RestartPolicyKey: "Always"}, KeyDefaults{})
 
     checkErr := configuration.CheckEnvironmentKeys()
     refusal, isRefusal := checkErr.(*exception.Error)
-    if false == isRefusal || "invalid environment value" != refusal.Message() || KeyRestartPolicy != refusal.Context()["environmentKey"] || "cron.KeyDefaults.RestartPolicy" != refusal.Context()["field"] || "cron" != refusal.Context()["owner"] {
+    if false == isRefusal || "invalid environment value" != refusal.Message() || RestartPolicyKey != refusal.Context()["environmentKey"] || "cron.KeyDefaults.RestartPolicy" != refusal.Context()["field"] || "cron" != refusal.Context()["owner"] {
         t.Fatalf("expected the restart policy refused naming the key, the field and the module, got %v", checkErr)
     }
 
-    if clean := newDeclaringConfiguration(t, map[string]string{KeyRestartPolicy: "Never", KeyHeartbeatEnabled: "true", KeyNamespace: "jobs"}, KeyDefaults{}); nil != clean.CheckEnvironmentKeys() {
+    if clean := newDeclaringConfiguration(t, map[string]string{RestartPolicyKey: "Never", HeartbeatEnabledKey: "true", NamespaceKey: "jobs"}, KeyDefaults{}); nil != clean.CheckEnvironmentKeys() {
         t.Fatalf("expected admitted values to pass, got %v", clean.CheckEnvironmentKeys())
     }
 }
 
 func TestEnvironmentKeys_TheGeneratorReadsTheDeclaredDefaults(t *testing.T) {
-    configuration := newDeclaringConfiguration(t, map[string]string{KeyUser: "apache"}, KeyDefaults{})
+    configuration := newDeclaringConfiguration(t, map[string]string{UserKey: "apache"}, KeyDefaults{})
 
     user, userErr := parameterValue(configuration, ParameterUser)
     templateName, templateNameErr := parameterValue(configuration, ParameterTemplate)
@@ -194,7 +194,7 @@ func TestParameterValue_RefusesAParameterOfAnotherTypeNamingIt(t *testing.T) {
 }
 
 func TestEnvironmentKeys_TheGeneratorRunsOverTheDeclaredKeys(t *testing.T) {
-    configuration := newDeclaringConfiguration(t, map[string]string{KeyUser: "apache", KeyHeartbeatEnabled: "true"}, KeyDefaults{})
+    configuration := newDeclaringConfiguration(t, map[string]string{UserKey: "apache", HeartbeatEnabledKey: "true"}, KeyDefaults{})
 
     projectDirectory := configuration.Kernel().ProjectDirectory()
     commands := []clicontract.Command{newFakeCommandWithSchedule("backup:run", &testSchedule{Minute: "0", Hour: "2"})}
@@ -229,7 +229,7 @@ func TestEnvironmentKeys_TheHeartbeatParametersShareOneGroup(t *testing.T) {
         t.Fatalf("expected the heartbeat parameters under melody.cron.heartbeat, got %q and %q", ParameterHeartbeatPath, ParameterHeartbeatEnabled)
     }
 
-    configuration := newDeclaringConfiguration(t, map[string]string{KeyHeartbeatPath: "/var/run/heartbeat"}, KeyDefaults{})
+    configuration := newDeclaringConfiguration(t, map[string]string{HeartbeatPathKey: "/var/run/heartbeat"}, KeyDefaults{})
     if value := configuration.MustGet("melody.cron.heartbeat.path").MustString(); "/var/run/heartbeat" != value {
         t.Fatalf("expected the key read into melody.cron.heartbeat.path, got %q", value)
     }

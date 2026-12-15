@@ -25,9 +25,9 @@ import (
 func TestNormalizeResultToResponse_TypedNilResponseBecomesNilInterface(t *testing.T) {
     var typedNil *Response
 
-    response, err := NormalizeResultToResponse(nil, nil, typedNil)
+    response, err := negotiatedResultResponse(nil, nil, typedNil)
     if nil != err {
-        t.Fatalf("NormalizeResultToResponse returned an error: %v", err)
+        t.Fatalf("negotiatedResultResponse returned an error: %v", err)
     }
 
     if nil != response {
@@ -36,7 +36,7 @@ func TestNormalizeResultToResponse_TypedNilResponseBecomesNilInterface(t *testin
 }
 
 func TestNormalizeResultToResponse_AByteSliceIsServedAsAnOctetStream(t *testing.T) {
-    response, err := NormalizeResultToResponse(nil, nil, []byte{0x00, 0x01})
+    response, err := negotiatedResultResponse(nil, nil, []byte{0x00, 0x01})
     if nil != err || ContentTypeOctetStream != response.Headers().Get("Content-Type") {
         t.Fatalf("expected application/octet-stream, got %v (%v)", response, err)
     }
@@ -77,7 +77,7 @@ func TestNormalizeResultToResponse_JoinsRepeatedAcceptLines(t *testing.T) {
 
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"})
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -258,7 +258,7 @@ func TestNormalizeResultToResponse_ServesACallerResponseImplementation(t *testin
         bodyReader: strings.NewReader("custom-body"),
     }
 
-    normalized, err := NormalizeResultToResponse(nil, nil, custom)
+    normalized, err := negotiatedResultResponse(nil, nil, custom)
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -269,7 +269,7 @@ func TestNormalizeResultToResponse_ServesACallerResponseImplementation(t *testin
 }
 
 func TestNormalizeResultToResponse_TypedNilContractResponseBecomesNilInterface(t *testing.T) {
-    normalized, err := NormalizeResultToResponse(nil, nil, (*contractOnlyResponse)(nil))
+    normalized, err := negotiatedResultResponse(nil, nil, (*contractOnlyResponse)(nil))
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -308,7 +308,7 @@ func TestNormalizeResultToResponse_AFailedResolutionIsRecordedBeforeTheFallback(
 
     request := NewRequest(httpRequest, runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"})
     if nil != err {
         t.Fatalf("unexpected error: %v", err)
     }
@@ -338,7 +338,7 @@ func TestNormalizeResultToResponse_AnUnresolvedSerializerFallsBackAndIsJournaled
     runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
     request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"})
     if nil != err || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the default representation, got %v %v", response, err)
     }
@@ -367,7 +367,7 @@ func TestNormalizeResultToResponse_AResolvedSerializerJournalsNothing(t *testing
     runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
     request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    if response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response {
+    if response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response {
         t.Fatalf("expected a response, got %v %v", response, err)
     }
 
@@ -383,7 +383,7 @@ func TestNormalizeResultToResponse_AnEmptyContainerWithoutALoggerFallsBack(t *te
     runtimeInstance := runtime.NewRequest(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
     request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    if response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response || nethttp.StatusOK != response.StatusCode() {
+    if response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"}); nil != err || nil == response || nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the default representation, got %v %v", response, err)
     }
 }
@@ -415,7 +415,7 @@ func TestNormalizeResultToResponse_ANegotiatedValueVariesOnAccept(t *testing.T) 
         httpRequest.Header.Set("Accept", accept)
         request := NewRequest(httpRequest, runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-        response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+        response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"})
         if nil != err || nil == response {
             t.Fatalf("%s: unexpected answer %v %v", name, response, err)
         }
@@ -425,7 +425,7 @@ func TestNormalizeResultToResponse_ANegotiatedValueVariesOnAccept(t *testing.T) 
         }
     }
 
-    plain, _ := NormalizeResultToResponse(runtimeInstance, nil, "text")
+    plain, _ := negotiatedResultResponse(runtimeInstance, nil, "text")
     if "" != plain.Headers().Get("Vary") {
         t.Fatalf("expected a string result, not negotiated, to carry no Vary, got %q", plain.Headers().Get("Vary"))
     }
@@ -449,7 +449,7 @@ func TestNormalizeResultToResponse_TheDefaultServedAfterAFailedNegotiationVaries
     runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
     request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
 
-    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    response, err := negotiatedResultResponse(runtimeInstance, request, map[string]any{"a": "b"})
     if nil != err || nil == response || "Accept" != response.Headers().Get("Vary") {
         t.Fatalf("expected the default representation to carry Vary: Accept, got %v %v", response, err)
     }

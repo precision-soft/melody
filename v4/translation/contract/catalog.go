@@ -1,7 +1,7 @@
 package contract
 
 import (
-    "context"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
 
 /* Catalog serves the patterns Translate renders; a catalog of its own validates what it holds with translation.ValidatePattern, as MapCatalog and the json loader do, so a malformed select or plural is refused where it is added rather than answered as Translate's error at each call. */
@@ -12,5 +12,5 @@ type Catalog interface {
 }
 
 type Loader interface {
-    Load(ctx context.Context) ([]Catalog, error)
+    Load(runtimeInstance containercontract.Runtime) ([]Catalog, error)
 }

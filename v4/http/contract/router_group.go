@@ -2,7 +2,7 @@ package contract
 
 /* GroupConfig is what a route group prefixes its routes with. A field left out adds nothing: no path prefix, no name prefix, no requirement, no default. */
 type GroupConfig struct {
-    /* PathPrefix is joined before every pattern, as JoinPaths joins it. */
+    /* PathPrefix is joined before every pattern, as the router joins a group prefix. */
     PathPrefix string
 
     /* NamePrefix is written before every named route's name; an unnamed route stays unnamed. */

@@ -6,6 +6,7 @@ import (
     "runtime/debug"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -13,13 +14,16 @@ import (
     "github.com/precision-soft/melody/v4/internal"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kernel, registry *FirewallRegistry) {
-    if nil == registry {
-        exception.Panic(exception.NewError("firewall registry is nil for security resolution listener", nil, nil))
+func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kernel, compiledConfiguration *CompiledConfiguration) {
+    if nil == compiledConfiguration {
+        exception.Panic(exception.NewError("compiled security configuration is nil for security resolution listener", nil, nil))
     }
+
+    registry := newFirewallRegistry(compiledConfiguration)
 
     eventDispatcher := kernelInstance.EventDispatcher()
 
@@ -81,8 +85,9 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
                 /* normalized before the record is written, so the logged mark sticks to the error and the kernel does not file the same failure again */
                 resolveErr = exception.FromError(resolveErr)
 
-                logger := logging.LoggerFromRuntime(runtimeInstance)
-                if nil != logger {
+                /* resolved directly: the error is marked logged only once a registered logger wrote it, otherwise the kernel files it */
+                logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+                if nil == loggerErr && false == exception.IsNil(logger) {
                     /* a token the client got wrong surfaces as a sub-500 HttpException and is recorded at warning, like its api-key sibling; a backend that is down, or any error that is not a deliberate 4xx, keeps the error level. The switch calls the named level methods, so a logger that overrides only one of them is honoured. */
                     resolutionMessage := "security token source resolution failed"
                     resolutionContext := resolutionLogContext(resolveErr, requestEvent, nil)
@@ -110,19 +115,17 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
             /* the one record of a credential nobody could check, for framework and custom sources alike, unless its producer filed the cause; the refusal access control raises for it is marked logged */
             if cause, unavailable := AuthenticationUnavailableCause(token); true == unavailable && false == exception.IsAlreadyLogged(cause) {
                 logger := logging.LoggerFromRuntime(runtimeInstance)
-                if nil != logger {
-                    logger.Error(
-                        "security token source could not verify the credential: its platform is unavailable",
-                        resolutionLogContext(
-                            cause,
-                            requestEvent,
-                            exceptioncontract.Context{
-                                "firewallName":    firewall.Name(),
-                                "tokenSourceName": firewall.TokenSource().Name(),
-                            },
-                        ),
-                    )
-                }
+                logger.Error(
+                    "security token source could not verify the credential: its platform is unavailable",
+                    resolutionLogContext(
+                        cause,
+                        requestEvent,
+                        exceptioncontract.Context{
+                            "firewallName":    firewall.Name(),
+                            "tokenSourceName": firewall.TokenSource().Name(),
+                        },
+                    ),
+                )
             }
 
             setSecurityContextOnRuntime(runtimeInstance, firewall, token)

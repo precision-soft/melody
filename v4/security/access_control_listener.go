@@ -85,12 +85,14 @@ func newAuthorizationUnavailableRefusal(firewall *CompiledFirewall, cause error)
     return newUnavailableRefusal(firewall, "authorization_unavailable", ErrAuthorizationUnavailable, cause)
 }
 
-func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, registry *FirewallRegistry) {
-    if nil == registry {
+func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, compiledConfiguration *CompiledConfiguration) {
+    if nil == compiledConfiguration {
         exception.Panic(
-            exception.NewError("the firewall registry is nil for access control listener", nil, nil),
+            exception.NewError("the compiled security configuration is nil for access control listener", nil, nil),
         )
     }
+
+    registry := newFirewallRegistry(compiledConfiguration)
 
     eventDispatcher := kernelInstance.EventDispatcher()
 
@@ -335,18 +337,17 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 firewall := securityContext.Firewall()
 
                 if false == exception.IsAlreadyLogged(decisionErr) {
-                    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-                        logger.Error(
-                            "security access decision could not be made: its store is unavailable",
-                            resolutionLogContext(
-                                decisionErr,
-                                requestEvent,
-                                exceptioncontract.Context{
-                                    "firewallName": firewall.Name(),
-                                },
-                            ),
-                        )
-                    }
+                    logger := logging.LoggerFromRuntime(runtimeInstance)
+                    logger.Error(
+                        "security access decision could not be made: its store is unavailable",
+                        resolutionLogContext(
+                            decisionErr,
+                            requestEvent,
+                            exceptioncontract.Context{
+                                "firewallName": firewall.Name(),
+                            },
+                        ),
+                    )
                 }
 
                 _, eventSecurityAuthorizationDeniedErr := eventDispatcher.DispatchName(

@@ -940,73 +940,6 @@ func (instance *panickingTextError) Error() string {
     return "unreachable"
 }
 
-func TestLogged_AForeignErrorComesBackAsAMarkedCarrier(t *testing.T) {
-    original := errors.New("plain handler failure")
-
-    reported := Logged(original)
-
-    if true == IsAlreadyLogged(original) {
-        t.Fatalf("a plain error has nowhere to carry the mark; it must not appear marked")
-    }
-
-    if false == IsAlreadyLogged(reported) {
-        t.Fatalf("expected the carrier to report itself already logged")
-    }
-
-    if false == errors.Is(reported, original) {
-        t.Fatalf("expected the carrier to keep the original as its cause")
-    }
-}
-
-func TestLogged_AMelodyErrorIsMarkedInPlaceAndKeepsItsIdentity(t *testing.T) {
-    original := NewError("melody failure", nil, nil)
-
-    reported := Logged(original)
-
-    if original != reported {
-        t.Fatalf("expected the very same error back, not a wrapper")
-    }
-
-    if false == IsAlreadyLogged(original) {
-        t.Fatalf("expected the original to carry the mark")
-    }
-}
-
-func TestLogged_AnHttpExceptionKeepsItsStatusThroughTheCarrier(t *testing.T) {
-    original := NotFound("no such article")
-
-    reported := Logged(original)
-
-    httpException := AsHttpException(reported)
-    if nil == httpException {
-        t.Fatalf("expected the status to stay resolvable")
-    }
-
-    if 404 != httpException.StatusCode() {
-        t.Fatalf("expected 404, got %d", httpException.StatusCode())
-    }
-}
-
-func TestLogged_AnAlreadyLoggedErrorIsNotWrappedAgain(t *testing.T) {
-    original := MarkLogged(NewError("melody failure", nil, nil))
-
-    if original != Logged(original) {
-        t.Fatalf("expected an already marked error to come back untouched")
-    }
-
-    wrapped := fmt.Errorf("while saving the article: %w", original)
-
-    if wrapped != Logged(wrapped) {
-        t.Fatalf("expected a wrapper around a marked error to come back untouched, not wrapped a second time")
-    }
-}
-
-func TestLogged_ANilErrorStaysNil(t *testing.T) {
-    if nil != Logged(nil) {
-        t.Fatalf("expected nil")
-    }
-}
-
 func TestPanicCause_AnErrorShapedPanicTravelsAsTheCause(t *testing.T) {
     rootCause := errors.New("connection refused")
     panicValue := NewError("config parameter is not defined", nil, rootCause)
@@ -1210,14 +1143,6 @@ func TestFromErrorAs_ALevelAndAContext_AnErrorWhoseMessagePanicsIsStillWrapped(t
     }
 }
 
-func TestLogged_AnErrorWhoseMessagePanicsIsMarkedAndReturned(t *testing.T) {
-    logged := Logged(panickingMessageError{})
-
-    if nil == logged || false == IsAlreadyLogged(logged) {
-        t.Fatalf("expected a marked error back, got %v", logged)
-    }
-}
-
 func TestBuildCauseContextChain_StaysIndexAlignedWithBuildCauseChainAcrossAJoin(t *testing.T) {
     var typedNil *Error
     withContext := NewError("carries context", map[string]any{"key": "value"}, nil)
@@ -1379,14 +1304,6 @@ func TestMarkLogged_AMarkThatPanicsLeavesTheErrorAsItWas(t *testing.T) {
 func TestIsAlreadyLogged_AChainWhoseSearchPanicsReadsAsNotLogged(t *testing.T) {
     if true == IsAlreadyLogged(panickingAsError{}) || true == IsAlreadyLogged(panickingUnwrapError{}) {
         t.Fatalf("expected a chain that cannot be searched to read as not logged")
-    }
-}
-
-func TestLogged_AnErrorWhoseMarkPanicsIsWrappedMarked(t *testing.T) {
-    logged := Logged(panickingMarkError{})
-
-    if nil == logged || false == IsAlreadyLogged(logged) {
-        t.Fatalf("expected a marked error back, got %v", logged)
     }
 }
 

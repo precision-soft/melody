@@ -192,7 +192,7 @@ func (instance *bunCurrencyRepository) Create(runtimeInstance melodycontainercon
             return nil
         },
         func(executor bun.IDB) error {
-            return auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityCurrency, currency.Id, newCurrencyRow(currency))
+            return auditedInsert(auditRuntime(runtimeInstance), executor, instance.tracker, instance.recorder, persistence.AuditEntityCurrency, currency.Id, newCurrencyRow(currency))
         },
     ))
 }
@@ -297,7 +297,7 @@ func (instance *bunCurrencyRepository) auditedUpdate(
 
         written = true
 
-        return recordUpdateWhenChanged(ctx, instance.recorder, persistence.AuditEntityCurrency, id, before, after)
+        return recordUpdateWhenChanged(transactionRuntime, instance.recorder, persistence.AuditEntityCurrency, id, before, after)
     })
     if nil != txErr {
         return false, txErr
@@ -355,7 +355,7 @@ func (instance *bunCurrencyRepository) DeleteById(runtimeInstance melodycontaine
 
         deleted = true
 
-        return instance.recorder.RecordDelete(ctx, persistence.AuditEntityCurrency, normalizedId, row)
+        return instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityCurrency, normalizedId, row)
     })
     if nil != txErr {
         return false, txErr

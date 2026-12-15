@@ -88,12 +88,11 @@ func noHandler(
         )
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); false == exception.IsNil(logger) {
-        logger.Warning(
-            "no handler is registered for the message; it passes through unhandled",
-            map[string]any{"type": messageType},
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(
+        "no handler is registered for the message; it passes through unhandled",
+        map[string]any{"type": messageType},
+    )
 
     return nil
 }

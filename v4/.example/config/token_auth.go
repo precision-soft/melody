@@ -31,8 +31,8 @@ func exampleJwtKeys(keyId string, secret []byte, previousKeyId string, previousS
 }
 
 /* exampleJwtConfig is the configuration the token firewall verifies bearer tokens with */
-func exampleJwtConfig() melodysecurity.JwtConfig {
-    return melodysecurity.JwtConfig{
+func exampleJwtConfig() melodysecurity.JwtTokenValidatorConfig {
+    return melodysecurity.JwtTokenValidatorConfig{
         ScopeClaim:  "scope",
         DeviceClaim: security.DeviceClaim,
     }
@@ -61,7 +61,7 @@ func (instance *Module) buildTokenAuth() {
 
     instance.opaqueTokenStore = melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})
 
-    instance.opaqueTokenValidator = melodysecurity.NewOpaqueTokenValidator(security.ResolvedTokenStore{})
+    instance.opaqueTokenValidator = melodysecurity.NewOpaqueTokenValidator(security.ResolvedTokenStore{}, melodysecurity.OpaqueTokenValidatorConfig{})
 }
 
 /* refuseJwtPreviousKeyRepeatingTheCurrent panics the boot, naming the environment key, when the previous key repeats the current key id or secret: a rotation that moved nothing */

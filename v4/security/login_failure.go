@@ -35,13 +35,12 @@ func fileLoginFailureDispatchError(
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Error(
-            "security login failure event dispatch failed",
-            exception.LogContext(
-                exception.NewError("security login failure event dispatch failed", extra, dispatchErr),
-                exception.LogContextOptions{Extra: exceptioncontract.Context{"statusCode": statusCode}},
-            ),
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Error(
+        "security login failure event dispatch failed",
+        exception.LogContext(
+            exception.NewError("security login failure event dispatch failed", extra, dispatchErr),
+            exception.LogContextOptions{Extra: exceptioncontract.Context{"statusCode": statusCode}},
+        ),
+    )
 }

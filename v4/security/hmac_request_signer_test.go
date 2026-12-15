@@ -24,11 +24,11 @@ func TestHmacRequestSigner_PropagatesTheConfiguredActor(t *testing.T) {
 
     body := []byte(`{"sku":"X-1"}`)
     signed, signErr := signer.SignRequest(newTestRuntime(), httpclientcontract.SignableRequest{Method: "POST", Path: "/internal/orders?page=2", Body: body})
-    if nil != signErr || DefaultHmacHeaderName != signed.Name {
+    if nil != signErr || 1 != len(signed.Headers) || "" == signed.Headers.Get(DefaultHmacHeaderName) {
         t.Fatalf("expected the envelope under the signer's header, got %+v %v", signed, signErr)
     }
 
-    token, resolveErr := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("POST", "/internal/orders?page=2", body, signed.Name, signed.Value))
+    token, resolveErr := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("POST", "/internal/orders?page=2", body, DefaultHmacHeaderName, signed.Headers.Get(DefaultHmacHeaderName)))
     if nil != resolveErr || false == token.IsAuthenticated() {
         t.Fatalf("expected the callee to accept the envelope, got %v", resolveErr)
     }
@@ -47,7 +47,7 @@ func TestHmacRequestSigner_SignsThePathAsTheCalleesRouterSpellsIt(t *testing.T) 
         t.Fatalf("sign: %v", signErr)
     }
 
-    token, resolveErr := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("GET", "/internal/caf%c3%a9/a%2fb", nil, signed.Name, signed.Value))
+    token, resolveErr := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("GET", "/internal/caf%c3%a9/a%2fb", nil, DefaultHmacHeaderName, signed.Headers.Get(DefaultHmacHeaderName)))
     if nil != resolveErr || false == token.IsAuthenticated() {
         t.Fatalf("expected the callee to accept the envelope over the escaped path, got %v", resolveErr)
     }
@@ -62,7 +62,7 @@ func TestHmacRequestSigner_RefusesAPathNoEnvelopeCanName(t *testing.T) {
         "/internal/a%252Fb?page=2":    "hmac request signer path carries a literal encoded separator the signed path cannot name",
     } {
         signed, signErr := signer.SignRequest(newTestRuntime(), httpclientcontract.SignableRequest{Method: "GET", Path: path})
-        if nil == signErr || expected != exception.FromError(signErr).Message() || "" != signed.Value {
+        if nil == signErr || expected != exception.FromError(signErr).Message() || 0 != len(signed.Headers) {
             t.Fatalf("%s: expected %q and no envelope, got %+v %v", path, expected, signed, signErr)
         }
     }
@@ -111,7 +111,7 @@ func TestHmacRequestSigner_ATypedNilActorPropagatesNone(t *testing.T) {
         t.Fatalf("expected the typed nil actor read as none, got %v", signErr)
     }
 
-    token, resolveErr := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("GET", "/internal/orders", nil, signed.Name, signed.Value))
+    token, resolveErr := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})).Resolve(testRuntime(), hmacRequest("GET", "/internal/orders", nil, DefaultHmacHeaderName, signed.Headers.Get(DefaultHmacHeaderName)))
     if nil != resolveErr || false == token.IsAuthenticated() {
         t.Fatalf("expected the callee to accept the envelope, got %v", resolveErr)
     }

@@ -16,11 +16,11 @@ func RegistryMustFromResolver(ctx context.Context, resolver containercontract.Re
     return container.MustFromResolver[*Registry](ctx, resolver, ServiceOpenApiRegistry)
 }
 
-/* InfoFromResolver returns the document Info registered by the application, or an empty Info when none was registered (the Info is optional metadata, not a hard dependency). */
-func InfoFromResolver(ctx context.Context, resolver containercontract.Resolver) Info {
+/* InfoFromResolver answers the document Info the application registered, an empty Info and no error when none is registered, and the resolution's error when the registered one cannot be built. */
+func InfoFromResolver(ctx context.Context, resolver containercontract.Resolver) (Info, error) {
     if true == exception.IsNil(resolver) || false == resolver.Has(ServiceOpenApiInfo) {
-        return Info{}
+        return Info{}, nil
     }
 
-    return container.MustFromResolver[Info](ctx, resolver, ServiceOpenApiInfo)
+    return container.FromResolver[Info](ctx, resolver, ServiceOpenApiInfo)
 }

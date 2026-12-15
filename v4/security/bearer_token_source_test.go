@@ -18,7 +18,7 @@ func TestBearerTokenSource_OpaqueValidTokenAuthenticates(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-123", securitycontract.Claims{UserIdentifier: "user-9", Roles: []string{"ROLE_ADMIN"}}, bound.UnlimitedDuration())
 
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(store), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     token, resolveErr := source.Resolve(testRuntime(), bearerRequest("opaque-123"))
     if nil != resolveErr {
@@ -42,7 +42,7 @@ func TestBearerTokenSource_AcceptsCaseInsensitiveScheme(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-123", securitycontract.Claims{UserIdentifier: "user-9", Roles: []string{"ROLE_ADMIN"}}, bound.UnlimitedDuration())
 
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(store), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     request := httptest.NewRequest("GET", "/api/resource", nil)
     request.Header.Set("Authorization", "bearer opaque-123")
@@ -58,7 +58,7 @@ func TestBearerTokenSource_AcceptsCaseInsensitiveScheme(t *testing.T) {
 }
 
 func TestBearerTokenSource_MissingHeaderIsAnonymous(t *testing.T) {
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     token, resolveErr := source.Resolve(testRuntime(), bearerRequest(""))
     if nil != resolveErr {
@@ -71,7 +71,7 @@ func TestBearerTokenSource_MissingHeaderIsAnonymous(t *testing.T) {
 }
 
 func TestBearerTokenSource_UnknownOpaqueTokenIsAnonymous(t *testing.T) {
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     token, resolveErr := source.Resolve(testRuntime(), bearerRequest("missing"))
     if nil != resolveErr {
@@ -87,7 +87,7 @@ func TestBearerTokenSource_RejectsEmptySubjectOpaqueToken(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-empty", securitycontract.Claims{Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration())
 
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(store), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     token, resolveErr := source.Resolve(testRuntime(), bearerRequest("opaque-empty"))
     if nil != resolveErr {
@@ -114,7 +114,7 @@ func (instance scopeRoleEnricher) Enrich(runtimeInstance containercontract.Runti
 
 func TestBearerTokenSource_EnricherResolvesRolesFromScope(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{ScopeClaim: "scope"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{ScopeClaim: "scope"})
     source := NewBearerTokenSource(validator, BearerTokenSourceConfig{Enricher: scopeRoleEnricher{}})
 
     tokenString := signJwtHs256(secret, map[string]any{
@@ -140,7 +140,7 @@ func TestBearerTokenSource_EnricherResolvesRolesFromScope(t *testing.T) {
 
 func TestBearerTokenSource_EnrichmentFailureFallsBackToAnonymous(t *testing.T) {
     secret := []byte("super-secret-value-padded-to-the-hs256-minimum")
-    validator := newTestJwtValidator(secret, JwtConfig{ScopeClaim: "scope"})
+    validator := newTestJwtValidator(secret, JwtTokenValidatorConfig{ScopeClaim: "scope"})
     source := NewBearerTokenSource(validator, BearerTokenSourceConfig{Enricher: scopeRoleEnricher{}})
 
     tokenString := signJwtHs256(secret, map[string]any{
@@ -161,7 +161,7 @@ func TestBearerTokenSource_EnrichmentFailureFallsBackToAnonymous(t *testing.T) {
 
 func TestBearerTokenSource_AStoreThatCannotAnswerIsUnavailable(t *testing.T) {
     storeErr := errors.New("redis is down")
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(&failingTokenStore{failure: storeErr}), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(&failingTokenStore{failure: storeErr}, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(runtimeInstance, bearerRequest("opaque-123"))
@@ -178,7 +178,7 @@ func TestBearerTokenSource_AStoreThatCannotAnswerIsUnavailable(t *testing.T) {
         t.Fatalf("expected no record from the source, the resolution listener files the one record, got %v", logger.records)
     }
 
-    unknown, _ := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest("opaque-unknown"))
+    unknown, _ := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest("opaque-unknown"))
     expectRefusedCredentialToken(t, unknown)
 
     missing, _ := source.Resolve(testRuntime(), newSecurityTestRequest("GET", "/", nil, testRuntime()))
@@ -188,7 +188,7 @@ func TestBearerTokenSource_AStoreThatCannotAnswerIsUnavailable(t *testing.T) {
 func TestBearerTokenSource_AKeySetThatCannotAnswerIsUnavailable(t *testing.T) {
     outage := errors.New("the key service is down")
     tokenString := signJwtHs256([]byte(thirtyTwoByteSecret), map[string]any{"sub": "user-1", "exp": time.Now().Add(time.Hour).Unix()})
-    source := NewBearerTokenSource(NewJwtTokenValidator(&stubJwtKeySet{err: outage}, JwtConfig{}), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewJwtTokenValidator(&stubJwtKeySet{err: outage}, JwtTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     token, resolveErr := source.Resolve(testRuntime(), bearerRequest(tokenString))
     if nil != resolveErr {
@@ -199,13 +199,13 @@ func TestBearerTokenSource_AKeySetThatCannotAnswerIsUnavailable(t *testing.T) {
         t.Fatalf("expected the key set's error in the cause chain, got %v", cause)
     }
 
-    unknown, _ := NewBearerTokenSource(NewJwtTokenValidator(&stubJwtKeySet{}, JwtConfig{}), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest(tokenString))
+    unknown, _ := NewBearerTokenSource(NewJwtTokenValidator(&stubJwtKeySet{}, JwtTokenValidatorConfig{}), BearerTokenSourceConfig{}).Resolve(testRuntime(), bearerRequest(tokenString))
     expectRefusedCredentialToken(t, unknown)
 }
 
 func TestBearerTokenSource_BadCredentialStaysAtInfo(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(store), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(runtimeInstance, bearerRequest("token-nobody-stored"))
@@ -235,7 +235,7 @@ func TestBearerTokenSource_AMarkedEnrichmentFailureIsUnavailable(t *testing.T) {
     store := NewInMemoryTokenStore(InMemoryTokenStoreConfig{})
     store.Put(newTestRuntime(), "opaque-1", securitycontract.Claims{UserIdentifier: "user-9"}, bound.UnlimitedDuration())
 
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(store), BearerTokenSourceConfig{Enricher: &markingEnricher{}})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(store, OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{Enricher: &markingEnricher{}})
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(runtimeInstance, bearerRequest("opaque-1"))
@@ -262,7 +262,7 @@ func TestExtractBearerToken_TrimsTheSpaceAroundTheCredential(t *testing.T) {
 }
 
 func TestNewBearerTokenSource_ZeroConfigIsTheSourceWithoutAnEnricher(t *testing.T) {
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     if nil != source.enricher {
         t.Fatalf("expected no enricher, got %T", source.enricher)
@@ -273,12 +273,12 @@ func TestNewBearerTokenSource_RefusesATypedNilEnricherNamingTheField(t *testing.
     var unassignedEnricher *markingEnricher
 
     expectPanicNamingField(t, "BearerTokenSourceConfig.Enricher", func() {
-        NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{Enricher: unassignedEnricher})
+        NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{Enricher: unassignedEnricher})
     })
 }
 
 func TestBearerTokenSource_IsStateless(t *testing.T) {
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     if false == source.Stateless() {
         t.Fatalf("expected the bearer source to answer stateless")
@@ -286,7 +286,7 @@ func TestBearerTokenSource_IsStateless(t *testing.T) {
 }
 
 func TestBearerTokenSource_APresentedAndRefusedTokenIsTheRefusedCredential(t *testing.T) {
-    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{})), BearerTokenSourceConfig{})
+    source := NewBearerTokenSource(NewOpaqueTokenValidator(NewInMemoryTokenStore(InMemoryTokenStoreConfig{}), OpaqueTokenValidatorConfig{}), BearerTokenSourceConfig{})
 
     refused, _ := source.Resolve(testRuntime(), bearerRequest("missing"))
     if false == IsCredentialRefused(refused) || true == refused.IsAuthenticated() {

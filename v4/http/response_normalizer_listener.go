@@ -5,6 +5,7 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -12,7 +13,9 @@ const (
     KernelResponseNormalizerListenerPriority = 100
 )
 
-func RegisterKernelResponseNormalizerListener(eventDispatcher eventcontract.EventDispatcher) {
+func RegisterKernelResponseNormalizerListener(token bootseam.Token, eventDispatcher eventcontract.EventDispatcher) {
+    token.MustBeValid("http.RegisterKernelResponseNormalizerListener")
+
     eventDispatcher.AddListener(
         kernelcontract.EventKernelResponse,
         func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {

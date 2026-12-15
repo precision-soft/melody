@@ -166,7 +166,7 @@ func TestFileServer_PrecompressedDisabledServesIdentityAndNoVary(t *testing.T) {
 }
 
 func TestFileServer_AnEncodingListLimitsTheSiblingsLookedFor(t *testing.T) {
-    server, _ := newSiblingTestServer(t, func(config *Config) { config.Precompressed.EncodingList = []Encoding{EncodingGzip} })
+    server, _ := newSiblingTestServer(t, func(config *Config) { config.Precompressed.Encodings = []Encoding{EncodingGzip} })
 
     _, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.css", "Accept-Encoding", "br, gzip")
     if "gzip" != headers.Get("Content-Encoding") {

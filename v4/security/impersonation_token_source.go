@@ -249,9 +249,7 @@ func (instance *ImpersonationTokenSource) Resolve(
         }
 
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
-            logger.Info("switch-user denied", exception.LogContext(resolutionErr, exception.LogContextOptions{}))
-        }
+        logger.Info("switch-user denied", exception.LogContext(resolutionErr, exception.LogContextOptions{}))
 
         return NewAnonymousToken(), nil
     }
@@ -280,15 +278,14 @@ func (instance *ImpersonationTokenSource) Resolve(
         return NewAnonymousToken(), nil
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Info(
-            "switch-user granted",
-            loggingcontract.Context{
-                "impersonator": internal.BoundDiagnosticText(innerToken.UserIdentifier()),
-                "target":       internal.BoundDiagnosticText(target),
-            },
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Info(
+        "switch-user granted",
+        loggingcontract.Context{
+            "impersonator": internal.BoundDiagnosticText(innerToken.UserIdentifier()),
+            "target":       internal.BoundDiagnosticText(target),
+        },
+    )
 
     return NewImpersonationToken(impersonatedToken, innerToken, instance.roleMode), nil
 }
@@ -299,12 +296,10 @@ func (instance *ImpersonationTokenSource) logDenied(
     target string,
 ) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil != logger {
-        logger.Info(
-            "switch-user denied",
-            exception.LogContext(exception.NewError(message, map[string]any{"target": internal.BoundDiagnosticText(target)}, nil), exception.LogContextOptions{}),
-        )
-    }
+    logger.Info(
+        "switch-user denied",
+        exception.LogContext(exception.NewError(message, map[string]any{"target": internal.BoundDiagnosticText(target)}, nil), exception.LogContextOptions{}),
+    )
 }
 
 var _ securitycontract.TokenSource = (*ImpersonationTokenSource)(nil)

@@ -57,7 +57,7 @@ provider := encrypt.NewStaticKeyProvider(encrypt.KeyRing{
 })
 
 app.RegisterModule(encrypt.NewModule(encrypt.ModuleConfig{
-    Cipher: encrypt.NewCipher(provider),
+    Cipher: encrypt.NewCipher(provider, encrypt.CipherConfig{}),
 }))
 ```
 
@@ -98,8 +98,8 @@ Bulk re-encrypt a table after rotating keys with the `melody:encrypt:database` c
 ```go
 app.RegisterModule(encrypt.NewModule(encrypt.ModuleConfig{
     Contexts: []encrypt.CommandContextConfig{
-        {Name: "crm", Cipher: encrypt.NewCipher(crmProvider)},
-        {Name: "billing", Cipher: encrypt.NewCipher(billingProvider)},
+        {Name: "crm", Cipher: encrypt.NewCipher(crmProvider, encrypt.CipherConfig{})},
+        {Name: "billing", Cipher: encrypt.NewCipher(billingProvider, encrypt.CipherConfig{})},
     },
 }))
 
@@ -265,8 +265,8 @@ app.RegisterModule(encrypt.NewModule(encrypt.ModuleConfig{
 }))
 ```
 
-This implements [`ServiceModule`](../../../../v4/application/contract/service_module.go), whose `RegisterServices` installs the ciphers and publishes `encrypt.ServiceCipher`, and [`CliModule`](../../../../v4/application/contract/cli_module.go), whose `RegisterCliCommands` builds the commands. A `DatabaseFactory` in place of `Database` resolves the database at the first command run, so a process in another mode never opens it. If you wire the application's `RegisterCliCommands` by hand instead, append the slice from `encrypt.Commands(cipher, encrypt.EncryptDatabaseCommandConfig{Database, DatabaseResolver, CommandName})`, or the one command `encrypt.NewEncryptDatabaseCommand` builds from the same arguments, exactly one of the two database fields set. The command runs on the cipher it is handed, but the columns read only what the module installs: register the module with the `Cipher` in that process as well. With neither, the module registers no unsuffixed `melody:encrypt:database` command.
-`EncryptDatabaseCommandConfig.DatabaseResolver` runs at the first command run whose flags are accepted, under the run's runtime, and is memoized on success; a failure or a nil database is answered from the run and resolved again on the next one. Both database fields or neither are refused, naming the two; `CommandName` is `melody:encrypt:database` when left out.
+This implements [`ServiceModule`](../../../../v4/application/contract/service_module.go), whose `RegisterServices` installs the ciphers and publishes `encrypt.ServiceCipher`, and [`CliModule`](../../../../v4/application/contract/cli_module.go), whose `RegisterCliCommands` adds the commands through the registrar it is handed. A `DatabaseFactory` in place of `Database` resolves the database at the first command run, so a process in another mode never opens it. If you wire the application's `RegisterCliCommands` by hand instead, add each command of the slice from `encrypt.Commands(cipher, encrypt.EncryptDatabaseCommandConfig{Database, DatabaseFactory, CommandName})`, or the one command `encrypt.NewEncryptDatabaseCommand` builds from the same arguments, exactly one of the two database fields set. The command runs on the cipher it is handed, but the columns read only what the module installs: register the module with the `Cipher` in that process as well. With neither, the module registers no unsuffixed `melody:encrypt:database` command.
+`EncryptDatabaseCommandConfig.DatabaseFactory` runs at the first command run whose flags are accepted, under the run's runtime, and is memoized on success; a failure or a nil database is answered from the run and resolved again on the next one. Both database fields or neither are refused, naming the two; `CommandName` is `melody:encrypt:database` when left out.
 
 A config the module cannot wire **panics** at registration, naming the field ([`module.go`](./module.go)), and nothing is installed:
 
@@ -299,5 +299,5 @@ The column types redact their plaintext when `fmt` calls their `Format` method, 
 
 ## Testing / dev
 
-`encrypt.NewFakeCipher()` is an identity cipher (no confidentiality) for tests and local development. The module refuses it at registration outside `MELODY_ENV=dev`, as `ModuleConfig.Cipher` or a context's `CommandContextConfig.Cipher`, naming the field, the cipher, the environment and the admitted one; a process whose kernel names no environment refuses it too. `RegisterServices` refuses it before any cipher is installed, reading the environment through `ServiceRegistrar.Environment()`; `RegisterCliCommands` refuses it again from the kernel's environment, a guard that fires only where the kernel names another environment than the registrar answered, such as a harness registering the module through a registrar of its own, and that refusal withdraws the ciphers and bindings the module's `RegisterServices` installed, so a process that recovers the boot panic seals through no fake. A bound column over the fake cipher stores the plaintext as well, its binding and `UnboundAdmitted` meaning nothing,
+`encrypttest.NewFakeCipher()` (package [`encrypt/encrypttest`](encrypttest/encrypttest.go)) is an identity cipher (no confidentiality) for tests and local development. The module refuses it at registration outside `MELODY_ENV=dev`, as `ModuleConfig.Cipher` or a context's `CommandContextConfig.Cipher`, naming the field, the cipher, the environment and the admitted one; a process whose kernel names no environment refuses it too. `RegisterServices` refuses it before any cipher is installed, reading the environment through `ServiceRegistrar.Environment()`; `RegisterCliCommands` refuses it again from the kernel's environment, a guard that fires only where the kernel names another environment than the registrar answered, such as a harness registering the module through a registrar of its own, and that refusal withdraws the ciphers and bindings the module's `RegisterServices` installed, so a process that recovers the boot panic seals through no fake. A bound column over the fake cipher stores the plaintext as well, its binding and `UnboundAdmitted` meaning nothing,
 since there is no format to read.

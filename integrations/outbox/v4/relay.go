@@ -120,7 +120,7 @@ func (instance *Relay) RunOnce(runtimeInstance containercontract.Runtime) (int, 
     refreshInterval := instance.config.LockTtl / 2
     lastRefresh := time.Now()
 
-    due, dueErr := instance.config.Repository.ClaimDueMessages(runtimeInstance, instance.config.BatchSize, instance.config.VisibilityTimeout, ClaimOptions{Transport: instance.config.TransportName})
+    due, dueErr := instance.config.Repository.ClaimDueMessages(runtimeInstance, ClaimOptions{Transport: instance.config.TransportName, Limit: bound.Of(instance.config.BatchSize), Visibility: bound.Of(instance.config.VisibilityTimeout)})
     if nil != dueErr {
         return 0, dueErr
     }
@@ -221,7 +221,7 @@ func (instance *Relay) releaseClaims(runtimeInstance containercontract.Runtime, 
     }
 
     releaseErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        _, releaseErr := instance.config.Repository.ReleaseClaims(resolutionRuntime, ids, unreached[0].ClaimToken)
+        _, releaseErr := instance.config.Repository.ReleaseClaims(resolutionRuntime, ids, unreached[0].ClaimToken, ReleaseClaimsOptions{})
 
         return releaseErr
     })
@@ -230,9 +230,6 @@ func (instance *Relay) releaseClaims(runtimeInstance containercontract.Runtime, 
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     _ = runContained(func() {
         logger.Error(
@@ -288,9 +285,6 @@ func runContainedWithStack(step func()) (recoveredErr error, panicStack string) 
 /* the only trace of a contained panic in the process log; contained itself, since the logger can panic */
 func (instance *Relay) reportContainedPanic(runtimeInstance containercontract.Runtime, id int64, phase string, panicErr error, panicStack string) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     _ = runContained(func() {
         logger.Error(
@@ -345,7 +339,7 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
         keepLease()
 
         holdErr := withoutLostClaim(instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.Reschedule(resolutionRuntime, held.Id, held.Attempts, failure.retryAt, heldError, held.ClaimToken)
+            return instance.config.Repository.Reschedule(resolutionRuntime, held.Id, held.ClaimToken, RescheduleOptions{Attempts: held.Attempts, AvailableAt: failure.retryAt, LastError: heldError})
         }))
         if nil != holdErr {
             return heldIndex + 1, exception.NewError(
@@ -362,9 +356,6 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
 /* without this record a broker outage leaves no trace in the process log */
 func (instance *Relay) reportFailedSend(runtimeInstance containercontract.Runtime, pending Pending, attempts int, sendErr error, logContext exceptioncontract.Context) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     logContext["id"] = pending.Id
     logContext["type"] = pending.TypeName
@@ -385,7 +376,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     var claimed bool
     recordErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         var writeErr error
-        deliveryAttempts, claimed, writeErr = instance.config.Repository.RecordDeliveryAttempt(resolutionRuntime, pending.Id, pending.ClaimToken)
+        deliveryAttempts, claimed, writeErr = instance.config.Repository.RecordDeliveryAttempt(resolutionRuntime, pending.Id, pending.ClaimToken, RecordDeliveryAttemptOptions{})
 
         return writeErr
     })
@@ -466,7 +457,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
         instance.endOutage(runtimeInstance)
 
         return true, nil, withoutLostClaim(instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.MarkSent(resolutionRuntime, pending.Id, pending.ClaimToken)
+            return instance.config.Repository.MarkSent(resolutionRuntime, pending.Id, pending.ClaimToken, MarkSentOptions{})
         }))
     }
 
@@ -512,7 +503,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
     availableAt := time.Now().Add(instance.nextBackoff(attempts))
 
     writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, attempts, availableAt, storedError, pending.ClaimToken)
+        return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: attempts, AvailableAt: availableAt, LastError: storedError})
     })
     if true == errors.Is(writeErr, ErrClaimLost) {
         return false, nil, nil
@@ -533,7 +524,7 @@ func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pe
 
     writeErr := resolutionWriteOutcome(
         instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.Attempts, time.Now(), storedError, pending.ClaimToken)
+            return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: pending.Attempts, AvailableAt: time.Now(), LastError: storedError})
         }),
         storedError,
     )
@@ -546,7 +537,7 @@ func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pe
 
 func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runtime, unavailable unavailableSend, availableAt time.Time, mayReport bool) error {
     writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.RescheduleUncharged(resolutionRuntime, unavailable.pending.Id, availableAt, unavailable.storedError, unavailable.pending.ClaimToken)
+        return instance.config.Repository.Reschedule(resolutionRuntime, unavailable.pending.Id, unavailable.pending.ClaimToken, RescheduleOptions{AvailableAt: availableAt, LastError: unavailable.storedError, Uncharged: true})
     })
     if true == errors.Is(writeErr, ErrClaimLost) {
         return nil
@@ -635,9 +626,6 @@ func (instance *Relay) endOutage(runtimeInstance containercontract.Runtime) {
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     _ = runContained(func() {
         logger.Info("outbox relay transport answers again", nil)
@@ -655,7 +643,7 @@ func (instance *Relay) resolve(runtimeInstance containercontract.Runtime, write 
 /* the WARNING is a dead row's only trace beside last_error */
 func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pending Pending, attempts int, storedError string) error {
     markErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, attempts, storedError, pending.ClaimToken)
+        return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, pending.ClaimToken, MarkDeadOptions{Attempts: attempts, LastError: storedError})
     })
     /* a lost claim is answered as it is, so no caller names a dead-lettering it did not make */
     if nil != markErr {
@@ -778,9 +766,6 @@ func (instance *Relay) lockerAnswered(runtimeInstance containercontract.Runtime)
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     _ = runContained(func() {
         logger.Info("outbox relay locker answers again", loggingcontract.Context{"lock": instance.lockName(runtimeInstance)})
@@ -832,9 +817,6 @@ func (instance *Relay) releaseLease(runtimeInstance containercontract.Runtime, l
     }
 
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     _ = runContained(func() {
         logger.Error(

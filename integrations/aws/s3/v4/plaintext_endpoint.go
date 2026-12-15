@@ -17,8 +17,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* PlaintextEndpointBootWarningName is the code of the warning a storage over a plaintext endpoint off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
-const PlaintextEndpointBootWarningName = "aws.s3.plaintextEndpoint"
+/* BootWarningNamePlaintextEndpoint is the code of the warning a storage over a plaintext endpoint off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+const BootWarningNamePlaintextEndpoint = "aws.s3.plaintextEndpoint"
 
 const plaintextEndpointWarningMessage = "object storage endpoint is plain http off this machine: credentials and objects cross the network in clear and every presigned url is http; leave Config.Insecure unset for an https endpoint"
 
@@ -66,7 +66,7 @@ type plaintextEndpointWarning struct {
     judge    *plaintextEndpointJudge
 }
 
-/* plaintextEndpointWarningOf reads the endpoint of the client itself, so a client the application built without NewClient is judged too; nil when there is nothing to warn of */
+/* plaintextEndpointWarningOf reads the endpoint of the client itself, whatever options built it; nil when there is nothing to warn of */
 func plaintextEndpointWarningOf(client *minio.Client, judge *plaintextEndpointJudge) *plaintextEndpointWarning {
     endpointUrl := client.EndpointURL()
     if nil == endpointUrl || "http" != endpointUrl.Scheme || true == endpointIsLocal(endpointUrl.Host) {
@@ -79,7 +79,7 @@ func plaintextEndpointWarningOf(client *minio.Client, judge *plaintextEndpointJu
 /* bootWarning names the endpoint's host and never a credential */
 func (instance *plaintextEndpointWarning) bootWarning() applicationcontract.BootWarning {
     return applicationcontract.BootWarning{
-        Name:    PlaintextEndpointBootWarningName,
+        Name:    BootWarningNamePlaintextEndpoint,
         Message: plaintextEndpointWarningMessage,
         Context: loggingcontract.Context{"endpoint": instance.endpoint},
     }
@@ -124,5 +124,5 @@ func silencedByBootWarningsIgnored(runtimeInstance containercontract.Runtime) bo
         return false
     }
 
-    return true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), PlaintextEndpointBootWarningName)
+    return true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), BootWarningNamePlaintextEndpoint)
 }

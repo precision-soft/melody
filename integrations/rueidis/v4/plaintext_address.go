@@ -15,8 +15,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* PlaintextAddressBootWarningName is the code of the warning a client opened without ClientConfig.TlsConfig over an address off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
-const PlaintextAddressBootWarningName = "rueidis.plaintextAddress"
+/* BootWarningNamePlaintextAddress is the code of the warning a client opened without ClientConfig.TlsConfig over an address off this machine writes, the code a process lists in MELODY_BOOT_WARNINGS_IGNORED to leave it out */
+const BootWarningNamePlaintextAddress = "rueidis.plaintextAddress"
 
 const plaintextAddressWarningMessage = "redis address is dialled in clear off this machine: the password and every value cross the network in clear; set ClientConfig.TlsConfig"
 
@@ -67,7 +67,7 @@ func (instance *plaintextAddressJudge) judge(runtimeInstance containercontract.R
     }
 
     configuration, configurationErr := config.ConfigFromRuntime(runtimeInstance)
-    ignored := nil == configurationErr && false == exception.IsNil(configuration) && false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), PlaintextAddressBootWarningName)
+    ignored := nil == configurationErr && false == exception.IsNil(configuration) && false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), BootWarningNamePlaintextAddress)
 
     for _, address := range plaintext {
         if _, alreadyJudged := instance.judged.LoadOrStore(address, struct{}{}); true == alreadyJudged {
@@ -78,6 +78,6 @@ func (instance *plaintextAddressJudge) judge(runtimeInstance containercontract.R
             continue
         }
 
-        logger.Warning(plaintextAddressWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: PlaintextAddressBootWarningName, "address": address})
+        logger.Warning(plaintextAddressWarningMessage, loggingcontract.Context{applicationcontract.BootWarningContextKey: BootWarningNamePlaintextAddress, "address": address})
     }
 }

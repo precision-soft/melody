@@ -145,6 +145,19 @@ v4 ~ symbol ~ v4/.documentation/UPGRADE.md:output.OptionTableMaxWidthRule ~ the 
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:security.CrossSitePolicy ~ a pre-tag type removed; a login or logout door is checked by the firewall forgery check
 v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameEnvironmentUndeclaredKey ~ the boot warning's name, removed when the undeclared key became a boot refusal
 v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameSecretMarkUnmatched ~ the boot warning's name, removed when the unmatched secret marking became a boot refusal
+v4 ~ symbol ~ integrations/cron/v4/CHANGELOG.md:cron.KeyUser ~ the pre-tag name of cron.UserKey
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:bunorm.ProbeInconclusive ~ the pre-tag name of bunorm.MarkProbeInconclusive
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.DefaultSessionMaxSessions ~ a pre-tag twin removed; session.DefaultMaxSessions is the one declaration
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.DefaultSessionStorageTimeout ~ a pre-tag twin removed; session.DefaultStorageTimeout is the one declaration
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:messagebus.ConsumeCommandFlagTransport ~ the pre-tag name of messagebus.ConsumeCommandTransportFlagName
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:middleware.UserLimitConfig ~ a pre-tag type removed; middleware.UserRateLimit takes middleware.QuickLimitConfig
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:migrate.DefaultManagerRegistryServiceId ~ the pre-tag name of migrate.DefaultManagerRegistryServiceName
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.AllowedDotPrefixList ~ the pre-tag name of static.Config.AllowedDotPrefixes
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.EncodingList ~ the pre-tag name of static.PrecompressedConfig.Encodings
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.ExcludedPathList ~ the pre-tag name of static.Config.ExcludedPaths
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:lock.DefaultInMemoryLockerPurgeInterval ~ the pre-tag name of lock.DefaultInMemoryLockerPurgeEvery
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:session.SessionMustFromRuntime ~ the pre-tag name of session.SessionManagerMustFromRuntime
+v4 ~ symbol ~ v4/CHANGELOG.md:config.DefaultSessionStorageTimeout ~ a pre-tag twin removed; session.DefaultStorageTimeout is the one declaration
 
 # ------------------------------------------------------------------------------------------------------
 # the umbrella README of an integration, which documents all three bindings

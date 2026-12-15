@@ -365,7 +365,7 @@ func TestNewApplication_HttpKernelUnparsableTrustedProxy_RefusedAtConstruction(t
     expectNewApplicationRefused(
         t,
         "TestNewApplication_HttpKernelUnparsableTrustedProxy_RefusedAtConstruction",
-        ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0"}}}},
+        ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0"}}}},
         "trusted proxy entry is neither a CIDR prefix nor an address",
     )
 }

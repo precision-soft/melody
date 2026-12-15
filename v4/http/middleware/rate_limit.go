@@ -17,12 +17,14 @@ import (
     "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 const defaultMaxRateLimitKeys = 1_000_000
@@ -869,21 +871,9 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
     }
 }
 
-/* QuickLimitConfig is what the two address-keyed quick doors declare beside their budget. */
+/* QuickLimitConfig is what the three quick doors declare beside their budget. */
 type QuickLimitConfig struct {
-    /* ClientIpResolver reads the address the budget is charged to, the direct peer when nil. */
-    ClientIpResolver ClientIpResolver
-
-    /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */
-    Window bound.Duration
-
-    /* Limiter is the table bound, the cleanup interval and the clock of the limiter the door builds, each with its LimiterConfig default. */
-    Limiter LimiterConfig
-}
-
-/* UserLimitConfig is what the user-keyed quick door declares beside its budget and user id callback. */
-type UserLimitConfig struct {
-    /* ClientIpResolver reads the address an anonymous request is charged to, as QuickLimitConfig.ClientIpResolver does. */
+    /* ClientIpResolver reads the address the budget is charged to, an anonymous request's under UserRateLimit, the direct peer when nil. */
     ClientIpResolver ClientIpResolver
 
     /* Window is the span the budget is counted over: 1m by default, at least 1ms, unlimited refused. */
@@ -899,12 +889,6 @@ var quickLimitWindowRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
-var userLimitWindowRule = bound.Rule[time.Duration]{
-    Name:    "UserLimitConfig.Window",
-    Default: time.Minute,
-    Minimum: bound.TimeoutMinimum,
-}
-
 func resolveQuickLimitWindow(window bound.Duration, rule bound.Rule[time.Duration]) time.Duration {
     resolved, resolveErr := bound.Resolve(window, rule)
     if nil != resolveErr {
@@ -914,8 +898,8 @@ func resolveQuickLimitWindow(window bound.Duration, rule bound.Rule[time.Duratio
     return resolved.Value
 }
 
-/* SimpleRateLimit charges each client address a fixed-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
-func SimpleRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
+/* IpFixedWindowRateLimit charges each client address a fixed-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
+func IpFixedWindowRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
     window := resolveQuickLimitWindow(config.Window, quickLimitWindowRule)
 
     return RateLimitMiddleware(NewFixedWindowLimiter("simple", limit, window, config.Limiter), RateLimitConfig{
@@ -923,8 +907,8 @@ func SimpleRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware
     })
 }
 
-/* IpRateLimit charges each client address a sliding-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
-func IpRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
+/* IpSlidingWindowRateLimit charges each client address a sliding-window budget of limit requests per QuickLimitConfig.Window, at least 1, refused below naming the argument. */
+func IpSlidingWindowRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
     window := resolveQuickLimitWindow(config.Window, quickLimitWindowRule)
 
     return RateLimitMiddleware(NewSlidingWindowLimiter("ip", limit, window, config.Limiter), RateLimitConfig{
@@ -932,9 +916,9 @@ func IpRateLimit(limit int, config QuickLimitConfig) httpcontract.Middleware {
     })
 }
 
-/* UserRateLimit charges each user a sliding-window budget of limit requests per UserLimitConfig.Window. */
-func UserRateLimit(limit int, userId KeyExtractor, config UserLimitConfig) httpcontract.Middleware {
-    window := resolveQuickLimitWindow(config.Window, userLimitWindowRule)
+/* UserRateLimit charges each user a sliding-window budget of limit requests per QuickLimitConfig.Window. */
+func UserRateLimit(limit int, userId KeyExtractor, config QuickLimitConfig) httpcontract.Middleware {
+    window := resolveQuickLimitWindow(config.Window, quickLimitWindowRule)
 
     if nil == userId {
         exception.Panic(
@@ -1028,8 +1012,9 @@ func allowRequestUnderLimit(settings rateLimitSettings, runtimeInstance containe
 
     decision, allowErr := settings.limiter.Allow(runtimeInstance, key, httpcontract.AllowOptions{})
     if nil != allowErr && false == exception.IsAlreadyLogged(allowErr) {
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
+        /* resolved directly: the error is marked logged only once a registered logger wrote it, otherwise the kernel files it */
+        logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+        if nil == loggerErr && false == exception.IsNil(logger) {
             recordContext := exception.LogContext(allowErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"keyDigest": internal.DiagnosticIdentifierDigest(key), "keyBytes": len(key)}})
 
             if true == exception.ChainIs(allowErr, context.Canceled) || nil != runtimeInstance.Context().Err() {

@@ -123,7 +123,7 @@ func TestCompile_LoginDoorLimiterAndItsDoorBothCompile(t *testing.T) {
             builder.SetGlobal(GlobalConfig{AccessControl: NewAccessControlBuilder().AllowAnonymous("/").Build()})
             builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Login: testCase.login})
 
-            if doors := builder.BuildAndCompile().Firewalls()[0].Doors(); 1 != len(doors) || "/login" != doors[0].Path {
+            if doors := builder.MustBuild().Firewalls()[0].Doors(); 1 != len(doors) || "/login" != doors[0].Path {
                 t.Fatalf("expected the login door compiled, got %+v", doors)
             }
         })
@@ -143,7 +143,7 @@ func TestCompile_ResolvesTheDoorDefaults(t *testing.T) {
         },
     )
 
-    doors := builder.BuildAndCompile().Firewalls()[0].Doors()
+    doors := builder.MustBuild().Firewalls()[0].Doors()
     if 2 != len(doors) {
         t.Fatalf("expected both doors, got %d", len(doors))
     }
@@ -158,7 +158,7 @@ func TestCompile_ResolvesTheDoorDefaults(t *testing.T) {
 }
 
 func TestCompile_RefusesADoorOutsideItsOwnPrefix(t *testing.T) {
-    _, err := Compile(Configuration{
+    _, err := compileConfiguration(declaredConfiguration{
         global: GlobalConfig{AccessControl: openAccessControl()},
         firewalls: []firewallDeclaration{
             {
@@ -175,7 +175,7 @@ func TestCompile_RefusesADoorOutsideItsOwnPrefix(t *testing.T) {
 }
 
 func TestCompile_RefusesADoorAnEarlierFirewallClaims(t *testing.T) {
-    _, err := Compile(Configuration{
+    _, err := compileConfiguration(declaredConfiguration{
         global: GlobalConfig{AccessControl: openAccessControl()},
         firewalls: []firewallDeclaration{
             {name: "first", matcher: security.NewPathPrefixMatcher("/login"), tokenSource: &anonymousTokenSource{}},
@@ -193,7 +193,7 @@ func TestCompile_RefusesADoorAnEarlierFirewallClaims(t *testing.T) {
 }
 
 func TestCompile_AdmitsADoorInsideItsPrefixBehindAnUnrelatedFirewall(t *testing.T) {
-    _, err := Compile(Configuration{
+    _, err := compileConfiguration(declaredConfiguration{
         global: GlobalConfig{AccessControl: openAccessControl()},
         firewalls: []firewallDeclaration{
             {name: "internal", matcher: security.NewSegmentPrefixMatcher("/internal"), tokenSource: &anonymousTokenSource{}},
@@ -214,7 +214,7 @@ func TestBootWarnings_NameADoorWhoseReachAMatcherCannotState(t *testing.T) {
     builder := NewBuilder()
     builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl()})
     builder.AddFirewall("main", &unclaimingMatcher{}, &anonymousTokenSource{}, FirewallConfig{Login: LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true}})
-    builder.BuildAndCompile()
+    builder.MustBuild()
 
     for _, warning := range builder.BootWarnings() {
         if internal.BootWarningNameFirewallDoorReachUnknown == warning.Name {
@@ -229,7 +229,7 @@ func TestBootWarnings_StaySilentOverPrefixMatchers(t *testing.T) {
     builder := NewBuilder()
     builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl()})
     builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{Login: LoginConfig{Path: "/login", Handler: &noopLoginHandler{}, LimiterDisabled: true}})
-    builder.BuildAndCompile()
+    builder.MustBuild()
 
     for _, warning := range builder.BootWarnings() {
         if internal.BootWarningNameFirewallDoorReachUnknown == warning.Name {
@@ -242,7 +242,7 @@ func TestRefuseUnreachableFirewallDoors_TokenPathOutsideThePrefix_Refused(t *tes
     builder := NewBuilder()
     builder.AddFirewall("main", security.NewPathPrefixMatcher("/app"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}, Csrf: FirewallCsrfConfig{TokenPath: "/csrf-token", TokenUnmetered: true}})
 
-    expectRefusalNamingField(t, "a security firewall door lies outside its firewall's prefix, so no request reaches it", "security.main.csrfToken", func() { builder.BuildAndCompile() })
+    expectRefusalNamingField(t, "a security firewall door lies outside its firewall's prefix, so no request reaches it", "security.main.csrfToken", func() { builder.MustBuild() })
 }
 
 func TestBootWarnings_Csrf_LoginFirewallDisabled_Named(t *testing.T) {
@@ -256,7 +256,7 @@ func TestBootWarnings_Csrf_LoginFirewallDisabled_Named(t *testing.T) {
         builder := NewBuilder()
         builder.SetGlobal(GlobalConfig{Csrf: testCase.global})
         builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, csrfLoginFirewallConfig(FirewallCsrfConfig{Mode: testCase.local}))
-        builder.BuildAndCompile()
+        builder.MustBuild()
 
         found := false
         for _, warning := range builder.BootWarnings() {
@@ -276,7 +276,7 @@ func TestBootWarnings_Csrf_Protected_None(t *testing.T) {
     builder.AddFirewall("api", security.NewPathPrefixMatcher("/api"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}, Csrf: FirewallCsrfConfig{Mode: security.CsrfModeDisabled}})
     builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, csrfLoginFirewallConfig(FirewallCsrfConfig{}))
 
-    builder.BuildAndCompile()
+    builder.MustBuild()
 
     for _, warning := range builder.BootWarnings() {
         if internal.BootWarningNameCsrfDisabledOnLoginFirewall == warning.Name {
@@ -383,7 +383,7 @@ func TestFirewallDoorRateLimit_TheLoginLimiterKeysTheClientTheKernelAttestsUnles
         request.RemoteAddr = "10.0.0.1:4000"
         request.Header.Set("X-Forwarded-For", "203.0.113.7")
 
-        policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+        policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}
         recorder := httptest.NewRecorder()
         http.NewKernel(router, http.KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(serviceContainer).ServeHTTP(recorder, request)
 

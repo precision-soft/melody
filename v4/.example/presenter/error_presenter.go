@@ -370,7 +370,7 @@ func Redirect(runtimeInstance melodycontainercontract.Runtime, request melodyhtt
     _ = runtimeInstance
     _ = request
 
-    return melodyhttp.RedirectResponse(location, 0)
+    return melodyhttp.RedirectResponse(0, location)
 }
 
 func normalizeErrors(errors []string) []string {

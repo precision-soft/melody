@@ -638,7 +638,7 @@ func (instance *Application) registerSecurity() {
         instance.RegisterService(
             security.ServiceFirewallManager,
             func(resolver containercontract.Resolver) (securitycontract.FirewallManager, error) {
-                return security.NewFirewallManager(instance.securityConfiguration), nil
+                return instance.securityConfiguration.FirewallManager(), nil
             },
             container.RegisterOptions{},
         )
@@ -648,12 +648,10 @@ func (instance *Application) registerSecurity() {
         return
     }
 
-    registry := security.NewFirewallRegistry(instance.securityConfiguration)
-
     kernelInstance := instance.kernel
 
-    security.RegisterKernelSecurityResolutionListener(kernelInstance, registry)
-    security.RegisterKernelAccessControlListener(kernelInstance, registry)
+    security.RegisterKernelSecurityResolutionListener(kernelInstance, instance.securityConfiguration)
+    security.RegisterKernelAccessControlListener(kernelInstance, instance.securityConfiguration)
 }
 
 func (instance *Application) sealContainerBootDeclarations() {

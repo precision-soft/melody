@@ -48,12 +48,14 @@ func (instance *Module) buildMessageBus() {
             melodymessagebus.NewSendMessageMiddleware(routing),
             melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{}),
         },
+        melodymessagebus.ManagerConfig{},
     )
     instance.messageBusConsume = melodymessagebus.NewManager(
         "default.consume",
         []melodymessagebuscontract.Middleware{
             melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{}),
         },
+        melodymessagebus.ManagerConfig{},
     )
 }
 
@@ -71,7 +73,7 @@ func (instance *Module) welcomeEmailAmqpTransport(dsn string) melodymessagebusco
     registry := amqp.NewMessageRegistry()
     amqp.RegisterMessage[message.WelcomeEmail](registry, messageBusWelcomeType)
 
-    return amqp.NewTransport(messageBusQueue, registry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{
+    return instance.amqpProvider().NewTransport(messageBusQueue, registry, amqp.FromDialer(instance.amqpProvider().Dialer(dsn)), amqp.TransportConfig{
         Prefetch: melodybound.Of(10),
     })
 }

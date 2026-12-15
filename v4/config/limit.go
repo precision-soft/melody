@@ -363,7 +363,7 @@ func SessionTombstoneRetentionRule() bound.Rule[time.Duration] {
 func SessionStorageTimeoutRule() bound.Rule[time.Duration] {
     return bound.Rule[time.Duration]{
         Name:              "HttpConfiguration.SessionStorageTimeout",
-        Default:           DefaultSessionStorageTimeout,
+        Default:           session.DefaultStorageTimeout,
         Minimum:           bound.TimeoutMinimum,
         UnlimitedAdmitted: true,
     }
@@ -372,7 +372,7 @@ func SessionStorageTimeoutRule() bound.Rule[time.Duration] {
 func SessionMaxSessionsRule() bound.Rule[int] {
     return bound.Rule[int]{
         Name:              "HttpConfiguration.SessionMaxSessions",
-        Default:           DefaultSessionMaxSessions,
+        Default:           session.DefaultMaxSessions,
         Minimum:           1,
         UnlimitedAdmitted: true,
     }

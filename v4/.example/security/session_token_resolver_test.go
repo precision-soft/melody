@@ -412,8 +412,8 @@ type outageSessionStorage struct {
     melodysessioncontract.Storage
 }
 
-func (instance *outageSessionStorage) Load(runtimeInstance melodycontainercontract.Runtime, sessionId string) (map[string]any, bool, error) {
-    return nil, false, exception.MarkInfrastructureFailure(errors.New("session store is down"))
+func (instance *outageSessionStorage) Load(runtimeInstance melodycontainercontract.Runtime, sessionId string, options melodysessioncontract.LoadOptions) (melodysessioncontract.LoadResult, error) {
+    return melodysessioncontract.LoadResult{}, exception.MarkInfrastructureFailure(errors.New("session store is down"))
 }
 
 func TestSessionTokenResolver_ASessionOutageAnswersTheUnavailableToken(t *testing.T) {

@@ -4,6 +4,9 @@ import (
     "context"
     "time"
 
+    "github.com/precision-soft/melody/v4/container/runtime"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -139,8 +142,8 @@ func (instance *stopRenewalWatch) expiredError(runtimeInstance containercontract
         nil,
     )
 
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-    if true == exception.IsNil(logger) {
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
         logger = logging.EmergencyLogger()
     }
 

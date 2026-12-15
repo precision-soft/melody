@@ -7,6 +7,8 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
+
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -37,7 +39,7 @@ func TestRequeueDeadCommand_RequeuesTheNamedRowsAndReportsTheCount(t *testing.T)
         t.Fatalf("expected the count reported, got %q %v", output, runErr)
     }
 
-    if 1 != len(repository.requeueCalls) || false == reflect.DeepEqual(RequeueDeadOptions{Ids: []int64{3, 5, 8}, Limit: 10}, repository.requeueCalls[0]) {
+    if 1 != len(repository.requeueCalls) || false == reflect.DeepEqual(RequeueDeadOptions{Ids: []int64{3, 5, 8}, Limit: bound.Of(10)}, repository.requeueCalls[0]) {
         t.Fatalf("expected the named rows handed to the store, got %+v", repository.requeueCalls)
     }
 }
@@ -46,7 +48,7 @@ func TestRequeueDeadCommand_AllHandsTheStoreNoIds(t *testing.T) {
     repository := &maintenanceRepositoryDouble{requeued: 7}
 
     output, runErr := runMaintenanceCommand(t, relayTestRuntime(), repository, NewRequeueDeadCommand(RequeueDeadCommandConfig{}), []string{"--all"})
-    if nil != runErr || "requeued 7 dead outbox rows\n" != output || 1 != len(repository.requeueCalls) || 0 != len(repository.requeueCalls[0].Ids) || DefaultMaintenanceBatchSize != repository.requeueCalls[0].Limit {
+    if nil != runErr || "requeued 7 dead outbox rows\n" != output || 1 != len(repository.requeueCalls) || 0 != len(repository.requeueCalls[0].Ids) || bound.Of(DefaultMaintenanceBatchSize) != repository.requeueCalls[0].Limit {
         t.Fatalf("expected every dead row requeued, got %q %v %+v", output, runErr, repository.requeueCalls)
     }
 }

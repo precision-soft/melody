@@ -8,6 +8,7 @@ import (
     "time"
 
     "github.com/go-sql-driver/mysql"
+    "github.com/precision-soft/melody/v4/bound"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
@@ -61,16 +62,16 @@ func TestStore_OnMysqlARowEnqueuedNowIsDueUnderAProcessZoneEastOfUtc(t *testing.
 
     enqueueOutboxRows(t, store, 2)
 
-    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    claimed, claimErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != claimErr || 2 != len(claimed) {
         t.Fatalf("expected both rows due at once, got %d %v", len(claimed), claimErr)
     }
 
-    if rescheduleErr := store.Reschedule(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].Attempts, time.Now(), "retry", claimed[0].ClaimToken); nil != rescheduleErr {
+    if rescheduleErr := store.Reschedule(outboxTestRuntime(ctx), claimed[0].Id, claimed[0].ClaimToken, RescheduleOptions{Attempts: claimed[0].Attempts, AvailableAt: time.Now(), LastError: "retry"}); nil != rescheduleErr {
         t.Fatalf("reschedule: %v", rescheduleErr)
     }
 
-    again, againErr := store.ClaimDueMessages(outboxTestRuntime(ctx), 10, time.Minute, ClaimOptions{})
+    again, againErr := store.ClaimDueMessages(outboxTestRuntime(ctx), ClaimOptions{Limit: bound.Of(10), Visibility: bound.Of(time.Minute)})
     if nil != againErr || 1 != len(again) || claimed[0].Id != again[0].Id {
         t.Fatalf("expected the row rescheduled to now due again, got %d %v", len(again), againErr)
     }

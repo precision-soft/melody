@@ -6,8 +6,6 @@ import (
     "sync"
     "testing"
 
-    "github.com/minio/minio-go/v7"
-
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     configcontract "github.com/precision-soft/melody/v4/config/contract"
@@ -147,7 +145,7 @@ func TestNewStorage_APlaintextEndpointOffThisMachineIsNamedOnceAtTheFirstUse(t *
     }
 
     warnings := logger.captured()
-    if 1 != len(warnings) || PlaintextEndpointBootWarningName != warnings[0][applicationcontract.BootWarningContextKey] || "s3.example.com" != warnings[0]["endpoint"] {
+    if 1 != len(warnings) || BootWarningNamePlaintextEndpoint != warnings[0][applicationcontract.BootWarningContextKey] || "s3.example.com" != warnings[0]["endpoint"] {
         t.Fatalf("expected one warning naming the endpoint, got %v", warnings)
     }
 
@@ -161,13 +159,13 @@ func TestNewStorage_APlaintextEndpointOffThisMachineIsNamedOnceAtTheFirstUse(t *
 func TestNewStorage_ALoopbackPlaintextEndpointAndAnHttpsEndpointWriteNoWarning(t *testing.T) {
     forgetJudgedPlaintextEndpoints(t)
 
-    for _, client := range []*minio.Client{newClientFor(t, "localhost:4566", false), newClientFor(t, "s3.example.com", true)} {
+    for _, client := range []*Client{newClientFor(t, "localhost:4566", false), newClientFor(t, "s3.example.com", true)} {
         logger := &warningCapturingLogger{}
 
         _, _ = NewStorage(client, "bucket", StorageConfig{}).PresignedUrl(newRuntimeWithLogger(logger), "object.txt", storagecontract.PresignOptions{})
 
         if 0 != len(logger.captured()) {
-            t.Fatalf("expected no warning over %s, got %v", client.EndpointURL(), logger.captured())
+            t.Fatalf("expected no warning over %s, got %v", client.Raw().EndpointURL(), logger.captured())
         }
     }
 }
@@ -191,8 +189,8 @@ func TestConfig_TheZeroValueBuildsAnHttpsClientAndInsecureAnHttpOne(t *testing.T
             t.Fatalf("client: %v", clientErr)
         }
 
-        if scheme != client.EndpointURL().Scheme {
-            t.Fatalf("expected Insecure=%v to build an %s client, got %s", insecure, scheme, client.EndpointURL().Scheme)
+        if scheme != client.Raw().EndpointURL().Scheme {
+            t.Fatalf("expected Insecure=%v to build an %s client, got %s", insecure, scheme, client.Raw().EndpointURL().Scheme)
         }
     }
 }
@@ -237,7 +235,7 @@ func TestNewStorage_TheFirstUseHonoursTheIgnoreKeyAndTheModulesRecord(t *testing
         expected       int
     }{
         {"no key", map[string]string{}, false, 1},
-        {"the code ignored", map[string]string{melodyconfig.BootWarningsIgnoredKey: PlaintextEndpointBootWarningName}, false, 0},
+        {"the code ignored", map[string]string{melodyconfig.BootWarningsIgnoredKey: BootWarningNamePlaintextEndpoint}, false, 0},
         {"another code ignored", map[string]string{melodyconfig.BootWarningsIgnoredKey: "security.firewallDoorReachUnknown"}, false, 1},
         {"already named by the module", map[string]string{}, true, 0},
     } {
@@ -254,7 +252,7 @@ func TestNewStorage_TheFirstUseHonoursTheIgnoreKeyAndTheModulesRecord(t *testing
                 build = func() *Storage {
                     resolved, _ := resolveStorageConfig(StorageConfig{})
 
-                    return newStorage(client, "bucket", resolved, module.plaintextEndpointJudge())
+                    return newStorage(client.Raw(), "bucket", resolved, module.plaintextEndpointJudge())
                 }
             }
 
@@ -289,7 +287,7 @@ func TestStorage_StatWritesThePlaintextEndpointWarning(t *testing.T) {
     }
 
     warnings := logger.captured()
-    if 1 != len(warnings) || PlaintextEndpointBootWarningName != warnings[0][applicationcontract.BootWarningContextKey] {
+    if 1 != len(warnings) || BootWarningNamePlaintextEndpoint != warnings[0][applicationcontract.BootWarningContextKey] {
         t.Fatalf("expected one warning at the first Stat, got %v", warnings)
     }
 }
@@ -302,7 +300,7 @@ func TestModule_TwoApplicationsInOneProcessEachNameAPlaintextEndpoint(t *testing
         registrar := &spyBootWarningRegistrar{}
         NewModule(ModuleConfig{Client: client, Bucket: "bucket"}).RegisterBootWarnings(registrar)
 
-        if 1 != len(registrar.warnings) || PlaintextEndpointBootWarningName != registrar.warnings[0].Name {
+        if 1 != len(registrar.warnings) || BootWarningNamePlaintextEndpoint != registrar.warnings[0].Name {
             t.Fatalf("%s application: expected its boot to name the endpoint, got %+v", name, registrar.warnings)
         }
     }

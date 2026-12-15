@@ -49,7 +49,7 @@ func TestHmacTokenSource_ValidEnvelopeAuthenticatesAsServiceWithActor(t *testing
         t.Fatalf("sign: %v", signErr)
     }
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, resolveErr := source.Resolve(testRuntime(), hmacRequest("POST", "/internal/orders", body, signer.HeaderName(), headerValue))
     if nil != resolveErr {
         t.Fatalf("resolve: %v", resolveErr)
@@ -82,7 +82,7 @@ func TestHmacTokenSource_MatchingAudienceAuthenticates(t *testing.T) {
     }
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:      NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard:      NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
         ServiceIdentity: "orders-service",
     })
 
@@ -98,7 +98,7 @@ func TestHmacTokenSource_MismatchedAudienceIsAnonymous(t *testing.T) {
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:      NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard:      NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
         ServiceIdentity: "orders-service",
     })
 
@@ -113,7 +113,7 @@ func TestHmacTokenSource_AudienceUnenforcedWhenNoServiceIdentity(t *testing.T) {
 
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
     if false == token.IsAuthenticated() {
@@ -127,7 +127,7 @@ func TestHmacTokenSource_TamperedSignatureIsAnonymous(t *testing.T) {
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
     tampered := tamperHmacPayload(headerValue)
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), tampered))
 
     if true == token.IsAuthenticated() {
@@ -140,7 +140,7 @@ func TestHmacTokenSource_ExpiredEnvelopeIsAnonymous(t *testing.T) {
 
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
 
     if true == token.IsAuthenticated() {
@@ -152,7 +152,7 @@ func TestHmacTokenSource_ReplayedNonceIsRejected(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     first, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
     if false == first.IsAuthenticated() {
@@ -172,7 +172,7 @@ func TestHmacTokenSource_UnknownApplicationIsAnonymous(t *testing.T) {
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
     source := NewHmacTokenSource(NewStaticHmacSecretProvider(HmacKeyRing{CurrentKeyId: "key-ghost", Keys: ghostKeys}), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
     })
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
 
@@ -186,7 +186,7 @@ func TestHmacTokenSource_CrossApplicationClaimWithValidKeyIsAnonymous(t *testing
         "wms-service":   {"ROLE_SERVICE"},
         "admin-service": {"ROLE_ADMIN"},
     })
-    source := NewHmacTokenSource(hmacTestSecrets(), applications, HmacTokenSourceConfig{NonceGuard: NewMemoryNonceGuard(MemoryNonceGuardConfig{})})
+    source := NewHmacTokenSource(hmacTestSecrets(), applications, HmacTokenSourceConfig{NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})})
 
     forged := craftHmacHeaderValue(t, "key-current", []byte("current-shared-secret-value-0001"), "admin-service", "GET", "/internal/ping", nil)
 
@@ -237,7 +237,7 @@ func TestHmacTokenSource_EndpointMismatchIsAnonymous(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     wrongPath, _ := source.Resolve(testRuntime(), hmacRequest("POST", "/internal/refunds", nil, signer.HeaderName(), headerValue))
     if true == wrongPath.IsAuthenticated() {
@@ -252,7 +252,7 @@ func TestHmacTokenSource_EndpointMismatchIsAnonymous(t *testing.T) {
 
 func TestHmacTokenSource_EndpointIsBoundToTheSpellingTheRouterRoutes(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     decodedHeader, _ := signer.Sign(newTestRuntime(), "GET", "/internal/files/a/b", nil, SignOptions{})
     crossed, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/files/a%2Fb", nil, signer.HeaderName(), decodedHeader))
@@ -281,7 +281,7 @@ func TestHmacTokenSource_EndpointIsBoundToTheSpellingTheRouterRoutes(t *testing.
 
 func TestHmacTokenSource_RefusesASegmentThatDecodesToALiteralEncodedSeparator(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     routedHeader, _ := signer.Sign(newTestRuntime(), "GET", "/internal/files/a%2Fb", nil, SignOptions{})
     crossed, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/files/a%252Fb", nil, signer.HeaderName(), routedHeader))
@@ -306,7 +306,7 @@ func TestHmacTokenSource_BodyTamperingIsAnonymous(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", []byte(`{"sku":"X-1"}`), SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(
         testRuntime(),
         hmacRequest("POST", "/internal/orders", []byte(`{"sku":"X-999"}`), signer.HeaderName(), headerValue),
@@ -321,7 +321,7 @@ func TestHmacTokenSource_QueryIsSignedAndMatched(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/orders?status=open&limit=50", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/orders?status=open&limit=50", nil, signer.HeaderName(), headerValue))
 
     if false == token.IsAuthenticated() {
@@ -333,7 +333,7 @@ func TestHmacTokenSource_QueryTamperingIsAnonymous(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/orders?status=open", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/orders?status=all", nil, signer.HeaderName(), headerValue))
 
     if true == token.IsAuthenticated() {
@@ -342,7 +342,7 @@ func TestHmacTokenSource_QueryTamperingIsAnonymous(t *testing.T) {
 }
 
 func TestHmacTokenSource_RejectsEnvelopeTooCloseToExpiryForReplayGuard(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     envelope := hmacEnvelope{Nonce: "n-1", ExpiresAt: time.Now().Add(-time.Second).Unix()}
 
@@ -352,7 +352,7 @@ func TestHmacTokenSource_RejectsEnvelopeTooCloseToExpiryForReplayGuard(t *testin
 }
 
 func TestHmacTokenSource_AValidlySignedEnvelopeWithoutANonceOrAnExpiryIsRefused(t *testing.T) {
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     withoutNonce := craftHmacHeaderValueWithNonce(t, "key-current", []byte("current-shared-secret-value-0001"), "wms-service", "GET", "/internal/ping", nil, "")
 
@@ -372,7 +372,7 @@ func TestHmacTokenSource_AValidlySignedEnvelopeWithoutANonceOrAnExpiryIsRefused(
 }
 
 func TestHmacTokenSource_NonceIsNamespacedAwayFromTotpGuard(t *testing.T) {
-    guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
+    guard := NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: guard})
 
     totpGuardKey := "2fa:alice:000000"
@@ -398,7 +398,7 @@ func TestHmacTokenSource_AcceptsPreviousActiveKey(t *testing.T) {
     previousSigner := NewHmacEnvelopeSigner(hmacTestRuntime(), NewStaticHmacSecretProvider(HmacKeyRing{CurrentKeyId: "key-previous", Keys: map[string]HmacKey{"key-previous": {Application: "wms-service", Secret: []byte("previous-shared-secret-value-002")}}}), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := previousSigner.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, previousSigner.HeaderName(), headerValue))
 
     if false == token.IsAuthenticated() {
@@ -410,7 +410,7 @@ func TestHmacTokenSource_RejectsUnknownKeyId(t *testing.T) {
     unknownSigner := NewHmacEnvelopeSigner(hmacTestRuntime(), NewStaticHmacSecretProvider(HmacKeyRing{CurrentKeyId: "key-retired", Keys: map[string]HmacKey{"key-retired": {Application: "wms-service", Secret: []byte("retired-shared-secret-value-0003")}}}), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := unknownSigner.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, unknownSigner.HeaderName(), headerValue))
 
     if true == token.IsAuthenticated() {
@@ -419,7 +419,7 @@ func TestHmacTokenSource_RejectsUnknownKeyId(t *testing.T) {
 }
 
 func TestHmacTokenSource_MissingHeaderIsAnonymousWithoutError(t *testing.T) {
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, ""))
 
     if nil != resolveErr {
@@ -438,7 +438,7 @@ func TestHmacTokenSource_RestoresBodyForDownstreamHandler(t *testing.T) {
 
     request := hmacRequest("POST", "/internal/orders", body, signer.HeaderName(), headerValue)
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     if _, resolveErr := source.Resolve(testRuntime(), request); nil != resolveErr {
         t.Fatalf("resolve: %v", resolveErr)
     }
@@ -458,7 +458,7 @@ func TestHmacTokenSource_RejectsExpiryBeyondMaxFutureExpiry(t *testing.T) {
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:      NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard:      NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
         MaxFutureExpiry: bound.Of(time.Minute),
     })
     token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
@@ -479,7 +479,7 @@ func TestHmacTokenSource_TheDefaultHorizonIsAnHour(t *testing.T) {
         signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{Ttl: bound.Of(probe.ttl)})
         headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-        source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+        source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
         token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
 
         if probe.admitted != token.IsAuthenticated() {
@@ -494,7 +494,7 @@ func TestHmacTokenSource_BodyBeforeNonceSurvivesNonceBurn(t *testing.T) {
     headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", body, SignOptions{})
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:            NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard:            NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
         VerifyBodyBeforeNonce: true,
     })
 
@@ -514,7 +514,7 @@ func TestHmacTokenSource_NonceFirstBurnDeniesGenuineRequest(t *testing.T) {
     body := []byte(`{"sku":"X-1"}`)
     headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", body, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     source.Resolve(testRuntime(), hmacRequest("POST", "/internal/orders", []byte(`{"sku":"X-999"}`), signer.HeaderName(), headerValue))
 
@@ -541,7 +541,7 @@ func hmacGenuineSurvivesAMutatedReplay(t *testing.T, sourceBodyFirst bool, hmacC
     headerValue, _ := signer.Sign(newTestRuntime(), "POST", "/internal/orders", body, SignOptions{})
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:            NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard:            NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
         VerifyBodyBeforeNonce: sourceBodyFirst,
     })
 
@@ -595,7 +595,7 @@ func tamperHmacPayload(headerValue string) string {
     return parts[0] + "." + parts[1] + "." + parts[2]
 }
 
-func hmacE2EFirewall(source securitycontract.TokenSource) *FirewallRegistry {
+func hmacE2EFirewall(source securitycontract.TokenSource) *CompiledConfiguration {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{
         Name:               "internal",
         Matcher:            &resolutionListenerTestMatcher{matches: true},
@@ -615,13 +615,13 @@ func hmacE2EFirewall(source securitycontract.TokenSource) *FirewallRegistry {
         AccessControlSource:         SourceFirewall,
     })
 
-    return NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    return NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
 }
 
 func TestHmacTokenSource_EndToEndResolvesServiceWithActorThroughFirewall(t *testing.T) {
     secrets := NewStaticHmacSecretProvider(HmacKeyRing{CurrentKeyId: "k1", Keys: map[string]HmacKey{"k1": {Application: "wms-service", Secret: []byte("hmac-e2e-shared-secret-value-padded-to-the-hs256-minimum")}}})
     applications := NewStaticHmacApplicationRegistry(map[string][]string{"wms-service": {"ROLE_SERVICE"}})
-    source := NewHmacTokenSource(secrets, applications, HmacTokenSourceConfig{NonceGuard: NewMemoryNonceGuard(MemoryNonceGuardConfig{})})
+    source := NewHmacTokenSource(secrets, applications, HmacTokenSourceConfig{NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})})
 
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), secrets, "wms-service", HmacEnvelopeSignerConfig{})
     actor := NewActor("user-7", securitycontract.ActorTypeUser, ActorConfig{Roles: []string{"ROLE_BUYER"}, Attributes: map[string]string{"tenant": "acme"}})
@@ -678,7 +678,7 @@ func TestHmacNonceGuardKey_ColonExtensionKeyIdsCannotCollide(t *testing.T) {
         t.Fatalf("expected the guard keys of colon-extension key ids to differ")
     }
 
-    guard := NewMemoryNonceGuard(MemoryNonceGuardConfig{})
+    guard := NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})
 
     firstSeen, firstErr := guard.Remember(testRuntime(), hmacNonceGuardKey("a", "b:nonce"), bound.Of(time.Minute))
     if nil != firstErr || true == firstSeen {
@@ -712,7 +712,7 @@ func TestHmacTokenSource_RejectsAnEnvelopeWithoutTheInternalAuthType(t *testing.
     signature := signHmacSha256(part0+"."+part1, secret)
     headerValue := part0 + "." + part1 + "." + base64.RawURLEncoding.EncodeToString(signature)
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, resolveErr := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue))
     if nil != resolveErr {
         t.Fatalf("resolve: %v", resolveErr)
@@ -754,7 +754,7 @@ func TestHmacTokenSource_ANonceGuardThatCannotAnswerIsUnavailable(t *testing.T) 
     missing, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), ""))
     expectAnonymousToken(t, missing)
 
-    replaySource := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    replaySource := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     _, _ = replaySource.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
     replayed, _ := replaySource.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
     expectAnonymousToken(t, replayed)
@@ -765,7 +765,7 @@ func TestHmacTokenSource_AFullNonceGuardIsUnavailable(t *testing.T) {
     first, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
     second, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{MaxEntries: bound.Of(1)}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{MaxEntries: bound.Of(1)}))
 
     if token, _ := source.Resolve(testRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), first)); false == token.IsAuthenticated() {
         t.Fatal("expected the first envelope to authenticate while the guard has room")
@@ -783,7 +783,7 @@ func TestHmacTokenSource_ForgedEnvelopeStaysAtInfo(t *testing.T) {
     signer := NewHmacEnvelopeSigner(hmacTestRuntime(), hmacTestSecrets(), "wms-service", HmacEnvelopeSignerConfig{})
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), tamperHmacPayload(headerValue)))
@@ -807,7 +807,7 @@ func TestHmacTokenSource_QueryMismatchContextCarriesNamesButNoValues(t *testing.
         t.Fatalf("sign: %v", signErr)
     }
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(
@@ -894,7 +894,7 @@ func TestNewHmacTokenSource_RefusesAnUnlimitedOrTooWideLeeway(t *testing.T) {
 }
 
 func TestHmacTokenSource_TheDefaultLeewayIsFiveSeconds(t *testing.T) {
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     expiry := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{ExpiresAt: expiry.Unix(), Nonce: "n1"}
@@ -914,8 +914,8 @@ func TestHmacTokenSource_TheNonceTtlCarriesTheLeeway(t *testing.T) {
     frozen := clock.NewFrozenClock(expiry.Add(4 * time.Second))
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen}),
-        Clock:        frozen,
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: frozen}),
+        Clock:      frozen,
     })
 
     envelope := hmacEnvelope{ExpiresAt: expiry.Unix(), Nonce: "n1"}
@@ -935,8 +935,8 @@ func TestHmacTokenSource_TheGuardRefusesTheEnvelopeAtTheEndOfTheLeeway(t *testin
     frozen := clock.NewFrozenClock(expiry.Add(5 * time.Second))
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen}),
-        Clock:        frozen,
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: frozen}),
+        Clock:      frozen,
     })
 
     guardErr := source.guardNonce(testRuntime(), "k1", hmacEnvelope{ExpiresAt: expiry.Unix(), Nonce: "n1"})
@@ -950,9 +950,9 @@ func TestHmacTokenSource_TheTimeWindowAdmitsTheDeadlineTheNonceGuardRefuses(t *t
     frozen := clock.NewFrozenClock(now)
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen}),
-        Clock:        frozen,
-        Leeway:       strictLeeway,
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: frozen}),
+        Clock:      frozen,
+        Leeway:     strictLeeway,
     })
 
     envelope := hmacEnvelope{ExpiresAt: now.Unix(), Nonce: "n1"}
@@ -976,9 +976,9 @@ func TestHmacTokenSource_GuardsAnEnvelopeInItsLastSecondAndRefusesItsLastMillise
     frozen := clock.NewFrozenClock(expiry.Add(-500 * time.Millisecond))
 
     source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: frozen}),
-        Clock:        frozen,
-        Leeway:       strictLeeway,
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: frozen}),
+        Clock:      frozen,
+        Leeway:     strictLeeway,
     })
 
     envelope := hmacEnvelope{ExpiresAt: expiry.Unix(), Nonce: "n1"}
@@ -1000,7 +1000,7 @@ func TestHmacTokenSource_GuardsAnEnvelopeInItsLastSecondAndRefusesItsLastMillise
 }
 
 func TestHmacTokenSource_AnEnvelopePastTheDeadlineIsRefusedByTheTimeWindow(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     now := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{ExpiresAt: now.Add(-time.Second).Unix(), Nonce: "n1"}
@@ -1016,7 +1016,7 @@ func TestHmacTokenSource_AnEnvelopePastTheDeadlineIsRefusedByTheTimeWindow(t *te
 }
 
 func TestHmacTokenSource_AnEnvelopeIssuedInTheFutureIsRefused(t *testing.T) {
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     now := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{
@@ -1036,7 +1036,7 @@ func TestHmacTokenSource_AnEnvelopeIssuedInTheFutureIsRefused(t *testing.T) {
 }
 
 func TestHmacTokenSource_AMillisecondSkewAcrossASecondBoundaryIsAccepted(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     boundary := time.Unix(1_700_000_000, 0)
     senderNow := boundary.Add(time.Millisecond)
@@ -1054,7 +1054,7 @@ func TestHmacTokenSource_AMillisecondSkewAcrossASecondBoundaryIsAccepted(t *test
 }
 
 func TestHmacTokenSource_AnEnvelopeIssuedMoreThanTheResolutionAheadIsRefused(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     now := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{
@@ -1070,7 +1070,7 @@ func TestHmacTokenSource_AnEnvelopeIssuedMoreThanTheResolutionAheadIsRefused(t *
 }
 
 func TestHmacTokenSource_TheIssuedAtToleranceIsExactlyOneSecond(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     now := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{
@@ -1090,7 +1090,7 @@ func TestHmacTokenSource_TheIssuedAtToleranceIsExactlyOneSecond(t *testing.T) {
 }
 
 func TestHmacTokenSource_TheIssuedAtToleranceDoesNotWidenTheExpiry(t *testing.T) {
-    source := hmacStrictTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacStrictTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     now := time.Unix(1_700_000_000, 0)
     envelope := hmacEnvelope{
@@ -1112,7 +1112,7 @@ func TestHmacTokenSource_QueryMismatchByReorderingRendersTwoDifferentQueries(t *
         t.Fatalf("sign: %v", signErr)
     }
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     token, resolveErr := source.Resolve(
@@ -1140,7 +1140,7 @@ func TestHmacTokenSource_AnUnknownApplicationIsJournaledByItsName(t *testing.T) 
     headerValue, _ := signer.Sign(newTestRuntime(), "GET", "/internal/ping", nil, SignOptions{})
 
     source := NewHmacTokenSource(NewStaticHmacSecretProvider(HmacKeyRing{CurrentKeyId: "key-ghost", Keys: ghostKeys}), hmacTestApplications(), HmacTokenSourceConfig{
-        NonceGuard:   NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+        NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
     })
     runtimeInstance, logger := runtimeWithRecordingLogger()
     _, _ = source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), headerValue))
@@ -1153,7 +1153,7 @@ func TestHmacTokenSource_AnUnknownApplicationIsJournaledByItsName(t *testing.T) 
 
 func TestHmacTokenSource_ACrossApplicationClaimIsJournaledWithBothApplications(t *testing.T) {
     secrets := hmacTestSecrets()
-    source := NewHmacTokenSource(secrets, hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: NewMemoryNonceGuard(MemoryNonceGuardConfig{})})
+    source := NewHmacTokenSource(secrets, hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})})
     secret, _, _ := secrets.Secret(hmacTestRuntime(), "key-current")
     headerValue := craftHmacHeaderValue(t, "key-current", secret, "admin-service", "GET", "/internal/ping", nil)
 
@@ -1483,7 +1483,7 @@ func TestHmacTokenSource_UrlEncodedBody_HashedFromTheRawBytes_ThenStillParsable(
             }
         }
 
-        source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+        source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
         token, _ := source.Resolve(testRuntime(), request)
         if false == token.IsAuthenticated() {
             t.Fatalf("expected the envelope verified over the raw bytes (form read first: %t)", formFirst)
@@ -1504,7 +1504,7 @@ func TestHmacTokenSource_ASignedBodyOverTheCapAnswers413(t *testing.T) {
     request := hmacRequest("POST", "/internal/orders", body, signer.HeaderName(), headerValue)
     request.HttpRequest().Body = nethttp.MaxBytesReader(httptest.NewRecorder(), request.HttpRequest().Body, 8)
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     token, resolveErr := source.Resolve(testRuntime(), request)
 
     if nil != token || nil == resolveErr || nethttp.StatusRequestEntityTooLarge != exception.AsHttpException(resolveErr).StatusCode() {
@@ -1517,7 +1517,7 @@ func TestHmacTokenSource_ASignedBodyOverTheCapAnswers413(t *testing.T) {
 }
 
 func TestNewHmacTokenSource_TypedNilNonceGuard_PanicsNamingField(t *testing.T) {
-    var typedNil *MemoryNonceGuard
+    var typedNil *InMemoryNonceGuard
 
     expectPanicNamingField(t, "HmacTokenSourceConfig.NonceGuard", func() {
         NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{NonceGuard: typedNil})
@@ -1531,7 +1531,7 @@ func TestHmacTokenSource_APathMismatchFilesBothPathsBounded(t *testing.T) {
         t.Fatalf("sign: %v", signErr)
     }
 
-    source := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    source := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
     _, _ = source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/"+strings.Repeat("r", 4096), nil, signer.HeaderName(), headerValue))
@@ -1573,7 +1573,7 @@ func TestHmacTokenSource_EveryMismatchFilesItsValuesBounded(t *testing.T) {
         }
 
         source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{
-            NonceGuard:      NewMemoryNonceGuard(MemoryNonceGuardConfig{}),
+            NonceGuard:      NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}),
             ServiceIdentity: "orders-service",
         })
         runtimeInstance, logger := runtimeWithRecordingLogger()
@@ -1596,7 +1596,7 @@ func TestHmacTokenSource_EveryMismatchFilesItsValuesBounded(t *testing.T) {
 
 func TestHmacTokenSource_OnlyTheDefaultNonceGuardIsCountedForTheBootWarning(t *testing.T) {
     before := internal.InMemoryHmacNonceGuardsBuilt()
-    hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     if before != internal.InMemoryHmacNonceGuardsBuilt() {
         t.Fatalf("expected a guard of the application's own not counted")
     }

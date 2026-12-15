@@ -233,7 +233,7 @@ func TestVerifyHandlerRefusesACodeTheSignInAlreadyBurnedInTheSharedGuard(t *test
         map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code},
     )
 
-    sharedGuard := melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+    sharedGuard := melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     if seen, rememberErr := sharedGuard.Remember(runtimeInstance, "2fa:alice:"+totp.NormalizeCode(code), bound.Of(time.Minute)); nil != rememberErr || true == seen {
         t.Fatalf("burning the code as the sign-in does failed: %v %v", seen, rememberErr)
     }
@@ -287,7 +287,7 @@ func TestEnrollHandlerReplacesWithACurrentCodeAndBurnsItAcrossTheDoors(t *testin
         t.Fatalf("generating the fixture code failed: %v", codeErr)
     }
 
-    sharedGuard := melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+    sharedGuard := melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     headers := map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code}
 
     store, connector := enrolledStore(t, "alice", secret)
@@ -629,7 +629,7 @@ func TestConfirmHandlerRefusesAWrongCodeWritingNothing(t *testing.T) {
 func TestConfirmHandlerRefusesAReplayedCode(t *testing.T) {
     store, _, secret := pendingFixture(t)
     code, _ := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
-    guard := melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{})
+    guard := melodysecurity.NewInMemoryNonceGuard(melodysecurity.InMemoryNonceGuardConfig{})
     handler := ConfirmHandler(fixedStore(store), guard, nil)
 
     if first := confirmWith(t, handler, map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code}); nethttp.StatusOK != first.StatusCode() {

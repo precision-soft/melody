@@ -28,7 +28,7 @@ import (
 
 func TestRedisTokenStore_PutThenLookupRoundTrips(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:roundtrip"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:roundtrip"})
 
     claims := securitycontract.Claims{
         UserIdentifier: "alice",
@@ -60,7 +60,7 @@ func TestRedisTokenStore_PutThenLookupRoundTrips(t *testing.T) {
 
 func TestRedisTokenStore_LookupMissingReturnsFalse(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:missing"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:missing"})
 
     _, exists, lookupErr := store.Lookup(newTokenStoreRuntime(), "absent")
     if nil != lookupErr {
@@ -74,7 +74,7 @@ func TestRedisTokenStore_LookupMissingReturnsFalse(t *testing.T) {
 
 func TestRedisTokenStore_PutWithATtlExpires(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:ttl"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:ttl"})
 
     store.Put(newTokenStoreRuntime(), "token-ttl", securitycontract.Claims{UserIdentifier: "bob"}, bound.Of(time.Second))
 
@@ -92,7 +92,7 @@ func TestRedisTokenStore_PutWithATtlExpires(t *testing.T) {
 
 func TestRedisTokenStore_ZeroTtlDoesNotExpire(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:noexpiry"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:noexpiry"})
 
     store.Put(newTokenStoreRuntime(), "token-noexpiry", securitycontract.Claims{UserIdentifier: "carol"}, bound.UnlimitedDuration())
     defer store.Delete(newTokenStoreRuntime(), "token-noexpiry")
@@ -111,7 +111,7 @@ func TestRedisTokenStore_ZeroTtlDoesNotExpire(t *testing.T) {
 
 func TestRedisTokenStore_DeleteRemovesTokenAndIndex(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:delete"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:delete"})
 
     store.Put(newTokenStoreRuntime(), "token-delete", securitycontract.Claims{UserIdentifier: "dave"}, bound.UnlimitedDuration())
     store.Delete(newTokenStoreRuntime(), "token-delete")
@@ -132,7 +132,7 @@ func TestRedisTokenStore_DeleteRemovesTokenAndIndex(t *testing.T) {
 
 func TestRedisTokenStore_PutReindexesOnUserChange(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:reindex"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:reindex"})
 
     store.Put(newTokenStoreRuntime(), "token-shared", securitycontract.Claims{UserIdentifier: "userA"}, bound.UnlimitedDuration())
     store.Put(newTokenStoreRuntime(), "token-shared", securitycontract.Claims{UserIdentifier: "userB"}, bound.UnlimitedDuration())
@@ -150,7 +150,7 @@ func TestRedisTokenStore_PutReindexesOnUserChange(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserCountsAndClears(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:deleteuser"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:deleteuser"})
 
     store.Put(newTokenStoreRuntime(), "token-1", securitycontract.Claims{UserIdentifier: "erin"}, bound.UnlimitedDuration())
     store.Put(newTokenStoreRuntime(), "token-2", securitycontract.Claims{UserIdentifier: "erin"}, bound.UnlimitedDuration())
@@ -174,7 +174,7 @@ func TestRedisTokenStore_DeleteByUserCountsAndClears(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserSkipsExpiredMembers(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:expiredmember"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:expiredmember"})
 
     store.Put(newTokenStoreRuntime(), "token-live", securitycontract.Claims{UserIdentifier: "frank"}, bound.UnlimitedDuration())
     store.Put(newTokenStoreRuntime(), "token-expiring", securitycontract.Claims{UserIdentifier: "frank"}, bound.Of(time.Second))
@@ -188,7 +188,7 @@ func TestRedisTokenStore_DeleteByUserSkipsExpiredMembers(t *testing.T) {
 
 func TestRedisTokenStore_PurgeExpiredPrunesStaleMembers(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:purge"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:purge"})
 
     store.Put(newTokenStoreRuntime(), "token-stale", securitycontract.Claims{UserIdentifier: "grace"}, bound.Of(time.Second))
 
@@ -205,7 +205,7 @@ func TestRedisTokenStore_PurgeExpiredPrunesStaleMembers(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserDoesNotRevokeReissuedTokenOfAnotherUser(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:staleindex"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:staleindex"})
 
     store.Put(newTokenStoreRuntime(), "reused-token", securitycontract.Claims{UserIdentifier: "userA"}, bound.Of(time.Second))
 
@@ -226,7 +226,7 @@ func TestRedisTokenStore_DeleteByUserDoesNotRevokeReissuedTokenOfAnotherUser(t *
     }
 }
 
-var _ securitycontract.RevocableTokenStore = (*RedisTokenStore)(nil)
+var _ securitycontract.RevocableTokenStore = (*TokenStore)(nil)
 
 func hashTagOf(key string) string {
     start := strings.Index(key, "{")
@@ -243,7 +243,7 @@ func hashTagOf(key string) string {
 }
 
 func TestTokenStoreKeysShareHashTagForClusterColocation(t *testing.T) {
-    store := &RedisTokenStore{prefix: "melody:token"}
+    store := &TokenStore{prefix: "melody:token"}
 
     tokenTag := hashTagOf(store.tokenKey("abc"))
     userTag := hashTagOf(store.userKey("alice"))
@@ -280,7 +280,7 @@ func TestNewTokenStore_AnEmptyPrefixIsTheDefault(t *testing.T) {
         t.Fatalf("expected the default prefix, got %q", store.prefix)
     }
 
-    if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{Prefix: "app:token"}); "app:token" != store.prefix {
+    if store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{KeyPrefix: "app:token"}); "app:token" != store.prefix {
         t.Fatalf("expected the configured prefix, got %q", store.prefix)
     }
 }
@@ -316,7 +316,7 @@ func tokenStorePttl(t *testing.T, client redisclient.Client, key string) int64 {
 
 func TestRedisTokenStore_PutGivesTheUserIndexAnExpiryThatOutlivesItsToken(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:indexttl"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:indexttl"})
 
     store.Put(newTokenStoreRuntime(), "token-indexed", securitycontract.Claims{UserIdentifier: "helen"}, bound.Of(30*time.Second))
     defer store.DeleteByUser(newTokenStoreRuntime(), "helen")
@@ -335,7 +335,7 @@ func TestRedisTokenStore_PutGivesTheUserIndexAnExpiryThatOutlivesItsToken(t *tes
 
 func TestRedisTokenStore_PutRaisesButNeverShortensTheUserIndexExpiry(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:indexraise"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:indexraise"})
 
     store.Put(newTokenStoreRuntime(), "token-long", securitycontract.Claims{UserIdentifier: "ivan"}, bound.Of(5*time.Minute))
     defer store.DeleteByUser(newTokenStoreRuntime(), "ivan")
@@ -358,7 +358,7 @@ func TestRedisTokenStore_PutRaisesButNeverShortensTheUserIndexExpiry(t *testing.
 
 func TestRedisTokenStore_NonExpiringTokenKeepsTheUserIndexPersistent(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:indexpersist"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:indexpersist"})
 
     store.Put(newTokenStoreRuntime(), "token-expiring", securitycontract.Claims{UserIdentifier: "judy"}, bound.Of(10*time.Second))
     store.Put(newTokenStoreRuntime(), "token-forever", securitycontract.Claims{UserIdentifier: "judy"}, bound.UnlimitedDuration())
@@ -401,7 +401,7 @@ func sscanCallCount(t *testing.T, client redisclient.Client) int64 {
 
 func TestRedisTokenStore_DeleteByUserRevokesInBoundedBatches(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:batched", ScanCount: bound.Of(10)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:batched", ScanCount: bound.Of(10)})
 
     tokenCount := 250
     for index := 0; index < tokenCount; index++ {
@@ -440,7 +440,7 @@ func TestRedisTokenStore_DeleteByUserRevokesInBoundedBatches(t *testing.T) {
 
 func TestRedisTokenStore_PurgeExpiredPrunesInBoundedBatches(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:purgebatched", ScanCount: bound.Of(10)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:purgebatched", ScanCount: bound.Of(10)})
 
     defer store.DeleteByUser(newTokenStoreRuntime(), "mona")
 
@@ -505,7 +505,7 @@ func tokenStoreKeyExists(t *testing.T, client redisclient.Client, key string) bo
 func TestRedisTokenStore_PutStampsTheIssueInstantFromTheInjectedClock(t *testing.T) {
     client := newTokenStoreClient(t)
     frozen := melodyclock.NewFrozenClock(time.Unix(1_700_000_000, 0))
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokestamp", Clock: frozen})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:revokestamp", Clock: frozen})
     runtimeInstance := newTokenStoreRuntime()
 
     stale := time.Unix(1_600_000_000, 0)
@@ -525,7 +525,7 @@ func TestRedisTokenStore_PutStampsTheIssueInstantFromTheInjectedClock(t *testing
 
 func TestRedisTokenStore_LookupReportsACorruptPayloadRatherThanFailingTheScript(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokecorrupt"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:revokecorrupt"})
     runtimeInstance := newTokenStoreRuntime()
 
     tokenKey := store.tokenKey("token-corrupt")
@@ -547,7 +547,7 @@ func TestRedisTokenStore_LookupReportsACorruptPayloadRatherThanFailingTheScript(
 
 func TestRedisTokenStore_RevokeAllRefusesAnEmptyUserIdentifier(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokenouser"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:revokenouser"})
 
     revokeErr := revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "", securitycontract.RevocationOptions{}))
     if nil == revokeErr || true == exception.AnswersUnavailable(revokeErr) {
@@ -557,7 +557,7 @@ func TestRedisTokenStore_RevokeAllRefusesAnEmptyUserIdentifier(t *testing.T) {
 
 func TestRedisTokenStore_PurgeExpiredDoesNotWalkTheGenerationKeys(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:revokepurgescan"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:revokepurgescan"})
 
     defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("abby")).Build())
 
@@ -579,8 +579,8 @@ func TestRedisTokenStore_ClockSkewBoundRefusesATokenStampedByAnAheadNode(t *test
     runtimeInstance := newTokenStoreRuntime()
 
     realTime := time.Unix(1_800_000_000, 0)
-    issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime.Add(30 * time.Second))})
-    bounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(10 * time.Second)})
+    issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime.Add(30 * time.Second))})
+    bounded := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skew", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(10 * time.Second)})
 
     defer issuingNode.DeleteByUser(newTokenStoreRuntime(), "compromised")
 
@@ -597,7 +597,7 @@ func TestRedisTokenStore_TheDefaultClockSkewRefusesATokenStampedMoreThan30Second
 
     realTime := time.Unix(1_800_000_000, 0)
     verifyingNodeClock := melodyclock.NewFrozenClock(realTime)
-    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewdefault", Clock: verifyingNodeClock})
+    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skewdefault", Clock: verifyingNodeClock})
 
     for _, testCase := range []struct {
         token string
@@ -607,7 +607,7 @@ func TestRedisTokenStore_TheDefaultClockSkewRefusesATokenStampedMoreThan30Second
         {token: "lead-30s", lead: 30 * time.Second, found: true},
         {token: "lead-31s", lead: 31 * time.Second, found: false},
     } {
-        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewdefault", Clock: melodyclock.NewFrozenClock(realTime.Add(testCase.lead))})
+        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skewdefault", Clock: melodyclock.NewFrozenClock(realTime.Add(testCase.lead))})
         if putErr := issuingNode.Put(newTokenStoreRuntime(), testCase.token, securitycontract.Claims{UserIdentifier: "dora"}, bound.UnlimitedDuration()); nil != putErr {
             t.Fatalf("put %s: %v", testCase.token, putErr)
         }
@@ -640,12 +640,12 @@ func TestRedisTokenStore_AZeroClockSkewRefusesAnyIssueInstantAheadOfTheClock(t *
     runtimeInstance := newTokenStoreRuntime()
 
     realTime := time.Unix(1_800_000_000, 0)
-    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(time.Duration(0))})
+    verifyingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime), MaximumClockSkew: bound.Of(time.Duration(0))})
 
     defer verifyingNode.DeleteByUser(newTokenStoreRuntime(), "strict")
 
     for token, lead := range map[string]time.Duration{"lead-none": 0, "lead-1ms": time.Millisecond} {
-        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime.Add(lead))})
+        issuingNode := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:skewstrict", Clock: melodyclock.NewFrozenClock(realTime.Add(lead))})
         if putErr := issuingNode.Put(newTokenStoreRuntime(), token, securitycontract.Claims{UserIdentifier: "strict"}, bound.UnlimitedDuration()); nil != putErr {
             t.Fatalf("put %s: %v", token, putErr)
         }
@@ -662,7 +662,7 @@ func TestRedisTokenStore_AZeroClockSkewRefusesAnyIssueInstantAheadOfTheClock(t *
 
 func TestRedisTokenStore_PutRefusesAnAbsentTtlAndOneUnderASecond(t *testing.T) {
     client := &stubClient{}
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:refusedttl"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:refusedttl"})
 
     for name, ttl := range map[string]bound.Duration{
         "absent":     {},
@@ -710,10 +710,10 @@ func TestNewTokenStore_AnAbsentMaximumClockSkewIs30SecondsAndAZeroOneNoTolerance
     }
 }
 
-func newWedgedTokenStore(t *testing.T, config TokenStoreConfig) (*RedisTokenStore, *gate) {
+func newWedgedTokenStore(t *testing.T, config TokenStoreConfig) (*TokenStore, *gate) {
     t.Helper()
 
-    config.Prefix = "melody:token:test:wedge:" + t.Name()
+    config.KeyPrefix = "melody:token:test:wedge:" + t.Name()
     if true == config.CallTimeout.IsAbsent() {
         config.CallTimeout = bound.Of(50 * time.Millisecond)
     }
@@ -832,7 +832,7 @@ func TestNewTokenStore_DefaultCallTimeout(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserBatchIsBoundedByTheCallTimeout(t *testing.T) {
     client, storeGate := dialGated(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
 
     store.Put(newTokenStoreRuntime(), "member", securitycontract.Claims{UserIdentifier: "batch"}, bound.UnlimitedDuration())
 
@@ -847,7 +847,7 @@ func TestRedisTokenStore_DeleteByUserBatchIsBoundedByTheCallTimeout(t *testing.T
 
 func TestRedisTokenStore_PurgeExpiredBatchIsBoundedByTheCallTimeout(t *testing.T) {
     client, storeGate := dialGated(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
 
     store.Put(newTokenStoreRuntime(), "member", securitycontract.Claims{UserIdentifier: "purge"}, bound.UnlimitedDuration())
 
@@ -862,7 +862,7 @@ func TestRedisTokenStore_PurgeExpiredBatchIsBoundedByTheCallTimeout(t *testing.T
 
 func TestRedisTokenStore_PurgeExpiredMemberScanIsBoundedByTheCallTimeout(t *testing.T) {
     client, storeGate := dialGated(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:wedge:" + t.Name(), CallTimeout: bound.Of(50 * time.Millisecond)})
 
     store.Put(newTokenStoreRuntime(), "member", securitycontract.Claims{UserIdentifier: "members"}, bound.UnlimitedDuration())
 
@@ -992,7 +992,7 @@ func TestRefuseOversizedIdentifier_AdmitsTheBoundItselfAndAnyLengthWhenUnlimited
 
 func TestRedisTokenStore_RevocationGenerationAnswersTheUsersForADeviceNoWriteAccepts(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:generationunwritabledevice"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:generationunwritabledevice"})
     defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("wanda")).Build())
 
     if revokeErr := revokeAllError(store.RevokeAll(newTokenStoreRuntime(), "wanda", securitycontract.RevocationOptions{})); nil != revokeErr {
@@ -1013,7 +1013,7 @@ func TestRedisTokenStore_RevocationGenerationAnswersTheUsersForADeviceNoWriteAcc
 
 func TestRedisTokenStore_ANonUtf8DeviceCanNotBeAcceptedAndThenEscapeItsRevocation(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:nonutf8device"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:nonutf8device"})
     defer store.DeleteByUser(newTokenStoreRuntime(), "vera")
     defer client.Do(context.Background(), client.B().Del().Key(store.generationKey("vera")).Build())
 
@@ -1031,7 +1031,7 @@ func TestRedisTokenStore_ANonUtf8DeviceCanNotBeAcceptedAndThenEscapeItsRevocatio
 }
 
 func TestRedisTokenStore_DeleteOverAnUnreachableStoreAnswersAMarkedError(t *testing.T) {
-    store := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{Prefix: "melody:token:test:unreachable"})
+    store := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{KeyPrefix: "melody:token:test:unreachable"})
 
     deleteErr := store.Delete(newTokenStoreRuntime(), "t")
     if nil == deleteErr || false == strings.Contains(deleteErr.Error(), "redis token store delete failed") {
@@ -1044,7 +1044,7 @@ func TestRedisTokenStore_DeleteOverAnUnreachableStoreAnswersAMarkedError(t *test
 }
 
 func TestRedisTokenStore_EveryWriteDoorAnswersAMarkedErrorOverAnUnreachableStore(t *testing.T) {
-    store := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{Prefix: "melody:token:test:unreachable"})
+    store := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{KeyPrefix: "melody:token:test:unreachable"})
     runtimeInstance := newTokenStoreRuntime()
 
     for door, call := range map[string]func() error{
@@ -1072,7 +1072,7 @@ func TestRedisTokenStore_EveryWriteDoorAnswersAMarkedErrorOverAnUnreachableStore
 
 func TestRedisTokenStore_AWriteIsCancelledWithTheRuntimesContext(t *testing.T) {
     client, commands := newCommandCountingClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:cancelled"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:cancelled"})
 
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
@@ -1129,7 +1129,7 @@ func TestRedisTokenStore_AWriteInFlightEndsAtTheRuntimesDeadline(t *testing.T) {
 }
 
 func TestRedisTokenStore_ACallersPassedDeadlineIsNotTheCallTimeout(t *testing.T) {
-    store := NewTokenStore(newTestConnection(newTokenStoreClient(t)), TokenStoreConfig{Prefix: "melody:token:test:lapsed"})
+    store := NewTokenStore(newTestConnection(newTokenStoreClient(t)), TokenStoreConfig{KeyPrefix: "melody:token:test:lapsed"})
 
     deleteErr := store.Delete(&contextOnlyRuntime{ctx: lapsedDeadlineContext{Context: context.Background()}}, "token")
     if false == errors.Is(deleteErr, context.DeadlineExceeded) || false == exception.AnswersUnavailable(deleteErr) || nil != exceptionContextOf(deleteErr)["bound"] {
@@ -1166,7 +1166,7 @@ func (instance *countdownContext) Err() error {
 
 func TestRedisTokenStore_DeleteByUserAnswersWhatItRemovedBeforeTheFailure(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:partial", ScanCount: bound.Of(1)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:partial", ScanCount: bound.Of(1)})
 
     for _, tokenString := range []string{"partial-1", "partial-2"} {
         if putErr := store.Put(newTokenStoreRuntime(), tokenString, securitycontract.Claims{UserIdentifier: "pat"}, bound.UnlimitedDuration()); nil != putErr {
@@ -1186,7 +1186,7 @@ func TestRedisTokenStore_DeleteByUserAnswersWhatItRemovedBeforeTheFailure(t *tes
 
 func TestRedisTokenStore_DeleteByUserAnswersWhatItRemovedBeforeABatchFailed(t *testing.T) {
     client, storeGate := dialGated(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:wedge:" + t.Name(), ScanCount: bound.Of(1), CallTimeout: bound.Of(50 * time.Millisecond)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:wedge:" + t.Name(), ScanCount: bound.Of(1), CallTimeout: bound.Of(50 * time.Millisecond)})
 
     for _, tokenString := range []string{"batch-1", "batch-2"} {
         if putErr := store.Put(newTokenStoreRuntime(), tokenString, securitycontract.Claims{UserIdentifier: "bart"}, bound.UnlimitedDuration()); nil != putErr {
@@ -1284,7 +1284,7 @@ func TestTokenStores_RefuseANilRuntimeAtEveryDoor(t *testing.T) {
 }
 
 func TestRedisTokenStore_LookupMarksAFailedRoundTripAndLeavesACorruptPayloadUnmarked(t *testing.T) {
-    unreachable := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{Prefix: "melody:token:test:lookupfailure"})
+    unreachable := NewTokenStore(newTestConnection(closedTestClient(t)), TokenStoreConfig{KeyPrefix: "melody:token:test:lookupfailure"})
     if _, _, lookupErr := unreachable.Lookup(newTokenStoreRuntime(), "t"); false == exception.AnswersUnavailable(lookupErr) {
         t.Fatalf("expected a failed lookup round trip marked, got %v", lookupErr)
     }
@@ -1294,7 +1294,7 @@ func TestRedisTokenStore_LookupMarksAFailedRoundTripAndLeavesACorruptPayloadUnma
     }
 
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:lookupcorrupt"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:lookupcorrupt"})
     tokenKey := store.tokenKey("corrupt")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
 
@@ -1310,7 +1310,7 @@ func TestRedisTokenStore_LookupMarksAFailedRoundTripAndLeavesACorruptPayloadUnma
 
 func TestRedisTokenStore_NoKeyAndNoIndexMemberCarriesTheToken(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:digest"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:digest"})
 
     if putErr := store.Put(newTokenStoreRuntime(), "secret-token", securitycontract.Claims{UserIdentifier: "dora"}, bound.UnlimitedDuration()); nil != putErr {
         t.Fatalf("put: %v", putErr)
@@ -1335,7 +1335,7 @@ func TestRedisTokenStore_NoKeyAndNoIndexMemberCarriesTheToken(t *testing.T) {
 }
 
 func TestRedisTokenStore_TheTokenKeyIsTheHexSha256OfTheToken(t *testing.T) {
-    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{Prefix: "melody:token"})
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{KeyPrefix: "melody:token"})
 
     if "{melody:token}:token:930bbdc51b6aed5c2a5678fd6e28dee7a05e8a4b643cfc0b4427c3efb86c0d94" != store.tokenKey("secret-token") {
         t.Fatalf("expected the key to be the hex SHA-256 of the token, got %q", store.tokenKey("secret-token"))
@@ -1344,7 +1344,7 @@ func TestRedisTokenStore_TheTokenKeyIsTheHexSha256OfTheToken(t *testing.T) {
 
 func TestRedisTokenStore_ATokenUnderItsVerbatimKeyIsNotFound(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:verbatim"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:verbatim"})
     verbatimKey := store.keyspace() + ":token:verbatim-token"
     defer client.Do(context.Background(), client.B().Del().Key(verbatimKey).Build())
 
@@ -1359,7 +1359,7 @@ func TestRedisTokenStore_ATokenUnderItsVerbatimKeyIsNotFound(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserReadsTheOwnerByItsExactKey(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:exactowner"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:exactowner"})
     otherCaseKey := store.tokenKey("other-case-token")
     indexKey := store.userKey("walt")
     defer client.Do(context.Background(), client.B().Del().Key(otherCaseKey).Build())
@@ -1384,7 +1384,7 @@ func TestRedisTokenStore_DeleteByUserReadsTheOwnerByItsExactKey(t *testing.T) {
 
 func TestRedisTokenStore_PutWritesTheFormatMarkerBeforeTheClaims(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:marker"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:marker"})
     defer store.DeleteByUser(newTokenStoreRuntime(), "mara")
 
     if putErr := store.Put(newTokenStoreRuntime(), "token-marked", securitycontract.Claims{UserIdentifier: "mara", Roles: []string{"ROLE_USER"}}, bound.UnlimitedDuration()); nil != putErr {
@@ -1399,7 +1399,7 @@ func TestRedisTokenStore_PutWritesTheFormatMarkerBeforeTheClaims(t *testing.T) {
 
 func TestRedisTokenStore_AnEntryWithoutTheFormatMarkerIsNotAToken(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:unmarked"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:unmarked"})
     tokenKey := store.tokenKey("token-unmarked")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
 
@@ -1418,7 +1418,7 @@ func TestRedisTokenStore_AnEntryWithoutTheFormatMarkerIsNotAToken(t *testing.T) 
     }
 }
 
-func mustDeleteByUser(t *testing.T, store *RedisTokenStore, userIdentifier string) int {
+func mustDeleteByUser(t *testing.T, store *TokenStore, userIdentifier string) int {
     t.Helper()
 
     removed, deleteErr := store.DeleteByUser(newTokenStoreRuntime(), userIdentifier)
@@ -1477,7 +1477,7 @@ func TestTokenStores_RefuseADoneContextAtEveryDoorMarked(t *testing.T) {
     }
 }
 
-func plantUndecodableRecord(t *testing.T, client redisclient.Client, store *RedisTokenStore, tokenString string, userIdentifier string) string {
+func plantUndecodableRecord(t *testing.T, client redisclient.Client, store *TokenStore, tokenString string, userIdentifier string) string {
     t.Helper()
 
     tokenKey := store.tokenKey(tokenString)
@@ -1507,7 +1507,7 @@ func keyExists(t *testing.T, client redisclient.Client, key string) bool {
 
 func TestRedisTokenStore_DeleteRemovesAnUndecodableRecord(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:undecodable:delete"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:undecodable:delete"})
     tokenKey := plantUndecodableRecord(t, client, store, "corrupt", "")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
 
@@ -1522,7 +1522,7 @@ func TestRedisTokenStore_DeleteRemovesAnUndecodableRecord(t *testing.T) {
 
 func TestRedisTokenStore_PutOverAnUndecodableRecordReplacesIt(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:undecodable:put"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:undecodable:put"})
     tokenKey := plantUndecodableRecord(t, client, store, "corrupt", "")
     defer client.Do(context.Background(), client.B().Del().Key(tokenKey).Build())
     defer mustDeleteByUser(t, store, "replacer")
@@ -1538,7 +1538,7 @@ func TestRedisTokenStore_PutOverAnUndecodableRecordReplacesIt(t *testing.T) {
 
 func TestRedisTokenStore_DeleteByUserIsNotBlockedByAnUndecodableMember(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:undecodable:byuser"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:undecodable:byuser"})
 
     if putErr := store.Put(newTokenStoreRuntime(), "sound", securitycontract.Claims{UserIdentifier: "uma"}, bound.UnlimitedDuration()); nil != putErr {
         t.Fatalf("put: %v", putErr)
@@ -1559,7 +1559,7 @@ func TestRedisTokenStore_DeleteByUserIsNotBlockedByAnUndecodableMember(t *testin
 
 func TestRedisTokenStore_PurgeExpiredAnswersWhatItPrunedBeforeTheFailure(t *testing.T) {
     client, storeGate := dialGated(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:wedge:" + t.Name(), ScanCount: bound.Of(1), CallTimeout: bound.Of(50 * time.Millisecond)})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:wedge:" + t.Name(), ScanCount: bound.Of(1), CallTimeout: bound.Of(50 * time.Millisecond)})
 
     for _, tokenString := range []string{"lapsed-1", "lapsed-2"} {
         if putErr := store.Put(newTokenStoreRuntime(), tokenString, securitycontract.Claims{UserIdentifier: "petra"}, bound.UnlimitedDuration()); nil != putErr {
@@ -1630,7 +1630,7 @@ func TestStoreFailure_ACancelledCallerIsNamedOnce(t *testing.T) {
 
 func TestRedisTokenStore_AFailureNamesTheUserByItsLengthAlone(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:userlength"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:userlength"})
 
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
@@ -1645,7 +1645,7 @@ func TestRedisTokenStore_AFailureNamesTheUserByItsLengthAlone(t *testing.T) {
 }
 
 func TestRedisTokenStore_APurgeFailureNamesTheUsersLengthNeverTheIdentifier(t *testing.T) {
-    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{Prefix: "melody:token:test:purgeredact"})
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{KeyPrefix: "melody:token:test:purgeredact"})
 
     const userIdentifier = "alice@example.com"
     indexKey := store.userKey(userIdentifier)
@@ -1670,7 +1670,7 @@ func TestRedisTokenStore_APurgeFailureNamesTheUsersLengthNeverTheIdentifier(t *t
 
 func TestRedisTokenStore_AReplyTheStoreGaveIsLeftUnmarked(t *testing.T) {
     client := newTokenStoreClient(t)
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: "melody:token:test:replyclass"})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:replyclass"})
     ctx := context.Background()
 
     for reply, marked := range map[string]bool{"WRONGTYPE Operation against a key holding the wrong kind of value": false, "NOPERM no permission": false, "OOM over maxmemory": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true} {
@@ -1719,23 +1719,22 @@ func (instance *leadClock) NewTimer(duration time.Duration) clockcontract.Timer 
 func TestRedisTokenStore_PassesTheTokenStoreConformanceTable(t *testing.T) {
     client := newTokenStoreClient(t)
 
-    tokenstoretest.Run(t, func(t *testing.T) tokenstoretest.Harness {
+    tokenstoretest.Run(t, func(t *testing.T, options tokenstoretest.FactoryOptions) tokenstoretest.Harness {
         storeClock := &leadClock{}
         prefix := "melody:token:test:conformance:" + t.Name()
-        store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix, Clock: storeClock, MaxDeviceGenerations: bound.Of(4)})
+        store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix, Clock: storeClock, MaxDeviceGenerations: options.MaxDeviceGenerations})
 
         clearTokenStorePrefix(t, client, prefix)
         t.Cleanup(func() { clearTokenStorePrefix(t, client, prefix) })
 
         return tokenstoretest.Harness{
-            Store:                store,
-            ClockLead:            func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
-            MaxDeviceGenerations: 4,
+            Store:     store,
+            ClockLead: func(lead time.Duration) { storeClock.lead.Store(int64(lead)) },
             LoseGenerations: func(userIdentifier string) {
                 client.Do(context.Background(), client.B().Del().Key(store.generationKey(userIdentifier), store.deviceOrderKey(userIdentifier)).Build())
             },
         }
-    })
+    }, tokenstoretest.Config{})
 }
 
 func clearTokenStorePrefix(t *testing.T, client redisclient.Client, prefix string) {
@@ -1754,7 +1753,7 @@ func clearTokenStorePrefix(t *testing.T, client redisclient.Client, prefix strin
 func TestRedisTokenStore_AnEntryWithoutAGenerationIsRefusedAsRevoked(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:nogeneration"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1798,7 +1797,7 @@ func TestRedisTokenStore_AnEntryWithoutAGenerationIsRefusedAsRevoked(t *testing.
 func TestRedisTokenStore_AGenerationTheStoreLostRefusesTheTokensStampedAboveIt(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:lostgeneration"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1815,7 +1814,7 @@ func TestRedisTokenStore_AGenerationTheStoreLostRefusesTheTokensStampedAboveIt(t
 func TestRedisTokenStore_ALostGenerationHashRefusesTheRevokedTokensStampedAtZero(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:lostgenerationzero"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1847,7 +1846,7 @@ func TestRedisTokenStore_ALostGenerationHashRefusesTheRevokedTokensStampedAtZero
 func TestRedisTokenStore_AGenerationHashNoRevokeAllRaisedExpiresWithItsTokens(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:generationexpiry"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1871,7 +1870,7 @@ func TestRedisTokenStore_AGenerationHashNoRevokeAllRaisedExpiresWithItsTokens(t 
 func TestRedisTokenStore_APutOverAGenerationKeyOfAnotherTypeKeepsTheOldEntry(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:generationwrongtype"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1895,7 +1894,7 @@ func TestRedisTokenStore_APutOverAGenerationKeyOfAnotherTypeKeepsTheOldEntry(t *
 func TestRedisTokenStore_ATokenIsAHashCarryingItsGenerations(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:entryshape"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     defer clearTokenStorePrefix(t, client, prefix)
 
@@ -1927,7 +1926,7 @@ func plantTokenHash(client redisclient.Client, key string, claims string, userId
 func TestRedisTokenStore_ALostGenerationHashKeepsARevokedJwtRefused(t *testing.T) {
     client := newTokenStoreClient(t)
     prefix := "melody:token:test:lost-jwt"
-    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{Prefix: prefix})
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: prefix})
     clearTokenStorePrefix(t, client, prefix)
     t.Cleanup(func() { clearTokenStorePrefix(t, client, prefix) })
 
@@ -1936,7 +1935,7 @@ func TestRedisTokenStore_ALostGenerationHashKeepsARevokedJwtRefused(t *testing.T
         CurrentKeyId: "hmac-1",
     })
     issuer := melodysecurity.NewJwtIssuer(ring, melodysecurity.JwtIssuerConfig{})
-    validator := melodysecurity.NewJwtTokenValidator(ring, melodysecurity.JwtConfig{RevocationGenerationStore: store})
+    validator := melodysecurity.NewJwtTokenValidator(ring, melodysecurity.JwtTokenValidatorConfig{RevocationGenerationStore: store})
 
     generation, readErr := store.RevocationGeneration(newTokenStoreRuntime(), "alice", securitycontract.RevocationOptions{})
     if nil != readErr {
@@ -2007,7 +2006,7 @@ func TestRedisTokenStore_PurgeExpiredSkipsAReplicaThatIsDown(t *testing.T) {
     }
 
     replica := &unreachableReplicaNode{Client: liveNode}
-    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), TokenStoreConfig{Prefix: "melody:token:test:replicadown"})
+    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: replica}), TokenStoreConfig{KeyPrefix: "melody:token:test:replicadown"})
     store.readNodeRole = func(ctx context.Context, node redisclient.Client) (redisnode.Role, error) {
         role, roleErr := redisnode.ReadRole(ctx, node)
         if _, isStandIn := node.(*unreachableReplicaNode); false == isStandIn {
@@ -2043,7 +2042,7 @@ func TestRedisTokenStore_PurgeExpiredFailsOnANodeThatAnswersNoRoleAndNoMasterNam
         liveNode = node
     }
 
-    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: &unreachableReplicaNode{Client: liveNode}}), TokenStoreConfig{Prefix: "melody:token:test:nodedown"})
+    store := NewTokenStore(newTestConnection(&replicaStandInClient{Client: client, replica: &unreachableReplicaNode{Client: liveNode}}), TokenStoreConfig{KeyPrefix: "melody:token:test:nodedown"})
 
     _, purgeErr := store.PurgeExpired(newTokenStoreRuntime())
     if nil == purgeErr || false == strings.Contains(fmt.Sprint(exception.LogContext(purgeErr, exception.LogContextOptions{})), "no master names it a replica") {

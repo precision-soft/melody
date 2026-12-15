@@ -354,7 +354,7 @@ func copyIntoGzipWriterSafely(gzipWriter *gzip.Writer, source io.Reader) (copyEr
         copyErr = exception.NewError(
             "the response body reader panicked while the response was being compressed",
             nil,
-            http.RecoverToError(recoveredValue),
+            internal.RecoverToError(recoveredValue),
         )
     }()
 

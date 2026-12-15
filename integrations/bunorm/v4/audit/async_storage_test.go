@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "os"
     "path/filepath"
     "strconv"
     "strings"
@@ -14,6 +15,8 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -61,7 +64,7 @@ func newContextIgnoringStorage() *contextIgnoringStorage {
     }
 }
 
-func (instance *contextIgnoringStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *contextIgnoringStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     instance.once.Do(func() {
         close(instance.entered)
     })
@@ -74,7 +77,7 @@ func (instance *contextIgnoringStorage) Save(ctx context.Context, table string, 
 func TestNewAsyncStorage_AnAbsentConfigTakesTheDefaults(t *testing.T) {
     defaultLogger := installDefaultAsyncStorageLogger(t)
 
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     if 1024 != cap(storage.queue) {
@@ -89,7 +92,7 @@ func TestNewAsyncStorage_AnAbsentConfigTakesTheDefaults(t *testing.T) {
 func TestNewAsyncStorage_TakesTheConfiguredValues(t *testing.T) {
     logger := &capturingLogger{}
 
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     if 1 != cap(storage.queue) || logger != storage.deadLetterLogger() {
@@ -120,8 +123,71 @@ func TestNewAsyncStorage_RefusesAFieldOutsideItsRuleNamingIt(t *testing.T) {
                 }
             }()
 
-            NewAsyncStorage(newRecordingStorage(), testCase.config)
+            NewAsyncStorage(newRecordingStorage(), auditTestContainer(), testCase.config)
         }()
+    }
+}
+
+type runtimeCapturingStorage struct {
+    mutex    sync.Mutex
+    runtimes []containercontract.Runtime
+    inner    Storage
+}
+
+func (instance *runtimeCapturingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    instance.mutex.Lock()
+    instance.runtimes = append(instance.runtimes, runtimeInstance)
+    instance.mutex.Unlock()
+
+    return instance.inner.Save(runtimeInstance, table, entries, options)
+}
+
+func TestNewAsyncStorage_RefusesANilContainerNamingTheArgument(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "serviceContainer" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["argument"] {
+            t.Fatalf("expected the nil container refused naming the argument, got %v", recoveredErr)
+        }
+    }()
+
+    NewAsyncStorage(newRecordingStorage(), nil, AsyncStorageConfig{})
+}
+
+func TestAsyncStorage_FlushesUnderARunRuntimeOfItsOwnAfterTheQueuingRequestEnded(t *testing.T) {
+    installDefaultAsyncStorageLogger(t)
+
+    path := filepath.Join(t.TempDir(), "audit.jsonl")
+    delegate := &runtimeCapturingStorage{inner: NewFileStorage(path, FileStorageConfig{})}
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+
+    requestContext, endRequest := context.WithCancel(context.Background())
+    requestRuntime := runtime.NewRequest(requestContext, auditTestContainer().NewScope())
+    endRequest()
+
+    if saveErr := storage.Save(requestRuntime, DefaultTable, []Entry{{Entity: "order", EntityId: "1", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    if 0 != storage.Failed() {
+        t.Fatalf("expected the flush to write after the request ended, got %d failed", storage.Failed())
+    }
+
+    content, readErr := os.ReadFile(path)
+    if nil != readErr || false == strings.Contains(string(content), `"entityId":"1"`) {
+        t.Fatalf("expected the entry in the file, got %q (%v)", content, readErr)
+    }
+
+    if 1 != len(delegate.runtimes) {
+        t.Fatalf("expected one flush, got %d", len(delegate.runtimes))
+    }
+
+    flushRuntime := delegate.runtimes[0]
+    if requestRuntime == flushRuntime || containercontract.KindRun != flushRuntime.Kind() {
+        t.Fatalf("expected a run runtime of the storage's own, got kind %v", flushRuntime.Kind())
     }
 }
 
@@ -131,9 +197,9 @@ func TestAsyncStorage_DrainsQueuedEntriesOnClose(t *testing.T) {
     delegate := newRecordingStorage()
     close(delegate.release)
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(16)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(16)})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}, Entry{Entity: "user", EntityId: "2", Operation: "update"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}, Entry{Entity: "user", EntityId: "2", Operation: "update"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -150,19 +216,19 @@ func TestAsyncStorage_OverflowDeadLetters(t *testing.T) {
     delegate := newRecordingStorage()
     logger := &capturingLogger{}
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save blocking: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save buffered: %v", saveErr)
     }
 
-    saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "dropped", Operation: "insert"}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "dropped", Operation: "insert"}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected the overflow to be reported as ErrAsyncStorageQueueFull, got: %v", saveErr)
     }
@@ -192,7 +258,7 @@ func TestAsyncStorage_CloseIsIdempotent(t *testing.T) {
     delegate := newRecordingStorage()
     close(delegate.release)
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("first close: %v", closeErr)
@@ -208,13 +274,13 @@ func TestAsyncStorage_SaveAfterCloseDeadLettersWithoutPanic(t *testing.T) {
     close(delegate.release)
     logger := &capturingLogger{}
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
 
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
     }
 
-    saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageClosed) {
         t.Fatalf("expected the late save to be reported as ErrAsyncStorageClosed, got: %v", saveErr)
     }
@@ -236,15 +302,15 @@ type failingStorage struct {
     saveErr error
 }
 
-func (instance *failingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *failingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     return instance.saveErr
 }
 
 func TestAsyncStorage_FailedDelegateIncrementsCounter(t *testing.T) {
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(&failingStorage{saveErr: exception.NewError("backend down", nil, nil)}, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(&failingStorage{saveErr: exception.NewError("backend down", nil, nil)}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -270,7 +336,7 @@ type panickingStorage struct {
     calls int
 }
 
-func (instance *panickingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *panickingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     instance.mutex.Lock()
     instance.calls++
     call := instance.calls
@@ -293,12 +359,12 @@ func (instance *panickingStorage) count() int {
 func TestAsyncStorage_WorkerSurvivesAPanickingDelegate(t *testing.T) {
     delegate := &panickingStorage{}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "first"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "first"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("first save: %v", saveErr)
     }
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "second"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "second"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("second save: %v", saveErr)
     }
 
@@ -324,7 +390,9 @@ type wedgedStorage struct {
     once    sync.Once
 }
 
-func (instance *wedgedStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *wedgedStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    ctx := runtimeInstance.Context()
+
     instance.once.Do(func() {
         close(instance.entered)
     })
@@ -336,15 +404,15 @@ func (instance *wedgedStorage) Save(ctx context.Context, table string, entries [
 
 func TestAsyncStorage_CloseCancelsAWedgedSaveAfterTheGrace(t *testing.T) {
     delegate := &wedgedStorage{entered: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("first save: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "queued"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "queued"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("second save: %v", saveErr)
     }
 
@@ -384,7 +452,7 @@ type releasedStorage struct {
     once     sync.Once
 }
 
-func (instance *releasedStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *releasedStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     instance.once.Do(func() {
         close(instance.entered)
     })
@@ -396,9 +464,9 @@ func (instance *releasedStorage) Save(ctx context.Context, table string, entries
 
 func TestAsyncStorage_CloseWithoutADeadlineDrainsUnbounded(t *testing.T) {
     delegate := &releasedStorage{entered: make(chan struct{}), released: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "slow"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "slow"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -431,9 +499,9 @@ func (instance *settlingAtTheDrainContext) Done() <-chan struct{} {
 
 func TestAsyncStorage_CloseAnswersNilWhenTheLastSaveSettledBeforeTheDrainTimer(t *testing.T) {
     delegate := &releasedStorage{entered: make(chan struct{}), released: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "settles"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "settles"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -481,9 +549,9 @@ func TestAsyncStorage_SaveWithABoundDatabaseGoesThroughTheDelegateSynchronously(
     installDefaultAsyncStorageLogger(t)
 
     delegate := &ridingRecordingStorage{recordingStorage: newRecordingStorage(), rides: true}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("unbound save: %v", saveErr)
     }
 
@@ -491,7 +559,7 @@ func TestAsyncStorage_SaveWithABoundDatabaseGoesThroughTheDelegateSynchronously(
 
     boundCtx := WithDatabase(context.Background(), newTestDatabase())
 
-    if saveErr := storage.Save(boundCtx, "melody_audit", []Entry{Entry{Entity: "bound"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(boundCtx), "melody_audit", []Entry{Entry{Entity: "bound"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("bound save: %v", saveErr)
     }
 
@@ -522,9 +590,9 @@ func TestAsyncStorage_ABoundSaveRidesItsDelegatesTransactionBehindAnotherDatabas
     businessDatabase := newTestDatabase()
 
     delegate := &originRidingRecordingStorage{recordingStorage: newRecordingStorage(), origin: auditDatabase}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("unbound save: %v", saveErr)
     }
 
@@ -532,7 +600,7 @@ func TestAsyncStorage_ABoundSaveRidesItsDelegatesTransactionBehindAnotherDatabas
 
     nestedContext := withTransactionForDatabase(withTransactionForDatabase(context.Background(), auditDatabase, auditDatabase), businessDatabase, businessDatabase)
 
-    if saveErr := storage.Save(nestedContext, "melody_audit", []Entry{Entry{Entity: "bound"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(nestedContext), "melody_audit", []Entry{Entry{Entity: "bound"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("bound save: %v", saveErr)
     }
 
@@ -551,15 +619,15 @@ func TestAsyncStorage_OverflowAttemptsEveryEntryAndCountsEachRefusal(t *testing.
     delegate := newRecordingStorage()
     logger := &capturingLogger{}
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save blocking: %v", saveErr)
     }
 
     <-delegate.entered
 
-    saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-1", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-2", Operation: "insert"}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-1", Operation: "insert"}, Entry{Entity: "user", EntityId: "dropped-2", Operation: "insert"}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected ErrAsyncStorageQueueFull, got: %v", saveErr)
     }
@@ -587,19 +655,19 @@ func TestAsyncStorage_DeadLettersThroughTheDefaultLoggerWhenNoneIsInstalled(t *t
     journal := installDefaultAsyncStorageLogger(t)
 
     delegate := newRecordingStorage()
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1)})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "blocking", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save blocking: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "buffered", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save buffered: %v", saveErr)
     }
 
-    _ = storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "dropped", Operation: "insert"}})
+    _ = storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "dropped", Operation: "insert"}}, SaveOptions{})
 
     if 1 != journal.count() {
         t.Fatalf("expected the overflow dead-lettered through the default logger, got %d records", journal.count())
@@ -615,9 +683,9 @@ func TestAsyncStorage_DeadLettersThroughTheDefaultLoggerWhenNoneIsInstalled(t *t
 func TestAsyncStorage_FailedDelegateDeadLettersThroughTheDefaultLogger(t *testing.T) {
     journal := installDefaultAsyncStorageLogger(t)
 
-    storage := NewAsyncStorage(&failingStorage{saveErr: exception.NewError("backend down", nil, nil)}, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(&failingStorage{saveErr: exception.NewError("backend down", nil, nil)}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "1", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -635,15 +703,15 @@ func TestAsyncStorage_CloseAbandonsADelegateThatIgnoresTheCancellationAfterASeco
     delegate := newContextIgnoringStorage()
     defer close(delegate.release)
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("first save: %v", saveErr)
     }
 
     <-delegate.entered
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "queued"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "queued"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("second save: %v", saveErr)
     }
 
@@ -673,9 +741,9 @@ func TestAsyncStorage_CloseAbandonsAFileStorageParkedOnAFifo(t *testing.T) {
         t.Fatalf("mkfifo: %v", mkfifoErr)
     }
 
-    storage := NewAsyncStorage(NewFileStorage(fifo, FileStorageConfig{}), AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(NewFileStorage(fifo, FileStorageConfig{}), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -690,7 +758,7 @@ func TestAsyncStorage_CloseAbandonsAFileStorageParkedOnAFifo(t *testing.T) {
 }
 
 func TestAsyncStorage_CloseGracesWithin_SplitsTheCallersDeadlineInTwo(t *testing.T) {
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     if _, _, bounded := storage.closeGracesWithin(context.Background()); true == bounded {
@@ -724,7 +792,7 @@ func TestAsyncStorage_CloseGracesWithin_SplitsTheCallersDeadlineInTwo(t *testing
 }
 
 func TestAsyncStorage_CloseGracesWithin_ADeclaredBudgetIsSplitWithoutACap(t *testing.T) {
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     generousContext, cancelGenerous := context.WithTimeout(context.Background(), time.Hour)
@@ -737,7 +805,7 @@ func TestAsyncStorage_CloseGracesWithin_ADeclaredBudgetIsSplitWithoutACap(t *tes
 }
 
 func TestAsyncStorage_CloseGracesWithin_ACancelledContextWithoutADeadlineDoesNotWait(t *testing.T) {
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     cancelledContext, cancel := context.WithCancel(context.Background())
@@ -754,7 +822,7 @@ func TestAsyncStorage_CloseGracesWithin_ACancelledContextWithoutADeadlineDoesNot
 }
 
 func TestAsyncStorage_CloseWithASpentDeadlineOverAnEmptyQueueReportsNothing(t *testing.T) {
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
     spentContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
     defer cancel()
@@ -766,9 +834,9 @@ func TestAsyncStorage_CloseWithASpentDeadlineOverAnEmptyQueueReportsNothing(t *t
 
 func TestAsyncStorage_CloseWithASpentDeadlineOverAWedgedSaveStillReports(t *testing.T) {
     ignoring := newContextIgnoringStorage()
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the entry was not queued, so nothing below measures a wedged save: %v", saveErr)
     }
 
@@ -804,9 +872,9 @@ func TestAsyncStorage_CloseWithASpentDeadlineOverAWedgedSaveStillReports(t *test
 
 func TestAsyncStorage_CloseWithACancelledContextOverAWedgedSaveIsTheCallersWithdrawal(t *testing.T) {
     ignoring := newContextIgnoringStorage()
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the entry was not queued, so nothing below measures a wedged save: %v", saveErr)
     }
 
@@ -832,7 +900,7 @@ func TestAsyncStorage_CloseWithACancelledContextOverAWedgedSaveIsTheCallersWithd
 }
 
 func TestAsyncStorage_CloseWithACancelledContextWithoutADeadlineOverAnEmptyQueueReportsNothing(t *testing.T) {
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
     cancelledContext, cancel := context.WithCancel(context.Background())
     cancel()
@@ -850,12 +918,12 @@ func TestAsyncStorage_CloseWithASpentDeadlineAfterTheEntriesWereStoredReportsNot
     delegate := newRecordingStorage()
     close(delegate.release)
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(16)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(16)})
 
     const entryCount = 5
 
     for index := 0; index < entryCount; index = index + 1 {
-        if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "order", EntityId: strconv.Itoa(index), Operation: "insert"}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "order", EntityId: strconv.Itoa(index), Operation: "insert"}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("save %d: %v", index, saveErr)
         }
     }
@@ -891,7 +959,9 @@ type contextHonouringStorage struct {
     once    sync.Once
 }
 
-func (instance *contextHonouringStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *contextHonouringStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    ctx := runtimeInstance.Context()
+
     instance.once.Do(func() {
         close(instance.entered)
     })
@@ -906,9 +976,9 @@ func (instance *contextHonouringStorage) Save(ctx context.Context, table string,
 
 func TestAsyncStorage_CloseWithASpentDeadlineOverAnHonouringSaveDoesNotClaimItWasIgnored(t *testing.T) {
     honouring := &contextHonouringStorage{entered: make(chan struct{}), release: make(chan struct{})}
-    storage := NewAsyncStorage(honouring, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(honouring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the entry was not queued: %v", saveErr)
     }
 
@@ -944,7 +1014,7 @@ type slowRecordingStorage struct {
     saved int
 }
 
-func (instance *slowRecordingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *slowRecordingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     time.Sleep(instance.delay)
 
     instance.mutex.Lock()
@@ -957,10 +1027,10 @@ func (instance *slowRecordingStorage) Save(ctx context.Context, table string, en
 
 func TestAsyncStorage_CloseWithContext_ASecondCloserLeavesTheFirstClosersDrainAlone(t *testing.T) {
     delegate := &slowRecordingStorage{delay: 20 * time.Millisecond}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(8)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(8)})
 
     for index := 0; index < 3; index = index + 1 {
-        if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("unexpected save error: %v", saveErr)
         }
     }
@@ -1017,7 +1087,7 @@ func TestAsyncStorage_CloseWithContext_ASecondCloserLeavesTheFirstClosersDrainAl
 }
 
 func TestAsyncStorage_CloseGraces_ABudgetBelowTheFloorIsNoGrace(t *testing.T) {
-    storage := NewAsyncStorage(&recordingStorage{entered: make(chan struct{}), release: make(chan struct{})}, AsyncStorageConfig{BufferSize: bound.Of(8)})
+    storage := NewAsyncStorage(&recordingStorage{entered: make(chan struct{}), release: make(chan struct{})}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(8)})
     defer func() { _ = storage.CloseWithContext(context.Background()) }()
 
     shortContext, cancelShort := context.WithTimeout(context.Background(), 500*time.Microsecond)
@@ -1070,13 +1140,13 @@ func TestAsyncStorage_TheRefusalNamesTheJournalTheEntryWasDeadLetteredThrough(t 
     close(delegate.release)
 
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), Logger: logger})
 
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
     }
 
-    saveErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "user", EntityId: "late", Operation: "insert"}}, SaveOptions{})
 
     if 1 != logger.count() {
         t.Fatalf("expected the record to land in the configured logger, got %d", logger.count())
@@ -1109,9 +1179,9 @@ func TestAsyncStorage_TheRefusalNamesEachEntryItDropped(t *testing.T) {
     ignoring := newContextIgnoringStorage()
     defer close(ignoring.release)
 
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(1)})
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand", Operation: OperationInsert}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the first entry was not queued: %v", saveErr)
     }
 
@@ -1121,11 +1191,11 @@ func TestAsyncStorage_TheRefusalNamesEachEntryItDropped(t *testing.T) {
         t.Fatalf("the delegate was never reached; the queue cannot be filled behind a parked save")
     }
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "queued", Operation: OperationInsert}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "queued", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the second entry did not fill the queue: %v", saveErr)
     }
 
-    saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "third", Operation: OperationUpdate}, Entry{Entity: "invoice", EntityId: "fourth", Operation: OperationDelete}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "third", Operation: OperationUpdate}, Entry{Entity: "invoice", EntityId: "fourth", Operation: OperationDelete}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected the full queue to refuse, got %v", saveErr)
     }
@@ -1143,12 +1213,12 @@ func TestAsyncStorage_TheRefusalNamesEachEntryItDropped(t *testing.T) {
 func TestAsyncStorage_TheRefusalAfterCloseNamesEachEntryItDropped(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
-    storage := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
     if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
     }
 
-    saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "late", Operation: OperationDelete}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "late", Operation: OperationDelete}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageClosed) {
         t.Fatalf("expected the closed storage to refuse, got %v", saveErr)
     }
@@ -1182,8 +1252,8 @@ func TestAsyncStorage_CloseWithContext_ACancellationDuringTheDrainEndsIt(t *test
     ignoring := newContextIgnoringStorage()
     defer close(ignoring.release)
 
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(4)})
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}); nil != saveErr {
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the entry was not queued: %v", saveErr)
     }
 
@@ -1226,8 +1296,8 @@ func TestAsyncStorage_CloseWithContext_ACancellationDuringTheCancellationGraceEn
     ignoring := newContextIgnoringStorage()
     defer close(ignoring.release)
 
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(4)})
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}); nil != saveErr {
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "1"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the entry was not queued: %v", saveErr)
     }
 
@@ -1256,9 +1326,9 @@ func TestAsyncStorage_CloseCountsWhatTheDelegateStoredAfterTheCancellation(t *te
     installDefaultAsyncStorageLogger(t)
 
     ignoring := newContextIgnoringStorage()
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the first entry was not queued: %v", saveErr)
     }
 
@@ -1268,7 +1338,7 @@ func TestAsyncStorage_CloseCountsWhatTheDelegateStoredAfterTheCancellation(t *te
         t.Fatalf("the delegate was never reached")
     }
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "queued"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "queued"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the second entry was not queued: %v", saveErr)
     }
 
@@ -1298,7 +1368,9 @@ type firstSaveHonouringStorage struct {
     calls   atomic.Int64
 }
 
-func (instance *firstSaveHonouringStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *firstSaveHonouringStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    ctx := runtimeInstance.Context()
+
     instance.once.Do(func() {
         close(instance.entered)
     })
@@ -1315,9 +1387,9 @@ func (instance *firstSaveHonouringStorage) Save(ctx context.Context, table strin
 func TestAsyncStorage_CloseCountsTheDeadLetteredAndTheStoredApart(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
     delegate := &firstSaveHonouringStorage{entered: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the first entry was not queued: %v", saveErr)
     }
 
@@ -1327,7 +1399,7 @@ func TestAsyncStorage_CloseCountsTheDeadLetteredAndTheStoredApart(t *testing.T) 
         t.Fatalf("the delegate was never reached")
     }
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "queued"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "queued"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the second entry was not queued: %v", saveErr)
     }
 
@@ -1348,9 +1420,9 @@ func TestAsyncStorage_TheRefusalCarriesTheIndexOfEachTwinItRefused(t *testing.T)
     ignoring := newContextIgnoringStorage()
     defer close(ignoring.release)
 
-    storage := NewAsyncStorage(ignoring, AsyncStorageConfig{BufferSize: bound.Of(1)})
+    storage := NewAsyncStorage(ignoring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1)})
 
-    if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand", Operation: OperationInsert}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "in-hand", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("the first entry was not queued: %v", saveErr)
     }
 
@@ -1360,7 +1432,7 @@ func TestAsyncStorage_TheRefusalCarriesTheIndexOfEachTwinItRefused(t *testing.T)
         t.Fatalf("the delegate was never reached; the queue cannot be filled behind a parked save")
     }
 
-    saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}, Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}, Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}})
+    saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}, Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}, Entry{Entity: "order", EntityId: "twin", Operation: OperationUpdate}}, SaveOptions{})
     if false == errors.Is(saveErr, ErrAsyncStorageQueueFull) {
         t.Fatalf("expected the full queue to refuse, got %v", saveErr)
     }
@@ -1370,12 +1442,12 @@ func TestAsyncStorage_TheRefusalCarriesTheIndexOfEachTwinItRefused(t *testing.T)
         t.Fatalf("expected the second and the third twin refused under their positions, got %v", refused)
     }
 
-    storageClosed := NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storageClosed := NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
     if closeErr := storageClosed.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)
     }
 
-    afterClose := refusedIdentities(t, storageClosed.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "twin", Operation: OperationDelete}, Entry{Entity: "order", EntityId: "twin", Operation: OperationDelete}}))
+    afterClose := refusedIdentities(t, storageClosed.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "twin", Operation: OperationDelete}, Entry{Entity: "order", EntityId: "twin", Operation: OperationDelete}}, SaveOptions{}))
     if 2 != len(afterClose) || 0 != afterClose[0]["index"] || 1 != afterClose[1]["index"] {
         t.Fatalf("expected the closed storage to name both twins under their positions, got %v", afterClose)
     }
@@ -1384,10 +1456,10 @@ func TestAsyncStorage_TheRefusalCarriesTheIndexOfEachTwinItRefused(t *testing.T)
 func TestAsyncStorage_TheCloseReadsTheCountersInOneSnapshotWhileTheWorkerSettlesThem(t *testing.T) {
     installDefaultAsyncStorageLogger(t)
 
-    storage := NewAsyncStorage(&failingStorage{saveErr: errors.New("save refused")}, AsyncStorageConfig{BufferSize: bound.Of(4096)})
+    storage := NewAsyncStorage(&failingStorage{saveErr: errors.New("save refused")}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4096)})
 
     for index := 0; index < 2000; index++ {
-        if saveErr := storage.Save(context.Background(), "audit", []Entry{Entry{Entity: "order", EntityId: "racing", Operation: OperationInsert}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: "racing", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("entry %d was not queued: %v", index, saveErr)
         }
     }
@@ -1427,7 +1499,7 @@ type panicOnceStorage struct {
     saved      []Entry
 }
 
-func (instance *panicOnceStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *panicOnceStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     instance.mutex.Lock()
     instance.calls++
     call := instance.calls
@@ -1464,10 +1536,10 @@ func (instance *panicOnceStorage) savedEntities() []string {
 func TestAsyncStorage_WorkerSurvivesAPanicWhoseUnwrapPanics(t *testing.T) {
     delegate := &panicOnceStorage{panicValue: unwrapPanickingSaveError{}}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
     for _, entity := range []string{"first", "second"} {
-        if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: entity}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("save %s: %v", entity, saveErr)
         }
     }
@@ -1503,10 +1575,10 @@ func (messagePanickingSaveError) Error() string {
 func TestAsyncStorage_WorkerSurvivesAPanicWhoseMessagePanicsBehindAJsonJournal(t *testing.T) {
     journal := &strings.Builder{}
     delegate := &panicOnceStorage{panicValue: messagePanickingSaveError{}}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: melodylogging.NewJsonLogger(&lockedJournal{builder: journal}, melodylogging.JsonLoggerConfig{MinLevel: loggingcontract.LevelInfo})})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: melodylogging.NewJsonLogger(&lockedJournal{builder: journal}, melodylogging.JsonLoggerConfig{MinLevel: loggingcontract.LevelInfo})})
 
     for _, entity := range []string{"first", "second"} {
-        if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: entity}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("save %s: %v", entity, saveErr)
         }
     }
@@ -1539,10 +1611,10 @@ func (instance *lockedJournal) Write(payload []byte) (int, error) {
 func TestAsyncStorage_DeadLettersAReturnedErrorWhoseUnwrapPanicsUnderItsOwnMessage(t *testing.T) {
     delegate := &panicOnceStorage{returnErr: unwrapPanickingSaveError{}}
     logger := &capturingLogger{}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1), Logger: logger})
 
     for _, entity := range []string{"first", "second"} {
-        if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: entity}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: entity}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("save %s: %v", entity, saveErr)
         }
     }
@@ -1579,7 +1651,7 @@ func TestAsyncStorage_ADeadLetterLoggerOnAClosedStorageCanReenterClose(t *testin
     close(delegate.release)
     var storage *AsyncStorage
     logger := &reenteringLogger{capturingLogger: &capturingLogger{}, onError: func() { _ = storage.CloseWithContext(t.Context()) }}
-    storage = NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage = NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
     closeErr := storage.CloseWithContext(t.Context())
     if nil != closeErr {
         t.Fatalf("close: %v", closeErr)
@@ -1587,7 +1659,7 @@ func TestAsyncStorage_ADeadLetterLoggerOnAClosedStorageCanReenterClose(t *testin
 
     done := make(chan error, 1)
     go func() {
-        done <- storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "late"}})
+        done <- storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "late"}}, SaveOptions{})
     }()
 
     select {
@@ -1611,9 +1683,9 @@ func TestAsyncStorage_ADeadLetterLoggerOnAFullQueueCanCloseAndDrain(t *testing.T
         unblock()
         _ = storage.CloseWithContext(t.Context())
     }}
-    storage = NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
+    storage = NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(1), Logger: logger})
 
-    firstErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "in flight"}})
+    firstErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "in flight"}}, SaveOptions{})
     if nil != firstErr {
         t.Fatalf("first save: %v", firstErr)
     }
@@ -1622,14 +1694,14 @@ func TestAsyncStorage_ADeadLetterLoggerOnAFullQueueCanCloseAndDrain(t *testing.T
     case <-time.After(2 * time.Second):
         t.Fatalf("expected the delegate to receive the first entry")
     }
-    secondErr := storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "queued"}})
+    secondErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "queued"}}, SaveOptions{})
     if nil != secondErr {
         t.Fatalf("second save: %v", secondErr)
     }
 
     done := make(chan error, 1)
     go func() {
-        done <- storage.Save(context.Background(), DefaultTable, []Entry{Entry{Entity: "refused"}})
+        done <- storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{Entry{Entity: "refused"}}, SaveOptions{})
     }()
 
     select {
@@ -1647,9 +1719,9 @@ func TestAsyncStorage_AWedgedSaveUnderADeadlineIsReportedAbandonedNotCancelled(t
 
     for round := range 40 {
         delegate := newContextIgnoringStorage()
-        storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+        storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-        if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("round %d: save: %v", round, saveErr)
         }
 
@@ -1671,9 +1743,9 @@ func TestAsyncStorage_ACallerCancellingDuringTheCloseIsReportedAsCancelling(t *t
 
     delegate := newContextIgnoringStorage()
     defer close(delegate.release)
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -1694,15 +1766,15 @@ func TestAsyncStorage_ABoundSaveOverADelegateThatCannotRideItIsQueued(t *testing
 
     for _, delegate := range []Storage{newRecordingStorage(), &ridingRecordingStorage{recordingStorage: newRecordingStorage(), rides: false}} {
         recording := recordingStorageOf(delegate)
-        storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+        storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-        if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("unbound save: %v", saveErr)
         }
 
         <-recording.entered
 
-        if saveErr := storage.Save(WithDatabase(context.Background(), newTestDatabase()), "melody_audit", []Entry{Entry{Entity: "bound"}}); nil != saveErr {
+        if saveErr := storage.Save(auditTestRuntime(WithDatabase(context.Background(), newTestDatabase())), "melody_audit", []Entry{Entry{Entity: "bound"}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("bound save: %v", saveErr)
         }
 
@@ -1722,8 +1794,8 @@ type forwardingStorage struct {
     inner Storage
 }
 
-func (instance *forwardingStorage) Save(ctx context.Context, table string, entries []Entry) error {
-    return instance.inner.Save(ctx, table, entries)
+func (instance *forwardingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
+    return instance.inner.Save(runtimeInstance, table, entries, options)
 }
 
 func (instance *forwardingStorage) RidesTransactionOf(origin *bun.DB) bool {
@@ -1736,15 +1808,15 @@ func TestAsyncStorage_ABoundSaveOverADecoratorThatForwardsTheRiderQuestionRidesT
     installDefaultAsyncStorageLogger(t)
 
     inner := &ridingRecordingStorage{recordingStorage: newRecordingStorage(), rides: true}
-    storage := NewAsyncStorage(&forwardingStorage{inner: inner}, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(&forwardingStorage{inner: inner}, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedges-the-worker"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("unbound save: %v", saveErr)
     }
 
     <-inner.entered
 
-    if saveErr := storage.Save(WithDatabase(context.Background(), newTestDatabase()), "melody_audit", []Entry{Entry{Entity: "bound"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(WithDatabase(context.Background(), newTestDatabase())), "melody_audit", []Entry{Entry{Entity: "bound"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("bound save: %v", saveErr)
     }
 
@@ -1822,8 +1894,8 @@ func closeWedgedStorageUnder(t *testing.T, buildCloseContext func() context.Cont
         close(delegate.release)
     })
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(2)})
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{Entry{Entity: "wedged"}}); nil != saveErr {
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(2)})
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{Entry{Entity: "wedged"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -1940,7 +2012,7 @@ type batchRecordingStorage struct {
     tables  []string
 }
 
-func (instance *batchRecordingStorage) Save(ctx context.Context, table string, entries []Entry) error {
+func (instance *batchRecordingStorage) Save(runtimeInstance containercontract.Runtime, table string, entries []Entry, options SaveOptions) error {
     instance.mutex.Lock()
     first := 0 == len(instance.calls)
     instance.calls = append(instance.calls, append([]Entry{}, entries...))
@@ -1957,18 +2029,18 @@ func (instance *batchRecordingStorage) Save(ctx context.Context, table string, e
 
 func TestAsyncStorage_TheWorkerSavesWhatTheQueueHoldsInOneBatchPerTable(t *testing.T) {
     delegate := &batchRecordingStorage{entered: make(chan struct{}), release: make(chan struct{})}
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(16), BatchSize: bound.Of(3), Logger: &fakeLogger{}})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(16), BatchSize: bound.Of(3), Logger: &fakeLogger{}})
 
-    if saveErr := storage.Save(context.Background(), "melody_audit", []Entry{{Entity: "first"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{{Entity: "first"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
     <-delegate.entered
 
     queued := []Entry{{Entity: "a"}, {Entity: "b"}, {Entity: "c"}, {Entity: "d"}}
-    if saveErr := storage.Save(context.Background(), "melody_audit", queued); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", queued, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
-    if saveErr := storage.Save(context.Background(), "other_audit", []Entry{{Entity: "e"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "other_audit", []Entry{{Entity: "e"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -1998,15 +2070,15 @@ func TestNewAsyncStorage_RefusesABatchSizeOutsideItsRuleNamingTheField(t *testin
         }
     }()
 
-    NewAsyncStorage(newRecordingStorage(), AsyncStorageConfig{BatchSize: bound.Of(0)})
+    NewAsyncStorage(newRecordingStorage(), auditTestContainer(), AsyncStorageConfig{BatchSize: bound.Of(0)})
 }
 
 func TestAsyncStorage_ANilCloseContextMeansNoDeadline(t *testing.T) {
     delegate := newRecordingStorage()
     close(delegate.release)
 
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -2019,7 +2091,7 @@ func TestAsyncStorage_ANilCloseContextMeansNoDeadline(t *testing.T) {
         t.Fatalf("expected the entry drained, got %d", delegate.count())
     }
 
-    owner := NewRecorder(NewAsyncStorage(newReleasedRecordingStorage(), AsyncStorageConfig{}), RecorderConfig{OwnsStorage: true})
+    owner := NewRecorder(NewAsyncStorage(newReleasedRecordingStorage(), auditTestContainer(), AsyncStorageConfig{}), RecorderConfig{OwnsStorage: true})
     //nolint:staticcheck // the nil context is the case under test
     if closeErr := owner.CloseWithContext(nil); nil != closeErr {
         t.Fatalf("expected the recorder to close its storage without a deadline, got %v", closeErr)
@@ -2028,9 +2100,9 @@ func TestAsyncStorage_ANilCloseContextMeansNoDeadline(t *testing.T) {
 
 func TestAsyncStorage_ASecondCloseWaitsForTheFirstClosesAnswer(t *testing.T) {
     delegate := newRecordingStorage()
-    storage := NewAsyncStorage(delegate, AsyncStorageConfig{BufferSize: bound.Of(4)})
+    storage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4)})
 
-    if saveErr := storage.Save(context.Background(), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), DefaultTable, []Entry{{Entity: "user", EntityId: "1", Operation: "insert"}}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
     <-delegate.entered

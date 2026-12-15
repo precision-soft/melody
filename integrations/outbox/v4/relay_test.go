@@ -306,7 +306,7 @@ type markSentFailingRepository struct {
     fakeRepository
 }
 
-func (instance *markSentFailingRepository) MarkSent(_ containercontract.Runtime, _ int64, _ string) error {
+func (instance *markSentFailingRepository) MarkSent(_ containercontract.Runtime, _ int64, _ string, _ MarkSentOptions) error {
     return errors.New("mark sent failed")
 }
 
@@ -536,10 +536,10 @@ type cancellingRepository struct {
     cancel context.CancelFunc
 }
 
-func (instance *cancellingRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *cancellingRepository) ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
     instance.cancel()
 
-    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, limit, visibility, options)
+    return instance.fakeRepository.ClaimDueMessages(runtimeInstance, options)
 }
 
 func TestRelay_ReleasesLeaseOnAContextThatOutlivesCancellation(t *testing.T) {
@@ -914,10 +914,10 @@ type contextRecordingRepository struct {
     markSentContextErr error
 }
 
-func (instance *contextRecordingRepository) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error {
+func (instance *contextRecordingRepository) MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkSentOptions) error {
     instance.markSentContextErr = runtimeInstance.Context().Err()
 
-    return instance.fakeRepository.MarkSent(runtimeInstance, id, claimToken)
+    return instance.fakeRepository.MarkSent(runtimeInstance, id, claimToken, options)
 }
 
 type cancellingTransport struct {
@@ -1133,12 +1133,12 @@ type recordRefusingRepository struct {
     refusedId int64
 }
 
-func (instance *recordRefusingRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
+func (instance *recordRefusingRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
     if id == instance.refusedId {
         return 0, false, errors.New("database unreachable")
     }
 
-    return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken)
+    return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)
 }
 
 type cancellingRescheduleRepository struct {
@@ -1147,12 +1147,12 @@ type cancellingRescheduleRepository struct {
     cancel     context.CancelFunc
 }
 
-func (instance *cancellingRescheduleRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error {
+func (instance *cancellingRescheduleRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error {
     if id == instance.cancelAtId {
         instance.cancel()
     }
 
-    return instance.fakeRepository.Reschedule(runtimeInstance, id, attempts, availableAt, lastError, claimToken)
+    return instance.fakeRepository.Reschedule(runtimeInstance, id, claimToken, options)
 }
 
 type rescheduleRefusingRepository struct {
@@ -1160,14 +1160,14 @@ type rescheduleRefusingRepository struct {
     refusedId int64
 }
 
-func (instance *rescheduleRefusingRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error {
+func (instance *rescheduleRefusingRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error {
     if id == instance.refusedId {
         instance.calls = append(instance.calls, repoCall{kind: "refused", id: id})
 
         return errors.New("database unreachable")
     }
 
-    return instance.fakeRepository.Reschedule(runtimeInstance, id, attempts, availableAt, lastError, claimToken)
+    return instance.fakeRepository.Reschedule(runtimeInstance, id, claimToken, options)
 }
 
 func TestRelay_AFailedHoldWriteEndsTheRun(t *testing.T) {
@@ -1279,7 +1279,7 @@ type deadlineRecordingRepository struct {
     deadlines []time.Duration
 }
 
-func (instance *deadlineRecordingRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error {
+func (instance *deadlineRecordingRepository) Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error {
     deadline, hasDeadline := runtimeInstance.Context().Deadline()
     if false == hasDeadline {
         instance.deadlines = append(instance.deadlines, -1)
@@ -1287,7 +1287,7 @@ func (instance *deadlineRecordingRepository) Reschedule(runtimeInstance containe
         instance.deadlines = append(instance.deadlines, time.Until(deadline))
     }
 
-    return instance.fakeRepository.Reschedule(runtimeInstance, id, attempts, availableAt, lastError, claimToken)
+    return instance.fakeRepository.Reschedule(runtimeInstance, id, claimToken, options)
 }
 
 func TestRelay_ReleasesTheLeaseWithNoDeadlineOfItsOwn(t *testing.T) {
@@ -1757,12 +1757,12 @@ type contextCheckingRecordRepository struct {
     cancellingRepository
 }
 
-func (instance *contextCheckingRecordRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (int, bool, error) {
+func (instance *contextCheckingRecordRepository) RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (int, bool, error) {
     if contextErr := runtimeInstance.Context().Err(); nil != contextErr {
         return 0, false, contextErr
     }
 
-    return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken)
+    return instance.fakeRepository.RecordDeliveryAttempt(runtimeInstance, id, claimToken, options)
 }
 
 func TestRelay_ARunCancelledAfterItsClaimStillRecordsTheFirstRowsDeliveryAttempt(t *testing.T) {
@@ -2509,7 +2509,7 @@ func TestRelay_TwoRelaysDrainingOpenOverTheStoreNeverSendARowTwiceOnEitherDialec
             }
 
             for id := 1; id <= 200; id++ {
-                if enqueueErr := store.Enqueue(ctx, database, fmt.Sprintf("row-%d", id), EnqueueOptions{}); nil != enqueueErr {
+                if enqueueErr := store.Enqueue(outboxTestRuntime(ctx), database, fmt.Sprintf("row-%d", id), EnqueueOptions{}); nil != enqueueErr {
                     t.Fatalf("enqueue: %v", enqueueErr)
                 }
             }
@@ -2650,7 +2650,7 @@ type markSentLostClaimRepository struct {
     fakeRepository
 }
 
-func (instance *markSentLostClaimRepository) MarkSent(_ containercontract.Runtime, id int64, _ string) error {
+func (instance *markSentLostClaimRepository) MarkSent(_ containercontract.Runtime, id int64, _ string, _ MarkSentOptions) error {
     instance.calls = append(instance.calls, repoCall{kind: "sent", id: id})
 
     return exception.NewError(ErrClaimLost.Error(), nil, ErrClaimLost)

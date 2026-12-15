@@ -3,6 +3,8 @@ package config
 import (
     "fmt"
 
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+
     "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
@@ -96,7 +98,7 @@ type firewallDeclaration struct {
     config      FirewallConfig
 }
 
-type Configuration struct {
+type declaredConfiguration struct {
     global    GlobalConfig
     firewalls []firewallDeclaration
 }
@@ -105,7 +107,7 @@ type Builder struct {
     globalConfigured bool
     global           GlobalConfig
     firewalls        []firewallDeclaration
-    bootWarnings     []BootWarning
+    bootWarnings     []applicationcontract.BootWarning
 }
 
 func NewBuilder() *Builder {
@@ -196,9 +198,10 @@ func (instance *Builder) AddFirewall(
     return instance
 }
 
-func (instance *Builder) BuildAndCompile() *security.CompiledConfiguration {
-    compiled, err := Compile(
-        Configuration{
+/* MustBuild compiles the declaration and records its boot warnings; a declaration the compile refuses panics with the refusal. */
+func (instance *Builder) MustBuild() *security.CompiledConfiguration {
+    compiled, err := compileConfiguration(
+        declaredConfiguration{
             global:    instance.global,
             firewalls: instance.firewalls,
         },
@@ -212,9 +215,9 @@ func (instance *Builder) BuildAndCompile() *security.CompiledConfiguration {
     return compiled
 }
 
-/* BootWarnings answers the hazards the last BuildAndCompile found in the declaration, each one a configuration the framework admits and does not refuse; the application writes them into the configured journal once, at the boot of an http process or a command */
-func (instance *Builder) BootWarnings() []BootWarning {
-    return append([]BootWarning{}, instance.bootWarnings...)
+/* BootWarnings answers the hazards the last MustBuild found in the declaration, each one a configuration the framework admits and does not refuse; the application writes them into the configured journal once, at the boot of an http process or a command */
+func (instance *Builder) BootWarnings() []applicationcontract.BootWarning {
+    return append([]applicationcontract.BootWarning{}, instance.bootWarnings...)
 }
 
 func validateGlobalUnavailableRetryAfter(global GlobalConfig) error {

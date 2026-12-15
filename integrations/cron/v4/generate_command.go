@@ -755,7 +755,7 @@ func isHeartbeatAutoEnabled(configuration configcontract.Configuration) (bool, e
         return false, nil
     }
 
-    enabled, parameterBoolErr := melodyconfig.ParameterSwitch(parameter, KeyHeartbeatEnabled)
+    enabled, parameterBoolErr := melodyconfig.ParameterSwitch(parameter, HeartbeatEnabledKey)
     if nil != parameterBoolErr {
         return false, exception.NewError(
             "cron: the heartbeat opt-in parameter does not hold a boolean",

@@ -173,7 +173,7 @@ func TestRegisterTokenStoreService_TheContainerClockFillsOnlyAnAbsentConfigClock
 
         NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), TokenStore: &testCase.config}).RegisterServices(&containerRegistrar{target: serviceContainer})
 
-        store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore)
+        store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore)
         if testCase.expected != store.clock {
             t.Fatalf("%s: expected the store's clock to be %v, got %v", name, testCase.expected, store.clock)
         }
@@ -181,7 +181,7 @@ func TestRegisterTokenStoreService_TheContainerClockFillsOnlyAnAbsentConfigClock
 }
 
 func TestRegisterTokenStoreService_HandsTheConfigToTheStore(t *testing.T) {
-    config := TokenStoreConfig{Prefix: "app:token", ScanCount: bound.Of(64), CallTimeout: bound.Of(750 * time.Millisecond), MaximumClockSkew: bound.Of(time.Second)}
+    config := TokenStoreConfig{KeyPrefix: "app:token", ScanCount: bound.Of(64), CallTimeout: bound.Of(750 * time.Millisecond), MaximumClockSkew: bound.Of(time.Second)}
 
     for name, register := range map[string]func(serviceContainer containercontract.Container){
         "door": func(serviceContainer containercontract.Container) {
@@ -196,7 +196,7 @@ func TestRegisterTokenStoreService_HandsTheConfigToTheStore(t *testing.T) {
         serviceContainer := container.NewContainer(container.ContainerConfig{})
         register(serviceContainer)
 
-        store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore)
+        store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore)
         if "app:token" != store.prefix || 64 != store.scanCount || 750*time.Millisecond != store.callTimeout || time.Second != store.maximumClockSkew {
             t.Fatalf("%s: expected the config on the registered store, got prefix %q, scan %d, timeout %s, skew %s", name, store.prefix, store.scanCount, store.callTimeout, store.maximumClockSkew)
         }
@@ -206,7 +206,7 @@ func TestRegisterTokenStoreService_HandsTheConfigToTheStore(t *testing.T) {
 func TestRegisterServices_TheRegisteredLockerAndTokenStoreDeriveTheirNamesFromTheConnection(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     shopConnection := func(resolver containercontract.Resolver) (*Connection, error) {
-        return NewConnection(fakeClient{}, "shop"), nil
+        return NewConnection(fakeClient{}, "shop", ConnectionConfig{}), nil
     }
 
     NewModule(ModuleConfig{Connection: shopConnection, Locker: &LockerConfig{}, TokenStore: &TokenStoreConfig{}}).RegisterServices(&containerRegistrar{target: serviceContainer})
@@ -216,7 +216,7 @@ func TestRegisterServices_TheRegisteredLockerAndTokenStoreDeriveTheirNamesFromTh
         t.Fatalf("expected the registered locker to key shop:lock:x, got %q", key)
     }
 
-    if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore); "shop:token" != store.prefix {
+    if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore); "shop:token" != store.prefix {
         t.Fatalf("expected the registered token store under shop:token, got %q", store.prefix)
     }
 }
@@ -235,7 +235,7 @@ func TestClientMustFromRuntime_AnswersTheSiblingsInstanceThroughTheRuntimesScope
     container.MustRegister[*Connection](serviceContainer, ServiceConnection, func(resolver containercontract.Resolver) (*Connection, error) {
         seen = resolver.Runtime().Context().Value(twinContextKey{})
 
-        return NewConnection(first, "melody"), nil
+        return NewConnection(first, "melody", ConnectionConfig{}), nil
     }, containercontract.RegisterOptions{})
 
     runtimeInstance := runtime.NewRequest(context.WithValue(t.Context(), twinContextKey{}, "the caller's"), serviceContainer.NewScope())
@@ -248,7 +248,7 @@ func TestClientMustFromRuntime_AnswersTheSiblingsInstanceThroughTheRuntimesScope
     }
 
     overridden := serviceContainer.NewScope()
-    overridden.MustOverrideProtectedInstance(ServiceConnection, NewConnection(second, "melody"), containercontract.OverrideOptions{})
+    overridden.MustOverrideProtectedInstance(ServiceConnection, NewConnection(second, "melody", ConnectionConfig{}), containercontract.OverrideOptions{})
 
     if second != ClientMustFromRuntime(runtime.NewRun(t.Context(), overridden)) {
         t.Fatalf("expected the runtime form to resolve through the runtime's scope")
@@ -326,13 +326,13 @@ func TestRegisterTokenStoreService_AContainerWithNoClockLeavesTheStoresDefault(t
 
     NewModule(ModuleConfig{Connection: connectionOver(fakeClient{}), TokenStore: &TokenStoreConfig{}}).RegisterServices(&containerRegistrar{target: serviceContainer})
 
-    if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*RedisTokenStore); nil == store.clock {
+    if store := TokenStoreMustFromResolver(t.Context(), serviceContainer).(*TokenStore); nil == store.clock {
         t.Fatal("expected the store's own default clock with no container clock registered")
     }
 }
 
 func TestConnectionMustFromResolver_AnswersTheRegisteredConnection(t *testing.T) {
-    connection := NewConnection(fakeClient{}, "melody")
+    connection := NewConnection(fakeClient{}, "melody", ConnectionConfig{})
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     registerConnectionService(&containerRegistrar{target: serviceContainer}, func(containercontract.Resolver) (*Connection, error) {
@@ -409,7 +409,7 @@ func TestRegisterSessionStorageService_WarnsOfAnUnboundedSessionTtlUnlessIgnored
     }{
         {values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited"}, warnings: 1},
         {values: map[string]string{}, warnings: 0},
-        {values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited", melodyconfig.BootWarningsIgnoredKey: SessionUnboundedTtlBootWarningName}, warnings: 0},
+        {values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited", melodyconfig.BootWarningsIgnoredKey: BootWarningNameSessionUnboundedTtl}, warnings: 0},
     }
 
     for _, testCase := range cases {
@@ -417,7 +417,7 @@ func TestRegisterSessionStorageService_WarnsOfAnUnboundedSessionTtlUnlessIgnored
 
         warnings := 0
         for _, record := range logger.records {
-            if SessionUnboundedTtlBootWarningName == record.context[applicationcontract.BootWarningContextKey] {
+            if BootWarningNameSessionUnboundedTtl == record.context[applicationcontract.BootWarningContextKey] {
                 warnings++
 
                 if loggingcontract.LevelWarning != record.level || melodyconfig.HttpSessionTtlKey != record.context["configurationKey"] {

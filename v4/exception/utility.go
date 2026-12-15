@@ -219,21 +219,6 @@ func markContained(alreadyLoggedValue exceptioncontract.AlreadyLogged) {
     alreadyLoggedValue.MarkAsLogged()
 }
 
-/* Logged answers an error that reports itself already logged, marked in place or wrapped; see .documentation/package/EXCEPTION.md. */
-func Logged(err error) error {
-    if true == IsNil(err) {
-        return err
-    }
-
-    _ = MarkLogged(err)
-
-    if true == IsAlreadyLogged(err) {
-        return err
-    }
-
-    return MarkLogged(FromError(err))
-}
-
 /* IsAlreadyLogged reads the mark at the depth MarkLogged writes it, and is its single reader. */
 func IsAlreadyLogged(err error) bool {
     if true == IsNil(err) {

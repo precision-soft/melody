@@ -139,7 +139,7 @@ func serveTestRequest(t *testing.T, applicationInstance *Application, request *n
 func sessionCookieOfAnIdentity(t *testing.T, kernelInstance kernelcontract.Kernel) *nethttp.Cookie {
     t.Helper()
 
-    manager := session.SessionMustFromResolver(t.Context(), kernelInstance.ServiceContainer())
+    manager := session.SessionManagerMustFromResolver(t.Context(), kernelInstance.ServiceContainer())
     sessionInstance := mustSession(manager.NewSession(sessionRuntime()))
     sessionInstance.Set("identity", "u1")
     if saveErr := manager.SaveSession(sessionRuntime(), sessionInstance); nil != saveErr {
@@ -421,8 +421,10 @@ type decoratorContributingModule struct {
     decorators []applicationcontract.HttpHandlerDecorator
 }
 
-func (instance decoratorContributingModule) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel) []applicationcontract.HttpHandlerDecorator {
-    return instance.decorators
+func (instance decoratorContributingModule) RegisterHttpHandlerDecorators(kernelInstance kernelcontract.Kernel, registrar applicationcontract.HttpHandlerDecoratorRegistrar) {
+    for _, decorator := range instance.decorators {
+        registrar.AddHttpHandlerDecorator(applicationcontract.HttpHandlerDecoratorRegistration{Decorator: decorator})
+    }
 }
 
 type environmentKeyTestModule struct {

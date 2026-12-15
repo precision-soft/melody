@@ -3,8 +3,6 @@ package awss3
 import (
     "reflect"
 
-    "github.com/minio/minio-go/v7"
-
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -12,7 +10,7 @@ import (
 
 /* ModuleConfig registers the storage service over Client and Bucket, built from Storage; an empty one registers nothing, and a Bucket, a Storage or a BucketCheck with no Client fails the boot. */
 type ModuleConfig struct {
-    Client      *minio.Client
+    Client      *Client
     Bucket      string
     Storage     StorageConfig
     BucketCheck BucketCheckConfig
@@ -55,7 +53,7 @@ func (instance *Module) Description() string {
 }
 
 func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRegistrar) {
-    if nil == instance.config.Client {
+    if nil == rawClientOf(instance.config.Client) {
         if "" != instance.config.Bucket {
             exception.Panic(exception.NewError(
                 "the aws.s3 module is handed a bucket and has no client",
@@ -92,18 +90,18 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         ))
     }
 
-    registerStorageService(registrar, instance.config.Client, instance.config.Bucket, instance.config.Storage, bucketCheck, instance.plaintextEndpointJudge())
+    registerStorageService(registrar, rawClientOf(instance.config.Client), instance.config.Bucket, instance.config.Storage, bucketCheck, instance.plaintextEndpointJudge())
 }
 
 /* the code is declared whether or not a client is handed, so MELODY_BOOT_WARNINGS_IGNORED may name it in every environment the module is registered in */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(PlaintextEndpointBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNamePlaintextEndpoint, applicationcontract.BootWarningConfig{})
 
-    if nil == instance.config.Client {
+    if nil == rawClientOf(instance.config.Client) {
         return
     }
 
-    warning := plaintextEndpointWarningOf(instance.config.Client, instance.plaintextEndpointJudge())
+    warning := plaintextEndpointWarningOf(rawClientOf(instance.config.Client), instance.plaintextEndpointJudge())
     if nil == warning || false == warning.judge.mark(warning.endpoint) {
         return
     }

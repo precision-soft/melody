@@ -33,7 +33,7 @@ func (instance *probeLeadClock) NewTimer(duration time.Duration) clockcontract.T
     return instance.inner.NewTimer(duration)
 }
 
-func probeHarness(t *testing.T) Harness {
+func probeHarness(t *testing.T, options FactoryOptions) Harness {
     storeClock := &probeLeadClock{inner: clock.NewFrozenClock(time.Unix(1000, 0))}
 
     return Harness{
@@ -47,11 +47,11 @@ func probeHarness(t *testing.T) Harness {
 func TestRun_Probe(t *testing.T) {
     switch os.Getenv(runProbeMarker) {
     case "nil-factory":
-        Run(t, nil)
+        Run(t, nil, Config{})
     case "bare-harness":
-        Run(t, func(t *testing.T) Harness { return Harness{} })
+        Run(t, func(t *testing.T, options FactoryOptions) Harness { return Harness{} }, Config{})
     case "optional-rows-off":
-        Run(t, probeHarness)
+        Run(t, probeHarness, Config{MaxDeviceGenerationsUnsupported: true})
     default:
         t.Skip("run only as a probe child")
     }

@@ -159,7 +159,7 @@ func TestTotpSecondFactor_ReplayedCodeIsRejected(t *testing.T) {
     secret, _ := totp.GenerateSecret()
     code, _ := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
 
-    authenticator := totpAuthenticator(secret, true, NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    authenticator := totpAuthenticator(secret, true, NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     first, _ := authenticator.Authenticate(testRuntime(), totpRequest(code))
     if false == first.IsAuthenticated() {
@@ -180,7 +180,7 @@ func TestTotpSecondFactor_ReplayedCodeIsRejectedWhenRespaced(t *testing.T) {
     secret, _ := totp.GenerateSecret()
     code, _ := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
 
-    authenticator := totpAuthenticator(secret, true, NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    authenticator := totpAuthenticator(secret, true, NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
 
     first, _ := authenticator.Authenticate(testRuntime(), totpRequest(code))
     if false == first.IsAuthenticated() {
@@ -216,7 +216,7 @@ func TestTotpSecondFactor_OnlyTheDefaultGuardIsCountedForTheBootWarning(t *testi
     secret, _ := totp.GenerateSecret()
 
     before := internal.InMemoryTotpReplayGuardsBuilt()
-    totpAuthenticator(secret, true, NewMemoryNonceGuard(MemoryNonceGuardConfig{}))
+    totpAuthenticator(secret, true, NewInMemoryNonceGuard(InMemoryNonceGuardConfig{}))
     if before != internal.InMemoryTotpReplayGuardsBuilt() {
         t.Fatalf("expected a guard of the application's own not counted")
     }
@@ -1083,7 +1083,7 @@ func TestNewTotpSecondFactorAuthenticator_TypedNilFailedAttemptStore_PanicsNamin
 }
 
 func TestNewTotpSecondFactorAuthenticator_TypedNilReplayGuard_PanicsNamingField(t *testing.T) {
-    var typedNil *MemoryNonceGuard
+    var typedNil *InMemoryNonceGuard
 
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.ReplayGuard", func() {
         throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, ReplayGuard: typedNil})

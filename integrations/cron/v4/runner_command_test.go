@@ -323,12 +323,10 @@ func TestRunnerCommand_AScheduledJobReadsTheApplicationVersionTheRunnerRunsUnder
     }
 
     runErr := melodycli.DispatchCommand(
-        context.Background(),
-        runner,
         newRunnerTestRuntime(context.Background()),
+        runner,
         []string{runner.Name(), "--once"},
-        io.Discard,
-        melodycli.DispatchOptions{ApplicationVersion: "4.0.0-runner"},
+        melodycli.DispatchOptions{Writer: io.Discard, ApplicationVersion: "4.0.0-runner"},
     )
     if nil != runErr {
         t.Fatalf("unexpected error running --once: %v", runErr)
@@ -4279,7 +4277,7 @@ func TestRunnerCommand_OnceAnswersAReportTheWriterRefused(t *testing.T) {
         return time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
     }
 
-    runErr := melodycli.DispatchCommand(context.Background(), runner, newRunnerTestRuntime(context.Background()), []string{runner.Name(), "--once"}, refusingWriter{}, melodycli.DispatchOptions{})
+    runErr := melodycli.DispatchCommand(newRunnerTestRuntime(context.Background()), runner, []string{runner.Name(), "--once"}, melodycli.DispatchOptions{Writer: refusingWriter{}})
     if nil == runErr || false == strings.Contains(runErr.Error(), "stdout closed") {
         t.Fatalf("expected the refused text report answered, got %v", runErr)
     }

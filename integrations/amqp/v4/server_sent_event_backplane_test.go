@@ -23,7 +23,7 @@ import (
 
 func TestServerSentEventBackplane_PublishAfterCloseDoesNotRetry(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
             return nil, errors.New("no broker")
         }), ServerSentEventBackplaneConfig{
     })
@@ -51,7 +51,7 @@ func TestServerSentEventBackplane_ADialThatNeverAnswersIsEndedByTheDialTimeout(t
     dialEnded := make(chan error, 8)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
             <-dialContext.Done()
             dialEnded <- dialContext.Err()
 
@@ -147,7 +147,7 @@ func TestNewServerSentEventBackplane_RefusesAnUnlimitedDialTimeout(t *testing.T)
         }
     }()
 
-    NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
+    newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
             return nil, errors.New("no broker")
         }), ServerSentEventBackplaneConfig{DialTimeout: bound.UnlimitedDuration()})
 }
@@ -157,7 +157,7 @@ func TestServerSentEventBackplane_CloseDoesNotDeadlockDuringReconnect(t *testing
     dialUnblock := make(chan struct{})
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
             select {
             case dialStarted <- struct{}{}:
             default:
@@ -194,7 +194,7 @@ func TestServerSentEventBackplane_CloseReturnsWhileDialStillBlocked(t *testing.T
     dialUnblock := make(chan struct{})
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
             select {
             case dialStarted <- struct{}{}:
             default:
@@ -245,11 +245,11 @@ func TestServerSentEventBackplane_ReplicatesBroadcastToAnotherInstance(t *testin
     exchange := "melody.sse.test"
 
     hubA := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplaneA := NewServerSentEventBackplane(hubA, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: exchange})
+    backplaneA := newTestServerSentEventBackplane(hubA, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: exchange})
     defer backplaneA.CloseWithContext(context.Background())
 
     hubB := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplaneB := NewServerSentEventBackplane(hubB, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: exchange})
+    backplaneB := newTestServerSentEventBackplane(hubB, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: exchange})
     defer backplaneB.CloseWithContext(context.Background())
 
     subscriber := subscribeTestTopic(t, hubB, "orders")
@@ -291,7 +291,7 @@ func TestServerSentEventBackplane_DoesNotEchoToOriginInstanceTwice(t *testing.T)
     defer connectionOwner.CloseWithContext(context.Background())
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: "melody.sse.test.echo"})
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{Exchange: "melody.sse.test.echo"})
     defer backplane.CloseWithContext(context.Background())
 
     subscriber := subscribeTestTopic(t, hub, "orders")
@@ -375,7 +375,7 @@ func TestServerSentEventBackplane_EnsurePublishChannel_ReopensClosedChannel(t *t
     connection := connectionOwner.Raw()
     defer connectionOwner.CloseWithContext(context.Background())
 
-    backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:   "melody.sse.reopen-publish",
     })
 
@@ -415,7 +415,7 @@ func TestBackplane_TerminalStopIsReportedThroughTheConfiguredLogger(t *testing.T
     logger := &recordingBackplaneLogger{}
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
 
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Logger:     logger,
     })
     defer backplane.CloseWithContext(context.Background())
@@ -503,7 +503,7 @@ func TestServerSentEventBackplane_PublishReturnsWithinTheCallTimeoutOnAWedgedWri
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -537,7 +537,7 @@ func TestServerSentEventBackplane_ATimedOutPublishOnAnOwnedConnectionRedialsOnTh
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -628,7 +628,7 @@ func TestServerSentEventBackplane_ASecondPublishOnAWedgedCallerOwnedConnectionIs
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -665,7 +665,7 @@ func TestServerSentEventBackplane_CloseReturnsWhileAPublishWriteIsWedged(t *test
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:     "melody.sse.test.wedge",
         CallTimeout:  bound.Of(200 * time.Millisecond),
         CloseTimeout: bound.Of(time.Second),
@@ -693,7 +693,7 @@ func TestServerSentEventBackplane_HubShutdownReturnsWhileABroadcastIsWedged(t *t
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -730,7 +730,7 @@ func TestServerSentEventBackplane_CloseReturnsWhenTheSocketWedgedWhileIdle(t *te
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:     "melody.sse.test.wedge",
         CallTimeout:  bound.Of(200 * time.Millisecond),
         CloseTimeout: bound.Of(time.Second),
@@ -754,7 +754,7 @@ func TestServerSentEventBackplane_CloseNamesTheBlockedWriteOnAWedgedCallerOwnedC
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -807,7 +807,7 @@ func TestServerSentEventBackplane_IsClosingAnswersWhileAChannelCloseIsOnAWedgedS
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.mutex",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -865,7 +865,7 @@ func TestServerSentEventBackplane_CloseClosesTheChannelsWhenNoWriteIsInFlight(t 
     connection, _ := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -907,7 +907,7 @@ func TestServerSentEventBackplane_ABroadcastQueuedBehindAnotherIsNotReportedAsAW
     connection, _ := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -953,7 +953,7 @@ func TestServerSentEventBackplane_ABroadcastAbandonedWhileQueuedIsNeverWritten(t
     connection, _ := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1011,7 +1011,7 @@ func TestServerSentEventBackplane_CloseWaitsForACallerOwnedChannelCloseBeyondThe
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.slowclose",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1036,7 +1036,7 @@ func TestServerSentEventBackplane_ResolveExpiredWriteAnswersAWriteThatAlreadyRet
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1118,7 +1118,7 @@ func TestServerSentEventBackplane_CloseGivesAnOwnedConnectionItsHandshakeWhenNot
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1147,7 +1147,7 @@ func TestServerSentEventBackplane_CloseWithContextClosesAnOwnedConnectionUnderAC
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.spent",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1177,7 +1177,7 @@ func TestServerSentEventBackplane_CloseWithContextClosesAnOwnedConnectionUnderAS
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.spent.deadline",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1199,7 +1199,7 @@ func TestServerSentEventBackplane_CloseWithContextStillReportsACutWedgedWrite(t 
     dialer := newGatedDialer(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(dialer.Dial), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.spent.wedged",
         CallTimeout: bound.Of(200 * time.Millisecond),
     })
@@ -1253,7 +1253,7 @@ func TestServerSentEventBackplane_CloseWithContextStillReportsACutWedgedWrite(t 
 
 func TestNewServerSentEventBackplane_ResolvesEveryLimitToItsDefault(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
     defer backplane.CloseWithContext(context.Background())
 
     if time.Second != backplane.callTimeout || closeJoinTimeout != backplane.joinBound || defaultReconnect != backplane.reconnect {
@@ -1264,7 +1264,7 @@ func TestNewServerSentEventBackplane_ResolvesEveryLimitToItsDefault(t *testing.T
 func TestNewServerSentEventBackplane_AGivenConfigReachesTheBackplane(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     logger := &recordingBackplaneLogger{}
-    backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{
         Exchange:     "melody.custom",
         Logger:       logger,
         Reconnect:    ReconnectConfig{Backoff: bound.Backoff{Factor: 3}},
@@ -1288,8 +1288,12 @@ func TestNewServerSentEventBackplane_RefusesANilHubNamingTheArgument(t *testing.
         build    func()
         argument string
     }{
-        {"a nil hub", func() { NewServerSentEventBackplane(nil, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{}) }, "hub"},
-        {"a nil hub through a provider", func() { NewProvider("melody", ProviderConfig{}).NewServerSentEventBackplane(nil, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{}) }, "hub"},
+        {"a nil hub", func() {
+            newTestServerSentEventBackplane(nil, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+        }, "hub"},
+        {"a nil hub through a provider", func() {
+            NewProvider("melody", ProviderConfig{}).NewServerSentEventBackplane(nil, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+        }, "hub"},
     }
 
     for _, testCase := range cases {
@@ -1304,7 +1308,7 @@ func TestNewServerSentEventBackplane_ATypedNilLoggerIsRefused(t *testing.T) {
     var typedNil *recordingBackplaneLogger
 
     expectPanicNamingField(t, "ServerSentEventBackplaneConfig.Logger", func() {
-        NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: typedNil})
+        newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: typedNil})
     })
 }
 
@@ -1313,7 +1317,7 @@ func TestServerSentEventBackplane_AnAbsentLoggerRecordsATerminalStopOnTheEmergen
 
     /* built inside the capture, so its background dial cannot open the emergency logger on the real stderr first */
     written := captureStandardError(t, func() {
-        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+        backplane := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
         defer backplane.CloseWithContext(context.Background())
 
         backplane.logError("amqp backplane receive stopped for good", errors.New("channel gone"))
@@ -1344,7 +1348,7 @@ func TestNewServerSentEventBackplane_ARefusedLimitLeavesTheHubWithoutABackplane(
             config := testCase.config
 
             expectPanicNamingField(t, testCase.field, func() {
-                NewServerSentEventBackplane(hub, refusingSource(), config)
+                newTestServerSentEventBackplane(hub, refusingSource(), config)
             })
 
             hub.Broadcast(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "probe"})
@@ -1355,7 +1359,7 @@ func TestNewServerSentEventBackplane_ARefusedLimitLeavesTheHubWithoutABackplane(
     }
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
     defer backplane.CloseWithContext(context.Background())
 
     hub.Broadcast(newReconnectRuntime(context.Background()), "orders", melodyhttp.ServerSentEvent{Data: "probe"})
@@ -1801,7 +1805,7 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResubsc
     connections := make(chan *amqp091.Connection, 8)
     dialedAt := make(chan time.Time, 8)
 
-    backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
             dialedAt <- time.Now()
 
             connection, dialErr := amqp091.Dial(dsn)
@@ -1845,7 +1849,7 @@ func TestServerSentEventBackplane_AClosedBackplaneCancelsADialInFlight(t *testin
     started := make(chan struct{}, 1)
     observed := make(chan error, 1)
 
-    backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(cancellableDialer(started, observed)), ServerSentEventBackplaneConfig{Exchange: "melody.amqp.v4.sse.cancel"})
+    backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(cancellableDialer(started, observed)), ServerSentEventBackplaneConfig{Exchange: "melody.amqp.v4.sse.cancel"})
 
     select {
     case <-started:
@@ -1876,7 +1880,7 @@ func TestServerSentEventBackplane_PublishIsCappedByCallTimeoutWithinTheCallersCo
         connection, _ := dialGated(t, dsn)
 
         hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-        backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+        backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
             Exchange:    "melody.sse.test.wedge",
             CallTimeout: bound.Of(callTimeout),
         })
@@ -1983,7 +1987,7 @@ func TestServerSentEventBackplane_AQueuedPublishEndsWhenTheBackplaneCloses(t *te
     connection, _ := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(time.Hour),
     })
@@ -2061,7 +2065,7 @@ func TestServerSentEventBackplane_AThirdMajorMessageIsTranslatedOrDroppedByTheSu
     } {
         hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
         logger := &recordingBackplaneLogger{}
-        backplane := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: logger, SupportedFormatVersions: testCase.supported})
+        backplane := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{Logger: logger, SupportedFormatVersions: testCase.supported})
 
         subscriber := subscribeTestTopic(t, hub, "orders")
 
@@ -2098,19 +2102,19 @@ func TestNewServerSentEventBackplane_RefusesASupportedFormatVersionWithoutATrans
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
 
     expectPanicNamingField(t, "ServerSentEventBackplaneConfig.SupportedFormatVersions", func() {
-        NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
+        newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{SupportedFormatVersions: []serializercontract.FormatVersion{2}})
     })
 }
 
 func TestServerSentEventBackplane_ClosingAReplacedBackplaneLeavesItsSuccessorInstalled(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    replaced := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+    replaced := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
 
     if clearErr := hub.ClearBackplane(context.Background()); nil != clearErr {
         t.Fatalf("clear: %v", clearErr)
     }
 
-    successor := NewServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
+    successor := newTestServerSentEventBackplane(hub, FromDialer(refusingDialer), ServerSentEventBackplaneConfig{})
     defer successor.CloseWithContext(context.Background())
 
     if closeErr := replaced.CloseWithContext(context.Background()); nil != closeErr {
@@ -2128,7 +2132,7 @@ func TestServerSentEventBackplane_ABroadcastWaitingForItsTurnWhenTheCloseBeginsI
     connection, _ := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.wedge",
         CallTimeout: bound.Of(10 * time.Second),
     })
@@ -2155,7 +2159,7 @@ func TestServerSentEventBackplane_APublishWaitingOnADialInFlightKeepsItsCallTime
         started := make(chan struct{}, 4)
         observed := make(chan error, 4)
 
-        backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(cancellableDialer(started, observed)), ServerSentEventBackplaneConfig{
+        backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(cancellableDialer(started, observed)), ServerSentEventBackplaneConfig{
             Exchange:    "melody.amqp.v4.sse.dial.wait",
             CallTimeout: bound.Of(callTimeout),
         })
@@ -2209,7 +2213,7 @@ func TestServerSentEventBackplane_APublishWhoseChannelOpenIsNotAnsweredEndsWithi
     connection, gated := dialGated(t, dsn)
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.channelopen",
         CallTimeout: bound.Of(300 * time.Millisecond),
     })
@@ -2235,7 +2239,7 @@ func TestServerSentEventBackplane_ALostSubscriptionIsJournaledBeforeItsResubscri
 
     logger := &recordingBackplaneLogger{}
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange: "melody.sse.test.resubscribe",
         Logger:   logger,
     })
@@ -2278,7 +2282,7 @@ func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndThe
     const publishes = 8
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
+    backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.channelopenpending",
         CallTimeout: bound.Of(300 * time.Millisecond),
     })
@@ -2369,7 +2373,7 @@ func TestServerSentEventBackplane_APublishStartingADialWaitsForItOnlyAsLongAsThe
 
 func TestServerSentEventBackplane_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
-    backplane := NewServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(hub, FromDialer(func(dialContext context.Context) (*Connection, error) {
         return nil, errors.New("no broker")
     }), ServerSentEventBackplaneConfig{})
 

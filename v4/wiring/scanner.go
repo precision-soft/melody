@@ -29,14 +29,14 @@ const (
     keepsContextDirective = "//melody:keeps-context"
 )
 
-/* Constructor is one discovered provider function, described in the terms the generator emits: where it lives, what it returns and what it needs. */
-type Constructor struct {
+/* scannedConstructor is one discovered provider function, described in the terms the generator emits: where it lives, what it returns and what it needs. */
+type scannedConstructor struct {
     Name        string
     ImportPath  string
     PackageName string
     File        string
     Line        int
-    ReturnType  *TypeReference
+    ReturnType  *referencedType
     /* ServiceNameIdentifier is the exported constant a //melody:service directive names; empty registers by type alone. */
     ServiceNameIdentifier string
     /* IsScoped marks a constructor a //melody:scoped directive declares as request-lifetime. It is emitted into the scoped registration function instead of the container one, so the service is built once per scope and closed with it. */
@@ -44,29 +44,29 @@ type Constructor struct {
     /* KeepsContext marks a constructor a //melody:keeps-context directive admits to keep the context or the runtime of the resolution that built it in a field of the struct it returns. */
     KeepsContext   bool
     ReturnsError   bool
-    Arguments      []*Argument
+    Arguments      []*constructorArgument
     DirectiveBinds map[string]string
     /* ReturnFields are the fields of the returned struct, one level; nil for an interface or a struct of another package. */
-    ReturnFields []*FieldReference
+    ReturnFields []*fieldReference
 }
 
-/* FieldReference is one field of a struct the scanned packages declare. */
-type FieldReference struct {
+/* fieldReference is one field of a struct the scanned packages declare. */
+type fieldReference struct {
     Name string
-    Type *TypeReference
+    Type *referencedType
 }
 
-/* Argument is one constructor parameter: a bound scalar, the resolution's context or runtime, or a container service by type. */
-type Argument struct {
+/* constructorArgument is one constructor parameter: a bound scalar, the resolution's context or runtime, or a container service by type. */
+type constructorArgument struct {
     Name      string
-    Type      *TypeReference
+    Type      *referencedType
     IsScalar  bool
     IsContext bool
     IsRuntime bool
 }
 
-/* TypeReference is a type as written at the constructor, together with the import path its qualifier resolves to, so the generated file can render it from a different package. */
-type TypeReference struct {
+/* referencedType is a type as written at the constructor, together with the import path its qualifier resolves to, so the generated file can render it from a different package. */
+type referencedType struct {
     Expression string
     Qualifier  string
     ImportPath string
@@ -92,16 +92,16 @@ var scalarTypeNames = map[string]bool{
     "rune":    true,
 }
 
-/* ScanResult carries what a scan found together with what it deliberately left out, so the generator can report the skipped constructors instead of silently narrowing its coverage. */
-type ScanResult struct {
-    Constructors []*Constructor
+/* scanOutcome carries what a scan found together with what it deliberately left out, so the generator can report the skipped constructors instead of silently narrowing its coverage. */
+type scanOutcome struct {
+    Constructors []*scannedConstructor
     Skipped      []*SkippedConstructor
     /* SkippedVendorDirectories names the vendor trees the walk stepped over; they cannot contribute services, so they are reported separately from the skipped constructors strict fails on. */
     SkippedVendorDirectories []string
     /* ExcludedFiles names the files a build constraint kept out of the scan although they hold constructor candidates. */
     ExcludedFiles []string
 
-    structFields map[string][]*FieldReference
+    structFields map[string][]*fieldReference
 }
 
 type SkippedConstructor struct {
@@ -111,15 +111,15 @@ type SkippedConstructor struct {
     Reason string
 }
 
-/* ScanRequest names what a scan walks: the project directory a relative package directory is joined to, the package binding, and the build tags the target binary carries, nil for none. */
-type ScanRequest struct {
+/* scanRequest names what a scan walks: the project directory a relative package directory is joined to, the package binding, and the build tags the target binary carries, nil for none. */
+type scanRequest struct {
     ProjectDirectory string
     PackageBinding   *PackageBinding
     BuildTags        []string
 }
 
-/* Scan returns every constructor of a package binding a build carrying buildTags compiles; a subdirectory is its own package, and a symlinked one stays out as the go tool leaves it out. */
-func Scan(request ScanRequest) (*ScanResult, error) {
+/* scanBinding returns every constructor of a package binding a build carrying buildTags compiles; a subdirectory is its own package, and a symlinked one stays out as the go tool leaves it out. */
+func scanBinding(request scanRequest) (*scanOutcome, error) {
     projectDirectory, packageBinding, buildTags := request.ProjectDirectory, request.PackageBinding, request.BuildTags
     if nil == packageBinding {
         return nil, exception.NewError("a package binding is required to scan", nil, nil)
@@ -143,10 +143,10 @@ func Scan(request ScanRequest) (*ScanResult, error) {
     }
     rootDirectory = resolvedRootDirectory
 
-    result := &ScanResult{
-        Constructors: make([]*Constructor, 0),
+    result := &scanOutcome{
+        Constructors: make([]*scannedConstructor, 0),
         Skipped:      make([]*SkippedConstructor, 0),
-        structFields: make(map[string][]*FieldReference),
+        structFields: make(map[string][]*fieldReference),
     }
 
     fileSet := token.NewFileSet()
@@ -220,7 +220,7 @@ func scanFile(
     currentPath string,
     packageBinding *PackageBinding,
     buildTags []string,
-    result *ScanResult,
+    result *scanOutcome,
 ) error {
     /* the go tool ignores a file named with a leading _ or ., which no build tag brings back, so it is neither scanned nor reported as excluded */
     if baseName := filepath.Base(currentPath); true == strings.HasPrefix(baseName, "_") || true == strings.HasPrefix(baseName, ".") {
@@ -734,7 +734,7 @@ func describeConstructor(
     packageName string,
     fileImports map[string]string,
     directives *constructorDirectives,
-) (*Constructor, string) {
+) (*scannedConstructor, string) {
     if nil != functionDeclaration.Type.TypeParams && 0 < len(functionDeclaration.Type.TypeParams.List) {
         return nil, "the constructor is generic, so the type arguments cannot be derived from the source"
     }
@@ -784,7 +784,7 @@ func describeConstructor(
         returnsError = true
     }
 
-    arguments := make([]*Argument, 0)
+    arguments := make([]*constructorArgument, 0)
 
     if nil != functionDeclaration.Type.Params {
         for _, parameter := range functionDeclaration.Type.Params.List {
@@ -815,7 +815,7 @@ func describeConstructor(
                     return nil, "a parameter is blank, so it cannot be bound"
                 }
 
-                arguments = append(arguments, &Argument{
+                arguments = append(arguments, &constructorArgument{
                     Name:      name.Name,
                     Type:      argumentType,
                     IsScalar:  isScalarType(argumentType),
@@ -830,7 +830,7 @@ func describeConstructor(
         return nil, "the service directive names an identifier the generated file cannot reference"
     }
 
-    return &Constructor{
+    return &scannedConstructor{
         Name:                  functionDeclaration.Name.Name,
         ImportPath:            importPath,
         PackageName:           packageName,
@@ -850,7 +850,7 @@ func describeType(
     importPath string,
     packageName string,
     fileImports map[string]string,
-) *TypeReference {
+) *referencedType {
     switch typedExpression := expression.(type) {
     case *ast.StarExpr:
         elementType := describeType(typedExpression.X, importPath, packageName, fileImports)
@@ -858,7 +858,7 @@ func describeType(
             return nil
         }
 
-        return &TypeReference{
+        return &referencedType{
             Expression: "*" + elementType.Expression,
             Qualifier:  elementType.Qualifier,
             ImportPath: elementType.ImportPath,
@@ -866,7 +866,7 @@ func describeType(
         }
     case *ast.Ident:
         if true == scalarTypeNames[typedExpression.Name] || "error" == typedExpression.Name || "any" == typedExpression.Name {
-            return &TypeReference{
+            return &referencedType{
                 Expression: typedExpression.Name,
             }
         }
@@ -880,7 +880,7 @@ func describeType(
             return nil
         }
 
-        return &TypeReference{
+        return &referencedType{
             Expression: packageName + "." + typedExpression.Name,
             Qualifier:  packageName,
             ImportPath: importPath,
@@ -896,7 +896,7 @@ func describeType(
             return nil
         }
 
-        return &TypeReference{
+        return &referencedType{
             Expression: qualifier.Name + "." + typedExpression.Sel.Name,
             Qualifier:  qualifier.Name,
             ImportPath: qualifiedImportPath,
@@ -906,19 +906,19 @@ func describeType(
     }
 }
 
-func isPointerToScalarType(typeReference *TypeReference) bool {
+func isPointerToScalarType(typeReference *referencedType) bool {
     if false == typeReference.IsPointer {
         return false
     }
 
-    return true == isScalarType(&TypeReference{
+    return true == isScalarType(&referencedType{
         Expression: strings.TrimLeft(typeReference.Expression, "*"),
         Qualifier:  typeReference.Qualifier,
         ImportPath: typeReference.ImportPath,
     })
 }
 
-func isScalarType(typeReference *TypeReference) bool {
+func isScalarType(typeReference *referencedType) bool {
     if true == typeReference.IsPointer {
         return false
     }
@@ -931,12 +931,12 @@ func isScalarType(typeReference *TypeReference) bool {
 }
 
 /* isStandardDuration matches time.Duration by the resolved import path, so the spelled qualifier — an aliased stdlib import, a foreign package that happens to be called time — cannot mislead the classification. */
-func isStandardDuration(typeReference *TypeReference) bool {
+func isStandardDuration(typeReference *referencedType) bool {
     return false == typeReference.IsPointer && true == isNamedType(typeReference, "time", "Duration")
 }
 
 /* isNamedType matches a type by its resolved import path and its name, a pointer to it included, never by the spelled qualifier */
-func isNamedType(typeReference *TypeReference, importPath string, name string) bool {
+func isNamedType(typeReference *referencedType, importPath string, name string) bool {
     if nil == typeReference || importPath != typeReference.ImportPath {
         return false
     }
@@ -946,7 +946,7 @@ func isNamedType(typeReference *TypeReference, importPath string, name string) b
     return 0 <= separatorIndex && name == typeReference.Expression[separatorIndex+1:]
 }
 
-func structKey(typeReference *TypeReference) string {
+func structKey(typeReference *referencedType) string {
     if nil == typeReference {
         return ""
     }
@@ -957,7 +957,7 @@ func structKey(typeReference *TypeReference) string {
 }
 
 /* collectStructFields records the fields of every struct a file declares, an embedded field under its type's name and a field of a type the generated file could not render left out */
-func collectStructFields(fileNode *ast.File, importPath string, fileImports map[string]string, structFields map[string][]*FieldReference) {
+func collectStructFields(fileNode *ast.File, importPath string, fileImports map[string]string, structFields map[string][]*fieldReference) {
     for _, declaration := range fileNode.Decls {
         generalDeclaration, isGeneral := declaration.(*ast.GenDecl)
         if false == isGeneral || token.TYPE != generalDeclaration.Tok {
@@ -975,7 +975,7 @@ func collectStructFields(fileNode *ast.File, importPath string, fileImports map[
                 continue
             }
 
-            fields := make([]*FieldReference, 0, len(structType.Fields.List))
+            fields := make([]*fieldReference, 0, len(structType.Fields.List))
             for _, field := range structType.Fields.List {
                 fieldType := describeType(field.Type, importPath, fileNode.Name.Name, fileImports)
                 if nil == fieldType {
@@ -984,13 +984,13 @@ func collectStructFields(fileNode *ast.File, importPath string, fileImports map[
 
                 if 0 == len(field.Names) {
                     expression := strings.TrimPrefix(fieldType.Expression, "*")
-                    fields = append(fields, &FieldReference{Name: expression[strings.LastIndex(expression, ".")+1:], Type: fieldType})
+                    fields = append(fields, &fieldReference{Name: expression[strings.LastIndex(expression, ".")+1:], Type: fieldType})
 
                     continue
                 }
 
                 for _, name := range field.Names {
-                    fields = append(fields, &FieldReference{Name: name.Name, Type: fieldType})
+                    fields = append(fields, &fieldReference{Name: name.Name, Type: fieldType})
                 }
             }
 

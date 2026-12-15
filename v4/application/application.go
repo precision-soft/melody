@@ -28,6 +28,7 @@ import (
     "github.com/precision-soft/melody/v4/http/static"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     "github.com/precision-soft/melody/v4/internal/configseam"
     "github.com/precision-soft/melody/v4/internal/kernelseam"
     "github.com/precision-soft/melody/v4/internal/openapiseam"
@@ -899,7 +900,7 @@ func (instance *Application) refuseHttpServingLimitsAtBoot() {
 
     /* the static doors the built-in file server reads, refused here rather than when the static middleware is built */
     if nil != instance.httpMiddlewares {
-        if staticErr := static.VerifyConfig(instance.httpMiddlewares.staticConfig); nil != staticErr {
+        if staticErr := static.VerifyConfig(bootseam.NewToken(), instance.httpMiddlewares.staticConfig); nil != staticErr {
             exception.Panic(exception.FromError(staticErr))
         }
     }

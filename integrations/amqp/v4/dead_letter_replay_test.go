@@ -57,7 +57,7 @@ func newReplayFixtureOver(t *testing.T, dsn string, source ConnectionSource, con
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.replay.message")
 
-    transport := NewTransport(queue, registry, source, config)
+    transport := newTestTransport(queue, registry, source, config)
 
     t.Cleanup(func() {
         _ = transport.CloseWithContext(context.Background())
@@ -281,14 +281,14 @@ func TestTransport_ReplayDeadLetters_TheLimitBoundsTheRun(t *testing.T) {
 }
 
 func TestTransport_ReplayDeadLetters_IsRefusedOnATransportWithDeadLetteringDisabled(t *testing.T) {
-    transport := NewTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{DeadLetterDisabled: true})
+    transport := newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{DeadLetterDisabled: true})
 
     _, replayErr := transport.ReplayDeadLetters(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), ReplayDeadLettersOptions{})
     expectErrorNamingField(t, replayErr, "TransportConfig.DeadLetterDisabled")
 }
 
 func TestTransport_ReplayDeadLetters_RefusesALimitOutsideItsRuleAndANilRuntimeBeforeTheBroker(t *testing.T) {
-    transport := NewTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{})
+    transport := newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{})
 
     _, limitErr := transport.ReplayDeadLetters(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), ReplayDeadLettersOptions{Limit: bound.Of(0)})
     expectErrorNamingField(t, limitErr, "ReplayDeadLettersOptions.Limit")
@@ -302,7 +302,7 @@ func TestTransport_ReplayDeadLetters_RefusesALimitOutsideItsRuleAndANilRuntimeBe
 }
 
 func TestTransport_ReplayDeadLetters_AnUnreachableBrokerIsAnInfrastructureFailure(t *testing.T) {
-    transport := NewTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{})
+    transport := newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{})
 
     _, replayErr := transport.ReplayDeadLetters(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), ReplayDeadLettersOptions{})
     if nil == replayErr || false == exception.IsInfrastructureFailure(replayErr) {

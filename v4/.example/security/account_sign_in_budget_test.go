@@ -68,10 +68,10 @@ func (instance *spentBudgetJournalLogger) Warning(message string, context melody
 func TestAccountSignInBudget_ASpentBudgetIsJournaledNamingTheAccountDigestAndTheClient(t *testing.T) {
     journal := &spentBudgetJournalLogger{Logger: melodylogging.NewNopLogger()}
     request := passwordRequest(t, "Editor", "secret")
-    request.RuntimeInstance().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
+    request.Runtime().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
 
     limiter := &scriptedRuntimeLimiter{t: t, allowed: false}
-    if _, spentErr := accountBudgetOverPassword(limiter, AccountSignInBudgetConfig{}).Authenticate(request.RuntimeInstance(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
+    if _, spentErr := accountBudgetOverPassword(limiter, AccountSignInBudgetConfig{}).Authenticate(request.Runtime(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
         t.Fatalf("expected the spent budget refused, got %v", spentErr)
     }
 
@@ -211,11 +211,11 @@ func TestAccountSignInBudget_ASpentBudgetJournalsTheAddressItsClientAddressResol
     journal := &spentBudgetJournalLogger{Logger: melodylogging.NewNopLogger()}
     request := passwordRequest(t, "editor", "secret")
     request.HttpRequest().Header.Set("X-Forwarded-For", "198.51.100.9")
-    request.RuntimeInstance().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
+    request.Runtime().Scope().MustOverrideProtectedInstance(melodylogging.ServiceLogger, journal, melodycontainer.OverrideOptions{})
 
     config := AccountSignInBudgetConfig{ClientAddress: func(melodyhttpcontract.Request) string { return "203.0.113.7" }}
     limiter := &scriptedRuntimeLimiter{t: t, allowed: false}
-    if _, spentErr := accountBudgetOverPassword(limiter, config).Authenticate(request.RuntimeInstance(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
+    if _, spentErr := accountBudgetOverPassword(limiter, config).Authenticate(request.Runtime(), request); false == errors.Is(spentErr, ErrAccountSignInBudgetSpent) {
         t.Fatalf("expected the spent budget refused, got %v", spentErr)
     }
 

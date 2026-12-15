@@ -131,7 +131,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
 
     var replayGuard securitycontract.NonceGuard = config.ReplayGuard
     if nil == replayGuard {
-        replayGuard = NewMemoryNonceGuard(MemoryNonceGuardConfig{Clock: clockInstance})
+        replayGuard = NewInMemoryNonceGuard(InMemoryNonceGuardConfig{Clock: clockInstance})
         internal.RecordInMemoryTotpReplayGuardBuilt()
     }
 
@@ -331,12 +331,11 @@ func (instance *TotpSecondFactorAuthenticator) forgetFailedAttempts(runtimeInsta
         return
     }
 
-    if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
-        logger.Warning(
-            "two-factor failed attempt reset failed",
-            exception.LogContext(resetErr, exception.LogContextOptions{}),
-        )
-    }
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(
+        "two-factor failed attempt reset failed",
+        exception.LogContext(resetErr, exception.LogContextOptions{}),
+    )
 }
 
 func failedAttemptKey(name string, userIdentifier string) string {

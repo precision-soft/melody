@@ -28,7 +28,7 @@ func TestModule_RefusesAConfigWithNoCipherAndNoContexts(t *testing.T) {
     })
 
     assertPanicsWithMessage(t, "encrypt module needs a cipher or at least one context", func() {
-        NewModule(ModuleConfig{}).RegisterCliCommands(newFakeKernel())
+        NewModule(ModuleConfig{}).cliCommands(newFakeKernel())
     })
 }
 
@@ -40,7 +40,7 @@ func TestModule_RefusesADatabaseWithoutACipher(t *testing.T) {
     for name, config := range map[string]ModuleConfig{
         "database":                  {Database: newMysqlDatabase()},
         "factory":                   {DatabaseFactory: factory},
-        "database beside a context": {Database: newMysqlDatabase(), Contexts: []CommandContextConfig{{Name: "payment", Cipher: NewFakeCipher()}}},
+        "database beside a context": {Database: newMysqlDatabase(), Contexts: []CommandContextConfig{{Name: "payment", Cipher: newFakeCipher()}}},
     } {
         t.Run(name, func(t *testing.T) {
             defer func() {
@@ -50,21 +50,21 @@ func TestModule_RefusesADatabaseWithoutACipher(t *testing.T) {
                 }
             }()
 
-            NewModule(config).RegisterCliCommands(newFakeKernel())
+            NewModule(config).cliCommands(newFakeKernel())
         })
     }
 }
 
 func TestModule_StillRefusesADialectThatIsNeither(t *testing.T) {
     preserveRegistries(t)
-    previousDefault := NewFakeCipher()
-    previousNamed := NewFakeCipher()
+    previousDefault := newFakeCipher()
+    previousNamed := newFakeCipher()
     installCipher(t, defaultCipherName, previousDefault)
     installCipher(t, "crm", previousNamed)
 
     for name, config := range map[string]ModuleConfig{
-        "module":  {Cipher: NewFakeCipher(), Database: newForeignDatabase()},
-        "context": {Contexts: []CommandContextConfig{{Name: "crm", Cipher: NewFakeCipher()}, {Name: "billing", Cipher: NewFakeCipher(), Database: newForeignDatabase()}}},
+        "module":  {Cipher: newFakeCipher(), Database: newForeignDatabase()},
+        "context": {Contexts: []CommandContextConfig{{Name: "crm", Cipher: newFakeCipher()}, {Name: "billing", Cipher: newFakeCipher(), Database: newForeignDatabase()}}},
     } {
         t.Run(name, func(t *testing.T) {
             assertPanicsWithMessage(t, "encrypt module database requires a mysql or pgsql dialect", func() {
@@ -84,9 +84,9 @@ func TestModule_AdmitsAPostgreSqlDatabase(t *testing.T) {
     preserveRegistries(t)
 
     NewModule(ModuleConfig{
-        Cipher:   NewFakeCipher(),
+        Cipher:   newFakeCipher(),
         Database: newPgSqlDatabase(),
-        Contexts: []CommandContextConfig{{Name: "crm", Cipher: NewFakeCipher(), Database: newPgSqlDatabase()}},
+        Contexts: []CommandContextConfig{{Name: "crm", Cipher: newFakeCipher(), Database: newPgSqlDatabase()}},
     }).RegisterServices(newModuleRegistrar())
 
     if _, resolveErr := cipherByName("crm"); nil != resolveErr {
@@ -96,14 +96,14 @@ func TestModule_AdmitsAPostgreSqlDatabase(t *testing.T) {
 
 func TestModule_ASecondModuleWithACipherInOneApplicationInstallsNothing(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, defaultCipherName, NewFakeCipher())
-    first := NewFakeCipher()
+    installCipher(t, defaultCipherName, newFakeCipher())
+    first := newFakeCipher()
     registrar := newModuleRegistrar()
 
     NewModule(ModuleConfig{Cipher: first}).RegisterServices(registrar)
 
     assertPanics(t, func() {
-        NewModule(ModuleConfig{Cipher: NewFakeCipher(), Contexts: []CommandContextConfig{{Name: "crm", Cipher: NewFakeCipher()}}}).RegisterServices(registrar)
+        NewModule(ModuleConfig{Cipher: newFakeCipher(), Contexts: []CommandContextConfig{{Name: "crm", Cipher: newFakeCipher()}}}).RegisterServices(registrar)
     })
 
     resolved, resolveErr := cipherByName(defaultCipherName)
@@ -130,8 +130,8 @@ func TestModule_RefusesARepeatedContextName(t *testing.T) {
     assertPanicsWithMessage(t, "encrypt module context name is repeated", func() {
         NewModule(ModuleConfig{
             Contexts: []CommandContextConfig{
-                {Name: "payment", Cipher: NewFakeCipher()},
-                {Name: "payment", Cipher: NewFakeCipher()},
+                {Name: "payment", Cipher: newFakeCipher()},
+                {Name: "payment", Cipher: newFakeCipher()},
             },
         }).RegisterServices(newModuleRegistrar())
     })
@@ -154,15 +154,15 @@ func TestModule_RefusesAContextNameOutsideTheCommandNameGrammar(t *testing.T) {
                 }
             }()
 
-            NewModule(ModuleConfig{Contexts: []CommandContextConfig{{Name: name, Cipher: NewFakeCipher()}}}).RegisterServices(newModuleRegistrar())
+            NewModule(ModuleConfig{Contexts: []CommandContextConfig{{Name: name, Cipher: newFakeCipher()}}}).RegisterServices(newModuleRegistrar())
         })
     }
 }
 
 func TestModule_ACipherWithoutADatabaseInstallsTheCipherAndRegistersNoCommand(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, defaultCipherName, NewFakeCipher())
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    installCipher(t, defaultCipherName, newFakeCipher())
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
     module := NewModule(ModuleConfig{Cipher: cipher})
 
     module.RegisterServices(newModuleRegistrar())
@@ -186,15 +186,15 @@ func TestModule_ACipherWithoutADatabaseInstallsTheCipherAndRegistersNoCommand(t 
         t.Fatalf("expected the module's cipher installed as the default: %v %v", resolved, resolveErr)
     }
 
-    if commands := module.RegisterCliCommands(newFakeKernel()); nil != commands {
+    if commands := module.cliCommands(newFakeKernel()); nil != commands {
         t.Fatalf("expected no command without a database, got %d", len(commands))
     }
 }
 
 func TestModule_PublishesTheDefaultCipherAsAService(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, defaultCipherName, NewFakeCipher())
-    cipher := NewFakeCipher()
+    installCipher(t, defaultCipherName, newFakeCipher())
+    cipher := newFakeCipher()
     registrar := newModuleRegistrar()
 
     NewModule(ModuleConfig{Cipher: cipher}).RegisterServices(registrar)
@@ -207,9 +207,9 @@ func TestModule_PublishesTheDefaultCipherAsAService(t *testing.T) {
 
 func TestModule_ASecondRegistrationReplacesTheDefaultCipher(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, defaultCipherName, NewFakeCipher())
-    first := NewFakeCipher()
-    second := NewFakeCipher()
+    installCipher(t, defaultCipherName, newFakeCipher())
+    first := newFakeCipher()
+    second := newFakeCipher()
 
     NewModule(ModuleConfig{Cipher: first}).RegisterServices(newModuleRegistrar())
     NewModule(ModuleConfig{Cipher: second}).RegisterServices(newModuleRegistrar())
@@ -222,8 +222,8 @@ func TestModule_ASecondRegistrationReplacesTheDefaultCipher(t *testing.T) {
 
 func TestModule_AContextWithoutADatabaseInstallsItsCipherAndRegistersNoCommand(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, "crm", NewFakeCipher())
-    cipher := NewFakeCipher()
+    installCipher(t, "crm", newFakeCipher())
+    cipher := newFakeCipher()
     module := NewModule(ModuleConfig{Contexts: []CommandContextConfig{{Name: "crm", Cipher: cipher}}})
 
     module.RegisterServices(newModuleRegistrar())
@@ -233,7 +233,7 @@ func TestModule_AContextWithoutADatabaseInstallsItsCipherAndRegistersNoCommand(t
         t.Fatalf("expected the context's cipher under its name: %v %v", resolved, resolveErr)
     }
 
-    if commands := module.RegisterCliCommands(newFakeKernel()); nil != commands {
+    if commands := module.cliCommands(newFakeKernel()); nil != commands {
         t.Fatalf("expected no command for a context without a database, got %d", len(commands))
     }
 }
@@ -241,14 +241,14 @@ func TestModule_AContextWithoutADatabaseInstallsItsCipherAndRegistersNoCommand(t
 func TestModule_ASecondRegistrationReplacesTheWholeCipherAndBindingTables(t *testing.T) {
     preserveRegistries(t)
 
-    first := NewFakeCipher()
+    first := newFakeCipher()
     NewModule(ModuleConfig{
         Cipher:       first,
-        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: NewFakeCipher()}},
+        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: newFakeCipher()}},
         SealBindings: []SealBindingConfig{{Reference: crmIbanBinding{}}, {Reference: defaultSecretBinding{}}},
     }).RegisterServices(newModuleRegistrar())
 
-    crmCipher := NewFakeCipher()
+    crmCipher := newFakeCipher()
     NewModule(ModuleConfig{
         Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: crmCipher}},
         SealBindings: []SealBindingConfig{{Reference: crmEmailBinding{}}},
@@ -277,14 +277,14 @@ func TestModule_ASecondRegistrationReplacesTheWholeCipherAndBindingTables(t *tes
 
 func TestModule_ARefusedRegistrationInstallsNothing(t *testing.T) {
     preserveRegistries(t)
-    previous := NewFakeCipher()
+    previous := newFakeCipher()
     installCipher(t, "crm", previous)
 
     assertPanics(t, func() {
         NewModule(ModuleConfig{
             Contexts: []CommandContextConfig{
-                {Name: "crm", Cipher: NewFakeCipher()},
-                {Name: "", Cipher: NewFakeCipher()},
+                {Name: "crm", Cipher: newFakeCipher()},
+                {Name: "", Cipher: newFakeCipher()},
             },
         }).RegisterServices(newModuleRegistrar())
     })
@@ -296,9 +296,9 @@ func TestModule_ARefusedRegistrationInstallsNothing(t *testing.T) {
 }
 
 func TestModule_RegisterCliCommandsExposesEncryptDatabaseCommand(t *testing.T) {
-    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    cipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
-    commands := NewModule(ModuleConfig{Database: newMysqlDatabase(), Cipher: cipher}).RegisterCliCommands(newFakeKernel())
+    commands := NewModule(ModuleConfig{Database: newMysqlDatabase(), Cipher: cipher}).cliCommands(newFakeKernel())
 
     if 1 != len(commands) {
         t.Fatalf("expected exactly one command, got %d", len(commands))
@@ -314,14 +314,14 @@ func TestModule_RegisterCliCommandsComposesTheDefaultAndContexts(t *testing.T) {
 
     module := NewModule(ModuleConfig{
         Database: database,
-        Cipher:   NewFakeCipher(),
+        Cipher:   newFakeCipher(),
         Contexts: []CommandContextConfig{
-            {Name: "platform", Database: database, Cipher: NewFakeCipher()},
-            {Name: "payment", Database: database, Cipher: NewFakeCipher()},
+            {Name: "platform", Database: database, Cipher: newFakeCipher()},
+            {Name: "payment", Database: database, Cipher: newFakeCipher()},
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     names := make(map[string]bool, len(commands))
     for _, command := range commands {
@@ -342,14 +342,14 @@ func TestModule_RegisterCliCommandsPanicsOnInvalidContext(t *testing.T) {
 
     assertPanics(t, func() {
         NewModule(ModuleConfig{
-            Contexts: []CommandContextConfig{{Name: "", Database: database, Cipher: NewFakeCipher()}},
-        }).RegisterCliCommands(newFakeKernel())
+            Contexts: []CommandContextConfig{{Name: "", Database: database, Cipher: newFakeCipher()}},
+        }).cliCommands(newFakeKernel())
     })
 
     assertPanics(t, func() {
         NewModule(ModuleConfig{
             Contexts: []CommandContextConfig{{Name: "payment"}},
-        }).RegisterCliCommands(newFakeKernel())
+        }).cliCommands(newFakeKernel())
     })
 }
 
@@ -401,7 +401,7 @@ func TestModule_RegisterCliCommandsDoesNotInvokeDatabaseFactory(t *testing.T) {
 
     factoryCalls := 0
     module := NewModule(ModuleConfig{
-        Cipher: NewFakeCipher(),
+        Cipher: newFakeCipher(),
         DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             if nil == runtimeInstance {
                 t.Errorf("expected the run's runtime, got nil")
@@ -413,7 +413,7 @@ func TestModule_RegisterCliCommandsDoesNotInvokeDatabaseFactory(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     if 0 != factoryCalls {
         t.Fatalf("expected the database factory to stay untouched at RegisterCliCommands, got %d calls", factoryCalls)
@@ -439,7 +439,7 @@ func TestModule_RegisterCliCommandsBuildsPerContextFromFactory(t *testing.T) {
         Contexts: []CommandContextConfig{
             {
                 Name:   "payment",
-                Cipher: NewFakeCipher(),
+                Cipher: newFakeCipher(),
                 DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                     factoryCalls++
 
@@ -449,7 +449,7 @@ func TestModule_RegisterCliCommandsBuildsPerContextFromFactory(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     if 0 != factoryCalls {
         t.Fatalf("expected the per-context database factory to stay untouched at RegisterCliCommands, got %d calls", factoryCalls)
@@ -470,11 +470,11 @@ func TestModule_RegisterCliCommandsPanicsOnDatabaseAndFactoryBothSet(t *testing.
     assertPanicsWithMessage(t, "encrypt module received both a database and a database factory - set exactly one", func() {
         NewModule(ModuleConfig{
             Database: newMysqlDatabase(),
-            Cipher:   NewFakeCipher(),
+            Cipher:   newFakeCipher(),
             DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                 return newMysqlDatabase(), nil
             },
-        }).RegisterCliCommands(newFakeKernel())
+        }).cliCommands(newFakeKernel())
     })
 }
 
@@ -504,24 +504,24 @@ func TestModule_RegisterCliCommandsPanicsOnContextDatabaseAndFactoryBothSet(t *t
             {
                 Name:     "payment",
                 Database: newMysqlDatabase(),
-                Cipher:   NewFakeCipher(),
+                Cipher:   newFakeCipher(),
                 DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                     return newMysqlDatabase(), nil
                 },
             },
         },
-    }).RegisterCliCommands(newFakeKernel())
+    }).cliCommands(newFakeKernel())
 }
 
 func TestModule_CommandRunSurfacesDatabaseFactoryError(t *testing.T) {
     module := NewModule(ModuleConfig{
-        Cipher: NewFakeCipher(),
+        Cipher: newFakeCipher(),
         DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             return nil, errFactory
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     if 1 != len(commands) {
         t.Fatalf("expected the command to register despite the failing factory, got %d commands", len(commands))
@@ -547,7 +547,7 @@ func TestModule_CommandRunSurfacesContextNameOnFactoryError(t *testing.T) {
         Contexts: []CommandContextConfig{
             {
                 Name:   "payment",
-                Cipher: NewFakeCipher(),
+                Cipher: newFakeCipher(),
                 DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                     return nil, errFactory
                 },
@@ -555,7 +555,7 @@ func TestModule_CommandRunSurfacesContextNameOnFactoryError(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     if 1 != len(commands) {
         t.Fatalf("expected the per-context command to register despite the failing factory, got %d commands", len(commands))
@@ -583,7 +583,7 @@ func TestModule_RegisterCliCommandsPanicsOnFactoryWithoutCipher(t *testing.T) {
             DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
                 return newMysqlDatabase(), nil
             },
-        }).RegisterCliCommands(newFakeKernel())
+        }).cliCommands(newFakeKernel())
     })
 }
 
@@ -602,7 +602,7 @@ func TestModule_TheFactoryResolvesUnderTheRunsContext(t *testing.T) {
     observedRuntime := make(chan containercontract.Runtime, 1)
 
     module := NewModule(ModuleConfig{
-        Cipher: NewFakeCipher(),
+        Cipher: newFakeCipher(),
         DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             observed <- runtimeInstance.Context().Value(factoryContextKey{})
             observedRuntime <- runtimeInstance
@@ -611,7 +611,7 @@ func TestModule_TheFactoryResolvesUnderTheRunsContext(t *testing.T) {
         },
     })
 
-    commands := module.RegisterCliCommands(newFakeKernel())
+    commands := module.cliCommands(newFakeKernel())
 
     command, isCommand := commands[0].(*EncryptDatabaseCommand)
     if false == isCommand {
@@ -697,14 +697,14 @@ func (instance sameLabelBinding) SealBinding() string {
 }
 
 func withDefaultCipher(config ModuleConfig) ModuleConfig {
-    config.Cipher = NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}))
+    config.Cipher = NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(1)}}), CipherConfig{})
 
     return config
 }
 
 func newBindingModuleConfig(bindings ...SealBindingConfig) ModuleConfig {
     return ModuleConfig{
-        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}))}},
+        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}), CipherConfig{})}},
         SealBindings: bindings,
     }
 }
@@ -777,7 +777,7 @@ func TestModule_RefusesASealBindingItCannotHold(t *testing.T) {
 
 func TestModule_InstallsNothingWhenASealBindingIsRefused(t *testing.T) {
     preserveRegistries(t)
-    previous := NewFakeCipher()
+    previous := newFakeCipher()
     installCipher(t, "test-crm", previous)
 
     recoverRefusalContext(t, func() {
@@ -795,7 +795,7 @@ func TestModule_InstallsNothingWhenASealBindingIsRefused(t *testing.T) {
 
 func TestModule_ALaterRegistrationReplacesABinding(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, "test-crm", NewFakeCipher())
+    installCipher(t, "test-crm", newFakeCipher())
     installSealBinding(t, crmIbanBinding{}, false)
 
     NewModule(newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}})).RegisterServices(newModuleRegistrar())
@@ -807,7 +807,7 @@ func TestModule_ALaterRegistrationReplacesABinding(t *testing.T) {
 
 func TestSealBindingConfig_UnboundAdmittedIsTheDoorOfTheRefusal(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, "test-crm", NewFakeCipher())
+    installCipher(t, "test-crm", newFakeCipher())
 
     NewModule(newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}, UnboundAdmitted: true})).RegisterServices(newModuleRegistrar())
 
@@ -833,10 +833,10 @@ func TestSealBindingLabelPattern_AdmitsOneSpellingPerColumn(t *testing.T) {
 func TestModule_AdmitsOneLabelUnderTwoCiphers(t *testing.T) {
     preserveRegistries(t)
     config := newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}}, SealBindingConfig{Reference: secondCompartmentIbanBinding{}})
-    config.Contexts = append(config.Contexts, CommandContextConfig{Name: "test-crm2", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm2-v1", Keys: map[string][]byte{"crm2-v1": newKey(13)}}))})
+    config.Contexts = append(config.Contexts, CommandContextConfig{Name: "test-crm2", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm2-v1", Keys: map[string][]byte{"crm2-v1": newKey(13)}}), CipherConfig{})})
 
-    installCipher(t, "test-crm", NewFakeCipher())
-    installCipher(t, "test-crm2", NewFakeCipher())
+    installCipher(t, "test-crm", newFakeCipher())
+    installCipher(t, "test-crm2", newFakeCipher())
     installSealBinding(t, crmIbanBinding{}, false)
     installSealBinding(t, secondCompartmentIbanBinding{}, false)
 
@@ -848,9 +848,9 @@ func TestModule_HandsEachCommandTheBindingsOfItsCompartment(t *testing.T) {
 
     module := NewModule(ModuleConfig{
         Database: database,
-        Cipher:   NewFakeCipher(),
+        Cipher:   newFakeCipher(),
         Contexts: []CommandContextConfig{
-            {Name: "test-crm", Database: database, Cipher: NewFakeCipher()},
+            {Name: "test-crm", Database: database, Cipher: newFakeCipher()},
         },
         SealBindings: []SealBindingConfig{
             {Reference: defaultSecretBinding{}},
@@ -860,7 +860,7 @@ func TestModule_HandsEachCommandTheBindingsOfItsCompartment(t *testing.T) {
     })
 
     labelsByCommand := make(map[string][]string)
-    for _, command := range module.RegisterCliCommands(newFakeKernel()) {
+    for _, command := range module.cliCommands(newFakeKernel()) {
         labels := make([]string, 0)
         for label := range command.(*EncryptDatabaseCommand).sealBindingsByLabel {
             labels = append(labels, label)
@@ -884,7 +884,7 @@ func TestModule_HandsEachCommandTheBindingsOfItsCompartment(t *testing.T) {
 }
 
 func labelsByCommandUnboundAdmitted(module *Module, commandName string, label string) bool {
-    for _, command := range module.RegisterCliCommands(newFakeKernel()) {
+    for _, command := range module.cliCommands(newFakeKernel()) {
         if commandName == command.Name() {
             return command.(*EncryptDatabaseCommand).sealBindingsByLabel[label].UnboundAdmitted
         }
@@ -895,13 +895,13 @@ func labelsByCommandUnboundAdmitted(module *Module, commandName string, label st
 
 func TestModule_AFactoryAnsweringNoDatabaseIsRefused(t *testing.T) {
     module := NewModule(ModuleConfig{
-        Cipher: NewFakeCipher(),
+        Cipher: newFakeCipher(),
         DatabaseFactory: func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
             return nil, nil
         },
     })
 
-    command, isCommand := module.RegisterCliCommands(newFakeKernel())[0].(*EncryptDatabaseCommand)
+    command, isCommand := module.cliCommands(newFakeKernel())[0].(*EncryptDatabaseCommand)
     if false == isCommand {
         t.Fatalf("expected the encrypt database command")
     }
@@ -917,11 +917,11 @@ func TestModule_RefusesTheFakeCipherOutsideTheDevelopmentEnvironmentNamingTheFie
         kernel kernelcontract.Kernel
         field  string
     }{
-        "the default cipher in production": {config: ModuleConfig{Cipher: NewFakeCipher()}, kernel: &fakeKernel{environment: melodyconfig.EnvironmentProduction}, field: "ModuleConfig.Cipher"},
-        "the default cipher in test":       {config: ModuleConfig{Cipher: NewFakeCipher()}, kernel: &fakeKernel{environment: "test"}, field: "ModuleConfig.Cipher"},
-        "the default cipher with no kernel": {config: ModuleConfig{Cipher: NewFakeCipher()}, kernel: nil, field: "ModuleConfig.Cipher"},
-        "a typed nil kernel":                {config: ModuleConfig{Cipher: NewFakeCipher()}, kernel: (*fakeKernel)(nil), field: "ModuleConfig.Cipher"},
-        "a context's cipher in production":  {config: ModuleConfig{Contexts: []CommandContextConfig{{Name: "billing", Cipher: NewFakeCipher()}}}, kernel: &fakeKernel{environment: melodyconfig.EnvironmentProduction}, field: "CommandContextConfig.Cipher"},
+        "the default cipher in production":  {config: ModuleConfig{Cipher: newFakeCipher()}, kernel: &fakeKernel{environment: melodyconfig.EnvironmentProduction}, field: "ModuleConfig.Cipher"},
+        "the default cipher in test":        {config: ModuleConfig{Cipher: newFakeCipher()}, kernel: &fakeKernel{environment: "test"}, field: "ModuleConfig.Cipher"},
+        "the default cipher with no kernel": {config: ModuleConfig{Cipher: newFakeCipher()}, kernel: nil, field: "ModuleConfig.Cipher"},
+        "a typed nil kernel":                {config: ModuleConfig{Cipher: newFakeCipher()}, kernel: (*fakeKernel)(nil), field: "ModuleConfig.Cipher"},
+        "a context's cipher in production":  {config: ModuleConfig{Contexts: []CommandContextConfig{{Name: "billing", Cipher: newFakeCipher()}}}, kernel: &fakeKernel{environment: melodyconfig.EnvironmentProduction}, field: "CommandContextConfig.Cipher"},
     } {
         func() {
             defer func() {
@@ -937,15 +937,15 @@ func TestModule_RefusesTheFakeCipherOutsideTheDevelopmentEnvironmentNamingTheFie
                 }
             }()
 
-            NewModule(testCase.config).RegisterCliCommands(testCase.kernel)
+            NewModule(testCase.config).cliCommands(testCase.kernel)
         }()
     }
 }
 
 func TestModule_AdmitsTheFakeCipherInTheDevelopmentEnvironmentAndARealCipherAnywhere(t *testing.T) {
-    NewModule(ModuleConfig{Cipher: NewFakeCipher(), Contexts: []CommandContextConfig{{Name: "billing", Cipher: NewFakeCipher()}}}).RegisterCliCommands(newFakeKernel())
+    NewModule(ModuleConfig{Cipher: newFakeCipher(), Contexts: []CommandContextConfig{{Name: "billing", Cipher: newFakeCipher()}}}).cliCommands(newFakeKernel())
 
-    NewModule(ModuleConfig{Cipher: newCrmCipher(t)}).RegisterCliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
+    NewModule(ModuleConfig{Cipher: newCrmCipher(t)}).cliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
 }
 
 func TestModule_RefusesADecoratedFakeCipherOutsideDevelopment(t *testing.T) {
@@ -956,7 +956,7 @@ func TestModule_RefusesADecoratedFakeCipherOutsideDevelopment(t *testing.T) {
         }
     }()
 
-    NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: NewFakeCipher()}}).refuseFakeCipherOutsideDevelopment("")
+    NewModule(ModuleConfig{Cipher: &unwrappingCipher{inner: newFakeCipher()}}).refuseFakeCipherOutsideDevelopment("")
 }
 
 func TestModule_NameIsTheExportedModuleName(t *testing.T) {
@@ -986,14 +986,14 @@ func TestModule_RegisterServicesRefusesTheFakeCipherOutsideDevelopmentBeforeInst
             }
         }()
 
-        NewModule(ModuleConfig{Cipher: NewFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentProduction})
+        NewModule(ModuleConfig{Cipher: newFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentProduction})
     }()
 
     if installed, _ := cipherByName(defaultCipherName); nil != installed {
         t.Fatalf("expected nothing installed after the refusal, got %T", installed)
     }
 
-    NewModule(ModuleConfig{Cipher: NewFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentDevelopment})
+    NewModule(ModuleConfig{Cipher: newFakeCipher()}).RegisterServices(configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: melodyconfig.EnvironmentDevelopment})
 
     if installed, _ := cipherByName(defaultCipherName); false == isFakeCipher(installed) {
         t.Fatalf("expected the fake installed in development, got %T", installed)
@@ -1003,7 +1003,7 @@ func TestModule_RegisterServicesRefusesTheFakeCipherOutsideDevelopmentBeforeInst
 func TestModule_ALateFakeCipherRefusalWithdrawsTheCiphersItsRegisterServicesInstalled(t *testing.T) {
     preserveRegistries(t)
 
-    module := NewModule(ModuleConfig{Cipher: NewFakeCipher()})
+    module := NewModule(ModuleConfig{Cipher: newFakeCipher()})
     module.RegisterServices(newModuleRegistrar())
 
     func() {
@@ -1013,7 +1013,7 @@ func TestModule_ALateFakeCipherRefusalWithdrawsTheCiphersItsRegisterServicesInst
             }
         }()
 
-        module.RegisterCliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
+        module.cliCommands(&fakeKernel{environment: melodyconfig.EnvironmentProduction})
     }()
 
     if installed, _ := cipherByName(defaultCipherName); nil != installed {

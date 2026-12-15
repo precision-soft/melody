@@ -30,9 +30,9 @@ func TestBuilder_RefusesAFirewallNoDeclaredAccessControlReaches(t *testing.T) {
         builder.SetGlobal(GlobalConfig{AccessControl: declaration.global})
         builder.AddFirewall(name, security.NewPathPrefixMatcher("/one"), &anonymousTokenSource{}, FirewallConfig{Override: declaration.override})
 
-        expectRefusalNamingField(t, undeclaredAccessControlRefusal, "FirewallConfig.Override.AccessControl", func() { builder.BuildAndCompile() })
+        expectRefusalNamingField(t, undeclaredAccessControlRefusal, "FirewallConfig.Override.AccessControl", func() { builder.MustBuild() })
 
-        if _, compileErr := Compile(Configuration{global: GlobalConfig{AccessControl: declaration.global}, firewalls: builder.firewalls}); nil == compileErr {
+        if _, compileErr := compileConfiguration(declaredConfiguration{global: GlobalConfig{AccessControl: declaration.global}, firewalls: builder.firewalls}); nil == compileErr {
             t.Fatalf("%s: expected Compile to refuse", name)
         } else if refusal, isRefusal := compileErr.(*exception.Error); false == isRefusal || name != refusal.Context()["firewallName"] {
             t.Fatalf("%s: expected the refusal to name the firewall, got %v", name, compileErr)
@@ -49,7 +49,7 @@ func TestBuilder_AdmitsAFirewallADeclaredAccessControlReaches(t *testing.T) {
     builder.AddFirewall("inherits", security.NewPathPrefixMatcher("/four"), &anonymousTokenSource{}, FirewallConfig{})
     builder.AddFirewall("declaresItsOwn", security.NewPathPrefixMatcher("/five"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{GlobalAccessControlDisabled: true, AccessControl: security.NewAccessControl([]security.AccessControlRule{accesscontrol.NewRawPrefixRule("/five", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}}), accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_LOCAL"}})}), AccessDecisionManager: roleDecisionManager()}})
 
-    if compiled := builder.BuildAndCompile(); 4 != len(compiled.Firewalls()) {
+    if compiled := builder.MustBuild(); 4 != len(compiled.Firewalls()) {
         t.Fatalf("expected the four firewalls compiled, got %d", len(compiled.Firewalls()))
     }
 
@@ -58,7 +58,7 @@ func TestBuilder_AdmitsAFirewallADeclaredAccessControlReaches(t *testing.T) {
     openGlobalBuilder.AddFirewall("inheritsTheOpenGlobal", security.NewPathPrefixMatcher("/y"), &anonymousTokenSource{}, FirewallConfig{})
     openGlobalBuilder.AddFirewall("declaresOnlyItsOwn", security.NewPathPrefixMatcher("/x"), &anonymousTokenSource{}, FirewallConfig{Override: FirewallOverride{AccessControl: openAccessControl()}})
 
-    if compiled := openGlobalBuilder.BuildAndCompile(); 2 != len(compiled.Firewalls()) {
+    if compiled := openGlobalBuilder.MustBuild(); 2 != len(compiled.Firewalls()) {
         t.Fatalf("expected the two open firewalls compiled, got %d", len(compiled.Firewalls()))
     }
 }
@@ -91,7 +91,7 @@ func TestBuilder_WarnsOfARoleHierarchyNoVoterApplies(t *testing.T) {
         builder := NewBuilder()
         builder.SetGlobal(GlobalConfig{AccessControl: openAccessControl(), RoleHierarchy: testCase.hierarchy, AccessDecisionManager: testCase.decisionManager})
         builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, FirewallConfig{})
-        builder.BuildAndCompile()
+        builder.MustBuild()
 
         reasons := make([]string, 0)
         for _, warning := range builder.BootWarnings() {
@@ -167,7 +167,7 @@ func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
         builder.AddFirewall("main", security.NewPathPrefixMatcher("/"), &anonymousTokenSource{}, firewallConfig)
 
         if true == testCase.refused {
-            if _, compileErr := Compile(Configuration{global: builder.global, firewalls: builder.firewalls}); nil == compileErr {
+            if _, compileErr := compileConfiguration(declaredConfiguration{global: builder.global, firewalls: builder.firewalls}); nil == compileErr {
                 t.Fatalf("%s: expected the compile refused", testCase.name)
             } else if refusal, isRefusal := compileErr.(*exception.Error); false == isRefusal || testCase.attribute != refusal.Context()["attribute"] || "main" != refusal.Context()["firewallName"] {
                 t.Fatalf("%s: expected the refusal to name the attribute and the firewall, got %v", testCase.name, compileErr)
@@ -176,7 +176,7 @@ func TestBuilder_JudgesARuleAttributeNoRoleVoterSupports(t *testing.T) {
             continue
         }
 
-        builder.BuildAndCompile()
+        builder.MustBuild()
 
         decidedBy := ""
         for _, warning := range builder.BootWarnings() {

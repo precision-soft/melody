@@ -203,7 +203,7 @@ func TestImpersonation_PropagatesImpersonatorBetweenServicesOverHmac(t *testing.
         t.Fatalf("sign: %v", signErr)
     }
 
-    downstream, _ := hmacTestSource(NewMemoryNonceGuard(MemoryNonceGuardConfig{})).Resolve(
+    downstream, _ := hmacTestSource(NewInMemoryNonceGuard(InMemoryNonceGuardConfig{})).Resolve(
         testRuntime(),
         hmacRequest("POST", "/internal/orders", nil, signer.HeaderName(), headerValue),
     )

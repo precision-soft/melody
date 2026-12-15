@@ -54,10 +54,10 @@ func (instance *ProductListCommand) Flags() []melodyclicontract.Flag {
         }
 
         switch intFlag.Name {
-        case melodyclioutput.FlagNameLimit:
+        case melodyclioutput.LimitFlagName:
             intFlag.Usage = "maximum number of products to print, at least 0 (left out = " + strconv.Itoa(productListDefaultLimit) + ")"
             intFlag.Value = productListDefaultLimit
-        case melodyclioutput.FlagNameTableMaxWidth:
+        case melodyclioutput.TableMaxWidthFlagName:
             intFlag.Usage = "max table width in characters, at least 1 (left out = " + strconv.Itoa(productListDefaultTableWidth) + ")"
             intFlag.Value = productListDefaultTableWidth
         }
@@ -87,7 +87,7 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
 
     parsedOption := melodyclioutput.ParseOptionsFromCommand(commandContext)
     /* the parser reads a width only when it was passed, so the command's own declared default is handed over here */
-    parsedOption.TableMaxWidth = melodybound.Of(int(commandContext.Int(melodyclioutput.FlagNameTableMaxWidth)))
+    parsedOption.TableMaxWidth = melodybound.Of(int(commandContext.Int(melodyclioutput.TableMaxWidthFlagName)))
 
     option, normalizeOptionErr := melodyclioutput.NormalizeOptions(parsedOption)
     if nil != normalizeOptionErr {
@@ -96,7 +96,7 @@ func (instance *ProductListCommand) Run(runtimeInstance melodycontainercontract.
 
     productService := service.MustGetProductService(runtimeInstance.Context(), runtimeInstance.Scope())
 
-    limit := int(commandContext.Int(melodyclioutput.FlagNameLimit))
+    limit := int(commandContext.Int(melodyclioutput.LimitFlagName))
     limitCount := melodybound.Of(limit)
     categoryService := service.MustGetCategoryService(runtimeInstance.Context(), runtimeInstance.Scope())
     currencyService := service.MustGetCurrencyService(runtimeInstance.Context(), runtimeInstance.Scope())

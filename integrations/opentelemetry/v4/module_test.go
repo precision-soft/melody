@@ -7,6 +7,7 @@ import (
     "github.com/precision-soft/melody/v4/container"
     "context"
     "fmt"
+    nethttp "net/http"
     "strings"
     "testing"
 
@@ -16,6 +17,14 @@ import (
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
+
+type spyHandlerDecoratorRegistrar struct {
+    registrations []applicationcontract.HttpHandlerDecoratorRegistration
+}
+
+func (instance *spyHandlerDecoratorRegistrar) AddHttpHandlerDecorator(registration applicationcontract.HttpHandlerDecoratorRegistration) {
+    instance.registrations = append(instance.registrations, registration)
+}
 
 type spyMiddlewareRegistrar struct {
     registrations []applicationcontract.MiddlewareRegistration
@@ -141,9 +150,37 @@ func TestModule_RegisterHttpHandlerDecoratorsRefusesANilEntryAtBoot(t *testing.T
         }
     }()
 
+    registrar := &spyHandlerDecoratorRegistrar{}
+
+    defer func() {
+        if 0 != len(registrar.registrations) {
+            t.Fatalf("expected no decorator registered before the nil entry was refused, got %d", len(registrar.registrations))
+        }
+    }()
+
     NewModule(ModuleConfig{
-        HandlerDecorators: []applicationcontract.HttpHandlerDecorator{nil},
-    }).RegisterHttpHandlerDecorators(nil)
+        HandlerDecorators: []applicationcontract.HttpHandlerDecorator{func(next nethttp.Handler) nethttp.Handler { return next }, nil},
+    }).RegisterHttpHandlerDecorators(nil, registrar)
+}
+
+func TestModule_RegisterHttpHandlerDecoratorsAddsEachDecoratorInOrder(t *testing.T) {
+    registrar := &spyHandlerDecoratorRegistrar{}
+    order := make([]string, 0, 2)
+
+    NewModule(ModuleConfig{
+        HandlerDecorators: []applicationcontract.HttpHandlerDecorator{
+            func(next nethttp.Handler) nethttp.Handler { order = append(order, "first"); return next },
+            func(next nethttp.Handler) nethttp.Handler { order = append(order, "second"); return next },
+        },
+    }).RegisterHttpHandlerDecorators(nil, registrar)
+
+    for _, registration := range registrar.registrations {
+        registration.Decorator(nil)
+    }
+
+    if 2 != len(order) || "first" != order[0] || "second" != order[1] {
+        t.Fatalf("expected both decorators added in order, got %v", order)
+    }
 }
 
 func TestModule_RegisterHttpRoutesWithNeitherHandlerNorPathRegistersNothing(t *testing.T) {
@@ -263,8 +300,8 @@ func TestModule_RegisterBootWarningsDeclaresTheUncoveredRouteCodeWithOrWithoutAR
         registrar := &spyBootWarningRegistrar{}
         NewModule(config).RegisterBootWarnings(registrar)
 
-        if 1 != len(registrar.declared) || MetricsRouteUncoveredBootWarningName != registrar.declared[0] {
-            t.Fatalf("expected the code %q declared once, got %v", MetricsRouteUncoveredBootWarningName, registrar.declared)
+        if 1 != len(registrar.declared) || BootWarningNameMetricsRouteUncovered != registrar.declared[0] {
+            t.Fatalf("expected the code %q declared once, got %v", BootWarningNameMetricsRouteUncovered, registrar.declared)
         }
     }
 }
@@ -305,8 +342,8 @@ func TestModule_RegisterHttpRouteBootWarningsWarnsOnlyForARegisteredRouteNoConfi
             t.Fatalf("%s: expected the coverage of the metrics path asked once, got %v", testCase.name, registrar.asked)
         }
 
-        if 1 != len(registrar.warnings) || MetricsRouteUncoveredBootWarningName != registrar.warnings[0].Name || testCase.message != registrar.warnings[0].Message {
-            t.Fatalf("%s: expected one warning under %q saying %q, got %v", testCase.name, MetricsRouteUncoveredBootWarningName, testCase.message, registrar.warnings)
+        if 1 != len(registrar.warnings) || BootWarningNameMetricsRouteUncovered != registrar.warnings[0].Name || testCase.message != registrar.warnings[0].Message {
+            t.Fatalf("%s: expected one warning under %q saying %q, got %v", testCase.name, BootWarningNameMetricsRouteUncovered, testCase.message, registrar.warnings)
         }
 
         if fmt.Sprint(testCase.context) != fmt.Sprint(registrar.warnings[0].Context) {

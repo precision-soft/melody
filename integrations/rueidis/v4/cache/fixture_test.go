@@ -54,14 +54,14 @@ func liveBackend(t *testing.T) (*Backend, rueidis.Client) {
 
     prefix := "melody:test:" + t.Name() + ":"
 
-    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
     if nil != backendErr {
         t.Fatalf("could not build the backend: %v", backendErr)
     }
 
     t.Cleanup(func() {
         /* cleared through its own backend: the test may have closed the one under test, and a closed backend refuses */
-        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{Prefix: prefix})
+        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
         if nil != cleanerErr {
             t.Logf("could not build the cleanup backend: %v", cleanerErr)
 
@@ -236,7 +236,7 @@ func awaitOutcome(t *testing.T, budget time.Duration, call func() error) error {
 }
 
 func newTestConnection(client rueidis.Client) *melodyrueidis.Connection {
-    return melodyrueidis.NewConnection(client, "melody")
+    return melodyrueidis.NewConnection(client, "melody", melodyrueidis.ConnectionConfig{})
 }
 
 /* backendClient answers the client the backend's connection holds, dialling a lazy one under a test runtime */
@@ -283,7 +283,7 @@ func registerConnectionOver(serviceContainer containercontract.Container, client
     serviceContainer.MustRegister(
         melodyrueidis.ServiceConnection,
         func(resolver containercontract.Resolver) (*melodyrueidis.Connection, error) {
-            return melodyrueidis.NewConnection(client, "melody"), nil
+            return melodyrueidis.NewConnection(client, "melody", melodyrueidis.ConnectionConfig{}), nil
         },
         containercontract.RegisterOptions{},
     )

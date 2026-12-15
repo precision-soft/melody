@@ -138,8 +138,8 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
 
 /* the codes are declared whatever the address and the roles, which only the connection provider and the session role read, so MELODY_BOOT_WARNINGS_IGNORED may name them in every environment the module is registered in */
 func (instance *Module) RegisterBootWarnings(registrar applicationcontract.BootWarningRegistrar) {
-    registrar.DeclareBootWarning(PlaintextAddressBootWarningName, applicationcontract.BootWarningConfig{})
-    registrar.DeclareBootWarning(SessionUnboundedTtlBootWarningName, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNamePlaintextAddress, applicationcontract.BootWarningConfig{})
+    registrar.DeclareBootWarning(BootWarningNameSessionUnboundedTtl, applicationcontract.BootWarningConfig{})
 }
 
 var (

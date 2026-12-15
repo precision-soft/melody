@@ -301,7 +301,7 @@ func runMaintenanceCommand(t *testing.T, runtimeInstance containercontract.Runti
     }
 
     output := &bytes.Buffer{}
-    dispatchErr := melodycli.DispatchCommand(context.Background(), command, runtimeInstance, append([]string{command.Name()}, arguments...), output, melodycli.DispatchOptions{})
+    dispatchErr := melodycli.DispatchCommand(runtimeInstance, command, append([]string{command.Name()}, arguments...), melodycli.DispatchOptions{Writer: output})
 
     return output.String(), dispatchErr
 }
@@ -326,7 +326,7 @@ func enqueueOutboxRows(t *testing.T, store *Store, count int) {
 
     ctx := context.Background()
     for index := 0; index < count; index++ {
-        if enqueueErr := store.Enqueue(ctx, store.database, "payload", EnqueueOptions{}); nil != enqueueErr {
+        if enqueueErr := store.Enqueue(outboxTestRuntime(ctx), store.database, "payload", EnqueueOptions{}); nil != enqueueErr {
             t.Fatalf("enqueue: %v", enqueueErr)
         }
     }
@@ -346,7 +346,8 @@ type fakeRepository struct {
     releaseErr     error
 }
 
-func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, limit int, _ time.Duration, options ClaimOptions) ([]Pending, error) {
+func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, options ClaimOptions) ([]Pending, error) {
+    limit, _ := options.Limit.Value()
     instance.claimLimits = append(instance.claimLimits, limit)
     instance.claimOptions = append(instance.claimOptions, options)
 
@@ -357,7 +358,7 @@ func (instance *fakeRepository) ClaimDueMessages(_ containercontract.Runtime, li
     return instance.due, nil
 }
 
-func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string) (int, bool, error) {
+func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtime, id int64, _ string, _ RecordDeliveryAttemptOptions) (int, bool, error) {
     for index := range instance.due {
         if id == instance.due[index].Id {
             instance.due[index].DeliveryAttempts++
@@ -369,14 +370,18 @@ func (instance *fakeRepository) RecordDeliveryAttempt(_ containercontract.Runtim
     return 0, false, nil
 }
 
-func (instance *fakeRepository) MarkSent(_ containercontract.Runtime, id int64, _ string) error {
+func (instance *fakeRepository) MarkSent(_ containercontract.Runtime, id int64, _ string, _ MarkSentOptions) error {
     instance.calls = append(instance.calls, repoCall{kind: "sent", id: id})
 
     return nil
 }
 
-func (instance *fakeRepository) Reschedule(_ containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "reschedule", id: id, attempts: attempts, lastError: lastError, availableAt: availableAt})
+func (instance *fakeRepository) Reschedule(_ containercontract.Runtime, id int64, _ string, options RescheduleOptions) error {
+    if true == options.Uncharged {
+        return instance.rescheduleUncharged(id, options.AvailableAt, options.LastError)
+    }
+
+    instance.calls = append(instance.calls, repoCall{kind: "reschedule", id: id, attempts: options.Attempts, lastError: options.LastError, availableAt: options.AvailableAt})
 
     if rowErr, found := instance.rescheduleErrFor[id]; true == found {
         return rowErr
@@ -385,7 +390,7 @@ func (instance *fakeRepository) Reschedule(_ containercontract.Runtime, id int64
     return instance.rescheduleErr
 }
 
-func (instance *fakeRepository) RescheduleUncharged(_ containercontract.Runtime, id int64, availableAt time.Time, lastError string, _ string) error {
+func (instance *fakeRepository) rescheduleUncharged(id int64, availableAt time.Time, lastError string) error {
     instance.calls = append(instance.calls, repoCall{kind: "uncharged", id: id, lastError: lastError, availableAt: availableAt})
 
     for index := range instance.due {
@@ -397,13 +402,13 @@ func (instance *fakeRepository) RescheduleUncharged(_ containercontract.Runtime,
     return instance.rescheduleErr
 }
 
-func (instance *fakeRepository) MarkDead(_ containercontract.Runtime, id int64, attempts int, lastError string, _ string) error {
-    instance.calls = append(instance.calls, repoCall{kind: "dead", id: id, attempts: attempts, lastError: lastError})
+func (instance *fakeRepository) MarkDead(_ containercontract.Runtime, id int64, _ string, options MarkDeadOptions) error {
+    instance.calls = append(instance.calls, repoCall{kind: "dead", id: id, attempts: options.Attempts, lastError: options.LastError})
 
     return instance.markDeadErr
 }
 
-func (instance *fakeRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (int, error) {
+func (instance *fakeRepository) ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string, _ ReleaseClaimsOptions) (int, error) {
     instance.releasedTokens = append(instance.releasedTokens, claimToken)
 
     deadline, hasDeadline := runtimeInstance.Context().Deadline()

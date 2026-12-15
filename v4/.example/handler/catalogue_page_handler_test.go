@@ -39,12 +39,12 @@ func (instance failingTranslator) HasMessage(messageId string, options melodytra
 
 func catalogueTestTranslator() melodytranslationcontract.Translator {
     english := melodytranslation.NewMapCatalog("en")
-    english.Add("messages", CatalogueMessageTitle, "Catalogue")
-    english.Add("messages", CatalogueMessageProductCount, "{count, plural, one {# product in the catalogue} other {# products in the catalogue}}")
+    english.Add(CatalogueMessageTitle, "messages", "Catalogue")
+    english.Add(CatalogueMessageProductCount, "messages", "{count, plural, one {# product in the catalogue} other {# products in the catalogue}}")
 
     romanian := melodytranslation.NewMapCatalog("ro")
-    romanian.Add("messages", CatalogueMessageTitle, "Catalog")
-    romanian.Add("messages", CatalogueMessageProductCount, "{count, plural, one {# produs în catalog} few {# produse în catalog} other {# de produse în catalog}}")
+    romanian.Add(CatalogueMessageTitle, "messages", "Catalog")
+    romanian.Add(CatalogueMessageProductCount, "messages", "{count, plural, one {# produs în catalog} few {# produse în catalog} other {# de produse în catalog}}")
 
     return melodytranslation.NewManager(melodytranslation.ManagerConfig{Catalogs: []melodytranslationcontract.Catalog{english, romanian}, FallbackLocales: []string{"en"}})
 }

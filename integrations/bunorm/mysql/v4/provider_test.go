@@ -2302,7 +2302,7 @@ func TestReadWriteSplitter_ABlackholedReplicaBehindASaturatedPoolLeavesTheReadsO
     }
     defer registry.CloseWithContext(context.Background())
 
-    splitter := bunorm.NewReadWriteSplitter(registry, "primary", bunorm.SplitterConfig{
+    splitter := bunorm.NewReadWriteSplitter(registry, "primary", bunorm.ReadWriteSplitterConfig{
         ReplicaNames:         []string{"replica"},
         ReplicaRetryInterval: bound.Of(50 * time.Millisecond),
         ProbeTimeout:         bound.Of(200 * time.Millisecond),

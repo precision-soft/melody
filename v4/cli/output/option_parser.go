@@ -14,14 +14,14 @@ func ParseOptionsFromCommand(commandContext *clicontract.CommandContext) Options
         return option
     }
 
-    formatString := strings.TrimSpace(commandContext.String(FlagNameFormat))
+    formatString := strings.TrimSpace(commandContext.String(FormatFlagName))
     if "" != formatString {
         option.Format = Format(formatString)
     }
 
-    option.NoColor = commandContext.Bool(FlagNameNoColor)
-    verboseFlag := commandContext.Bool(FlagNameVerbose)
-    verbosityLevel := commandContext.Int(FlagNameVerbosity)
+    option.NoColor = commandContext.Bool(NoColorFlagName)
+    verboseFlag := commandContext.Bool(VerboseFlagName)
+    verbosityLevel := commandContext.Int(VerbosityFlagName)
 
     if true == verboseFlag && 1 > verbosityLevel {
         verbosityLevel = 1
@@ -29,16 +29,16 @@ func ParseOptionsFromCommand(commandContext *clicontract.CommandContext) Options
 
     option.VerbosityLevel = verbosityLevel
     option.Verbose = 0 < verbosityLevel
-    option.Quiet = commandContext.Bool(FlagNameQuiet)
+    option.Quiet = commandContext.Bool(QuietFlagName)
 
-    orderString := strings.TrimSpace(commandContext.String(FlagNameOrder))
+    orderString := strings.TrimSpace(commandContext.String(OrderFlagName))
     if "" != orderString {
         option.Order = SortOrder(orderString)
     }
 
-    option.Limit = countFlag(commandContext, FlagNameLimit)
-    option.Offset = countFlag(commandContext, FlagNameOffset)
-    option.TableMaxWidth = countFlag(commandContext, FlagNameTableMaxWidth)
+    option.Limit = countFlag(commandContext, LimitFlagName)
+    option.Offset = countFlag(commandContext, OffsetFlagName)
+    option.TableMaxWidth = countFlag(commandContext, TableMaxWidthFlagName)
     option.ApplicationVersion = ApplicationVersionOf(commandContext)
 
     return option

@@ -73,11 +73,11 @@ import (
 
 func buildTranslator(configuration configcontract.Configuration) *translation.Manager {
     english := translation.NewMapCatalog("en")
-    english.Add("messages", "greeting", "Hello, {name}!")
-    english.Add("messages", "cart.items", "{count, plural, =0 {Your cart is empty} one {# item} other {# items}}")
+    english.Add("greeting", "messages", "Hello, {name}!")
+    english.Add("cart.items", "messages", "{count, plural, =0 {Your cart is empty} one {# item} other {# items}}")
 
     romanian := translation.NewMapCatalog("ro")
-    romanian.Add("messages", "greeting", "Salut, {name}!")
+    romanian.Add("greeting", "messages", "Salut, {name}!")
 
     return translation.NewManager(translation.ManagerConfig{
         Catalogs:        []translationcontract.Catalog{english, romanian},
@@ -115,7 +115,7 @@ The example application wires a translator (`config/translation.go`) and renders
 - A placeholder whose parameter is absent renders as the visible placeholder itself (`Hello, {name}!`) — the plain placeholder, and a `plural` or `select` argument alike (`{count}`, `{gender}`) — so a renamed parameter key is observable in the output instead of silently deleting the value or the count; a parameter present with an explicit `nil` renders as the empty string, or resolves the `other` branch of a `plural`, because the caller said so. A `select` argument whose keyword matches no branch resolves the `other` branch, which every pattern a catalog of the framework holds carries.
 - `MapCatalog.Add` is a boot-time builder with no synchronization: build catalogs, hand them to `NewManager`, and stop writing — an `Add` concurrent with any `Translate` is a data race. The `Manager` itself is immutable after construction and safe for concurrent use.
 - Several catalogs per locale: [`NewManager`](../../translation/manager.go) keeps every catalog of a locale, in the order given, and a lookup asks them in that order until one answers, so a locale assembled from several sources — catalogs wired by hand, or loaded from two directories; the JSON loader itself merges the files of one directory into one catalog per locale, refusing two files that spell one locale differently and naming both — loses nothing, and a message two catalogs hold is answered by the earlier one. A catalog whose `Locale()` is empty is refused at construction, as a nil catalog is: the locale chain never asks for the empty locale.
-- `JsonDirectoryLoader` expects files named `<domain>.<locale>.json` containing a flat `{messageId: message}` object; a `.json` file whose name does not parse that way, or one whose suffix is spelled in another case (`messages.ro.JSON`), fails the load naming the file, so a naming typo cannot ship a translator answering raw message ids (directories and non-`.json` files are simply ignored). A file holding anything but that one object (`null`, an array, a second document) fails with `could not parse the translation file`, a message id written twice in one file with `translation file repeats a message id` naming it, rather than the last one winning, and a message written as `null` with `translation file holds a null message` naming it. There is no Manager bridge helper; load file-based catalogs explicitly and pass them into the constructor: `catalogs, err := translation.NewJsonDirectoryLoader(dir).Load(ctx)` then `translation.NewManager(translation.ManagerConfig{Catalogs: catalogs, FallbackLocales: []string{"en"}})`. `Load` judges its context before it reads the directory and before each file, so a done context answers its error, wrapped with the directory, and no catalog. A loaded set that lacks a fallback locale is refused at construction.
+- `JsonDirectoryLoader` expects files named `<domain>.<locale>.json` containing a flat `{messageId: message}` object; a `.json` file whose name does not parse that way, or one whose suffix is spelled in another case (`messages.ro.JSON`), fails the load naming the file, so a naming typo cannot ship a translator answering raw message ids (directories and non-`.json` files are simply ignored). A file holding anything but that one object (`null`, an array, a second document) fails with `could not parse the translation file`, a message id written twice in one file with `translation file repeats a message id` naming it, rather than the last one winning, and a message written as `null` with `translation file holds a null message` naming it. There is no Manager bridge helper; load file-based catalogs explicitly and pass them into the constructor: `catalogs, err := translation.NewJsonDirectoryLoader(dir).Load(runtimeInstance)` then `translation.NewManager(translation.ManagerConfig{Catalogs: catalogs, FallbackLocales: []string{"en"}})`. `Load` takes the runtime it loads under, at boot the boot runtime, refuses a nil one, and judges its context before it reads the directory and before each file, so a done context answers its error, wrapped with the directory, and no catalog. A loaded set that lacks a fallback locale is refused at construction.
 
 ## Userland API
 
@@ -124,7 +124,7 @@ The example application wires a translator (`config/translation.go`) and renders
 - [`Translator`](../../translation/contract/translator.go) — `Translate(messageId string, options TranslateOptions) (string, error)`, `HasMessage(messageId string, options TranslateOptions) bool`
 - [`TranslateOptions`](../../translation/contract/translator.go)
 - [`Catalog`](../../translation/contract/catalog.go)
-- [`Loader`](../../translation/contract/catalog.go) — `Load(ctx context.Context) ([]Catalog, error)`
+- [`Loader`](../../translation/contract/catalog.go) — `Load(runtimeInstance containercontract.Runtime) ([]Catalog, error)`
 
 ### Variables (`translation`)
 
@@ -141,7 +141,7 @@ The example application wires a translator (`config/translation.go`) and renders
 
 - [`NewManager(config ManagerConfig) *Manager`](../../translation/manager.go) — `ManagerConfig{Catalogs, FallbackLocales}`, a refusal naming its `field`; nil catalogs is a manager with no catalog, which answers raw ids; a lookup asks the locale, its base, then the fallbacks in order and nothing after the last, so an application ends the list on its default locale, `kernel.default_locale`; once a catalog is handed, an empty `FallbackLocales` is refused, as a fallback locale that is empty or that no catalog carries is, since the lookup asks them by that name in BCP 47 case and a region form like `en-US` does not reach an `en` catalog
 - [`NewMapCatalog(locale string) *MapCatalog`](../../translation/catalog.go)
-- [`NewJsonDirectoryLoader(directory string) *JsonDirectoryLoader`](../../translation/json_loader.go)
+- [`NewJsonDirectoryLoader(directory string, config JsonDirectoryLoaderConfig) *JsonDirectoryLoader`](../../translation/json_loader.go)
 
 ### Functions (`translation`)
 

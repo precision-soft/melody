@@ -288,7 +288,7 @@ func (instance *bunProductRepository) Create(runtimeInstance melodycontainercont
             return nil
         },
         func(executor bun.IDB) error {
-            return asProductReferenceRefusal(auditedInsert(auditContext(ctx), executor, instance.tracker, instance.recorder, persistence.AuditEntityProduct, product.Id, newProductRow(product)))
+            return asProductReferenceRefusal(auditedInsert(auditRuntime(runtimeInstance), executor, instance.tracker, instance.recorder, persistence.AuditEntityProduct, product.Id, newProductRow(product)))
         },
     )
 }
@@ -354,7 +354,7 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
             return asProductReferenceRefusal(updateErr)
         }
 
-        return instance.recorder.RecordUpdate(ctx, persistence.AuditEntityProduct, id, before, after)
+        return instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, after)
     })
     if true == errors.Is(txErr, ErrProductVersionConflict) || true == errors.Is(txErr, ErrUnknownCategory) || true == errors.Is(txErr, ErrUnknownCurrency) {
         return found, txErr
@@ -413,7 +413,7 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
             return deleteErr
         }
 
-        if recordErr := instance.recorder.RecordDelete(ctx, persistence.AuditEntityProduct, normalizedId, row); nil != recordErr {
+        if recordErr := instance.recorder.RecordDelete(transactionRuntime, persistence.AuditEntityProduct, normalizedId, row); nil != recordErr {
             return recordErr
         }
 
@@ -483,7 +483,7 @@ func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodyconta
             return updateErr
         }
 
-        if recordErr := instance.recorder.RecordUpdate(ctx, persistence.AuditEntityProduct, id, before, &after); nil != recordErr {
+        if recordErr := instance.recorder.RecordUpdate(transactionRuntime, persistence.AuditEntityProduct, id, before, &after); nil != recordErr {
             return recordErr
         }
 

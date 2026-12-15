@@ -67,7 +67,7 @@ func TestConsumeFrom_StopsAtLimitAndHandlesMessages(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 2, 1)
@@ -99,7 +99,7 @@ func TestConsumeFrom_DoesNotOvershootLimitWithConcurrency(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 2, 8)
@@ -130,7 +130,7 @@ func TestConsume_ExhaustsRetriesAndRoutesToFailureTransport(t *testing.T) {
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}}, map[string]messagebuscontract.Transport{"failed": failure})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, source, 3, 1); nil != consumeErr {
@@ -175,7 +175,7 @@ func TestConsume_AMessageReplayedFromTheFailureTransportGetsItsFullRetryBudget(t
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}}, map[string]messagebuscontract.Transport{"failed": failure})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, source, 3, 1); nil != consumeErr {
@@ -211,7 +211,7 @@ func TestConsume_AMessageExhaustedOnTheFailureTransportItselfIsNotSentBackToIt(t
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}}, map[string]messagebuscontract.Transport{"failed": failure})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, failure, 1, 1); nil != consumeErr {
@@ -249,7 +249,7 @@ func TestConsume_ExhaustedWithoutFailureTransportDropsMessage(t *testing.T) {
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, source, 3, 1); nil != consumeErr {
@@ -332,7 +332,7 @@ func newAlwaysFailingConsumeCommand(t *testing.T, policy RetryPolicy) (*consumeC
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    return newConsumeCommandOverTransports(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}), ConsumeCommandConfig{Retry: policy}, map[string]messagebuscontract.Transport{"failed": &alwaysFailingTransport{}}), runtimeInstance
+    return newConsumeCommandOverTransports(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{Retry: policy}, map[string]messagebuscontract.Transport{"failed": &alwaysFailingTransport{}}), runtimeInstance
 }
 
 func TestConsume_BoundedDeadLetterStopsRequeueAfterMax(t *testing.T) {
@@ -391,7 +391,7 @@ func TestConsume_AMessageRequeuedAfterARefusedDeadLetterRoutingIsRoutedAgainWith
 
     failureTransport := &recoveringFailureTransport{failures: 2}
     command := newConsumeCommandOverTransports(
-        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}),
         ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(0), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}}},
         map[string]messagebuscontract.Transport{"failed": failureTransport},
     )
@@ -431,7 +431,7 @@ func TestConsume_AMessageCarryingADeadLetterAttemptLogsWhyItsHandlersDoNotRun(t 
 
     failureTransport := &recoveringFailureTransport{}
     command := newConsumeCommandOverTransports(
-        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}),
         ConsumeCommandConfig{Retry: RetryPolicy{FailureTransportName: "failed"}},
         map[string]messagebuscontract.Transport{"failed": failureTransport},
     )
@@ -470,7 +470,7 @@ func TestConsume_UnlimitedDeadLetterAttemptsKeepRequeueing(t *testing.T) {
 
 func TestNewConsumeCommand_AbsentRetryPolicyResolvesTheDefaults(t *testing.T) {
     for name, command := range map[string]*ConsumeCommand{
-        "over a bus": newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{}).ConsumeCommand,
+        "over a bus": newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{}).ConsumeCommand,
         "container":  NewConsumeCommand(ConsumeCommandConfig{}),
     } {
         policy := command.retryPolicy
@@ -484,14 +484,14 @@ func TestNewConsumeCommand_AbsentRetryPolicyResolvesTheDefaults(t *testing.T) {
 }
 
 func TestNewConsumeCommand_ZeroMaxRetriesIsNoRetry(t *testing.T) {
-    command := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(0)}})
+    command := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(0)}})
     if 0 != command.retryPolicy.MaxRetries {
         t.Fatalf("expected MaxRetries 0 to be no retry, got %d", command.retryPolicy.MaxRetries)
     }
 }
 
 func TestNewConsumeCommand_UnlimitedMaxDeadLetterAttemptsIsAdmitted(t *testing.T) {
-    command := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    command := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxDeadLetterAttempts: bound.UnlimitedCount()}})
     if false == command.retryPolicy.MaxDeadLetterAttemptsUnlimited {
         t.Fatalf("expected an unlimited MaxDeadLetterAttempts to be kept")
     }
@@ -564,7 +564,7 @@ func TestConsumeFrom_AbnormalChannelCloseReturnsError(t *testing.T) {
     queue := make(chan messagebuscontract.Envelope)
     close(queue)
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, &closedQueueTransport{queue: queue}, 0, 1)
@@ -582,7 +582,7 @@ func TestConsumeFrom_AStreamThatEndsWithAReasonAnswersIt(t *testing.T) {
 
     streamErr := errors.New("the broker connection is gone")
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, &closedQueueTransport{queue: queue, streamErr: streamErr}, 0, 1)
@@ -604,7 +604,7 @@ func TestConsumeFrom_AStreamThatEndsAfterTheStopAnswersNilWhateverItsReason(t *t
     queue := make(chan messagebuscontract.Envelope)
     close(queue)
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(NewHandlerLocator(), HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, &closedQueueTransport{queue: queue, streamErr: errors.New("ignored after the stop")}, 0, 1)
@@ -636,7 +636,7 @@ func TestConsumeFrom_ATransportThatAnswersNoSubscriptionIsRefused(t *testing.T) 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
-    bus := NewManager("default", []messagebuscontract.Middleware{})
+    bus := NewManager("default", []messagebuscontract.Middleware{}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, &recordingNackTransport{}, 0, 1)
@@ -666,7 +666,7 @@ func TestConsumeFrom_ShutdownTimeoutTimesOutWedgedHandler(t *testing.T) {
         <-release
         return nil
     })
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{ShutdownTimeout: bound.Of(50 * time.Millisecond)})
 
@@ -758,7 +758,7 @@ func TestConsumeFrom_ShutdownTimeoutKeepsTheHandlerAndAckContextAlive(t *testing
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{ShutdownTimeout: bound.Of(5 * time.Second)})
 
     done := make(chan error, 1)
@@ -817,7 +817,7 @@ func TestConsumeFrom_ShutdownTimeoutKeepsTheNackContextAlive(t *testing.T) {
         return exception.NewError("handler always fails", nil, nil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}, ShutdownTimeout: bound.Of(5 * time.Second)})
 
     done := make(chan error, 1)
@@ -857,25 +857,25 @@ func TestConsumeFrom_ShutdownTimeoutKeepsTheNackContextAlive(t *testing.T) {
 }
 
 func TestRetryDelay_IsCappedAndOverflowSafe(t *testing.T) {
-    capped := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Hour)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    capped := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Hour)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
     if retryBackoffRule.MaxDefault != mustConsumeSession(capped, nil).retryDelay(100) {
         t.Fatalf("expected the delay to be capped at %v, got %v", retryBackoffRule.MaxDefault, mustConsumeSession(capped, nil).retryDelay(100))
     }
 
-    huge := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Hour), Factor: 1 << 60}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    huge := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Hour), Factor: 1 << 60}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
     delay := mustConsumeSession(huge, nil).retryDelay(64)
     if 0 > delay || delay > retryBackoffRule.MaxDefault {
         t.Fatalf("expected a non-negative, capped delay, got %v", delay)
     }
 
-    linear := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(3), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    linear := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(3), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
     if 2*time.Millisecond != mustConsumeSession(linear, nil).retryDelay(2) {
         t.Fatalf("expected the delay doubled after the first retry, got %v", mustConsumeSession(linear, nil).retryDelay(2))
     }
 }
 
 func TestRetryDelay_TheDefaultBackoffDoublesFromOneSecond(t *testing.T) {
-    session := mustConsumeSession(newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{}), nil)
+    session := mustConsumeSession(newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{}), nil)
 
     for attempt, expected := range map[int]time.Duration{0: 0, 1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second, 13: time.Hour} {
         if expected != session.retryDelay(attempt) {
@@ -885,19 +885,19 @@ func TestRetryDelay_TheDefaultBackoffDoublesFromOneSecond(t *testing.T) {
 }
 
 func TestFailureRequeueDelay_IsTheConfiguredDelayWhateverTheBackoff(t *testing.T) {
-    absent := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Hour)}}})
+    absent := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Hour)}}})
     if retryFailureRequeueDelayRule.Default != mustConsumeSession(absent, nil).failureRequeueDelay() {
         t.Fatalf("expected the default failure requeue delay beside a long backoff, got %v", mustConsumeSession(absent, nil).failureRequeueDelay())
     }
 
-    configured := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Second)}, FailureRequeueDelay: bound.Of(time.Minute)}})
+    configured := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Second)}, FailureRequeueDelay: bound.Of(time.Minute)}})
     if time.Minute != mustConsumeSession(configured, nil).failureRequeueDelay() {
         t.Fatalf("expected the configured failure requeue delay, got %v", mustConsumeSession(configured, nil).failureRequeueDelay())
     }
 }
 
 func TestRetryDelay_MaxBackoffOverride(t *testing.T) {
-    command := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Minute), Max: bound.Of(10 * time.Minute)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    command := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(5), Backoff: bound.Backoff{Initial: bound.Of(time.Minute), Max: bound.Of(10 * time.Minute)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
 
     if 10*time.Minute != mustConsumeSession(command, nil).retryDelay(100) {
         t.Fatalf("expected the delay to be capped at the overridden Backoff.Max 10m, got %v", mustConsumeSession(command, nil).retryDelay(100))
@@ -905,7 +905,7 @@ func TestRetryDelay_MaxBackoffOverride(t *testing.T) {
 }
 
 func TestFailureRequeueDelay_Override(t *testing.T) {
-    command := newConsumeCommandOver(NewManager("test", nil), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(3), FailureRequeueDelay: bound.Of(7 * time.Second), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
+    command := newConsumeCommandOver(NewManager("test", nil, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(3), FailureRequeueDelay: bound.Of(7 * time.Second), Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}})
 
     if 7*time.Second != mustConsumeSession(command, nil).failureRequeueDelay() {
         t.Fatalf("expected the overridden failure requeue delay 7s, got %v", mustConsumeSession(command, nil).failureRequeueDelay())
@@ -930,7 +930,7 @@ func TestConsume_PanickingHandlerFlowsIntoRetryPipeline(t *testing.T) {
         panic("poison message handler")
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: RetryPolicy{MaxRetries: bound.Of(2), FailureTransportName: "failed", Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}, MaxDeadLetterAttempts: bound.UnlimitedCount()}}, map[string]messagebuscontract.Transport{"failed": failure})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, source, 3, 1); nil != consumeErr {
@@ -963,7 +963,7 @@ func TestDispatchSafely_ConvertsErrorPanicIntoDispatchError(t *testing.T) {
         panic(exception.NewError("handler exploded", nil, nil))
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     dispatchErr := mustConsumeSession(command, runtimeInstance).dispatchSafely(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1}, nil))
@@ -995,7 +995,7 @@ func TestDispatchSafely_ATypedNilPanicIsAnsweredWithoutACause(t *testing.T) {
         panic(typedNil)
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     dispatchErr := mustConsumeSession(command, runtimeInstance).dispatchSafely(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1}, nil))
@@ -1053,7 +1053,7 @@ func TestConsumeRecovered_ATypedNilPanicOutsideTheHandlerIsLoggedWithoutACause(t
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, &typedNilAckPanickingTransport{}, NewEnvelope(consumeTestMessage{Value: 1}, nil))
@@ -1095,7 +1095,7 @@ func TestConsumeRecovered_APanicBeforeTheSettlementRequeuesTheDeliveryWithItsRed
     })
 
     command := newConsumeCommandOver(
-        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}),
+        NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}),
         ConsumeCommandConfig{},
     )
 
@@ -1140,7 +1140,7 @@ func TestConsume_MessagesGetIsolatedScopes(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 2, 1); nil != consumeErr {
@@ -1210,7 +1210,7 @@ func TestConsume_MessageScopeCarriesMessageIdLogger(t *testing.T) {
         return nil
     })
 
-    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
     command := newConsumeCommandOver(bus, ConsumeCommandConfig{})
 
     if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 1, 1); nil != consumeErr {
@@ -1236,7 +1236,7 @@ func TestRun_OverlappingRunsShareNoMutableState(t *testing.T) {
     RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
         return nil
     })
-    consumeBus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})})
+    consumeBus := NewManager("consume", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
 
     serviceContainer.MustRegister(ServiceConsumeBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
         return consumeBus, nil
@@ -1407,7 +1407,7 @@ func TestConsumeFrom_AStoppedWorkerTakesNoFurtherDelivery(t *testing.T) {
             return nil
         })
 
-        command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}), ConsumeCommandConfig{})
+        command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{})
 
         _ = mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, &closedQueueTransport{queue: queue}, 0, 1)
 
@@ -1422,7 +1422,7 @@ func TestConsume_MessageRuntimeOpensAChildScopeAndKeepsTheRunsWhenItsScopeClosed
     baseScope := serviceContainer.NewScope()
     runtimeInstance := runtime.NewRun(context.Background(), baseScope)
 
-    bus := NewManager("default", []messagebuscontract.Middleware{})
+    bus := NewManager("default", []messagebuscontract.Middleware{}, ManagerConfig{})
     session := mustConsumeSession(newConsumeCommandOver(bus, ConsumeCommandConfig{}), runtimeInstance)
     envelope := NewEnvelope(consumeTestMessage{Value: 1}, nil)
 
@@ -1453,7 +1453,7 @@ func TestConsume_AMessageScopeRefusedForAnotherReasonThanItsCloseIsJournaled(t *
     baseScope.MustOverrideProtectedInstance(logging.ServiceLogger, logger, container.OverrideOptions{})
     runtimeInstance := runtime.NewRun(context.Background(), &consumeNonSpawningScope{Scope: baseScope})
 
-    session := mustConsumeSession(newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{}), ConsumeCommandConfig{}), runtimeInstance)
+    session := mustConsumeSession(newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{}, ManagerConfig{}), ConsumeCommandConfig{}), runtimeInstance)
 
     messageRuntime, closeScope := session.messageRuntime(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1}, nil))
     defer closeScope()
@@ -1469,7 +1469,7 @@ func TestConsume_AMessageScopeRefusedForAnotherReasonThanItsCloseIsJournaled(t *
 
 func TestConsume_AFailureTransportNameNoTransportCarriesRefusesTheRun(t *testing.T) {
     command := newConsumeCommandOverTransports(
-        NewManager("default", nil),
+        NewManager("default", nil, ManagerConfig{}),
         ConsumeCommandConfig{Retry: RetryPolicy{FailureTransportName: "failed"}},
         map[string]messagebuscontract.Transport{"orders": NewInMemoryTransport(InMemoryTransportConfig{})},
     )
@@ -1488,7 +1488,7 @@ func TestConsume_AFailureTransportNameNoTransportCarriesRefusesTheRun(t *testing
 func TestConsume_TheFailureTransportIsTheRegisteredTransportItsNameNames(t *testing.T) {
     failure := NewInMemoryTransport(InMemoryTransportConfig{})
     command := newConsumeCommandOverTransports(
-        NewManager("default", nil),
+        NewManager("default", nil, ManagerConfig{}),
         ConsumeCommandConfig{Retry: RetryPolicy{FailureTransportName: "failed"}},
         map[string]messagebuscontract.Transport{"orders": NewInMemoryTransport(InMemoryTransportConfig{}), "failed": failure},
     )
@@ -1498,7 +1498,7 @@ func TestConsume_TheFailureTransportIsTheRegisteredTransportItsNameNames(t *test
         t.Fatalf("expected the session to hold the named transport, got %v %v", session, sessionErr)
     }
 
-    none, noneErr := newConsumeCommandOver(NewManager("default", nil), ConsumeCommandConfig{}).newConsumeSession(nil)
+    none, noneErr := newConsumeCommandOver(NewManager("default", nil, ManagerConfig{}), ConsumeCommandConfig{}).newConsumeSession(nil)
     if nil != noneErr || nil != none.failureTransport {
         t.Fatalf("expected no failure transport without a name, got %v %v", none, noneErr)
     }
@@ -1559,7 +1559,7 @@ func TestConsumeCommand_ARunOfTheFailureTransportOfValueKindDoesNotSendItBack(t 
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     serviceContainer.MustRegister(ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
-        return NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}), nil
+        return NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), nil
     }, container.RegisterOptions{})
     serviceContainer.MustRegister(ServiceTransports, func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
         return map[string]messagebuscontract.Transport{"failed": failure}, nil
@@ -1605,7 +1605,7 @@ func TestConsumeCommand_ASessionWithoutABusOrTransportsAnswersTheResolutionError
 
     withBus := container.NewContainer(container.ContainerConfig{})
     withBus.MustRegister(ServiceBus, func(containercontract.Resolver) (messagebuscontract.Bus, error) {
-        return NewManager("dispatch", nil), nil
+        return NewManager("dispatch", nil, ManagerConfig{}), nil
     }, container.RegisterOptions{})
 
     for name, serviceContainer := range map[string]containercontract.Container{"no bus": withTransports, "no transports": withBus} {
@@ -1625,7 +1625,7 @@ func TestConsumeCommand_RefusesANegativeLimitOrConcurrencyNamingTheFlag(t *testi
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     serviceContainer.MustRegister(ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
-        return NewManager("default", nil), nil
+        return NewManager("default", nil, ManagerConfig{}), nil
     }, container.RegisterOptions{})
     serviceContainer.MustRegister(ServiceTransports, func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
         return map[string]messagebuscontract.Transport{"async": transport}, nil
@@ -1634,7 +1634,7 @@ func TestConsumeCommand_RefusesANegativeLimitOrConcurrencyNamingTheFlag(t *testi
     runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
     command := NewConsumeCommand(ConsumeCommandConfig{})
 
-    for flag, argument := range map[string]string{ConsumeCommandFlagLimit: "--limit=-1", ConsumeCommandFlagConcurrency: "--concurrency=-2"} {
+    for flag, argument := range map[string]string{ConsumeCommandLimitFlagName: "--limit=-1", ConsumeCommandConcurrencyFlagName: "--concurrency=-2"} {
         var runErr error
         engineCommand := &clicontract.CommandContext{
             Name:           command.Name(),
@@ -1662,7 +1662,7 @@ func TestConsumeCommand_ANilOrTypedNilTransportUnderTheConsumedNameIsRefusedAsUn
     for name, transport := range map[string]messagebuscontract.Transport{"nil": nil, "typed nil": typedNil} {
         serviceContainer := container.NewContainer(container.ContainerConfig{})
         serviceContainer.MustRegister(ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
-            return NewManager("default", nil), nil
+            return NewManager("default", nil, ManagerConfig{}), nil
         }, container.RegisterOptions{})
         serviceContainer.MustRegister(ServiceTransports, func(resolver containercontract.Resolver) (map[string]messagebuscontract.Transport, error) {
             return map[string]messagebuscontract.Transport{"async": transport}, nil

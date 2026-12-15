@@ -20,7 +20,7 @@ func TestValidateUserFieldRejectsForbiddenCharacter(t *testing.T) {
 }
 
 func TestValidateNoForbiddenCharactersRejectsAForbiddenCharacter(t *testing.T) {
-    err := ValidateNoForbiddenCharacters([]string{"clean", "with%percent"}, CrontabForbiddenCharacters, "test context")
+    err := ValidateNoForbiddenCharacters([]string{"clean", "with%percent"}, crontabForbiddenCharacters, "test context")
     if nil == err {
         t.Fatalf("expected error for token containing %%")
     }
@@ -41,7 +41,7 @@ func TestValidateNoForbiddenCharactersRejectsAForbiddenCharacter(t *testing.T) {
 }
 
 func TestValidateNoForbiddenCharactersAllowsCleanTokens(t *testing.T) {
-    err := ValidateNoForbiddenCharacters([]string{"safe", "tokens", "only"}, CrontabForbiddenCharacters, "test context")
+    err := ValidateNoForbiddenCharacters([]string{"safe", "tokens", "only"}, crontabForbiddenCharacters, "test context")
     if nil != err {
         t.Fatalf("expected nil error for clean tokens, got: %v", err)
     }
@@ -63,7 +63,7 @@ func TestValidateNoForbiddenCharactersWithCustomList(t *testing.T) {
 }
 
 func TestValidateNoForbiddenCharactersEmptyTokensReturnsNil(t *testing.T) {
-    err := ValidateNoForbiddenCharacters(nil, CrontabForbiddenCharacters, "test context")
+    err := ValidateNoForbiddenCharacters(nil, crontabForbiddenCharacters, "test context")
     if nil != err {
         t.Fatalf("expected nil error for empty tokens, got: %v", err)
     }
@@ -88,7 +88,7 @@ func TestValidateScheduleFieldsRejectsOutOfRangeValues(t *testing.T) {
     }
 
     for _, testCase := range cases {
-        err := ValidateScheduleFields(Entry{Name: "job", Schedule: testCase.schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab)
+        err := ValidateScheduleFields(Entry{Name: "job", Schedule: testCase.schedule}, crontabForbiddenCharacters, RunnerDialectCrontab)
         if nil == err {
             t.Fatalf("expected an out-of-range %s to fail generation, got nil", testCase.field)
         }
@@ -103,7 +103,7 @@ func TestValidateScheduleFieldsRejectsOutOfRangeValues(t *testing.T) {
 func TestValidateScheduleFieldsDayOfWeekSevenPerDialect(t *testing.T) {
     entry := Entry{Name: "job", Schedule: &Schedule{DayOfWeek: "7"}}
 
-    if err := ValidateScheduleFields(entry, CrontabForbiddenCharacters, RunnerDialectCrontab); nil != err {
+    if err := ValidateScheduleFields(entry, crontabForbiddenCharacters, RunnerDialectCrontab); nil != err {
         t.Fatalf("expected day of week 7 to pass under the crontab dialect, got: %v", err)
     }
 
@@ -123,7 +123,7 @@ func TestValidateScheduleFieldsQuestionMarkPerDialect(t *testing.T) {
             t.Fatalf("expected the question mark to pass under the kubernetes dialect, got: %v", err)
         }
 
-        if err := ValidateScheduleFields(entry, CrontabForbiddenCharacters, RunnerDialectCrontab); nil == err {
+        if err := ValidateScheduleFields(entry, crontabForbiddenCharacters, RunnerDialectCrontab); nil == err {
             t.Fatalf("expected the question mark to fail under the crontab dialect")
         }
     }
@@ -143,7 +143,7 @@ func TestValidateScheduleFieldsAcceptsValidShapes(t *testing.T) {
     }
 
     for index, schedule := range cases {
-        if err := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, CrontabForbiddenCharacters, RunnerDialectCrontab); nil != err {
+        if err := ValidateScheduleFields(Entry{Name: "job", Schedule: schedule}, crontabForbiddenCharacters, RunnerDialectCrontab); nil != err {
             t.Fatalf("expected schedule %d to pass, got: %v", index, err)
         }
     }
@@ -219,7 +219,7 @@ func TestValidateUserField_RefusesEveryUnicodeSpace(t *testing.T) {
 func TestValidateScheduleFields_TheRefusalCauseNamesTheFieldAndTheDialect(t *testing.T) {
     err := ValidateScheduleFields(
         Entry{Name: "job:probe", Schedule: &Schedule{DayOfWeek: "7"}},
-        CrontabForbiddenCharacters,
+        crontabForbiddenCharacters,
         RunnerDialectKubernetes,
     )
     if nil == err {

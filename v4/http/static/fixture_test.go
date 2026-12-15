@@ -131,7 +131,7 @@ func serveReaderTest(t *testing.T, server *FileServer, method string, target str
 func serveReaderTestOpen(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, io.ReadCloser, bool) {
     t.Helper()
 
-    statusCode, headers, body, served := server.ServeReader(newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, body, served := serveReaderTuple(server, newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
     if false == served {
         t.Fatalf("expected %s %s served", method, target)
     }
@@ -142,7 +142,7 @@ func serveReaderTestOpen(t *testing.T, server *FileServer, method string, target
 func serveTest(t *testing.T, server *FileServer, method string, target string, headerPairs ...string) (int, nethttp.Header, []byte) {
     t.Helper()
 
-    statusCode, headers, content, served := server.Serve(newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
+    statusCode, headers, content, served := serveTuple(server, newHeaderTestRequest(method, target, headerPairs...), ServeOptions{Logger: logging.NewNopLogger()})
     if false == served {
         t.Fatalf("expected %s %s served", method, target)
     }
@@ -269,4 +269,18 @@ func TestFileServer_AnEmbeddedAssetTagIsWeakUnderTheWeakOption(t *testing.T) {
     if true == strings.HasPrefix(strong, "W/") || "W/"+strong != weak {
         t.Fatalf("expected the weak tag to be the strong one behind W/, got %s and %s", strong, weak)
     }
+}
+
+/* serveTuple spreads a ServeResult so a test reads its four values in one line */
+func serveTuple(server *FileServer, request httpcontract.Request, options ServeOptions) (int, nethttp.Header, []byte, bool) {
+    result := server.Serve(request, options)
+
+    return result.StatusCode, result.Headers, result.Body, result.Served
+}
+
+/* serveReaderTuple spreads a ServeReaderResult so a test reads its four values in one line */
+func serveReaderTuple(server *FileServer, request httpcontract.Request, options ServeOptions) (int, nethttp.Header, io.ReadCloser, bool) {
+    result := server.ServeReader(request, options)
+
+    return result.StatusCode, result.Headers, result.Body, result.Served
 }

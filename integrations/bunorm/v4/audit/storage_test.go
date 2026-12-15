@@ -41,7 +41,7 @@ func TestFileStorage_AppendsJsonLines(t *testing.T) {
     first := Entry{Entity: "parityAccount", EntityId: "1", Operation: OperationInsert}
     second := Entry{Entity: "parityAccount", EntityId: "2", Operation: OperationDelete}
 
-    if saveErr := storage.Save(context.Background(), "account_audit", []Entry{first, second}); nil != saveErr {
+    if saveErr := storage.Save(auditTestRuntime(context.Background()), "account_audit", []Entry{first, second}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -109,7 +109,7 @@ func TestFileStorage_WritesEveryKeyInCamelCase(t *testing.T) {
         CreatedAt:     time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC),
     }
 
-    if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(context.Background(), "melody_audit", []Entry{entry}); nil != saveErr {
+    if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{entry}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -139,7 +139,7 @@ func TestFileStorage_WritesChangesThatAreNotAJsonArrayAsAString(t *testing.T) {
 
         entry := Entry{Entity: "product", Operation: OperationUpdate, Changes: changes}
 
-        if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(context.Background(), "melody_audit", []Entry{entry}); nil != saveErr {
+        if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{entry}, SaveOptions{}); nil != saveErr {
             t.Fatalf("expected an entry whose changes are %q to be written, got: %v", changes, saveErr)
         }
 
@@ -212,7 +212,7 @@ func TestBunStorage_SaveRefusesATableTheGrammarDoesNotAllow(t *testing.T) {
     storage := NewBunStorage(newTestDatabase())
 
     for _, table := range []string{"audit; DROP TABLE users", "", "audit`s"} {
-        saveErr := storage.Save(context.Background(), table, []Entry{Entry{Entity: "user"}})
+        saveErr := storage.Save(auditTestRuntime(context.Background()), table, []Entry{Entry{Entity: "user"}}, SaveOptions{})
         if nil == saveErr {
             t.Fatalf("expected the table %q to be refused", table)
         }
@@ -242,7 +242,7 @@ func TestFileStorage_RefusesAContextAlreadyDone(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
 
-    saveErr := storage.Save(ctx, "melody_audit", []Entry{Entry{Entity: "widget", EntityId: "1", Operation: OperationInsert}})
+    saveErr := storage.Save(auditTestRuntime(ctx), "melody_audit", []Entry{Entry{Entity: "widget", EntityId: "1", Operation: OperationInsert}}, SaveOptions{})
     if false == errors.Is(saveErr, context.Canceled) {
         t.Fatalf("expected the cancelled context reported, got: %v", saveErr)
     }
@@ -273,7 +273,7 @@ func TestStorage_ANilOrEmptySliceIsANoOp(t *testing.T) {
     path := filepath.Join(t.TempDir(), "audit.log")
     delegate := newRecordingStorage()
     close(delegate.release)
-    asyncStorage := NewAsyncStorage(delegate, AsyncStorageConfig{})
+    asyncStorage := NewAsyncStorage(delegate, auditTestContainer(), AsyncStorageConfig{})
 
     for name, storage := range map[string]Storage{
         "bun":   NewBunStorage(newTestDatabase()),
@@ -281,7 +281,7 @@ func TestStorage_ANilOrEmptySliceIsANoOp(t *testing.T) {
         "async": asyncStorage,
     } {
         for _, entries := range [][]Entry{nil, {}} {
-            if saveErr := storage.Save(context.Background(), "melody_audit", entries); nil != saveErr {
+            if saveErr := storage.Save(auditTestRuntime(context.Background()), "melody_audit", entries, SaveOptions{}); nil != saveErr {
                 t.Fatalf("%s: expected a no-op, got %v", name, saveErr)
             }
         }
@@ -310,7 +310,7 @@ func TestFileStorage_CreatesTheFileAt0640ByDefaultAndAtTheConfiguredMode(t *test
 
     for configured, expected := range map[os.FileMode]os.FileMode{0: 0o640, 0o600: 0o600, 0o664: 0o664} {
         path := filepath.Join(t.TempDir(), "audit.log")
-        if saveErr := NewFileStorage(path, FileStorageConfig{FileMode: configured}).Save(context.Background(), "melody_audit", []Entry{{Entity: "account", EntityId: "1", Operation: OperationInsert}}); nil != saveErr {
+        if saveErr := NewFileStorage(path, FileStorageConfig{FileMode: configured}).Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{{Entity: "account", EntityId: "1", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
             t.Fatalf("save: %v", saveErr)
         }
 
@@ -347,7 +347,7 @@ func TestFileStorage_LeavesOutAnIdTheStorageNeverAssigned(t *testing.T) {
     path := filepath.Join(t.TempDir(), "audit.log")
 
     entry := Entry{Entity: "product", EntityId: "42", Operation: OperationInsert, Changes: `[]`, CreatedAt: time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)}
-    if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(context.Background(), "melody_audit", []Entry{entry}); nil != saveErr {
+    if saveErr := NewFileStorage(path, FileStorageConfig{}).Save(auditTestRuntime(context.Background()), "melody_audit", []Entry{entry}, SaveOptions{}); nil != saveErr {
         t.Fatalf("save: %v", saveErr)
     }
 
@@ -400,7 +400,7 @@ func TestBunStorage_OverATwinInsideAUnitWritesThroughTheTwinsBuilder(t *testing.
     storage := NewBunStorage(twin)
 
     runErr := bunorm.RunInTransaction(auditTestRuntime(context.Background()), database, bunorm.TransactionOptions{}, func(transactionRuntime containercontract.Runtime) error {
-        return storage.Save(transactionRuntime.Context(), "account_audit", []Entry{{Entity: "parityAccount", EntityId: "1", Operation: OperationInsert}})
+        return storage.Save(auditTestRuntime(transactionRuntime.Context()), "account_audit", []Entry{{Entity: "parityAccount", EntityId: "1", Operation: OperationInsert}}, SaveOptions{})
     })
     if nil != runErr {
         t.Fatalf("run: %v", runErr)

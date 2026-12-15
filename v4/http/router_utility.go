@@ -366,14 +366,12 @@ func writeResponse(
     /* outside net/http's range or informational would panic or answer an implicit 200; zero means 200 */
     if statusCode := response.StatusCode(); 0 != statusCode && false == isFinalStatusCode(statusCode) {
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
-            logger.Error(
-                "response status code is not a final status; answering an internal server error",
-                loggingcontract.Context{
-                    "statusCode": statusCode,
-                },
-            )
-        }
+        logger.Error(
+            "response status code is not a final status; answering an internal server error",
+            loggingcontract.Context{
+                "statusCode": statusCode,
+            },
+        )
 
         closeDiscardedResponseBody(response, logger)
 
@@ -502,17 +500,14 @@ func writeResponse(
                     releaseReservedPlace()
                 }
 
-                logger := logging.LoggerFromRuntime(runtimeInstance)
-                if nil != logger {
-                    logSessionPersistenceEvent(
-                        runtimeInstance,
-                        loggingcontract.LevelWarning,
-                        "session not persisted: the response was already committed and the request does not name this session",
-                        nil,
-                        sessionInstance.Id(),
-                        request,
-                    )
-                }
+                logSessionPersistenceEvent(
+                    runtimeInstance,
+                    loggingcontract.LevelWarning,
+                    "session not persisted: the response was already committed and the request does not name this session",
+                    nil,
+                    sessionInstance.Id(),
+                    request,
+                )
             } else {
                 persistenceRuntime, err := openPersistenceRuntime()
                 if nil == err {
@@ -604,27 +599,25 @@ func writeResponse(
         return response
     }
 
-    err := WriteToHttpResponseWriter(runtimeInstance, request, writer, response)
+    err := writeToHttpResponseWriter(runtimeInstance, request, writer, response)
     if nil != err {
         logger := logging.LoggerFromRuntime(runtimeInstance)
-        if nil != logger {
-            writeLogContext := exceptioncontract.Context{}
-            if false == exception.IsNil(request) && nil != request.HttpRequest() {
-                writeLogContext["method"] = internal.BoundDiagnosticText(request.HttpRequest().Method)
-                writeLogContext["path"] = internal.BoundDiagnosticText(request.HttpRequest().URL.Path)
-            }
+        writeLogContext := exceptioncontract.Context{}
+        if false == exception.IsNil(request) && nil != request.HttpRequest() {
+            writeLogContext["method"] = internal.BoundDiagnosticText(request.HttpRequest().Method)
+            writeLogContext["path"] = internal.BoundDiagnosticText(request.HttpRequest().URL.Path)
+        }
 
-            if true == isClientAbortWriteError(request, err) {
-                logger.Warning(
-                    "failed to write response; client disconnected",
-                    exception.LogContext(err, exception.LogContextOptions{Extra: writeLogContext}),
-                )
-            } else {
-                logger.Error(
-                    "failed to write response",
-                    exception.LogContext(err, exception.LogContextOptions{Extra: writeLogContext}),
-                )
-            }
+        if true == isClientAbortWriteError(request, err) {
+            logger.Warning(
+                "failed to write response; client disconnected",
+                exception.LogContext(err, exception.LogContextOptions{Extra: writeLogContext}),
+            )
+        } else {
+            logger.Error(
+                "failed to write response",
+                exception.LogContext(err, exception.LogContextOptions{Extra: writeLogContext}),
+            )
         }
 
         /* the status is committed, so only a broken connection tells the client the body is cut short */
@@ -895,9 +888,6 @@ func logSessionPersistenceEvent(
     request httpcontract.Request,
 ) {
     logger := logging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     recordContext := exceptioncontract.Context{}
 
@@ -1075,7 +1065,7 @@ func detectScheme(request *nethttp.Request) string {
         request,
         httpcontract.ForwardedHeadersPolicy{
             TrustForwardedHeaders: false,
-            TrustedProxyList:      nil,
+            TrustedProxies:        nil,
         },
     )
 }
@@ -1094,11 +1084,11 @@ func detectSchemeWithForwardedHeadersPolicy(request *nethttp.Request, policy htt
         return "http"
     }
 
-    if 0 == len(policy.TrustedProxyList) {
+    if 0 == len(policy.TrustedProxies) {
         return "http"
     }
 
-    if false == isRequestFromTrustedProxy(request, policy.TrustedProxyList) {
+    if false == isRequestFromTrustedProxy(request, policy.TrustedProxies) {
         return "http"
     }
 

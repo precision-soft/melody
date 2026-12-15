@@ -374,19 +374,19 @@ func TestNewCompiledFirewall_RefusesATypedNilMatcher(t *testing.T) {
 func TestNewCompiledFirewall_AnEmptySourceReadsAsNone(t *testing.T) {
     firewall := NewCompiledFirewall(CompiledFirewallConfig{TokenSource: &doorTokenSource{}, Name: "api", Matcher: NewPathPrefixMatcher("/"), AccessControlSource: SourceMerged})
 
-    roleHierarchySource, accessDecisionManagerSource, accessControlSource, entryPointSource, accessDeniedHandlerSource := firewall.Sources()
+    securityContext := NewSecurityContext(firewall, nil)
     for name, source := range map[string]Source{
-        "role hierarchy":          roleHierarchySource,
-        "access decision manager": accessDecisionManagerSource,
-        "entry point":             entryPointSource,
-        "access denied handler":   accessDeniedHandlerSource,
+        "role hierarchy":          securityContext.RoleHierarchySource(),
+        "access decision manager": securityContext.AccessDecisionManagerSource(),
+        "entry point":             securityContext.EntryPointSource(),
+        "access denied handler":   securityContext.AccessDeniedHandlerSource(),
     } {
         if SourceNone != source {
             t.Fatalf("expected the %s source left empty to read as none, got %q", name, source)
         }
     }
 
-    if SourceMerged != accessControlSource {
+    if accessControlSource := securityContext.AccessControlSource(); SourceMerged != accessControlSource {
         t.Fatalf("expected the access control source set to stay merged, got %q", accessControlSource)
     }
 }

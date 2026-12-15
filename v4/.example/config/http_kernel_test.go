@@ -11,7 +11,7 @@ func TestHttpKernelConfig_CarriesTheNotFoundPageAndTheForwardedList(t *testing.T
         t.Fatalf("expected the example's not found page")
     }
 
-    if false == kernelConfig.ForwardedHeadersPolicy.TrustForwardedHeaders || len(exampleForwardedHeadersPolicy().TrustedProxyList) != len(kernelConfig.ForwardedHeadersPolicy.TrustedProxyList) {
+    if false == kernelConfig.ForwardedHeadersPolicy.TrustForwardedHeaders || len(exampleForwardedHeadersPolicy().TrustedProxies) != len(kernelConfig.ForwardedHeadersPolicy.TrustedProxies) {
         t.Fatalf("expected the forwarded list, got %+v", kernelConfig.ForwardedHeadersPolicy)
     }
 

@@ -118,7 +118,7 @@ func TestEnrollment_SecretAndRecoveryCodesAreBoundToTheirColumns(t *testing.T) {
     cipher := melodyencrypt.NewCipher(melodyencrypt.NewStaticKeyProvider(melodyencrypt.KeyRing{
         CurrentKeyId: "two-factor-store-test",
         Keys:         map[string][]byte{"two-factor-store-test": []byte("two-factor-store-test-key-32byte")},
-    }))
+    }), melodyencrypt.CipherConfig{})
     melodyencrypt.NewModule(melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: SealBindings()}).RegisterServices(
         moduleRegistrar{Container: melodycontainer.NewContainer(melodycontainer.ContainerConfig{})},
     )

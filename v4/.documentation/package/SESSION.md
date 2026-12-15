@@ -32,7 +32,7 @@ The package defines the service ids:
 
 Resolution helpers:
 
-- [`SessionMustFromResolver`](../../session/service_resolver.go)
+- [`SessionManagerMustFromResolver`](../../session/service_resolver.go)
 - [`SessionStorageMustFromResolver`](../../session/service_resolver.go)
 
 ## Usage
@@ -51,7 +51,7 @@ func updateSession(
     runtimeInstance containercontract.Runtime,
     sessionId string,
 ) error {
-    manager := session.SessionMustFromRuntime(runtimeInstance)
+    manager := session.SessionManagerMustFromRuntime(runtimeInstance)
 
     sessionInstance, loadErr := manager.Session(runtimeInstance, sessionId)
     if nil != loadErr {
@@ -240,15 +240,18 @@ The manager serialises `Save` and `Delete` per id only, and `Load` runs unlocked
     - `StorageTimeout() bound.Duration`
     - `CloseWithContext(closeContext context.Context) error`
 - [`type Storage`](../../session/contract/storage.go)
-    - `Load(runtimeInstance containercontract.Runtime, sessionId string) (map[string]any, bool, error)`
-    - `Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration) error`
+    - `Load(runtimeInstance containercontract.Runtime, sessionId string, options LoadOptions) (LoadResult, error)`
+    - `Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options SaveOptions) error`
     - `Delete(runtimeInstance containercontract.Runtime, sessionId string, options DeleteOptions) error`
-    - `Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options TouchOptions) (bool, error)` — moves a live entry's expiry to now plus the ttl when it is nearer than the ttl minus the interval, and in the same write stores `session.TouchedValues`: `options.WrittenAt` at `session.SessionKeyWrittenAt` and the ttl at `session.SessionKeyStoredTtl` (a zero `WrittenAt` stores neither); answers whether it wrote
+    - `Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options TouchOptions) (bool, error)` — moves a live entry's expiry to now plus the ttl when it is nearer than the ttl minus `options.Interval`, and in the same write stores `session.TouchedValues`: `options.WrittenAt` at `session.SessionKeyWrittenAt` and the ttl at `session.SessionKeyStoredTtl` (a zero `WrittenAt` stores neither); answers whether it wrote
     - `Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options ShortenOptions) (bool, error)` — brings a live entry's expiry to now plus the ttl when that is nearer, never later, never creating one, and stores `session.ShortenedValues` in the same write: `options.RecordedTtl` at `session.SessionKeyTtl` and `options.StoredTtl` at `session.SessionKeyStoredTtl`, an absent one leaving its key; answers whether it wrote either
     - `Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options AdmitOptions) (AdmitResult, error)`
     - `CloseWithContext(closeContext context.Context) error`
 - [`type DeleteOptions`](../../session/contract/storage.go) — `Rotated`, whether the delete is a rotation, `Retention`, the manager's tombstone retention, and `ReplacedBy`, the id a rotation hands the entry's place to, which a storage with a cap reserves for it in the critical section that removes the entry, and a delete of an id holding a reservation and no entry hands on to it, or frees when empty
-- [`type TouchOptions`](../../session/contract/storage.go) — `WrittenAt`, the instant on the manager's clock a touch stores beside its ttl in the write that moves the expiry, zero for none
+- [`type LoadOptions`](../../session/contract/storage.go) — empty, so a field can be added after the tag
+- [`type LoadResult`](../../session/contract/storage.go) — `Values`, a copy of the stored values, and `Found`, false with no values for a missing or lapsed entry
+- [`type SaveOptions`](../../session/contract/storage.go) — empty, so a field can be added after the tag
+- [`type TouchOptions`](../../session/contract/storage.go) — `WrittenAt`, the instant on the manager's clock a touch stores beside its ttl in the write that moves the expiry, zero for none, and `Interval`, how much nearer than the ttl the expiry must be before the touch moves it: absent or zero moves it at every touch that would move it, a negative or unlimited one refused; the manager passes its resolved `TouchInterval`
 - [`type ShortenOptions`](../../session/contract/storage.go) — `RecordedTtl`, the ttl a shorten stores at `_ttl`, and `StoredTtl`, the ttl it stores at `_storedTtl`, each absent for none
 - [`type AdmitOptions`](../../session/contract/storage.go) — `Limit`, the sessions the account keeps, and `Retention`, the manager's tombstone retention, for a storage that fences the ids it evicts across instances
 - [`type AdmitResult`](../../session/contract/storage.go) — `EvictedCount`, every entry the admission removed, the named ones included, and `EvictedIds`, those it can name; a storage keeping only a digest of each id names none and fences its own removals
@@ -261,7 +264,8 @@ The manager serialises `Save` and `Delete` per id only, and `Load` runs unlocked
 - [`func ResolveTtl(ttl bound.Duration) (time.Duration, error)`](../../session/contract/ttl.go) — the expiry a storage applies, 0 for unlimited, an absent ttl and one below the minimum refused naming the ttl
 - [`func AdmissionLimitRule() bound.Rule[int]`](../../session/contract/admission.go) — the reading every storage gives the limit of an `Admit`: at least 1, unlimited admitted, no default
 - [`func ResolveAdmissionLimit(limit bound.Count) (int, error)`](../../session/contract/admission.go) — the sessions an account keeps, 0 for unlimited, an absent limit refused
-- [`func ResolveTouchInterval(interval time.Duration) error`](../../session/contract/admission.go) — refuses a negative touch interval
+- [`func TouchIntervalRule() bound.Rule[time.Duration]`](../../session/contract/admission.go) — the reading every storage gives `TouchOptions.Interval`: zero by default, at least zero, unlimited refused
+- [`func ResolveTouchInterval(interval bound.Duration) (time.Duration, error)`](../../session/contract/admission.go) — the interval a storage applies, 0 for an absent one, a negative or unlimited one refused naming `TouchOptions.Interval`
 
 ### Types
 
@@ -325,6 +329,6 @@ The manager serialises `Save` and `Delete` per id only, and `Load` runs unlocked
 
 - [`const ServiceSessionManager`](../../session/service_resolver.go)
 - [`const ServiceSessionStorage`](../../session/service_resolver.go)
-- [`SessionMustFromRuntime(containercontract.Runtime)`](../../session/service_resolver.go)
-- [`SessionMustFromResolver(context.Context, containercontract.Resolver)`](../../session/service_resolver.go)
+- [`SessionManagerMustFromRuntime(containercontract.Runtime)`](../../session/service_resolver.go)
+- [`SessionManagerMustFromResolver(context.Context, containercontract.Resolver)`](../../session/service_resolver.go)
 - [`SessionStorageMustFromResolver(context.Context, containercontract.Resolver)`](../../session/service_resolver.go)

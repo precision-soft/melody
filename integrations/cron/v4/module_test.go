@@ -44,7 +44,7 @@ func TestModule_DeclaresItsKeysWithoutAnOptIn(t *testing.T) {
     registrar := &spyEnvironmentKeyRegistrar{}
     NewModule(ModuleConfig{}).RegisterEnvironmentKeys(registrar)
 
-    if 10 != len(registrar.keys) || KeyUser != registrar.keys[0] || KeyRestartPolicy != registrar.keys[9] {
+    if 10 != len(registrar.keys) || UserKey != registrar.keys[0] || RestartPolicyKey != registrar.keys[9] {
         t.Fatalf("expected the ten keys declared, got %v", registrar.keys)
     }
 
@@ -57,19 +57,19 @@ func TestModule_DeclaresItsKeysWithTheConfiguredDefaults(t *testing.T) {
     registrar := &spyEnvironmentKeyRegistrar{}
     NewModule(ModuleConfig{KeyDefaults: KeyDefaults{User: "www-data", RestartPolicy: "Never"}}).RegisterEnvironmentKeys(registrar)
 
-    if "www-data" != registrar.defaults[KeyUser] || "Never" != registrar.defaults[KeyRestartPolicy] {
+    if "www-data" != registrar.defaults[UserKey] || "Never" != registrar.defaults[RestartPolicyKey] {
         t.Fatalf("expected ModuleConfig.KeyDefaults as the declared defaults, got %v", registrar.defaults)
     }
 }
 
 func TestModule_RegisterCliCommandsReturnsNilWithoutConfiguration(t *testing.T) {
-    if commands := NewModule(ModuleConfig{}).RegisterCliCommands(nil); nil != commands {
+    if commands := NewModule(ModuleConfig{}).cliCommands(nil); nil != commands {
         t.Fatalf("expected no commands without a configuration, got %d", len(commands))
     }
 }
 
 func TestModule_RegisterCliCommandsFromConfiguration(t *testing.T) {
-    commands := NewModule(ModuleConfig{Configuration: staticConfiguration(NewConfiguration())}).RegisterCliCommands(nil)
+    commands := NewModule(ModuleConfig{Configuration: staticConfiguration(NewConfiguration())}).cliCommands(nil)
     if 1 != len(commands) || "melody:cron:generate" != commands[0].Name() {
         t.Fatalf("expected the melody:cron:generate command, got %v", commands)
     }
@@ -96,7 +96,7 @@ func TestModule_RegisterCliCommandsThreadsTheRunnerDialect(t *testing.T) {
     runnerOf := func(t *testing.T, config ModuleConfig) *RunnerCommand {
         t.Helper()
 
-        commands := NewModule(config).RegisterCliCommands(nil)
+        commands := NewModule(config).cliCommands(nil)
 
         for _, command := range commands {
             if runner, isRunner := command.(*RunnerCommand); true == isRunner {
@@ -145,7 +145,7 @@ func TestModule_RegisterCliCommandsUnknownRunnerDialectPanics(t *testing.T) {
         Runner: RunnerConfig{Dialect: RunnerDialect("solaris"), Commands: []clicontract.Command{job}},
     })
 
-    module.RegisterCliCommands(nil)
+    module.cliCommands(nil)
 }
 
 func TestModule_RegisterCliCommandsRefusesRunnerCommandsWithoutConfiguration(t *testing.T) {
@@ -169,7 +169,7 @@ func TestModule_RegisterCliCommandsRefusesRunnerCommandsWithoutConfiguration(t *
 
     NewModule(ModuleConfig{
         Runner: RunnerConfig{Commands: []clicontract.Command{job}},
-    }).RegisterCliCommands(nil)
+    }).cliCommands(nil)
 }
 
 func TestModule_RegisterCliCommandsRefusesAFactoryThatReturnsNil(t *testing.T) {
@@ -193,7 +193,7 @@ func TestModule_RegisterCliCommandsRefusesAFactoryThatReturnsNil(t *testing.T) {
         Configuration: func(kernelInstance kernelcontract.Kernel) *Configuration {
             return nil
         },
-    }).RegisterCliCommands(nil)
+    }).cliCommands(nil)
 }
 
 func TestModule_RegisterCliCommandsBuildsTheConfigurationThroughTheFactory(t *testing.T) {
@@ -206,7 +206,7 @@ func TestModule_RegisterCliCommandsBuildsTheConfigurationThroughTheFactory(t *te
         },
     })
 
-    commands := module.RegisterCliCommands(nil)
+    commands := module.cliCommands(nil)
     if false == factoryCalled {
         t.Fatal("expected the configuration factory to be used")
     }
@@ -234,7 +234,7 @@ func TestModule_RegisterCliCommandsRefusesTheRetiredLogsDirParameter(t *testing.
         }
     }()
 
-    NewModule(ModuleConfig{}).RegisterCliCommands(kernelInstance)
+    NewModule(ModuleConfig{}).cliCommands(kernelInstance)
 }
 
 func TestModule_RegisterCliCommandsRefusesTheRetiredHeartbeatPathParameter(t *testing.T) {
@@ -247,13 +247,13 @@ func TestModule_RegisterCliCommandsRefusesTheRetiredHeartbeatPathParameter(t *te
         }
     }()
 
-    NewModule(ModuleConfig{}).RegisterCliCommands(kernelInstance)
+    NewModule(ModuleConfig{}).cliCommands(kernelInstance)
 }
 
 func TestModule_RegisterCliCommandsAdmitsTheSpelledOutParameter(t *testing.T) {
     kernelInstance := &configurationKernel{configuration: newStubConfiguration(map[string]string{ParameterLogsDirectory: "/var/log/app"})}
 
-    if commands := NewModule(ModuleConfig{Configuration: staticConfiguration(NewConfiguration())}).RegisterCliCommands(kernelInstance); 1 != len(commands) {
+    if commands := NewModule(ModuleConfig{Configuration: staticConfiguration(NewConfiguration())}).cliCommands(kernelInstance); 1 != len(commands) {
         t.Fatalf("expected the generator registered, got %v", commands)
     }
 }
@@ -275,7 +275,7 @@ func expectCronPanicNaming(t *testing.T, field string, callback func()) {
 
 func TestModule_AFactoryAnsweringNilIsRefusedNamingTheField(t *testing.T) {
     expectCronPanicNaming(t, "ModuleConfig.Configuration", func() {
-        NewModule(ModuleConfig{Configuration: staticConfiguration(nil)}).RegisterCliCommands(nil)
+        NewModule(ModuleConfig{Configuration: staticConfiguration(nil)}).cliCommands(nil)
     })
 }
 
@@ -286,7 +286,7 @@ func TestModule_TemplatesInstallACustomDialectAndReplaceABuiltinByName(t *testin
     commands := NewModule(ModuleConfig{
         Configuration: staticConfiguration(NewConfiguration()),
         Templates:     []Template{&fakeTemplate{name: "json-cron", content: "{}\n"}, replacement},
-    }).RegisterCliCommands(nil)
+    }).cliCommands(nil)
 
     generateCommand := commands[0].(*GenerateCommand)
 
@@ -308,7 +308,7 @@ func TestModule_ANilTemplateIsRefusedNamingItsIndex(t *testing.T) {
         NewModule(ModuleConfig{
             Configuration: staticConfiguration(NewConfiguration()),
             Templates:     []Template{&fakeTemplate{name: "json-cron"}, nil},
-        }).RegisterCliCommands(nil)
+        }).cliCommands(nil)
     })
 }
 
@@ -317,19 +317,19 @@ func TestModule_ATypedNilTemplateIsRefusedNamingItsIndex(t *testing.T) {
         NewModule(ModuleConfig{
             Configuration: staticConfiguration(NewConfiguration()),
             Templates:     []Template{&fakeTemplate{name: "json-cron"}, (*fakeTemplate)(nil)},
-        }).RegisterCliCommands(nil)
+        }).cliCommands(nil)
     })
 }
 
 func TestModule_TemplatesWithoutAConfigurationAreRefused(t *testing.T) {
     expectCronPanicNaming(t, "ModuleConfig.Templates", func() {
-        NewModule(ModuleConfig{Templates: []Template{&fakeTemplate{name: "json-cron"}}}).RegisterCliCommands(nil)
+        NewModule(ModuleConfig{Templates: []Template{&fakeTemplate{name: "json-cron"}}}).cliCommands(nil)
     })
 }
 
 func TestModule_AGeneratorDirectoryModeOutsideTheRuleIsRefusedNamingTheField(t *testing.T) {
     expectCronPanicNaming(t, "ModuleConfig.Generator.DirectoryMode", func() {
-        NewModule(ModuleConfig{Generator: GeneratorConfig{DirectoryMode: 0o600}}).RegisterCliCommands(nil)
+        NewModule(ModuleConfig{Generator: GeneratorConfig{DirectoryMode: 0o600}}).cliCommands(nil)
     })
 }
 
@@ -337,7 +337,7 @@ func TestModule_TheGeneratorTakesTheConfiguredGenerator(t *testing.T) {
     commands := NewModule(ModuleConfig{
         Configuration: staticConfiguration(NewConfiguration()),
         Generator:     GeneratorConfig{DirectoryMode: 0o750, LogsDirectoryCheckDisabled: true},
-    }).RegisterCliCommands(nil)
+    }).cliCommands(nil)
 
     generator := commands[0].(*GenerateCommand).generator
     if 0o750 != generator.directoryMode || false == generator.logsDirectoryCheckDisabled {
@@ -361,14 +361,14 @@ func (instance *spyBootWarningRegistrar) AddBootWarning(warning applicationcontr
 }
 
 func TestModule_DeclaresTheTickDedupWarningCodes(t *testing.T) {
-    if "cron.tickDedup.noLocker" != TickDedupNoLockerBootWarningName || "cron.tickDedup.lockerNotSharedLease" != TickDedupLockerNotSharedLeaseBootWarningName || "cron.tickDedup.lockerAskFailed" != TickDedupLockerAskFailedBootWarningName {
-        t.Fatalf("expected the codes cron.tickDedup.noLocker, cron.tickDedup.lockerNotSharedLease and cron.tickDedup.lockerAskFailed, got %s, %s and %s", TickDedupNoLockerBootWarningName, TickDedupLockerNotSharedLeaseBootWarningName, TickDedupLockerAskFailedBootWarningName)
+    if "cron.tickDedup.noLocker" != BootWarningNameTickDedupNoLocker || "cron.tickDedup.lockerNotSharedLease" != BootWarningNameTickDedupLockerNotSharedLease || "cron.tickDedup.lockerAskFailed" != BootWarningNameTickDedupLockerAskFailed {
+        t.Fatalf("expected the codes cron.tickDedup.noLocker, cron.tickDedup.lockerNotSharedLease and cron.tickDedup.lockerAskFailed, got %s, %s and %s", BootWarningNameTickDedupNoLocker, BootWarningNameTickDedupLockerNotSharedLease, BootWarningNameTickDedupLockerAskFailed)
     }
 
     registrar := &spyBootWarningRegistrar{}
     NewModule(ModuleConfig{}).RegisterBootWarnings(registrar)
 
-    expected := []string{TickDedupNoLockerBootWarningName, TickDedupLockerNotSharedLeaseBootWarningName, TickDedupLockerAskFailedBootWarningName}
+    expected := []string{BootWarningNameTickDedupNoLocker, BootWarningNameTickDedupLockerNotSharedLease, BootWarningNameTickDedupLockerAskFailed}
     if false == slices.Equal(expected, registrar.declared) {
         t.Fatalf("expected the three tick dedup codes declared, got %v", registrar.declared)
     }

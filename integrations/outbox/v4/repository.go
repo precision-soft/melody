@@ -4,6 +4,8 @@ import (
     "regexp"
     "time"
 
+    "github.com/precision-soft/melody/v4/bound"
+
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -11,24 +13,21 @@ import (
 
 /* Repository is the persistence the relay drives; every door refuses a nil runtime, a typed nil and one carrying no context. */
 type Repository interface {
-    /* ClaimDueMessages claims the due rows of options.Transport alone, an empty one claiming the rows that name none. */
-    ClaimDueMessages(runtimeInstance containercontract.Runtime, limit int, visibility time.Duration, options ClaimOptions) ([]Pending, error)
+    /* ClaimDueMessages claims up to options.Limit due rows of options.Transport alone, an empty one claiming the rows that name none, hiding them for options.Visibility. */
+    ClaimDueMessages(runtimeInstance containercontract.Runtime, options ClaimOptions) ([]Pending, error)
 
     /* RecordDeliveryAttempt answers the post-increment count; claimed is false when the row is not held under claimToken. */
-    RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string) (deliveryAttempts int, claimed bool, err error)
+    RecordDeliveryAttempt(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RecordDeliveryAttemptOptions) (deliveryAttempts int, claimed bool, err error)
 
-    /* MarkSent, Reschedule, RescheduleUncharged and MarkDead are fenced by claimToken and answer ErrClaimLost when the fence matched no row, which the relay reads as a row another instance holds. */
-    MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string) error
+    /* MarkSent, Reschedule and MarkDead are fenced by claimToken and answer ErrClaimLost when the fence matched no row, which the relay reads as a row another instance holds. */
+    MarkSent(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkSentOptions) error
 
-    Reschedule(runtimeInstance containercontract.Runtime, id int64, attempts int, availableAt time.Time, lastError string, claimToken string) error
+    Reschedule(runtimeInstance containercontract.Runtime, id int64, claimToken string, options RescheduleOptions) error
 
-    /* RescheduleUncharged hands a row back as never tried, its attempts unchanged and this claim's delivery attempt taken back; fenced by claimToken. */
-    RescheduleUncharged(runtimeInstance containercontract.Runtime, id int64, availableAt time.Time, lastError string, claimToken string) error
-
-    MarkDead(runtimeInstance containercontract.Runtime, id int64, attempts int, lastError string, claimToken string) error
+    MarkDead(runtimeInstance containercontract.Runtime, id int64, claimToken string, options MarkDeadOptions) error
 
     /* ReleaseClaims makes the ids still claimed under claimToken pending and available now, their counters unchanged; an empty claimToken and more ids than the maximum batch size are refused. */
-    ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string) (released int, err error)
+    ReleaseClaims(runtimeInstance containercontract.Runtime, ids []int64, claimToken string, options ReleaseClaimsOptions) (released int, err error)
 
     /* RequeueDead returns dead rows to pending with both counters at zero, last_error kept. */
     RequeueDead(runtimeInstance containercontract.Runtime, options RequeueDeadOptions) (requeued int, err error)
@@ -37,21 +36,23 @@ type Repository interface {
     PruneSent(runtimeInstance containercontract.Runtime, options PruneSentOptions) (pruned int, err error)
 }
 
-/* DefaultMaintenanceBatchSize is the batch of a maintenance pass whose Limit is 0. */
+/* DefaultMaintenanceBatchSize is the batch of a maintenance pass whose Limit is left out or 0. */
 const DefaultMaintenanceBatchSize = 1000
 
-/* RequeueDeadOptions: nil or empty Ids selects every dead row in one pass up to the highest dead id at its start; with Ids, more than Limit (0: the maximum batch size) are refused. */
+/* RequeueDeadOptions: nil or empty Ids selects every dead row in one pass up to the highest dead id at its start; with Ids, more than Limit (left out or 0: the maximum batch size) are refused. */
 type RequeueDeadOptions struct {
     Ids []int64
 
-    Limit int
+    /* Limit is the batch of one pass, DefaultMaintenanceBatchSize when left out or 0, at most 100000; unlimited and a negative value are refused. */
+    Limit bound.Count
 }
 
-/* PruneSentOptions: SentBefore may not be zero; one pass up to the highest such id at its start, Limit 0 meaning DefaultMaintenanceBatchSize. */
+/* PruneSentOptions: SentBefore may not be zero; one pass up to the highest such id at its start. */
 type PruneSentOptions struct {
     SentBefore time.Time
 
-    Limit int
+    /* Limit is the batch of one pass, DefaultMaintenanceBatchSize when left out or 0, at most 100000; unlimited and a negative value are refused. */
+    Limit bound.Count
 }
 
 type EnqueueOptions struct {
@@ -62,10 +63,52 @@ type EnqueueOptions struct {
     Transport string
 }
 
+/* DefaultClaimLimit is the rows one claim takes when ClaimOptions.Limit is left out, and RelayConfig.BatchSize's default. */
+const DefaultClaimLimit = 100
+
+/* DefaultClaimVisibility is how long a claim hides its rows when ClaimOptions.Visibility is left out, and RelayConfig.VisibilityTimeout's default. */
+const DefaultClaimVisibility = 5 * time.Minute
+
 type ClaimOptions struct {
     /* Transport, empty, claims the rows that name none. */
     Transport string
+
+    /* Limit is the most rows one claim takes: DefaultClaimLimit when left out, at least 1, at most 100000, unlimited refused. */
+    Limit bound.Count
+
+    /* Visibility is how long the claimed rows stay hidden from another claim: DefaultClaimVisibility when left out, at least 1ms, unlimited refused. */
+    Visibility bound.Duration
 }
+
+/* RecordDeliveryAttemptOptions is what one RecordDeliveryAttempt is asked beside the row and its fence; empty today. */
+type RecordDeliveryAttemptOptions struct{}
+
+/* MarkSentOptions is what one MarkSent is asked beside the row and its fence; empty today. */
+type MarkSentOptions struct{}
+
+/* RescheduleOptions is how a claimed row goes back to pending. */
+type RescheduleOptions struct {
+    /* Attempts is the row's failed sends after this one, written as is; left 0 when Uncharged, refused otherwise. */
+    Attempts int
+
+    /* AvailableAt is when the row is due again. */
+    AvailableAt time.Time
+
+    LastError string
+
+    /* Uncharged hands the row back as never tried: its attempts unchanged and this claim's delivery attempt taken back. */
+    Uncharged bool
+}
+
+/* MarkDeadOptions is what a dead-lettered row records. */
+type MarkDeadOptions struct {
+    Attempts int
+
+    LastError string
+}
+
+/* ReleaseClaimsOptions is what one ReleaseClaims is asked beside the rows and their fence; empty today. */
+type ReleaseClaimsOptions struct{}
 
 var transportNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$`)
 

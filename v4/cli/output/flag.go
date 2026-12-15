@@ -6,15 +6,15 @@ import (
 )
 
 const (
-    FlagNameFormat        = "format"
-    FlagNameNoColor       = "no-color"
-    FlagNameVerbose       = "verbose"
-    FlagNameVerbosity     = "verbosity"
-    FlagNameQuiet         = "quiet"
-    FlagNameOrder         = "order"
-    FlagNameLimit         = "limit"
-    FlagNameOffset        = "offset"
-    FlagNameTableMaxWidth = "table-width"
+    FormatFlagName        = "format"
+    NoColorFlagName       = "no-color"
+    VerboseFlagName       = "verbose"
+    VerbosityFlagName     = "verbosity"
+    QuietFlagName         = "quiet"
+    OrderFlagName         = "order"
+    LimitFlagName         = "limit"
+    OffsetFlagName        = "offset"
+    TableMaxWidthFlagName = "table-width"
 )
 
 func MergeFlags(

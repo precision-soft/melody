@@ -322,12 +322,12 @@ func TestRequest_RequestContext(t *testing.T) {
     }
 }
 
-func TestRequest_RuntimeInstance(t *testing.T) {
+func TestRequest_Runtime(t *testing.T) {
     httpRequest := httptest.NewRequest("GET", "/test", nil)
 
     request := NewRequest(httpRequest, nil, RequestConfig{})
 
-    if nil != request.RuntimeInstance() {
+    if nil != request.Runtime() {
         t.Fatalf("expected nil runtime instance when none provided")
     }
 }
@@ -952,7 +952,7 @@ func TestRequestForwardedHeadersPolicy_AnswersTheKernelsPolicyAsACopy(t *testing
         "/policy",
         func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
             seen, published = RequestForwardedHeadersPolicy(request)
-            seen.TrustedProxyList[0] = "changed"
+            seen.TrustedProxies[0] = "changed"
             seen, _ = RequestForwardedHeadersPolicy(request)
 
             return TextResponse(nethttp.StatusOK, "seen"), nil
@@ -960,10 +960,10 @@ func TestRequestForwardedHeadersPolicy_AnswersTheKernelsPolicyAsACopy(t *testing
         RouteOptions{Methods: []string{nethttp.MethodGet}},
     )
 
-    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}
     NewKernel(router, KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(newHttpTestContainer()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/policy", nil))
 
-    if false == published || true != seen.TrustForwardedHeaders || 1 != len(seen.TrustedProxyList) || "10.0.0.0/8" != seen.TrustedProxyList[0] {
+    if false == published || true != seen.TrustForwardedHeaders || 1 != len(seen.TrustedProxies) || "10.0.0.0/8" != seen.TrustedProxies[0] {
         t.Fatalf("expected the kernel's policy, a copy each read, got %v %+v", published, seen)
     }
 }
@@ -979,7 +979,7 @@ func TestRequestForwardedHeadersPolicy_HandsNoHandlerTheKernelsListAndIgnoresAFo
             raw, _ := request.Attributes().Get(RequestAttributeForwardedHeadersPolicy)
             _, rawIsPolicy = raw.(httpcontract.ForwardedHeadersPolicy)
 
-            request.Attributes().Set(RequestAttributeForwardedHeadersPolicy, httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"0.0.0.0/0"}})
+            request.Attributes().Set(RequestAttributeForwardedHeadersPolicy, httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"0.0.0.0/0"}})
             _, forgedPublished = RequestForwardedHeadersPolicy(request)
 
             return TextResponse(nethttp.StatusOK, "seen"), nil
@@ -987,7 +987,7 @@ func TestRequestForwardedHeadersPolicy_HandsNoHandlerTheKernelsListAndIgnoresAFo
         RouteOptions{Methods: []string{nethttp.MethodGet}},
     )
 
-    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}
+    policy := httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}
     NewKernel(router, KernelConfig{ForwardedHeadersPolicy: policy}).ServeHttp(newHttpTestContainer()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/policy", nil))
 
     if true == rawIsPolicy {
@@ -1033,9 +1033,9 @@ func TestRequestFromTrustedProxy_AnswersWhetherTheServingKernelTrustsThePeer(t *
         policy   httpcontract.ForwardedHeadersPolicy
         expected bool
     }{
-        {"a listed peer", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"192.0.2.0/24"}}, true},
-        {"a peer outside the list", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: []string{"10.0.0.0/8"}}, false},
-        {"a list without trust", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: false, TrustedProxyList: []string{"192.0.2.0/24"}}, false},
+        {"a listed peer", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"192.0.2.0/24"}}, true},
+        {"a peer outside the list", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: []string{"10.0.0.0/8"}}, false},
+        {"a list without trust", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: false, TrustedProxies: []string{"192.0.2.0/24"}}, false},
         {"trust without a list", httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true}, false},
     } {
         inside, outside := answersFromTrustedProxy(t, currentCase.policy)

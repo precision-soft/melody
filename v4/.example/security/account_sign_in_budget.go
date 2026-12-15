@@ -156,9 +156,6 @@ func (instance *AccountSignInBudget) spend(runtimeInstance melodycontainercontra
 /* a spent budget refuses before the password is read, so no login failure names it: this line is its record, naming the account by its digest and the client the door charges */
 func journalAccountSignInBudgetSpent(runtimeInstance melodycontainercontract.Runtime, clientAddress string, key string) {
     logger := melodylogging.LoggerFromRuntime(runtimeInstance)
-    if nil == logger {
-        return
-    }
 
     logger.Warning(
         AccountSignInBudgetSpentMessage,

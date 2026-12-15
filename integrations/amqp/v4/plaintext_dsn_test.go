@@ -62,7 +62,7 @@ func plaintextDsnWarnings(logger *recordingLogger) []logRecord {
 
     warnings := []logRecord{}
     for _, record := range logger.records {
-        if PlaintextDsnBootWarningName == record.context[applicationcontract.BootWarningContextKey] {
+        if BootWarningNamePlaintextDsn == record.context[applicationcontract.BootWarningContextKey] {
             warnings = append(warnings, record)
         }
     }
@@ -113,7 +113,7 @@ func TestPlaintextHostJudge_HonoursTheBootWarningIgnoreKey(t *testing.T) {
         expected int
     }{
         "no key":               {values: map[string]string{}, expected: 1},
-        "the code ignored":     {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: PlaintextDsnBootWarningName}, expected: 0},
+        "the code ignored":     {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: BootWarningNamePlaintextDsn}, expected: 0},
         "another code ignored": {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: "security.firewallDoorReachUnknown"}, expected: 1},
     } {
         runtimeInstance, logger := newPlaintextDsnRuntime(t, t.Context(), testCase.values)
@@ -186,7 +186,7 @@ func TestTransport_HandsItsDialTheJournalOfTheRuntimeItServed(t *testing.T) {
     RegisterMessage[testMessage](registry, "amqp.test.plaintext-journal")
 
     var dialJournal *plaintextJournal
-    transport := NewTransport("melody.amqp.v4.plaintext-journal", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
+    transport := newTestTransport("melody.amqp.v4.plaintext-journal", registry, FromDialer(func(dialContext context.Context) (*Connection, error) {
         dialJournal = plaintextJournalFrom(dialContext)
 
         return nil, errors.New("broker down")
@@ -205,7 +205,7 @@ func TestTransport_HandsItsDialTheJournalOfTheRuntimeItServed(t *testing.T) {
 func TestServerSentEventBackplane_HandsItsDialItsLogger(t *testing.T) {
     logger := &recordingLogger{}
     journals := make(chan *plaintextJournal, 1)
-    backplane := NewServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
+    backplane := newTestServerSentEventBackplane(melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), FromDialer(func(dialContext context.Context) (*Connection, error) {
         select {
         case journals <- plaintextJournalFrom(dialContext):
         default:
@@ -240,8 +240,8 @@ func TestModule_RegisterBootWarningsDeclaresThePlaintextDsnCode(t *testing.T) {
     registrar := &plaintextDsnBootWarningRegistrar{}
     NewModule(ModuleConfig{}).RegisterBootWarnings(registrar)
 
-    if 1 != len(registrar.declared) || PlaintextDsnBootWarningName != registrar.declared[0] {
-        t.Fatalf("expected the module to declare %s, got %v", PlaintextDsnBootWarningName, registrar.declared)
+    if 1 != len(registrar.declared) || BootWarningNamePlaintextDsn != registrar.declared[0] {
+        t.Fatalf("expected the module to declare %s, got %v", BootWarningNamePlaintextDsn, registrar.declared)
     }
 }
 

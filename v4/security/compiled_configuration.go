@@ -338,7 +338,7 @@ func verifyCompiledDoorPath(firewallName string, field string, path string) {
 }
 
 func verifyCompiledDoorTargetPath(firewallName string, field string, targetPath string) {
-    if "" == targetPath || (true == strings.HasPrefix(targetPath, "/") && false == http.IsExternalRedirectLocation(targetPath)) {
+    if "" == targetPath || (true == strings.HasPrefix(targetPath, "/") && false == internal.IsExternalRedirectLocation(targetPath)) {
         return
     }
 
@@ -639,10 +639,6 @@ func (instance *CompiledFirewall) runLogoutHandler(
     return result, nil
 }
 
-func (instance *CompiledFirewall) Sources() (Source, Source, Source, Source, Source) {
-    return instance.roleHierarchySource, instance.accessDecisionManagerSource, instance.accessControlSource, instance.entryPointSource, instance.accessDeniedHandlerSource
-}
-
 func (instance *CompiledFirewall) dispatchLoginSuccess(
     runtimeInstance containercontract.Runtime,
     request httpcontract.Request,
@@ -727,4 +723,9 @@ func (instance *CompiledConfiguration) Firewalls() []*CompiledFirewall {
 
 func (instance *CompiledConfiguration) GlobalAccessControl() *AccessControl {
     return instance.globalAccessControl
+}
+
+/* FirewallManager answers the firewalls of this configuration by name, the service the application publishes as ServiceFirewallManager. */
+func (instance *CompiledConfiguration) FirewallManager() *FirewallManager {
+    return newFirewallManager(instance)
 }

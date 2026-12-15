@@ -37,12 +37,12 @@ func TestNewConnection_ANilClientOrAMalformedNamespaceIsRefused(t *testing.T) {
     } {
         t.Run(testCase.name, func(t *testing.T) {
             expectPanicNamingTheArgument(t, testCase.argument, func() {
-                NewConnection(testCase.client, testCase.namespace)
+                NewConnection(testCase.client, testCase.namespace, ConnectionConfig{})
             })
         })
     }
 
-    if connection := NewConnection(&stubClient{}, "shop"); "shop" != connection.Namespace() {
+    if connection := NewConnection(&stubClient{}, "shop", ConnectionConfig{}); "shop" != connection.Namespace() {
         t.Fatalf("expected the namespace served as handed, got %q", connection.Namespace())
     }
 }
@@ -74,7 +74,7 @@ func TestConnection_ClosesTheClientOnceAndStaysIdempotent(t *testing.T) {
         t.Fatalf("client: %v", clientErr)
     }
 
-    connection := NewConnection(client, "melody")
+    connection := NewConnection(client, "melody", ConnectionConfig{})
 
     if client != connection.client {
         t.Fatal("expected the wrapped client to be served")
@@ -107,7 +107,7 @@ func (instance *blockingCloseClient) Close() {
 
 func TestConnection_AClientCloseOutlivingTheDeadlineAnswersTheDeadlineAndFinishesInTheBackground(t *testing.T) {
     client := &blockingCloseClient{closeEntered: make(chan struct{}), releaseClose: make(chan struct{})}
-    connection := NewConnection(client, "melody")
+    connection := NewConnection(client, "melody", ConnectionConfig{})
 
     closeContext, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
     defer cancel()
@@ -134,7 +134,7 @@ func (instance *panickingCloseClient) Close() {
 }
 
 func TestConnection_APanickingClientCloseIsAnsweredAsTheClosesErrorEveryTime(t *testing.T) {
-    connection := NewConnection(&panickingCloseClient{}, "melody")
+    connection := NewConnection(&panickingCloseClient{}, "melody", ConnectionConfig{})
 
     for attempt := 0; attempt < 2; attempt++ {
         closeErr := connection.CloseWithContext(t.Context())
@@ -145,7 +145,7 @@ func TestConnection_APanickingClientCloseIsAnsweredAsTheClosesErrorEveryTime(t *
 }
 
 func TestConnection_EveryComponentDerivesItsDefaultNameFromTheNamespace(t *testing.T) {
-    connection := NewConnection(&stubClient{}, "shop")
+    connection := NewConnection(&stubClient{}, "shop", ConnectionConfig{})
 
     for name, actual := range map[string]string{
         "rate limiter": NewRateLimiter(connection, "login", 1, time.Second, RateLimiterConfig{}).prefix,
@@ -159,7 +159,7 @@ func TestConnection_EveryComponentDerivesItsDefaultNameFromTheNamespace(t *testi
         }
     }
 
-    backplane := NewServerSentEventBackplane(NewConnection(newTokenStoreClient(t), "shop"), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{})
+    backplane := NewServerSentEventBackplane(NewConnection(newTokenStoreClient(t), "shop", ConnectionConfig{}), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{})
     defer backplane.CloseWithContext(context.Background())
 
     if "shop:sse" != backplane.channel {
@@ -171,8 +171,8 @@ func TestConnection_TwoNamespacesOnOneClientShareNothing(t *testing.T) {
     client := newTokenStoreClient(t)
     runtimeInstance := newLockRuntime()
 
-    shop := NewConnection(client, "shop")
-    store := NewConnection(client, "store")
+    shop := NewConnection(client, "shop", ConnectionConfig{})
+    store := NewConnection(client, "store", ConnectionConfig{})
 
     name := "twin-" + strings.ReplaceAll(t.Name(), "/", "-")
     shopLock := mustCreateLock(NewLocker(shop, LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(10*time.Second)}))
@@ -216,12 +216,12 @@ func TestConnection_TwoNamespacesOnOneClientShareNothing(t *testing.T) {
 }
 
 func TestComponent_AnExplicitNameIsUsedVerbatim(t *testing.T) {
-    connection := NewConnection(&stubClient{}, "shop")
+    connection := NewConnection(&stubClient{}, "shop", ConnectionConfig{})
 
     for name, pair := range map[string][2]string{
         "rate limiter": {"legacy:rate_limit:", NewRateLimiter(connection, "login", 1, time.Second, RateLimiterConfig{KeyPrefix: "legacy:rate_limit:"}).prefix},
         "nonce guard":  {"legacy:nonce", NewNonceGuard(connection, NonceGuardConfig{KeyPrefix: "legacy:nonce"}).keyPrefix},
-        "token store":  {"legacy:token", NewTokenStore(connection, TokenStoreConfig{Prefix: "legacy:token"}).prefix},
+        "token store":  {"legacy:token", NewTokenStore(connection, TokenStoreConfig{KeyPrefix: "legacy:token"}).prefix},
         "locker":       {"legacy:lock:", NewLocker(connection, LockerConfig{KeyPrefix: "legacy:lock:"}).keyPrefix},
     } {
         if pair[0] != pair[1] {
@@ -229,7 +229,7 @@ func TestComponent_AnExplicitNameIsUsedVerbatim(t *testing.T) {
         }
     }
 
-    backplane := NewServerSentEventBackplane(NewConnection(newTokenStoreClient(t), "shop"), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{Channel: "legacy:sse"})
+    backplane := NewServerSentEventBackplane(NewConnection(newTokenStoreClient(t), "shop", ConnectionConfig{}), melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), ServerSentEventBackplaneConfig{Channel: "legacy:sse"})
     defer backplane.CloseWithContext(context.Background())
 
     if "legacy:sse" != backplane.channel {
@@ -577,7 +577,7 @@ func TestConnection_APanickingDialIsAnsweredAsItsErrorAndTheNextCommandDialsAgai
 }
 
 func TestConnection_ClientWithRuntimeRefusesANilRuntimeAndAnEmptyConnection(t *testing.T) {
-    _, nilErr := NewConnection(&stubClient{}, "melody").ClientWithRuntime(nil)
+    _, nilErr := NewConnection(&stubClient{}, "melody", ConnectionConfig{}).ClientWithRuntime(nil)
     expectRefusalNamingDoor(t, nilErr, "rueidis.Connection.ClientWithRuntime")
 
     if _, emptyErr := (&Connection{}).ClientWithRuntime(openRuntime(t)); nil == emptyErr || false == strings.Contains(emptyErr.Error(), "holds no client") {
@@ -604,7 +604,7 @@ func TestComponent_EveryDoorOverALazyConnectionToAnUnreachableStoreAnswersTheDia
     defer backplane.CloseWithContext(context.Background())
 
     lock := mustCreateLock(NewLocker(connection, LockerConfig{}).CreateLock("lazy", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Second)}))
-    limiter := NewRateLimiter(connection, "lazy", 1, time.Second, RateLimiterConfig{FailureMode: FailureModeOpen})
+    limiter := NewRateLimiter(connection, "lazy", 1, time.Second, RateLimiterConfig{FailureMode: RateLimiterFailureOpen})
     store := NewTokenStore(connection, TokenStoreConfig{})
 
     for _, door := range []struct {
@@ -673,7 +673,7 @@ func TestComponent_EveryDoorOverALazyConnectionWorksOnceTheStoreAnswers(t *testi
         t.Fatalf("expected the limiter to count on the dialled client, got %+v, %v", decision, allowErr)
     }
 
-    if _, _, lookupErr := NewTokenStore(connection, TokenStoreConfig{Prefix: "melody:test:lazy:" + t.Name()}).Lookup(openRuntime(t), "absent"); nil != lookupErr {
+    if _, _, lookupErr := NewTokenStore(connection, TokenStoreConfig{KeyPrefix: "melody:test:lazy:" + t.Name()}).Lookup(openRuntime(t), "absent"); nil != lookupErr {
         t.Fatalf("expected the token store to read on the dialled client, got %v", lookupErr)
     }
 
@@ -702,7 +702,7 @@ func fullErrorText(err error) string {
 }
 
 func TestConnection_AClosedEagerConnectionRefusesTheClient(t *testing.T) {
-    connection := NewConnection(&closeCountingClient{}, "melody")
+    connection := NewConnection(&closeCountingClient{}, "melody", ConnectionConfig{})
 
     if closeErr := connection.CloseWithContext(t.Context()); nil != closeErr {
         t.Fatalf("close: %v", closeErr)

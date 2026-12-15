@@ -48,7 +48,7 @@ func newPlaintextAddressRuntime(t *testing.T, ctx context.Context, values map[st
 func plaintextAddressWarnings(logger *capturingLogger) []capturedRecord {
     warnings := []capturedRecord{}
     for _, record := range logger.records {
-        if PlaintextAddressBootWarningName == record.context[applicationcontract.BootWarningContextKey] {
+        if BootWarningNamePlaintextAddress == record.context[applicationcontract.BootWarningContextKey] {
             warnings = append(warnings, record)
         }
     }
@@ -84,7 +84,7 @@ func TestPlaintextAddressJudge_HonoursTheBootWarningIgnoreKey(t *testing.T) {
         expected int
     }{
         "no key":               {values: map[string]string{}, expected: 2},
-        "the code ignored":     {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: PlaintextAddressBootWarningName}, expected: 0},
+        "the code ignored":     {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: BootWarningNamePlaintextAddress}, expected: 0},
         "another code ignored": {values: map[string]string{melodyconfig.BootWarningsIgnoredKey: "security.firewallDoorReachUnknown"}, expected: 2},
     } {
         runtimeInstance, logger := newPlaintextAddressRuntime(t, t.Context(), testCase.values)
@@ -157,8 +157,8 @@ func TestModule_RegisterBootWarningsDeclaresThePlaintextAddressAndTheSessionTtlC
     registrar := &plaintextAddressBootWarningRegistrar{}
     NewModule(ModuleConfig{}).RegisterBootWarnings(registrar)
 
-    if 2 != len(registrar.declared) || PlaintextAddressBootWarningName != registrar.declared[0] || SessionUnboundedTtlBootWarningName != registrar.declared[1] {
-        t.Fatalf("expected the module to declare %s and %s, got %v", PlaintextAddressBootWarningName, SessionUnboundedTtlBootWarningName, registrar.declared)
+    if 2 != len(registrar.declared) || BootWarningNamePlaintextAddress != registrar.declared[0] || BootWarningNameSessionUnboundedTtl != registrar.declared[1] {
+        t.Fatalf("expected the module to declare %s and %s, got %v", BootWarningNamePlaintextAddress, BootWarningNameSessionUnboundedTtl, registrar.declared)
     }
 }
 

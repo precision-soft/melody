@@ -8,8 +8,6 @@ import (
     "io"
     "io/fs"
     nethttp "net/http"
-    "net/textproto"
-    neturl "net/url"
     "os"
     "path/filepath"
     "strconv"
@@ -489,8 +487,8 @@ func isRfc5987AttrChar(byteChar byte) bool {
 }
 
 /* RedirectResponse answers a redirect to a location within this application, 302 for a zero status. */
-func RedirectResponse(location string, statusCode int) *Response {
-    if true == isExternalRedirectLocation(location) {
+func RedirectResponse(statusCode int, location string) *Response {
+    if true == internal.IsExternalRedirectLocation(location) {
         exception.Panic(
             exception.NewError(
                 "the redirect location must be relative; an external target goes through RedirectExternalResponse",
@@ -502,11 +500,11 @@ func RedirectResponse(location string, statusCode int) *Response {
         )
     }
 
-    return RedirectExternalResponse(location, statusCode)
+    return RedirectExternalResponse(statusCode, location)
 }
 
 /* RedirectExternalResponse answers a redirect to any location, unguarded: calling it asserts the target is trusted, never raw client input. */
-func RedirectExternalResponse(location string, statusCode int) *Response {
+func RedirectExternalResponse(statusCode int, location string) *Response {
     if 0 == statusCode {
         statusCode = nethttp.StatusFound
     }
@@ -521,34 +519,9 @@ func RedirectExternalResponse(location string, statusCode int) *Response {
     }
 }
 
-/* IsExternalRedirectLocation reports a location RedirectResponse refuses, for a declaration to refuse it at boot rather than the response panicking at request time. */
-func IsExternalRedirectLocation(location string) bool {
-    return isExternalRedirectLocation(location)
-}
-
-/* isExternalRedirectLocation reads the location as a browser will, trimmed as net/textproto writes it: a backslash leaves the origin, since several browsers fold it to "/" */
-func isExternalRedirectLocation(location string) bool {
-    emittedLocation := textproto.TrimString(location)
-
-    if true == strings.Contains(emittedLocation, "\\") {
-        return true
-    }
-
-    if true == strings.HasPrefix(emittedLocation, "//") {
-        return true
-    }
-
-    parsedLocation, parseErr := neturl.Parse(emittedLocation)
-    if nil != parseErr {
-        return true
-    }
-
-    return "" != parsedLocation.Scheme
-}
-
-func RedirectFound(location string) *Response { return RedirectResponse(location, nethttp.StatusFound) }
+func RedirectFound(location string) *Response { return RedirectResponse(nethttp.StatusFound, location) }
 
 func RedirectMovedPermanently(location string) *Response {
-    return RedirectResponse(location, nethttp.StatusMovedPermanently)
+    return RedirectResponse(nethttp.StatusMovedPermanently, location)
 }
 

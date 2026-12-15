@@ -7,6 +7,7 @@ import (
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     eventcontract "github.com/precision-soft/melody/v4/event/contract"
+    "github.com/precision-soft/melody/v4/internal/bootseam"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
@@ -97,7 +98,7 @@ func captureResponseNormalizerListener(t *testing.T) eventcontract.EventListener
     t.Helper()
 
     dispatcher := &capturingEventDispatcher{}
-    RegisterKernelResponseNormalizerListener(dispatcher)
+    RegisterKernelResponseNormalizerListener(bootseam.NewToken(), dispatcher)
 
     if kernelcontract.EventKernelResponse != dispatcher.eventName {
         t.Fatalf("expected the normalizer to listen on %q, got %q", kernelcontract.EventKernelResponse, dispatcher.eventName)
@@ -113,7 +114,7 @@ func captureResponseNormalizerListener(t *testing.T) eventcontract.EventListener
 func TestKernelResponseNormalizerListener_LeavesANilResponseAlone(t *testing.T) {
     listener := captureResponseNormalizerListener(t)
 
-    responseEvent := NewKernelResponseEvent(nil, nil)
+    responseEvent := NewKernelResponseEvent(nil, nil, nil)
 
     listenerErr := listener(nil, &payloadEvent{payload: responseEvent})
     if nil != listenerErr {
@@ -129,7 +130,7 @@ func TestKernelResponseNormalizerListener_FillsTheStatusCodeAndHeaders(t *testin
     listener := captureResponseNormalizerListener(t)
 
     response := NewResponse(0, nil)
-    responseEvent := NewKernelResponseEvent(nil, response)
+    responseEvent := NewKernelResponseEvent(nil, nil, response)
 
     listenerErr := listener(nil, &payloadEvent{payload: responseEvent})
     if nil != listenerErr {

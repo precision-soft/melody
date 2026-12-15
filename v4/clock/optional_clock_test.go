@@ -63,8 +63,8 @@ func TestOptionalDependencies_NilIsTheDefaultAndATypedNilIsRefused(t *testing.T)
         {"lock.NewInMemoryLocker", "in-memory locker clock is a typed nil", "InMemoryLockerConfig.Clock", func(clockInstance clockcontract.Clock) error {
             return capturePanic(func() { lock.NewInMemoryLocker(lock.InMemoryLockerConfig{Clock: clockInstance}) })
         }},
-        {"security.NewMemoryNonceGuard", "memory nonce guard clock is a typed nil", "MemoryNonceGuardConfig.Clock", func(clockInstance clockcontract.Clock) error {
-            return capturePanic(func() { security.NewMemoryNonceGuard(security.MemoryNonceGuardConfig{Clock: clockInstance}) })
+        {"security.NewInMemoryNonceGuard", "memory nonce guard clock is a typed nil", "InMemoryNonceGuardConfig.Clock", func(clockInstance clockcontract.Clock) error {
+            return capturePanic(func() { security.NewInMemoryNonceGuard(security.InMemoryNonceGuardConfig{Clock: clockInstance}) })
         }},
         {"cache.NewInMemoryBackend", "in-memory cache backend clock is a typed nil", "InMemoryBackendConfig.Clock", func(clockInstance clockcontract.Clock) error {
             return capturePanic(func() { cache.NewInMemoryBackend(cache.InMemoryBackendConfig{Clock: clockInstance}) })

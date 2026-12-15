@@ -804,7 +804,7 @@ func expectARawDeliveryRequeuesCounted(t *testing.T, queueName string, rawHeader
     RegisterMessage[testMessage](registry, typeName)
 
     deleteHeadersTestQueues(t, connection, queueName)
-    transport := NewTransport(queueName, registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1), DeadLetterDisabled: true})
+    transport := newTestTransport(queueName, registry, borrowedSource(connection), TransportConfig{Prefetch: bound.Of(1), DeadLetterDisabled: true})
     defer transport.CloseWithContext(context.Background())
 
     runtimeInstance, logger := newRecordingLoggerRuntime(t.Context())
@@ -1049,4 +1049,20 @@ func deleteHeadersTestQueues(t *testing.T, connection *amqp091.Connection, queue
             t.Fatalf("delete %s: %v", name, deleteErr)
         }
     }
+}
+
+var defaultComponentParent = componentParent{
+    namespace:    melodyconfig.DefaultNamespace,
+    reconnect:    defaultReconnect,
+    closeTimeout: closeJoinTimeout,
+}
+
+/* newTestTransport builds a transport under the defaults a provider of the default namespace resolves */
+func newTestTransport(queue string, registry *MessageRegistry, source ConnectionSource, config TransportConfig) *Transport {
+    return newTransport(queue, registry, source, config, defaultComponentParent)
+}
+
+/* newTestServerSentEventBackplane builds a backplane under the defaults a provider of the default namespace resolves */
+func newTestServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source ConnectionSource, config ServerSentEventBackplaneConfig) *ServerSentEventBackplane {
+    return newServerSentEventBackplane(hub, source, config, defaultComponentParent)
 }

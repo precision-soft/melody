@@ -44,7 +44,7 @@ func TestJwtIssuer_ATokenItIssuesValidatesUnderTheFrameworksValidator(t *testing
                 t.Fatalf("issue: %v", issueErr)
             }
 
-            validator := NewJwtTokenValidator(ring, JwtConfig{Issuer: "melody", Audience: "admin", RevocationGenerationStore: store})
+            validator := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{Issuer: "melody", Audience: "admin", RevocationGenerationStore: store})
             claims, validateErr := validator.Validate(testRuntime(), tokenString)
             if nil != validateErr {
                 t.Fatalf("validate: %v", validateErr)
@@ -218,7 +218,7 @@ func TestJwtIssuer_WritesTheSubjectUnderTheClaimTheValidatorReads(t *testing.T) 
         t.Fatalf("issue: %v", issueErr)
     }
 
-    claims, validateErr := NewJwtTokenValidator(ring, JwtConfig{SubjectClaim: "uid"}).Validate(testRuntime(), tokenString)
+    claims, validateErr := NewJwtTokenValidator(ring, JwtTokenValidatorConfig{SubjectClaim: "uid"}).Validate(testRuntime(), tokenString)
     if nil != validateErr || "user-7" != claims.UserIdentifier {
         t.Fatalf("expected the subject read under uid, got %+v %v", claims, validateErr)
     }
