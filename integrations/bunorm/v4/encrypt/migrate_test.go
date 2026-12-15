@@ -616,7 +616,7 @@ func TestSealedProbeLength_MeasuresUnderTheKeyIdTheRunWillSealWith(t *testing.T)
 func TestLongestUnsealedLength_ExcludesValuesThatAreAlreadySealed(t *testing.T) {
     migrator, stub := newRecordingStubMigrator(t, "zzMigrateUnsealedProbeStub", 1)
 
-    _, hasUnsealed, probeErr := migrator.longestUnsealedLength(context.Background(), "user", "secret", "")
+    _, hasUnsealed, probeErr := migrator.longestUnsealedLength(context.Background(), mySqlMigrationDialect{}, "user", "secret", "")
     if nil != probeErr {
         t.Fatalf("unexpected error: %v", probeErr)
     }
@@ -723,7 +723,7 @@ func TestColumnWidth_ReadsTheTextFamilyInBytes(t *testing.T) {
         },
     })
 
-    width, widthErr := migrator.columnWidth(context.Background(), "accounts", "iban")
+    width, widthErr := migrator.columnWidth(context.Background(), mySqlMigrationDialect{}, "accounts", "iban")
     if nil != widthErr {
         t.Fatalf("width: %v", widthErr)
     }
@@ -742,7 +742,7 @@ func TestColumnWidth_ReadsAVarcharInCharacters(t *testing.T) {
         },
     })
 
-    width, widthErr := migrator.columnWidth(context.Background(), "accounts", "iban")
+    width, widthErr := migrator.columnWidth(context.Background(), mySqlMigrationDialect{}, "accounts", "iban")
     if nil != widthErr {
         t.Fatalf("width: %v", widthErr)
     }
@@ -1999,7 +1999,7 @@ func TestEncryptMigrate_SealsALatin1ColumnAndMeasuresItInConnectionBytes(t *test
             t.Fatalf("charsets %s: %v", table, charsetErr)
         }
 
-        longest, _, longestErr := migrator.longestUnsealedLength(ctx, table, "secret", charsetByColumn["secret"])
+        longest, _, longestErr := migrator.longestUnsealedLength(ctx, mySqlMigrationDialect{}, table, "secret", charsetByColumn["secret"])
         if nil != longestErr || 5 != longest {
             t.Fatalf("%s: expected the five utf8mb4 bytes of the value measured, got %d (%v)", charset, longest, longestErr)
         }
@@ -3033,6 +3033,61 @@ func TestMigrator_OnMySql_PagesABinaryKeyByItsBytes(t *testing.T) {
         if true == value.Valid && false == strings.HasPrefix(value.String, markerFamily) {
             t.Fatalf("expected the row %x sealed, got %q", key, value.String)
         }
+    }
+}
+
+func TestMigrator_OnMySql_PagesADecimalKeyPastTheDoublePrecision(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping bunorm encrypt migrate integration test")
+    }
+
+    separator := "?"
+    if true == strings.Contains(dsn, "?") {
+        separator = "&"
+    }
+
+    for name, definition := range map[string]struct {
+        columnType string
+        keys       []string
+        dsn        string
+    }{
+        "integral":                    {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn},
+        "fractional":                  {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn},
+        "integral_interpolated":       {columnType: "DECIMAL(30,0)", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn + separator + "interpolateParams=true"},
+        "fractional_interpolated":     {columnType: "DECIMAL(30,2)", keys: []string{"12345678901234567.01", "12345678901234567.02", "12345678901234567.03"}, dsn: dsn + separator + "interpolateParams=true"},
+        "unsigned_integral_interpolated": {columnType: "DECIMAL(30,0) UNSIGNED", keys: []string{"1152921504606846976", "1152921504606846977", "1152921504606846978"}, dsn: dsn + separator + "interpolateParams=true"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            t.Setenv("MYSQL_DSN", definition.dsn)
+
+            table := "migrate_decimal_key_probe_" + name
+            database := liveMySqlProbeTable(t, table, "CREATE TABLE "+table+" (id "+definition.columnType+" NOT NULL PRIMARY KEY, secret TEXT NULL)", nil)
+            packageCipher := NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newRampKey()}}))
+
+            for index, key := range definition.keys {
+                if _, insertErr := database.DB.ExecContext(context.Background(), "INSERT INTO "+table+" (id, secret) VALUES (?, ?)", key, "plain-"+strconv.Itoa(index)); nil != insertErr {
+                    t.Fatalf("insert %s: %v", key, insertErr)
+                }
+            }
+
+            ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+            defer cancel()
+
+            specification := TableSpecification{Table: table, PrimaryKey: "id", Columns: []string{"secret"}, BatchSize: bound.Of(1)}
+            if _, encryptErr := NewMigrator(database, packageCipher).MigrateEncrypt(testRuntimeUnder(ctx), specification); nil != encryptErr {
+                t.Fatalf("encrypt: %v", encryptErr)
+            }
+
+            var plaintextCount int
+            if scanErr := database.DB.QueryRowContext(context.Background(), "SELECT COUNT(*) FROM "+table+" WHERE secret LIKE 'plain-%'").Scan(&plaintextCount); nil != scanErr {
+                t.Fatalf("count: %v", scanErr)
+            }
+
+            if 0 != plaintextCount {
+                t.Fatalf("expected every row sealed, %d left plaintext", plaintextCount)
+            }
+        })
     }
 }
 

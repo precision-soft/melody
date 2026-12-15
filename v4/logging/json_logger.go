@@ -20,6 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -359,7 +360,7 @@ var _ loggingcontract.Logger = (*jsonLogger)(nil)
 const normalizeJsonContextMaxDepth = 10000
 
 /* the cycle and depth markers keep what reaches the encoder finite: a surviving cycle would route the record into the fmt fallback, and fmt has no cycle detection */
-const normalizeJsonContextCycleMarker = "<cycle>"
+const normalizeJsonContextCycleMarker = textvalue.CycleMarker
 const normalizeJsonContextDepthMarker = "<depth limit>"
 
 /* the plain shapes the walk descends into; a defined type over one of them is converted, which keeps the backing pointer the cycle keying reads */

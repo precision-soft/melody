@@ -28,6 +28,10 @@ var ErrConnectionParametersRefused = errors.New("connection parameters refused b
 
 var ErrManagerRegistryClosed = errors.New("manager registry is closed")
 
+var ErrReplicaProviderCannotProbe = errors.New("read replica provider does not implement bunorm.ConnectionProber")
+
+var ErrProbeConnectorNotFound = errors.New("no connector is remembered for the probed pool")
+
 /* openEndedByClose files, under ErrManagerRegistryClosed, the refusal a provider answered when the registry cancelled its open in flight at close: errors.Is answers the registry's class, and the link unwraps to the provider's refusal — the cancellation the registry's close signal brought — so the cause chain still says how the open ended. */
 type openEndedByClose struct {
     openErr error
@@ -69,4 +73,28 @@ func (instance *unreachableDatabase) Is(target error) bool {
 
 func (instance *unreachableDatabase) Unwrap() error {
     return instance.openErr
+}
+
+/* ErrProbeInconclusive: the server answered without judging the replica, as at its connection cap, so nothing is marked. */
+var ErrProbeInconclusive = errors.New("replica probe inconclusive")
+
+/* ProbeInconclusive files a probe failure under ErrProbeInconclusive, keeping the driver error reachable; see the README. */
+func ProbeInconclusive(probeErr error) error {
+    return &inconclusiveProbe{probeErr: probeErr}
+}
+
+type inconclusiveProbe struct {
+    probeErr error
+}
+
+func (instance *inconclusiveProbe) Error() string {
+    return ErrProbeInconclusive.Error()
+}
+
+func (instance *inconclusiveProbe) Is(target error) bool {
+    return target == ErrProbeInconclusive
+}
+
+func (instance *inconclusiveProbe) Unwrap() error {
+    return instance.probeErr
 }

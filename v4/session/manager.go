@@ -103,7 +103,7 @@ type ManagerConfig struct {
     /* MaxSessionsPerAccount is DefaultMaxSessionsPerAccount when left out, bound.UnlimitedCount() for no cap; a sign-in past it ends the account's oldest. */
     MaxSessionsPerAccount bound.Count
 
-    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out; lowered, it counts from an entry's last save, a touch storing no instant. */
+    /* MaxSessionTtl is the longest lifetime SetSessionTtl gives one session, the Ttl when left out; lowered, it counts from an entry's last save or touch. */
     MaxSessionTtl bound.Duration
 
     /* AbsoluteLifetime ends a session this long after its sign-in, whatever its ttl. */
@@ -122,14 +122,17 @@ const SessionKeyAdmissionPending = "_admissionPending"
 /* SessionKeyTtl is the key the manager stores a session's own ttl under beside its values, in bound's text form: Session takes it out of the values it answers, and SaveSession refuses a session whose values carry it. */
 const SessionKeyTtl = "_ttl"
 
-/* SessionKeyWrittenAt is the key the manager stores the instant of a session's last save under. */
+/* SessionKeyWrittenAt is the key the manager stores the instant of a session's last save or touch under. */
 const SessionKeyWrittenAt = "_writtenAt"
+
+/* SessionKeyStoredTtl is the key the manager stores the ttl of a session's last save or touch under, in bound's text form, the ttl a lowered Ttl or MaxSessionTtl clamps at load. */
+const SessionKeyStoredTtl = "_storedTtl"
 
 /* SessionKeySignedInAt is the key the manager stores the instant of a session's sign-in under. */
 const SessionKeySignedInAt = "_signedInAt"
 
 func reservedSessionKeys() []string {
-    return []string{SessionKeyAccount, SessionKeyAdmissionPending, SessionKeyTtl, SessionKeyWrittenAt, SessionKeySignedInAt}
+    return []string{SessionKeyAccount, SessionKeyAdmissionPending, SessionKeyTtl, SessionKeyWrittenAt, SessionKeyStoredTtl, SessionKeySignedInAt}
 }
 
 func formatSessionInstant(instant time.Time) string {
@@ -177,29 +180,71 @@ func AdmittedValues(data map[string]any) (map[string]any, bool) {
     return admitted, true
 }
 
-/* ShortenedValues answers the values Storage.Shorten stores: a copy carrying recordedTtl at SessionKeyTtl, and whether that changed them; an absent recordedTtl changes nothing. */
-func ShortenedValues(data map[string]any, recordedTtl bound.Duration) (map[string]any, bool) {
-    if true == recordedTtl.IsAbsent() {
+/* ShortenedValues answers the values Storage.Shorten stores: a copy carrying options.RecordedTtl at SessionKeyTtl and options.StoredTtl at SessionKeyStoredTtl, and whether that changed them; an absent ttl leaves its key as it is. */
+func ShortenedValues(data map[string]any, options sessioncontract.ShortenOptions) (map[string]any, bool) {
+    recorded := make(map[string]string, 2)
+    if text, isText := durationText(options.RecordedTtl); true == isText {
+        recorded[SessionKeyTtl] = text
+    }
+
+    if text, isText := durationText(options.StoredTtl); true == isText {
+        recorded[SessionKeyStoredTtl] = text
+    }
+
+    return valuesRecording(data, recorded)
+}
+
+/* TouchedValues answers the values Storage.Touch stores when it moves the expiry: a copy carrying options.WrittenAt at SessionKeyWrittenAt and ttl at SessionKeyStoredTtl, and whether that changed them; a zero WrittenAt changes nothing. */
+func TouchedValues(data map[string]any, ttl bound.Duration, options sessioncontract.TouchOptions) (map[string]any, bool) {
+    if true == options.WrittenAt.IsZero() {
         return data, false
     }
 
-    ttlText, marshalErr := recordedTtl.MarshalText()
+    text, isText := durationText(ttl)
+    if false == isText {
+        return data, false
+    }
+
+    return valuesRecording(data, map[string]string{SessionKeyWrittenAt: formatSessionInstant(options.WrittenAt), SessionKeyStoredTtl: text})
+}
+
+func durationText(duration bound.Duration) (string, bool) {
+    if true == duration.IsAbsent() {
+        return "", false
+    }
+
+    text, marshalErr := duration.MarshalText()
     if nil != marshalErr {
+        return "", false
+    }
+
+    return string(text), true
+}
+
+func valuesRecording(data map[string]any, recorded map[string]string) (map[string]any, bool) {
+    changed := false
+    for key, text := range recorded {
+        if current, isText := data[key].(string); false == isText || current != text {
+            changed = true
+
+            break
+        }
+    }
+
+    if false == changed {
         return data, false
     }
 
-    if current, isText := data[SessionKeyTtl].(string); true == isText && current == string(ttlText) {
-        return data, false
-    }
-
-    shortened := make(map[string]any, len(data)+1)
+    rewritten := make(map[string]any, len(data)+len(recorded))
     for key, value := range data {
-        shortened[key] = value
+        rewritten[key] = value
     }
 
-    shortened[SessionKeyTtl] = string(ttlText)
+    for key, text := range recorded {
+        rewritten[key] = text
+    }
 
-    return shortened, true
+    return rewritten, true
 }
 
 var managerTouchIntervalRule = bound.Rule[time.Duration]{
@@ -426,6 +471,26 @@ func (instance *Manager) storedSessionTtl(data map[string]any) (bound.Duration, 
     return stored, false
 }
 
+/* storedTtlCeiling answers the ttl an entry is held to now, its own or the manager's, and whether the ttl of its last save or touch is longer; an entry without that key counts as stored under the ttl it is held to. */
+func (instance *Manager) storedTtlCeiling(data map[string]any, ownTtl bound.Duration) (bound.Duration, bool) {
+    ceiling := ownTtl
+    if true == ceiling.IsAbsent() {
+        ceiling = instance.ttl
+    }
+
+    text, isText := data[SessionKeyStoredTtl].(string)
+    if false == isText {
+        return ceiling, false
+    }
+
+    var stored bound.Duration
+    if unmarshalErr := stored.UnmarshalText([]byte(text)); nil != unmarshalErr || true == stored.IsAbsent() {
+        return ceiling, false
+    }
+
+    return ceiling, exceedsLimit(stored, ceiling)
+}
+
 /* touchIntervalOf caps the manager's touch interval at half the session's own ttl and at half the ttl the touch hands the storage, so a session shorter than the interval, or in the last part of its absolute lifetime, still slides */
 func (instance *Manager) touchIntervalOf(sessionInstance sessioncontract.Session, touchTtl bound.Duration) time.Duration {
     interval := instance.touchInterval
@@ -595,6 +660,8 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
     account, _ := data[SessionKeyAccount].(string)
     pending, _ := data[SessionKeyAdmissionPending].(bool)
     ttl, ttlClamped := instance.storedSessionTtl(data)
+    ceiling, storedTtlExceeds := instance.storedTtlCeiling(data, ttl)
+    clamped := true == ttlClamped || true == storedTtlExceeds
     writtenAt, hasWrittenAt := readSessionInstant(data[SessionKeyWrittenAt])
     signedInAt, hasSignedInAt := readSessionInstant(data[SessionKeySignedInAt])
     for _, reservedKey := range reservedSessionKeys() {
@@ -612,9 +679,9 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
     admissionRecovered := "" != account && true == pending
 
     var clampedUntil time.Time
-    if true == ttlClamped {
-        shortenTo := ttl
-        maximum, _ := ttl.Value()
+    if true == clamped {
+        shortenTo := ceiling
+        maximum, _ := ceiling.Value()
         clampedUntil = instance.clock.Now().Add(maximum)
         if true == hasWrittenAt {
             /* cut to the maximum itself, so an instant ahead of this clock never lengthens the entry */
@@ -625,7 +692,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
                 return nil, nil
             }
 
-            shortenTo = cutToRemaining(ttl, clampLeft)
+            shortenTo = cutToRemaining(ceiling, clampLeft)
             if writtenAt.Add(maximum).Before(clampedUntil) {
                 clampedUntil = writtenAt.Add(maximum)
             }
@@ -635,7 +702,8 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
             shortenTo = cutToRemaining(shortenTo, lifetimeLeft)
         }
 
-        instance.shortenClampedSession(runtimeInstance, sessionId, shortenTo, ttl)
+        /* ttl is absent on the manager's own ttl, so the shorten gives such an entry no ttl of its own */
+        instance.shortenClampedSession(runtimeInstance, sessionId, shortenTo, sessioncontract.ShortenOptions{RecordedTtl: ttl, StoredTtl: ceiling})
     }
 
     return &Session{
@@ -650,7 +718,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         signedInAt:         signedInAt,
         hasSignedInAt:      hasSignedInAt,
         clampedUntil:       clampedUntil,
-        hasClampedUntil:    ttlClamped,
+        hasClampedUntil:    clamped,
     }, nil
 }
 
@@ -678,8 +746,8 @@ func (instance *Manager) endSessionAtRead(runtimeInstance containercontract.Runt
 }
 
 /* not marked modified, so a request that only reads the session saves nothing */
-func (instance *Manager) shortenClampedSession(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, recordedTtl bound.Duration) {
-    _, shortenErr := instance.storage.Shorten(runtimeInstance, sessionId, ttl, sessioncontract.ShortenOptions{RecordedTtl: recordedTtl})
+func (instance *Manager) shortenClampedSession(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) {
+    _, shortenErr := instance.storage.Shorten(runtimeInstance, sessionId, ttl, options)
     if nil == shortenErr {
         return
     }
@@ -831,7 +899,7 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
 
     if true == sessionCleared {
         /* a session this manager minted and never stored has no entry to remove and no copy to bury, only a reserved place to free */
-        if concreteSession, isConcrete := sessionInstance.(*Session); true == isConcrete && true == concreteSession.isMinted() && false == concreteSession.holdsReservedPlace() {
+        if true == StoresNothing(sessionInstance) {
             return nil
         }
 
@@ -916,6 +984,10 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
     }
 
     values[SessionKeyWrittenAt] = formatSessionInstant(instance.clock.Now())
+    if storedTtlText, isText := durationText(sessionTtl); true == isText {
+        values[SessionKeyStoredTtl] = storedTtlText
+    }
+
     if true == hasSignedInAt {
         values[SessionKeySignedInAt] = formatSessionInstant(signedInAt)
     }
@@ -1038,6 +1110,11 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
     /* an entry whose request ended between its save and its admission is admitted by a read that changed nothing, sliding or not */
     if true == isConcrete && "" != concreteSession.accountOf() && true == concreteSession.recoversAdmission() {
         if admitErr := instance.admitStored(runtimeInstance, sessionId, concreteSession.accountOf()); nil != admitErr {
+            /* an entry gone since the load has nothing to touch */
+            if true == exception.ChainIs(admitErr, ErrAdmittedSessionNotStored) {
+                return false, nil
+            }
+
             return false, admitErr
         }
 
@@ -1078,7 +1155,7 @@ func (instance *Manager) TouchSession(runtimeInstance containercontract.Runtime,
         }
     }
 
-    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, touchTtl, instance.touchIntervalOf(sessionInstance, remainderCut))
+    wrote, touchErr := instance.storage.Touch(runtimeInstance, sessionId, touchTtl, instance.touchIntervalOf(sessionInstance, remainderCut), sessioncontract.TouchOptions{WrittenAt: instance.clock.Now()})
     if nil != touchErr {
         return false, storageFailure(
             runtimeInstance,

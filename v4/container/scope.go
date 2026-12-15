@@ -699,7 +699,7 @@ func isScopeTeardownContext(closeContext context.Context, instance *scope) bool 
     return true == marked
 }
 
-/* currentGoroutineIdentifier reads the running goroutine's number from the head of its stack trace, "goroutine N [", 0 when it cannot be read; it is read once per close, never on a resolution path */
+/* currentGoroutineIdentifier reads the running goroutine's number from the head of its stack trace, "goroutine N [", 0 when it cannot be read */
 func currentGoroutineIdentifier() uint64 {
     buffer := make([]byte, 64)
     buffer = buffer[:runtime.Stack(buffer, false)]

@@ -147,12 +147,18 @@ func (instance *resolverContext) lateResolution() (*resolverContext, func()) {
 
     handingProviderRuns := nil != instance.handedOutBy && false == instance.handedOutBy.providerReturned.Load()
 
+    /* the stack is read before the lock, so no other resolution waits on it */
+    goroutineIdentifier := uint64(0)
+    if false == handingProviderRuns {
+        goroutineIdentifier = currentGoroutineIdentifier()
+    }
+
     containerInstance.mutex.RLock()
     ancestorWaits := false
     if true == handingProviderRuns {
         ancestorWaits = containerInstance.ownsCreationInFlightLocked(instance.contextId, instance.scopeInstance)
     } else {
-        ancestorWaits = containerInstance.ownsCreationOnGoroutineLocked(instance.contextId, instance.scopeInstance, currentGoroutineIdentifier())
+        ancestorWaits = containerInstance.ownsCreationOnGoroutineLocked(instance.contextId, instance.scopeInstance, goroutineIdentifier)
     }
     containerInstance.mutex.RUnlock()
 

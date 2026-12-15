@@ -139,6 +139,11 @@ func (instance *CrontabTemplate) Render(entries []Entry, options RenderOptions) 
             return "", validationErr
         }
 
+        /* a blank program renders a line that fails every minute, as an entry's empty command would */
+        if "" == strings.TrimSpace(options.HeartbeatCommand[0]) {
+            return "", exception.NewError("cron: the heartbeat command names no program", exceptioncontract.Context{"field": "RenderOptions.HeartbeatCommand"}, ErrHeartbeatCommandEmpty)
+        }
+
         if 0 < sectionsWritten {
             builder.WriteString("\n")
         }

@@ -104,50 +104,79 @@ func Decode(
     supported []serializercontract.FormatVersion,
     logger loggingcontract.Logger,
 ) error {
+    legacyRead, decodeErr := decode(kind, payload, target, supported, logger)
+    if true == legacyRead {
+        warnLegacyRead(kind, logger)
+    }
+
+    return decodeErr
+}
+
+/* DecodeDeferringWarning decodes as Decode does but answers the warning the read owes, so a caller writes it only once the payload is authenticated */
+func DecodeDeferringWarning(
+    kind PayloadKind,
+    payload []byte,
+    target any,
+    supported []serializercontract.FormatVersion,
+) (func(loggingcontract.Logger), error) {
+    legacyRead, decodeErr := decode(kind, payload, target, supported, nil)
+
+    return func(logger loggingcontract.Logger) {
+        if true == legacyRead {
+            warnLegacyRead(kind, logger)
+        }
+    }, decodeErr
+}
+
+func decode(
+    kind PayloadKind,
+    payload []byte,
+    target any,
+    supported []serializercontract.FormatVersion,
+    logger loggingcontract.Logger,
+) (bool, error) {
     version, marked, markerErr := exactjson.ReadMarker(payload, serializercontract.FormatMarkerKey)
     if nil != markerErr {
         if true == marked {
-            return exception.NewError("the payload's format marker is unreadable", exceptioncontract.Context{"kind": string(kind)}, errors.Join(serializercontract.ErrFormatVersionRefused, markerErr))
+            return false, exception.NewError("the payload's format marker is unreadable", exceptioncontract.Context{"kind": string(kind)}, errors.Join(serializercontract.ErrFormatVersionRefused, markerErr))
         }
 
-        return markerErr
+        return false, markerErr
     }
 
     if true == marked {
         if int(serializercontract.FormatVersionCurrent) != version {
-            return refused(kind, version, logger)
+            return false, refused(kind, version, logger)
         }
 
-        return exactjson.Decode(payload, target)
+        return false, exactjson.Decode(payload, target)
     }
 
     translate, translated := translators[kind]
     if false == translated || false == slices.Contains(supported, serializercontract.FormatVersion3) {
-        return refused(kind, int(serializercontract.FormatVersion3), logger)
+        return false, refused(kind, int(serializercontract.FormatVersion3), logger)
     }
 
     object := map[string]json.RawMessage{}
     if unmarshalErr := json.Unmarshal(payload, &object); nil != unmarshalErr {
-        return unmarshalErr
+        return false, unmarshalErr
     }
 
     translatedObject, translateErr := translate(object)
     if nil != translateErr {
-        return exception.NewError("the payload in the third major's format is unreadable", exceptioncontract.Context{"kind": string(kind)}, translateErr)
+        return false, exception.NewError("the payload in the third major's format is unreadable", exceptioncontract.Context{"kind": string(kind)}, translateErr)
     }
 
     translatedPayload, marshalErr := json.Marshal(translatedObject)
     if nil != marshalErr {
-        return marshalErr
+        return false, marshalErr
     }
 
     if decodeErr := exactjson.Decode(translatedPayload, target); nil != decodeErr {
-        return decodeErr
+        return false, decodeErr
     }
 
-    warnLegacyRead(kind, logger)
-
-    return nil
+    return true, nil
 }
 
 /* refused answers the refusal of a payload's version, and writes serializercontract.LegacyFormatRefusedWarningMessage at most once per LegacyReadWarningInterval per kind, so a peer that keeps publishing a refused version is a signal to the operator, not a line per payload */

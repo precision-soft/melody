@@ -270,6 +270,15 @@ func (instance *FileServer) Serve(
     return statusCode, headers, content, true
 }
 
+/* stripPrefixClaims answers whether the prefix ends at a segment boundary of the path, so "/static" claims "/static/app.js" and never "/staticfiles/app.js" */
+func stripPrefixClaims(requestPath string, stripPrefix string) bool {
+    if false == strings.HasPrefix(requestPath, stripPrefix) {
+        return false
+    }
+
+    return len(requestPath) == len(stripPrefix) || true == strings.HasSuffix(stripPrefix, "/") || '/' == requestPath[len(stripPrefix)]
+}
+
 func (instance *FileServer) resolveAndOpen(
     request httpcontract.Request,
     logger loggingcontract.Logger,
@@ -281,7 +290,7 @@ func (instance *FileServer) resolveAndOpen(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -304,7 +313,7 @@ func (instance *FileServer) resolveAndOpen(
     }
 
     if "" != instance.config.stripPrefix {
-        if true == strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{

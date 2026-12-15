@@ -323,6 +323,15 @@ end
 if remaining >= tonumber(ARGV[1]) - tonumber(ARGV[2]) then
     return 0
 end
+if ARGV[9] == "1" then
+    return 1
+end
+if ARGV[7] ~= "" then
+    if redis.call("hget", KEYS[1], "values") ~= ARGV[7] then
+        return 0
+    end
+    redis.call("hset", KEYS[1], "values", ARGV[8])
+end
 redis.call("pexpire", KEYS[1], ARGV[1])
 liveEnter(liveKey, ARGV[6], tonumber(ARGV[1]))
 local account = redis.call("hget", KEYS[1], "account")
@@ -836,8 +845,8 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
     return nil
 }
 
-/* Touch moves the store's own expiry; an entry saved with no expiry is never given one here. */
-func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+/* Touch moves the store's own expiry, never giving one to an entry saved without; a save landing mid-touch keeps its values. */
+func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -873,12 +882,32 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
     }
     defer cancel()
 
-    written, touchErr := sessionTouchScript.Exec(
-        callContext,
-        client,
-        []string{instance.sessionKey(sessionId), instance.liveKey()},
-        []string{sessionScriptMilliseconds(expiry), strconv.FormatInt(interval.Milliseconds(), 10), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId)},
-    ).AsInt64()
+    touchArguments := func(readValues string, rewrittenValues string, probe string) []string {
+        return []string{sessionScriptMilliseconds(expiry), strconv.FormatInt(interval.Milliseconds(), 10), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId), readValues, rewrittenValues, probe}
+    }
+    touchKeys := []string{instance.sessionKey(sessionId), instance.liveKey()}
+
+    readValues, rewrittenValues := "", ""
+    if false == options.WrittenAt.IsZero() {
+        due, probeErr := sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments("", "", "1")).AsInt64()
+        if nil != probeErr {
+            return false, instance.failure("touch", runtimeInstance.Context(), callContext, probeErr)
+        }
+
+        if 1 != due {
+            return false, nil
+        }
+
+        var readErr error
+        readValues, rewrittenValues, readErr = instance.rewrittenValues(callContext, client, sessionId, func(data map[string]any) (map[string]any, bool) {
+            return session.TouchedValues(data, ttl, options)
+        })
+        if nil != readErr {
+            return false, instance.failure("touch", runtimeInstance.Context(), callContext, readErr)
+        }
+    }
+
+    written, touchErr := sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments(readValues, rewrittenValues, "0")).AsInt64()
     if nil != touchErr {
         return false, instance.failure("touch", runtimeInstance.Context(), callContext, touchErr)
     }
@@ -909,7 +938,7 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
         return false, doneErr
     }
 
-    if 0 == expiry && true == options.RecordedTtl.IsAbsent() {
+    if 0 == expiry && true == options.RecordedTtl.IsAbsent() && true == options.StoredTtl.IsAbsent() {
         return false, nil
     }
 
@@ -920,7 +949,7 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
     defer cancel()
 
     readValues, rewrittenValues, readErr := instance.rewrittenValues(callContext, client, sessionId, func(data map[string]any) (map[string]any, bool) {
-        return session.ShortenedValues(data, options.RecordedTtl)
+        return session.ShortenedValues(data, options)
     })
     if nil != readErr {
         return false, instance.failure("shorten", runtimeInstance.Context(), callContext, readErr)
@@ -1152,8 +1181,9 @@ func (instance *SessionStorage) rewrittenValues(callContext context.Context, cli
         return "", "", nil
     }
 
+    /* MaxValueBytes bounds a Save alone: a rewrite dropped at the bound would leave the expiry moved over the values it read */
     reencoded, encodeErr := session.EncodeValues(rewritten)
-    if nil != encodeErr || (0 != instance.maxValueBytes && len(reencoded) > instance.maxValueBytes) {
+    if nil != encodeErr {
         return "", "", nil
     }
 
@@ -1175,11 +1205,11 @@ func warnOfUnboundedSessionTtl(resolver containercontract.Resolver, logger loggi
     }
 
     configuration, configurationErr := config.ConfigFromResolver(resolver.Runtime().Context(), resolver)
-    if nil != configurationErr || nil == configuration {
+    if nil != configurationErr || true == exception.IsNil(configuration) || true == exception.IsNil(configuration.Http()) {
         return
     }
 
-    if false == configuration.Http().SessionTtl().Unlimited || true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), SessionUnboundedTtlBootWarningName) {
+    if false == configuration.Http().SessionTtl().Unlimited || (false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), SessionUnboundedTtlBootWarningName)) {
         return
     }
 

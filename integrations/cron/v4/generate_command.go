@@ -55,7 +55,7 @@ type GeneratorConfig struct {
     /* DirectoryMode is the creation mode of every directory the generator creates, DefaultGeneratorDirectoryMode when left out; see the README. */
     DirectoryMode os.FileMode
 
-    /* LogsDirectoryCheckDisabled skips the judgement a generator running as root makes of the logs directory before writing, for a host whose mode bits misjudge the entries' users: network accounts, or a directory the deployment hands over after the run. */
+    /* LogsDirectoryCheckDisabled skips the root generator's judgement of the logs directory and its subdirectories, for hosts whose mode bits misjudge the entries' users. */
     LogsDirectoryCheckDisabled bool
 }
 
@@ -278,6 +278,13 @@ func (instance *GenerateCommand) runWithConfiguration(
         })
     }
 
+    if false == options.heartbeatEnabled && 0 < len(options.heartbeatRequested) && false == options.rendersK8s() {
+        warnings = append(warnings, reportWarning{
+            code:    HeartbeatIgnoredWarningCode,
+            message: "cron: heartbeat destinations are set but no heartbeat is configured; pass --heartbeat-path or --heartbeat-command, or drop --heartbeat-destination",
+        })
+    }
+
     entries, collectErr := instance.collectScheduledEntries(options)
 
     /* a directory left root's stays so after a refused run, which the re-run does not create again to warn about */
@@ -395,14 +402,24 @@ func (instance *GenerateCommand) resolveRunOptions(
         return nil, heartbeatPathErr
     }
 
-    if "" == heartbeatPath && "" != logsDirectory {
+    options.heartbeatCommand = commandContext.StringSlice(HeartbeatCommandFlagName)
+
+    if "" == heartbeatPath {
         autoEnabled, autoEnabledErr := isHeartbeatAutoEnabled(configuration)
         if nil != autoEnabledErr {
             return nil, autoEnabledErr
         }
 
         /* a malformed heartbeat opt-in fails under every template, while the derived path stays crontab-only so the k8s template never arms the dropped-heartbeat warning on a setting nobody made */
-        if true == autoEnabled && false == isK8s {
+        if true == autoEnabled && false == isK8s && 0 == len(options.heartbeatCommand) {
+            if "" == logsDirectory {
+                return nil, exception.NewError(
+                    "cron: "+ParameterHeartbeatEnabled+" enables the heartbeat, whose path is derived from the logs directory, and no logs directory nor heartbeat path is set; pass --logs-directory or --heartbeat-path, or turn the opt-in off",
+                    exceptioncontract.Context{"parameter": ParameterHeartbeatEnabled, "flag": LogsDirectoryFlagName},
+                    ErrHeartbeatPathUnresolved,
+                )
+            }
+
             heartbeatPath = filepath.Join(logsDirectory, "heartbeat.crontab")
         }
     }
@@ -419,7 +436,6 @@ func (instance *GenerateCommand) resolveRunOptions(
     }
     options.heartbeatPath = heartbeatPath
 
-    options.heartbeatCommand = commandContext.StringSlice(HeartbeatCommandFlagName)
     options.heartbeatRequested = commandContext.StringSlice(HeartbeatDestinationFlagName)
     options.heartbeatEnabled = 0 < len(options.heartbeatCommand) || "" != options.heartbeatPath
     options.prune = commandContext.Bool(PruneFlagName)
@@ -459,7 +475,7 @@ func (instance *GenerateCommand) resolveRunOptions(
 }
 
 func (instance *GenerateCommand) collectScheduledEntries(options *runOptions) ([]Entry, error) {
-    options.logDirectoryOwnership = &logDirectoryOwnership{rendersUserColumn: options.template.RendersUserColumn()}
+    options.logDirectoryOwnership = &logDirectoryOwnership{rendersUserColumn: options.template.RendersUserColumn(), judgementDisabled: options.logsDirectoryCheckOff}
 
     /* only the crontab template redirects output to a log file; the k8s template logs to stdout, so it does not inherit the logs-directory requirement */
     requiresLogPath := false == options.rendersK8s()

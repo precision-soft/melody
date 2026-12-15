@@ -56,18 +56,6 @@ func TestIsDuplicateKey(t *testing.T) {
     }
 }
 
-type cyclicChainError struct {
-    next error
-}
-
-func (instance *cyclicChainError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *cyclicChainError) Unwrap() error {
-    return instance.next
-}
-
 func TestIsDuplicateKey_ReturnsOnACyclicChain(t *testing.T) {
     assertReturnsOnACyclicChain(t, func() {
         if true == IsDuplicateKey(newCyclicChainError()) {

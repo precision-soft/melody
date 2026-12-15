@@ -944,3 +944,28 @@ func TestProbeCompressedCacheDirectory_RefusesADirectoryWhoseFileSystemRefusesTh
         t.Fatalf("expected the probe removed, got %v", compressedCacheEntries(t, directory))
     }
 }
+
+func TestCompressedCache_ASweepBetweenTheSyncAndTheRenameLeavesTheWriteItsTemporary(t *testing.T) {
+    if false == internal.ExclusiveFileLockSupported {
+        t.Skip("no advisory lock marks a temporary live on this platform")
+    }
+
+    server, _, cacheDirectory := newCompressedCacheTestServer(t, map[string][]byte{"app.js": compressedCacheTestContent}, nil)
+
+    beforeRename := compressedCacheBeforeRename
+    t.Cleanup(func() {
+        compressedCacheBeforeRename = beforeRename
+    })
+    compressedCacheBeforeRename = func(temporaryPath string) {
+        removeAbandonedCompressedCacheTemporary(temporaryPath)
+    }
+
+    statusCode, headers, _ := serveReaderTest(t, server, http.MethodGet, "/app.js", "Accept-Encoding", "gzip")
+    if http.StatusOK != statusCode || "gzip" != headers.Get("Content-Encoding") {
+        t.Fatalf("expected a gzip answer, got %d %v", statusCode, headers)
+    }
+
+    if 1 != len(compressedCacheEntries(t, cacheDirectory)) {
+        t.Fatalf("expected the entry stored despite the sweep, got %v", compressedCacheEntries(t, cacheDirectory))
+    }
+}

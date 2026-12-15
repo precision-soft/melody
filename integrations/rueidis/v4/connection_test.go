@@ -47,6 +47,19 @@ func TestNewConnection_ANilClientOrAMalformedNamespaceIsRefused(t *testing.T) {
     }
 }
 
+func TestConnection_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
+    client := &closeCountingClient{}
+    connection := newTestConnection(client)
+
+    if closeErr := connection.CloseWithContext(nil); nil != closeErr {
+        t.Fatalf("expected a nil close context read as no deadline, got %v", closeErr)
+    }
+
+    if false == connection.isClosed() {
+        t.Fatalf("expected the connection closed")
+    }
+}
+
 func TestConnection_ClosesTheClientOnceAndStaysIdempotent(t *testing.T) {
     address := os.Getenv("REDIS_ADDRESS")
     if "" == address {

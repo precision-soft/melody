@@ -17,7 +17,7 @@ func InMemoryHmacNonceGuardsBuilt() int64 {
     return inMemoryHmacNonceGuardRecord.count()
 }
 
-/* ArmInMemoryHmacNonceGuardBuiltAfterBoot is ArmLogTransportBuiltAfterBoot for the HMAC nonce guard */
-func ArmInMemoryHmacNonceGuardBuiltAfterBoot(hook func()) func() {
-    return inMemoryHmacNonceGuardRecord.armAfterBoot(hook)
+/* ClaimInMemoryHmacNonceGuardsBuilt registers an application's share of the kind; owns answers whether the recording goroutine runs one of its container's providers */
+func ClaimInMemoryHmacNonceGuardsBuilt(owns func() bool) *BuiltValueClaim {
+    return inMemoryHmacNonceGuardRecord.claim(owns)
 }

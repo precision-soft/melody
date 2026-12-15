@@ -33,3 +33,13 @@ func TestStringSliceStrict_PresentNilReportsUnset(t *testing.T) {
         t.Fatalf("expected no error, got %v", err)
     }
 }
+
+func TestStringSliceStrict_ATypedNilSliceReportsUnset(t *testing.T) {
+    parameterBag := NewParameterBag()
+    parameterBag.Set("tags", []string(nil))
+
+    values, exists, err := StringSliceStrict(parameterBag, "tags")
+    if true == exists || nil != values || nil != err {
+        t.Fatalf("expected a typed-nil slice reported unset, as a typed-nil map is, got %v, %v, %v", values, exists, err)
+    }
+}

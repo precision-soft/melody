@@ -381,6 +381,17 @@ func newResetRuntimeWithArchive(
 ) (melodycontainercontract.Runtime, *clearCountingCache) {
     t.Helper()
 
+    return newResetRuntimeWithPictureStorage(t, storage, archiveStorage, melodystorage.NewLocalStorage(t.TempDir(), melodystorage.LocalStorageConfig{}))
+}
+
+func newResetRuntimeWithPictureStorage(
+    t *testing.T,
+    storage *persistence.CatalogStorage,
+    archiveStorage *persistence.ArchiveStorage,
+    pictureStorage melodystoragecontract.Storage,
+) (melodycontainercontract.Runtime, *clearCountingCache) {
+    t.Helper()
+
     serviceContainer := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
 
     melodycontainer.MustRegister(
@@ -412,7 +423,6 @@ func newResetRuntimeWithArchive(
 
     repository.RegisterSeeders(serviceContainer)
 
-    pictureStorage := melodystorage.NewLocalStorage(t.TempDir(), melodystorage.LocalStorageConfig{})
     melodycontainer.MustRegister(
         serviceContainer,
         melodystorage.ServiceStorage,
@@ -471,7 +481,6 @@ func newResetRuntimeWithArchive(
         melodycontainer.RegisterOptions{},
     )
 
-    /* the stores sit on a backend of their own, so a clear of the application's cache cannot empty them in the command's place */
     storeBackend := melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{Clock: melodyclock.NewSystemClock()})
     t.Cleanup(func() { _ = storeBackend.CloseWithContext(context.Background()) })
 
@@ -615,7 +624,6 @@ func exampleTestRuntime() melodycontainercontract.Runtime {
     return exampleTestRuntimeUnder(context.Background())
 }
 
-/* sharedTestTokenStore stands in for the redis store the mint command needs: a store that is not the process's own */
 type sharedTestTokenStore struct {
     melodysecuritycontract.GenerationRevocableTokenStore
 }
@@ -639,4 +647,13 @@ func mustCreateLock(lock melodylockcontract.Lock, createErr error) melodylockcon
     }
 
     return lock
+}
+
+type deleteRefusingStorage struct {
+    melodystoragecontract.Storage
+    refusal error
+}
+
+func (instance *deleteRefusingStorage) Delete(runtimeInstance melodycontainercontract.Runtime, key string, options melodystoragecontract.DeleteOptions) error {
+    return instance.refusal
 }

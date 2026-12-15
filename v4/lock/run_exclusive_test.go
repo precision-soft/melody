@@ -1593,3 +1593,31 @@ func TestRunExclusive_RefusesAStopRenewalLimitBesideASessionTtlNamingTheField(t 
         t.Fatalf("expected the refusal naming %s, got %v %v", exclusiveStopRenewalLimitField, ran, runErr)
     }
 }
+
+func TestLeaseDemotionClock_RenewalBudgetIsBoundedByTheDemotionInstant(t *testing.T) {
+    now := time.Now()
+    leaseExpiry := now.Add(time.Hour)
+    demotionAt := leaseDemotionAt(leaseExpiry, time.Second)
+
+    clock := newLeaseDemotionClock(true, true, leaseExpiry, time.Second, 5*time.Second)
+    defer clock.stop()
+
+    if budget, withinLease := clock.renewalBudget(now); false == withinLease || 5*time.Second != budget {
+        t.Fatalf("expected the refresh timeout far from the demotion instant, got %s %v", budget, withinLease)
+    }
+
+    if budget, withinLease := clock.renewalBudget(demotionAt.Add(-2 * time.Second)); false == withinLease || 2*time.Second != budget {
+        t.Fatalf("expected the time left before the demotion instant, got %s %v", budget, withinLease)
+    }
+
+    if budget, withinLease := clock.renewalBudget(demotionAt); true == withinLease || 0 != budget {
+        t.Fatalf("expected no renewal at the demotion instant, got %s %v", budget, withinLease)
+    }
+
+    sessionClock := newLeaseDemotionClock(false, false, time.Time{}, time.Second, 5*time.Second)
+    defer sessionClock.stop()
+
+    if budget, withinLease := sessionClock.renewalBudget(demotionAt.Add(time.Hour)); false == withinLease || 5*time.Second != budget {
+        t.Fatalf("expected a clock without a lease to answer the refresh timeout, got %s %v", budget, withinLease)
+    }
+}

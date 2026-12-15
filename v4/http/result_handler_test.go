@@ -387,3 +387,70 @@ func TestNormalizeResultToResponse_AnEmptyContainerWithoutALoggerFallsBack(t *te
         t.Fatalf("expected the default representation, got %v %v", response, err)
     }
 }
+
+func TestNormalizeResultToResponse_ANegotiatedValueVariesOnAccept(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    registerErr := container.Register[*serializer.SerializerManager](
+        serviceContainer,
+        serializer.ServiceSerializerManager,
+        func(resolver containercontract.Resolver) (*serializer.SerializerManager, error) {
+            return serializer.NewSerializerManager(
+                map[string]serializercontract.Serializer{
+                    serializer.MimeApplicationJson: serializer.NewJsonSerializer(),
+                },
+                serializer.SerializerManagerConfig{},
+            )
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+
+    for name, accept := range map[string]string{"negotiated": "application/json", "not acceptable": "application/json;q=0", "matching nothing": "image/png"} {
+        httpRequest := httptest.NewRequest(nethttp.MethodGet, "/value", nil)
+        httpRequest.Header.Set("Accept", accept)
+        request := NewRequest(httpRequest, runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
+
+        response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+        if nil != err || nil == response {
+            t.Fatalf("%s: unexpected answer %v %v", name, response, err)
+        }
+
+        if "Accept" != response.Headers().Get("Vary") {
+            t.Fatalf("%s: expected Vary: Accept, got %q", name, response.Headers().Values("Vary"))
+        }
+    }
+
+    plain, _ := NormalizeResultToResponse(runtimeInstance, nil, "text")
+    if "" != plain.Headers().Get("Vary") {
+        t.Fatalf("expected a string result, not negotiated, to carry no Vary, got %q", plain.Headers().Get("Vary"))
+    }
+}
+
+func TestNormalizeResultToResponse_TheDefaultServedAfterAFailedNegotiationVariesOnAccept(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+
+    registerErr := container.Register[*serializer.SerializerManager](
+        serviceContainer,
+        serializer.ServiceSerializerManager,
+        func(resolver containercontract.Resolver) (*serializer.SerializerManager, error) {
+            return serializer.NewSerializerManager(map[string]serializercontract.Serializer{}, serializer.SerializerManagerConfig{})
+        },
+        container.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    runtimeInstance := runtime.NewRequest(context.Background(), serviceContainer.NewScope())
+    request := NewRequest(httptest.NewRequest(nethttp.MethodGet, "/value", nil), runtimeInstance, RequestConfig{RequestContext: NewRequestContext("test", time.Now())})
+
+    response, err := NormalizeResultToResponse(runtimeInstance, request, map[string]any{"a": "b"})
+    if nil != err || nil == response || "Accept" != response.Headers().Get("Vary") {
+        t.Fatalf("expected the default representation to carry Vary: Accept, got %v %v", response, err)
+    }
+}

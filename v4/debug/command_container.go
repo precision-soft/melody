@@ -203,18 +203,7 @@ func (instance *ContainerCommand) describeServiceList(
     output.ApplySortOrder(items, options.Order)
 
     total := len(items)
-    windowed, windowItemsErr := output.WindowItems(items, options.Limit, options.Offset)
-    if nil != windowItemsErr {
-        envelope.SetError(
-            "debug.optionRefused",
-            "the list window cannot be applied",
-            output.ErrorConfig{
-                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
-            },
-        )
-
-        return
-    }
+    windowed := windowOf(items, options)
 
     items = windowed
 
@@ -725,18 +714,7 @@ func (instance *ContainerCommand) populateServiceList(
 
     total := len(registrations)
 
-    selected, windowItemsErr := output.WindowItems(registrations, options.Limit, options.Offset)
-    if nil != windowItemsErr {
-        envelope.SetError(
-            "debug.optionRefused",
-            "the list window cannot be applied",
-            output.ErrorConfig{
-                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
-            },
-        )
-
-        return
-    }
+    selected := windowOf(registrations, options)
 
     okItems := make([]containerServiceListItem, 0, len(selected))
     errorItems := make([]containerServiceListItem, 0, len(selected))
@@ -1530,4 +1508,14 @@ func sweepNotBuiltReason(getErr error, lifetime string) string {
     }
 
     return ""
+}
+
+/* windowOf applies the list window of options NormalizeOptions already admitted, so WindowItems, reading the same rules, cannot refuse it */
+func windowOf[T any](items []T, options output.Options) []T {
+    windowed, windowErr := output.WindowItems(items, options.Limit, options.Offset)
+    if nil != windowErr {
+        exception.Panic(exception.FromError(windowErr))
+    }
+
+    return windowed
 }

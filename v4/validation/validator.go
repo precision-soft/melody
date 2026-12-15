@@ -1402,18 +1402,22 @@ func (instance *Validator) validateMap(value reflect.Value, path *validationPath
     }
 
     truncated := false
-    /* the entries are walked in key order, so the MaxErrors cut keeps the same entries for the same body */
-    keys := value.MapKeys()
-    sort.SliceStable(keys, func(left int, right int) bool {
-        return mapKeyLess(keys[left], keys[right])
+    /* the entries are read through the range, since a NaN key answers no value to MapIndex, and walked in key order, so the MaxErrors cut keeps the same entries for the same body */
+    entries := make([][2]reflect.Value, 0, value.Len())
+    iterator := value.MapRange()
+    for true == iterator.Next() {
+        entries = append(entries, [2]reflect.Value{iterator.Key(), iterator.Value()})
+    }
+    sort.SliceStable(entries, func(left int, right int) bool {
+        return mapKeyLess(entries[left][0], entries[right][0])
     })
 
-    for _, key := range keys {
+    for _, entry := range entries {
         if true == walk.exceeded {
             break
         }
 
-        entryValue := value.MapIndex(key)
+        key, entryValue := entry[0], entry[1]
 
         if true == memberReachesTheCut(entryValue, depth+1, walk) {
             if false == truncated {

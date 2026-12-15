@@ -155,26 +155,29 @@ func EscapeJsonDiagnosticText(document []byte) []byte {
         return escaped
     }
 
-    if false == utf8.Valid(escaped) || false == bytes.ContainsFunc(escaped, isInvisibleRune) {
+    /* matched on the encoded bytes, so one invalid byte elsewhere in the record (a json.Marshaler's output is not validated) leaves no rune raw */
+    escapedRunes := make([]byte, 0, len(escaped)+16)
+    changed := false
+
+    for index := 0; index < len(escaped); index++ {
+        if index+2 < len(escaped) && 0xe2 == escaped[index] {
+            if currentRune := rune(escaped[index]&0x0f)<<12 | rune(escaped[index+1]&0x3f)<<6 | rune(escaped[index+2]&0x3f); 0x80 == escaped[index+1]&0xc0 && 0x80 == escaped[index+2]&0xc0 && true == isInvisibleRune(currentRune) {
+                escapedRunes = append(escapedRunes, '\\', 'u', hexDigits[currentRune>>12], hexDigits[(currentRune>>8)&0x0f], hexDigits[(currentRune>>4)&0x0f], hexDigits[currentRune&0x0f])
+                index = index + 2
+                changed = true
+
+                continue
+            }
+        }
+
+        escapedRunes = append(escapedRunes, escaped[index])
+    }
+
+    if false == changed {
         return escaped
     }
 
-    var builder strings.Builder
-    builder.Grow(len(escaped) + 16)
-
-    for _, currentRune := range string(escaped) {
-        if true == isInvisibleRune(currentRune) {
-            builder.WriteString(`\u`)
-            writeHexByte(&builder, byte(currentRune>>8))
-            writeHexByte(&builder, byte(currentRune))
-
-            continue
-        }
-
-        builder.WriteRune(currentRune)
-    }
-
-    return []byte(builder.String())
+    return escapedRunes
 }
 
 var (

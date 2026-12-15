@@ -1,6 +1,8 @@
 package container
 
 import (
+    "context"
+    "maps"
     "reflect"
     "slices"
     "strings"
@@ -241,6 +243,7 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
 
     /* a re-filed node stops waiting for what its previous value held, before its value settles anything */
     instance.releasePendingHoldsOfNodeLocked(nodeKey)
+    instance.forgetLateHeldNodeLocked(nodeKey)
 
     valueKey, hasPointer := pointerKeyOf(value)
     if true == hasPointer {
@@ -251,6 +254,11 @@ func (instance *container) recordHeldIdentitiesLocked(nodeKey string, value any)
     /* a name filed after the seal may be the last unbuilt service of a type a kept target waits as */
     if true == instance.teardownIdentitiesSealed && 0 < len(instance.pendingHeldTargets) && true == strings.HasPrefix(nodeKey, containerNameNodeKeyPrefix) {
         instance.keepPendingTargetsOfUnbuiltTypesLocked()
+    }
+
+    /* a closing service built after a late collaborator may reach its holder through a resolution, once its own record is written */
+    if true == instance.teardownIdentitiesSealed && 0 < len(instance.lateHeldPairs) && true == strings.HasPrefix(nodeKey, containerNameNodeKeyPrefix) {
+        defer instance.nameLateReachesOfEveryPairLocked()
     }
 
     if _, skipped := instance.reflectionSkippedNodeKeys[nodeKey]; true == skipped {
@@ -387,17 +395,9 @@ func (instance *container) settlePendingHeldTargetLocked(valueKey pointerIdentit
             return
         }
 
-        collaboratorLabel := instance.teardownNodeLabelLocked(nodeKey)
-        lateHeldCollaborator := instance.lateHeldCollaborator
-
-        for _, holderLabel := range instance.unorderedClosingHolderLabelsLocked(target.holderNodeKeys, nodeKey) {
-            /* the hook runs on its own goroutine, never under the container's lock, and a panic in it ends no resolution */
-            go func() {
-                defer func() { _ = recover() }()
-
-                lateHeldCollaborator(holderLabel, collaboratorLabel)
-            }()
-        }
+        pair := lateHeldPair{holderNodeKeys: target.holderNodeKeys, collaboratorNodeKey: nodeKey}
+        instance.lateHeldPairs = append(instance.lateHeldPairs, pair)
+        instance.nameLateHeldReachesLocked(pair)
 
         return
     }
@@ -413,52 +413,213 @@ func (instance *container) settlePendingHeldTargetLocked(valueKey pointerIdentit
     }
 }
 
-/* a holder is named by its name nodes: every value is filed under its name before its type, and an override re-files both */
-func (instance *container) holderLabelsLocked(holderNodeKeys map[string]struct{}) []string {
-    labels := make([]string, 0, len(holderNodeKeys))
-
-    for holderNodeKey := range holderNodeKeys {
-        if true == strings.HasPrefix(holderNodeKey, containerNameNodeKeyPrefix) {
-            labels = append(labels, instance.teardownNodeLabelLocked(holderNodeKey))
-        }
-    }
-
-    slices.Sort(labels)
-
-    return labels
+/* lateHeldPair is a holder set and the collaborator filed after the seal it held, by node key alone, so it keeps no value alive */
+type lateHeldPair struct {
+    holderNodeKeys      map[string]struct{}
+    collaboratorNodeKey string
 }
 
-/* only a holder the teardown closes, and that no edge already orders after the collaborator, can close after what it holds */
-func (instance *container) unorderedClosingHolderLabelsLocked(holderNodeKeys map[string]struct{}, collaboratorNodeKey string) []string {
-    var foldedEdges map[string]map[string]struct{}
-    closingHolders := make(map[string]struct{}, len(holderNodeKeys))
+/* nameLateHeldReachesLocked hands the hook every closing service the plan leaves unordered against the pair's collaborator that it did not name before */
+func (instance *container) nameLateHeldReachesLocked(pair lateHeldPair) {
+    collaboratorLabel := instance.teardownNodeLabelLocked(pair.collaboratorNodeKey)
+    lateHeldCollaborator := instance.lateHeldCollaborator
+
+    for _, late := range instance.unorderedLateCollaboratorsLocked(pair.holderNodeKeys, pair.collaboratorNodeKey) {
+        named := [3]string{late.closingLabel, late.holderLabel, collaboratorLabel}
+        if _, already := instance.lateHeldReachesNamed[named]; true == already {
+            continue
+        }
+
+        if nil == instance.lateHeldReachesNamed {
+            instance.lateHeldReachesNamed = make(map[[3]string]struct{})
+        }
+        instance.lateHeldReachesNamed[named] = struct{}{}
+
+        delivered := make(chan struct{})
+        instance.lateHeldCollaboratorDeliveries = append(slices.DeleteFunc(instance.lateHeldCollaboratorDeliveries, isClosedChannel), delivered)
+
+        /* the hook runs on its own goroutine, never under the container's lock, and a panic in it ends no resolution; the close waits for it */
+        go func() {
+            defer close(delivered)
+            defer func() { _ = recover() }()
+
+            lateHeldCollaborator(named[0], named[1], named[2])
+        }()
+    }
+}
+
+/* a re-filed holder or collaborator names another value than the pair judged; a holder whose new value holds the collaborator is ordered by its own walk */
+func (instance *container) forgetLateHeldNodeLocked(nodeKey string) {
+    instance.lateHeldPairs = slices.DeleteFunc(instance.lateHeldPairs, func(pair lateHeldPair) bool {
+        return pair.collaboratorNodeKey == nodeKey
+    })
+
+    for index, pair := range instance.lateHeldPairs {
+        if _, holds := pair.holderNodeKeys[nodeKey]; false == holds {
+            continue
+        }
+
+        holderNodeKeys := maps.Clone(pair.holderNodeKeys)
+        delete(holderNodeKeys, nodeKey)
+        instance.lateHeldPairs[index].holderNodeKeys = holderNodeKeys
+    }
+
+    instance.lateHeldPairs = slices.DeleteFunc(instance.lateHeldPairs, func(pair lateHeldPair) bool {
+        return 0 == len(pair.holderNodeKeys)
+    })
+}
+
+func (instance *container) nameLateReachesOfEveryPairLocked() {
+    for _, pair := range instance.lateHeldPairs {
+        instance.nameLateHeldReachesLocked(pair)
+    }
+}
+
+/* lateCollaboratorReach names a service the teardown closes, the holder it is or reaches, and so the collaborator it may close after */
+type lateCollaboratorReach struct {
+    closingLabel string
+    holderLabel  string
+}
+
+/* a closing service that is the holder or reaches it in the plan's graph, and that no edge of the plan (held ones included) already orders before the collaborator, can close after what the holder holds */
+func (instance *container) unorderedLateCollaboratorsLocked(holderNodeKeys map[string]struct{}, collaboratorNodeKey string) []lateCollaboratorReach {
+    holderNameNodeKeys := make([]string, 0, len(holderNodeKeys))
 
     for holderNodeKey := range holderNodeKeys {
         if false == strings.HasPrefix(holderNodeKey, containerNameNodeKeyPrefix) {
             continue
         }
 
-        holderValue, built := instance.instances[strings.TrimPrefix(holderNodeKey, containerNameNodeKeyPrefix)]
-        if false == built {
-            continue
+        if _, built := instance.instances[strings.TrimPrefix(holderNodeKey, containerNameNodeKeyPrefix)]; true == built {
+            holderNameNodeKeys = append(holderNameNodeKeys, holderNodeKey)
         }
-
-        if _, closes := closeDoorWithCloser(holderValue, instance.closerOfNodeGroupLocked(holderNodeKey, nil, holderValue)); false == closes {
-            continue
-        }
-
-        if nil == foldedEdges {
-            foldedEdges = instance.foldedDependencyGraphLocked(nil, nil)
-        }
-
-        if true == dependencyReaches(foldedEdges, holderNodeKey, instance.ringNodeKeyLocked(collaboratorNodeKey, nil)) {
-            continue
-        }
-
-        closingHolders[holderNodeKey] = struct{}{}
     }
 
-    return instance.holderLabelsLocked(closingHolders)
+    if 0 == len(holderNameNodeKeys) {
+        return nil
+    }
+
+    plan := instance.teardownPlanLocked()
+
+    canonicalOf := func(nodeKey string) (string, bool) {
+        if _, canonical := plan.valueOfNodeKey[nodeKey]; false == canonical {
+            return "", false
+        }
+
+        for canonicalNodeKey, aliases := range plan.aliasesOf {
+            if true == slices.Contains(aliases, nodeKey) {
+                return canonicalNodeKey, true
+            }
+        }
+
+        return nodeKey, true
+    }
+
+    canonicalCollaborator, collaboratorFiled := canonicalOf(collaboratorNodeKey)
+    if false == collaboratorFiled {
+        return nil
+    }
+
+    dependentsOf := make(map[string]map[string]struct{}, len(plan.canonicalEdges))
+    for dependentKey, dependencySet := range plan.canonicalEdges {
+        for dependencyKey := range dependencySet {
+            addDependencyEdge(dependentsOf, dependencyKey, dependentKey)
+        }
+    }
+
+    orderedBeforeCollaborator := reachingNodeKeys(dependentsOf, canonicalCollaborator)
+
+    seen := make(map[lateCollaboratorReach]struct{})
+    reaches := make([]lateCollaboratorReach, 0)
+
+    for _, holderNodeKey := range holderNameNodeKeys {
+        canonicalHolder, holderFiled := canonicalOf(holderNodeKey)
+        if false == holderFiled || canonicalHolder == canonicalCollaborator {
+            continue
+        }
+
+        holderLabel := strings.TrimPrefix(holderNodeKey, containerNameNodeKeyPrefix)
+
+        for closingNodeKey := range reachingNodeKeys(dependentsOf, canonicalHolder) {
+            if closingNodeKey == canonicalCollaborator {
+                continue
+            }
+
+            if _, ordered := orderedBeforeCollaborator[closingNodeKey]; true == ordered {
+                continue
+            }
+
+            closingValue := plan.valueOfNodeKey[closingNodeKey]
+            if _, closes := closeDoorWithCloser(closingValue, instance.closerOfNodeGroupLocked(closingNodeKey, plan.aliasesOf[closingNodeKey], closingValue)); false == closes {
+                continue
+            }
+
+            reach := lateCollaboratorReach{closingLabel: instance.teardownNodeLabelLocked(closingNodeKey), holderLabel: holderLabel}
+            if _, named := seen[reach]; true == named {
+                continue
+            }
+
+            seen[reach] = struct{}{}
+            reaches = append(reaches, reach)
+        }
+    }
+
+    slices.SortFunc(reaches, func(left lateCollaboratorReach, right lateCollaboratorReach) int {
+        if order := strings.Compare(left.holderLabel, right.holderLabel); 0 != order {
+            return order
+        }
+
+        return strings.Compare(left.closingLabel, right.closingLabel)
+    })
+
+    return reaches
+}
+
+/* reachingNodeKeys answers the start and every node reaching it, walked along the reversed edges handed in */
+func reachingNodeKeys(dependentsOf map[string]map[string]struct{}, start string) map[string]struct{} {
+    reached := map[string]struct{}{start: {}}
+    pending := []string{start}
+
+    for 0 < len(pending) {
+        current := pending[len(pending)-1]
+        pending = pending[:len(pending)-1]
+
+        for dependentKey := range dependentsOf[current] {
+            if _, seen := reached[dependentKey]; true == seen {
+                continue
+            }
+
+            reached[dependentKey] = struct{}{}
+            pending = append(pending, dependentKey)
+        }
+    }
+
+    return reached
+}
+
+func isClosedChannel(channel chan struct{}) bool {
+    select {
+    case <-channel:
+        return true
+
+    default:
+        return false
+    }
+}
+
+/* awaitLateCollaboratorDeliveries waits, bounded by the context, for every hook call handed out before it was asked */
+func (instance *container) awaitLateCollaboratorDeliveries(waitContext context.Context) {
+    instance.mutex.Lock()
+    deliveries := slices.Clone(instance.lateHeldCollaboratorDeliveries)
+    instance.mutex.Unlock()
+
+    for _, delivered := range deliveries {
+        select {
+        case <-delivered:
+        case <-waitContext.Done():
+            return
+        }
+    }
 }
 
 func (instance *container) teardownNodeLabelLocked(nodeKey string) string {
@@ -474,7 +635,7 @@ func (instance *container) teardownNodeLabelLocked(nodeKey string) string {
 }
 
 /* SealBootTeardownIdentities keeps alive, of what the boot's walks wait for, only a target a service not built yet may be filed as; see .documentation/package/CONTAINER.md. */
-func (instance *container) SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string)) {
+func (instance *container) SealBootTeardownIdentities(onLateCollaborator func(closingServiceName string, holderServiceName string, collaboratorServiceName string)) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 

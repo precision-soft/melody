@@ -345,6 +345,9 @@ func (instance *container) CloseWithContext(closeContext context.Context) error 
         close(closeFinishedChannel)
     }()
 
+    /* a warning about a collaborator filed late is written before any service, its logger included, closes */
+    instance.awaitLateCollaboratorDeliveries(closeContext)
+
     instance.closeErr = instance.closeInternal(context.WithValue(closeContext, containerTeardownContextKey{container: instance}, true))
     teardownReturned = true
 

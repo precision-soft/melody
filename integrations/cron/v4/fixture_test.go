@@ -668,6 +668,25 @@ func (instance *failingTickLock) Refresh(runtimeInstance containercontract.Runti
     return nil
 }
 
+type blockingReleaseTickLock struct {
+    releases atomic.Int32
+}
+
+func (instance *blockingReleaseTickLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    return true, nil
+}
+
+func (instance *blockingReleaseTickLock) Release(runtimeInstance containercontract.Runtime) error {
+    <-runtimeInstance.Context().Done()
+    instance.releases.Add(1)
+
+    return runtimeInstance.Context().Err()
+}
+
+func (instance *blockingReleaseTickLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    return nil
+}
+
 type sessionTickLocker struct {
     mutex sync.Mutex
     held  map[string]bool
@@ -1065,7 +1084,7 @@ func resolveEntryLogPath(
     logDirectoryOwner string,
     directoryMode os.FileMode,
 ) (logPath string, unownedDirectory string, err error) {
-    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+    logPath, unownedDirectory, _, err = resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode, false)
 
     return logPath, unownedDirectory, err
 }
@@ -1090,3 +1109,87 @@ func withLogDirectoryOwnership(t *testing.T, effectiveUserId int, lookup func(st
 
     return &chowned
 }
+
+type stubEnvironmentSource struct {
+    values map[string]string
+}
+
+func (instance *stubEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
+    return instance.values, nil
+}
+
+type recordingCommand struct {
+    commandName string
+    runCount    int
+    runErr      error
+    resolveName string
+}
+
+func (instance *recordingCommand) Name() string {
+    return instance.commandName
+}
+
+func (instance *recordingCommand) Description() string {
+    return "recording command"
+}
+
+func (instance *recordingCommand) Flags() []clicontract.Flag {
+    return nil
+}
+
+func (instance *recordingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+    instance.runCount++
+
+    if "" != instance.resolveName {
+        _ = runtimeInstance.Scope().MustGet(runtimeInstance.Context(), instance.resolveName)
+    }
+
+    return instance.runErr
+}
+
+type contextWatchingCommand struct {
+    commandName string
+    started     chan struct{}
+}
+
+func (instance *contextWatchingCommand) Name() string {
+    return instance.commandName
+}
+
+func (instance *contextWatchingCommand) Description() string {
+    return "context watching command"
+}
+
+func (instance *contextWatchingCommand) Flags() []clicontract.Flag {
+    return nil
+}
+
+func (instance *contextWatchingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+    select {
+    case instance.started <- struct{}{}:
+    default:
+    }
+
+    <-runtimeInstance.Context().Done()
+
+    return runtimeInstance.Context().Err()
+}
+
+type capturedRunnerRecord struct {
+    message string
+    context map[string]any
+}
+
+type cyclicChainError struct {
+    next error
+}
+
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
+}
+
+var tickDedupMinute = time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)

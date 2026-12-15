@@ -471,3 +471,29 @@ func TestRequestIsCrossSite_ARequestWithoutAnHttpRequestIsNotCrossSite(t *testin
         t.Fatal("expected a request carrying no http request read as not cross-site")
     }
 }
+
+func TestRefuseForgedRequest_StatedCrossSite_IsRefusedBeforeTheTokenSourceResolves(t *testing.T) {
+    resolutions := 0
+    fixture := newCsrfFixture(t, func(config *CompiledFirewallConfig) {
+        config.TokenSource = NewResolverTokenSource(func(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+            resolutions++
+
+            return NewAnonymousToken(), nil
+        }, ResolverTokenSourceConfig{})
+    })
+    refusals := fixture.refusals()
+
+    recorder := fixture.serve(t, csrfProbe{headers: map[string]string{"Origin": "http://evil.example"}})
+    expectCsrfStatus(t, recorder, nethttp.StatusForbidden, "stated cross-site")
+
+    if 0 != resolutions || 1 != len(*refusals) || CsrfReasonCrossSite != exception.FromError((*refusals)[0]).Context()["reason"] {
+        t.Fatalf("expected the cross-site refusal before any resolution, got %d resolutions and %v", resolutions, *refusals)
+    }
+
+    sameSite := fixture.serve(t, csrfProbe{headers: map[string]string{"Sec-Fetch-Site": "same-origin"}})
+    expectCsrfStatus(t, sameSite, nethttp.StatusOK, "same origin")
+
+    if 1 != resolutions {
+        t.Fatalf("expected a same-origin request resolved, got %d resolutions", resolutions)
+    }
+}

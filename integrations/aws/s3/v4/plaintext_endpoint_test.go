@@ -307,3 +307,22 @@ func TestModule_TwoApplicationsInOneProcessEachNameAPlaintextEndpoint(t *testing
         }
     }
 }
+
+type kernellessConfiguration struct {
+    configcontract.Configuration
+}
+
+func (instance *kernellessConfiguration) Kernel() configcontract.KernelConfiguration {
+    return nil
+}
+
+func TestSilencedByBootWarningsIgnored_AConfigurationNamingNoKernelSilencesNothing(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return &kernellessConfiguration{}, nil
+    }, container.RegisterOptions{})
+
+    if true == silencedByBootWarningsIgnored(runtime.NewRun(t.Context(), serviceContainer.NewScope())) {
+        t.Fatalf("expected nothing silenced")
+    }
+}

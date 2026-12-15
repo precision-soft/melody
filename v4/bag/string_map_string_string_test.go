@@ -47,3 +47,12 @@ func TestStringMapStringString_CopiesAndErrors(t *testing.T) {
         t.Fatalf("expected error")
     }
 }
+
+func TestStringMapStringString_ATypedNilMapSetInTheBagReportsUnset(t *testing.T) {
+    parameterBag := NewParameterBag()
+    parameterBag.Set("labels", map[string]string(nil))
+
+    if values, exists, err := StringMapStringString(parameterBag, "labels"); true == exists || nil != values || nil != err {
+        t.Fatalf("expected a typed-nil map set in the bag reported unset, got %v, %v, %v", values, exists, err)
+    }
+}

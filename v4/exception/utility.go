@@ -5,6 +5,7 @@ import (
     "strconv"
 
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -264,7 +265,7 @@ type unwrapPanicked struct {
 }
 
 func (instance *unwrapPanicked) Error() string {
-    return fmt.Sprintf("the links below could not be read, their Unwrap panicked: %v", instance.recoveredValue)
+    return "the links below could not be read, their Unwrap panicked: " + describeRecoveredValue(instance.recoveredValue)
 }
 
 /* PanicCause answers a recovered panic value as the cause of the error a recovery boundary fabricates, so its context and cause chain reach the record. A typed nil and a value that is not an error answer no cause. */
@@ -432,7 +433,7 @@ func buildCauseContextChainFromRoots(roots []error, maxDepth int) []map[string]a
     return chain
 }
 
-/* describeRecoveredValue renders a recovered panic value inside the defer reporting it, under a recover of its own, as internal.DescribeRecoveredValue does for the packages that can import it: a value that panics with a value whose own rendering panics is named by its type. */
+/* describeRecoveredValue is internal.DescribeRecoveredValue for this package, which cannot import it */
 func describeRecoveredValue(value any) (text string) {
     defer func() {
         if nil == recover() {
@@ -442,5 +443,5 @@ func describeRecoveredValue(value any) (text string) {
         text = fmt.Sprintf("a value of type %T whose rendering panicked", value)
     }()
 
-    return fmt.Sprintf("%v", value)
+    return textvalue.Render(value)
 }

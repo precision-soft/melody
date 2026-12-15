@@ -9,7 +9,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-/* ignoredProcessEnvironmentBootWarnings answers one boot warning per process environment variable named like a .env key: melody reads configuration only from the .env artifacts, so such a variable is inert. A retired name is warned with its successor whatever its value; a declared key's variable is compared with its parameter's resolved value and an undeclared loaded key's with the loaded line, an equal one skipped; values are never written, since they may be secrets. */
+/* ignoredProcessEnvironmentBootWarnings warns of each process variable named like a .env key, which melody never reads; values are never written, since they may be secrets */
 func ignoredProcessEnvironmentBootWarnings(
     configuration configcontract.Configuration,
     processEnvironment []string,
@@ -85,6 +85,11 @@ func processVariableCounterpart(
     }
 
     if parameterName, isDeclared := declarer.EnvironmentKeyParameter(name); true == isDeclared {
+        /* a loaded line is what the variable shadows, an override rewriting the parameter after it; without one the default is */
+        if loadedLine, isLoaded := declarer.EnvironmentValue(name); true == isLoaded {
+            return loadedLine, true
+        }
+
         parameter := configuration.Get(parameterName)
         if nil == parameter {
             return "", false

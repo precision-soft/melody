@@ -431,8 +431,10 @@ func writeTickDedupWarning(runtimeInstance containercontract.Runtime, code strin
     }()
 
     configuration, configurationErr := melodyconfig.ConfigFromRuntime(runtimeInstance)
-    if nil == configurationErr && nil != configuration && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), code) {
-        return
+    if nil == configurationErr && false == exception.IsNil(configuration) {
+        if kernelConfiguration := configuration.Kernel(); false == exception.IsNil(kernelConfiguration) && true == slices.Contains(kernelConfiguration.BootWarningsIgnored(), code) {
+            return
+        }
     }
 
     if logger := logging.LoggerFromRuntime(runtimeInstance); nil != logger {
@@ -591,7 +593,7 @@ func (instance *wonTickLedger) length() int {
     return len(instance.ticks)
 }
 
-/* sweepWonTicks, handed the wake's own clock reading, releases every won tick whose hold has elapsed, once, and drops the rows the wall clock has also passed. A stopping runner releases nothing: a lease must outlive the process, or a rolling deploy reopens every tick it won. */
+/* a stopping runner releases nothing: a lease must outlive the process, or a rolling deploy reopens every tick it won */
 func (instance *RunnerCommand) sweepWonTicks(runtimeInstance containercontract.Runtime, wallNow time.Time) {
     if nil != runtimeInstance.Context().Err() {
         return
@@ -615,8 +617,15 @@ func (instance *RunnerCommand) sweepWonTicks(runtimeInstance containercontract.R
     }
     instance.wonTicks.mutex.Unlock()
 
+    /* releases run off the scheduler loop, so a stalled lock store never delays the minute's dispatch */
     for key, won := range due {
-        instance.releaseWonTick(runtimeInstance, key, won)
+        instance.inFlight.Add(1)
+
+        go func(key string, won *wonTick) {
+            defer instance.inFlight.Done()
+
+            instance.releaseWonTick(runtimeInstance, key, won)
+        }(key, won)
     }
 }
 

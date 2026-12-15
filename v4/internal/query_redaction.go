@@ -120,25 +120,46 @@ var sqlDriverDsnAddressInText = regexp.MustCompile(`@(?:[A-Za-z0-9]*\(|/)`)
 
 var sqlDriverDsnUserStartInText = regexp.MustCompile(`(?:^|["'=(\[,])[^\s"'=(\[,:/@]+:[^\s]`)
 
-/* sqlDriverDsnUserInfoInText cannot span a password holding a space or a tab */
+/* sqlDriverDsnUserInfoInText cannot span a password holding a space or a tab; the text is scanned once, each word walked by at most one address, so a long line stays linear */
 func redactSpacedSqlDriverDsnUserInfo(text string) string {
     var builder strings.Builder
     consumed := 0
+    scannedTo := 0
+    lineStart := 0
+    lastBlank := -1
+    /* walkFloor: every word ending at or before it is known to hold no user start an address could still take */
+    walkFloor := 0
+
     for _, addressBounds := range sqlDriverDsnAddressInText.FindAllStringIndex(text, -1) {
         atIndex := addressBounds[0]
+
+        for index := scannedTo; index < atIndex; index++ {
+            switch text[index] {
+            case '\r', '\n':
+                lineStart = index + 1
+                lastBlank = -1
+            case ' ', '\t':
+                lastBlank = index
+            }
+        }
+        scannedTo = max(scannedTo, atIndex)
+
         if atIndex < consumed {
             continue
         }
 
-        lineStart := strings.LastIndexAny(text[:atIndex], "\r\n") + 1
-        touchingStart := strings.LastIndexAny(text[lineStart:atIndex], " \t") + 1 + lineStart
+        touchingStart := lineStart
+        if lineStart <= lastBlank {
+            touchingStart = lastBlank + 1
+        }
+
         touching := text[touchingStart:atIndex]
         if "" == touching || true == strings.HasSuffix(touching, RedactedQueryValue) {
             continue
         }
 
         userStart := -1
-        for wordEnd := touchingStart - 1; wordEnd > lineStart; {
+        for wordEnd := touchingStart - 1; wordEnd > lineStart && wordEnd > walkFloor; {
             wordStart := strings.LastIndexAny(text[lineStart:wordEnd], " \t") + 1 + lineStart
             word := text[wordStart:wordEnd]
             if 0 <= strings.Index(word, "://") {
@@ -158,12 +179,15 @@ func redactSpacedSqlDriverDsnUserInfo(text string) string {
         }
 
         if 0 > userStart || userStart < consumed {
+            walkFloor = max(walkFloor, touchingStart-1)
+
             continue
         }
 
         builder.WriteString(text[consumed:userStart])
         builder.WriteString(RedactedQueryValue)
         consumed = atIndex
+        walkFloor = max(walkFloor, consumed)
     }
     builder.WriteString(text[consumed:])
 
@@ -180,16 +204,25 @@ func RedactUrlUserInfoInText(text string) string {
 
     var builder strings.Builder
     consumed := 0
+    /* the next line break is found once per line, not once per url */
+    lineEnd := -1
     for _, matchBounds := range urlInText.FindAllStringIndex(text, -1) {
         if matchBounds[0] < consumed {
             continue
+        }
+
+        if lineEnd < matchBounds[1] {
+            lineEnd = len(text)
+            if lineBreak := strings.IndexAny(text[matchBounds[1]:], "\r\n"); 0 <= lineBreak {
+                lineEnd = matchBounds[1] + lineBreak
+            }
         }
 
         urlText := text[matchBounds[0]:matchBounds[1]]
         authorityStart, userInfoEnd := urlTextUserInfoBounds(urlText)
         matchEnd := matchBounds[1]
         if 0 > userInfoEnd {
-            cutUserInfoEnd := cutAuthorityUserInfoEnd(text, matchBounds[0]+authorityStart, matchBounds[1])
+            cutUserInfoEnd := cutAuthorityUserInfoEnd(text, matchBounds[0]+authorityStart, matchBounds[1], lineEnd)
             if 0 > cutUserInfoEnd {
                 continue
             }
@@ -254,8 +287,8 @@ func urlTextUserInfoBounds(urlText string) (int, int) {
     return authorityStart, authorityStart + atIndex
 }
 
-/* answers -1 unless the authority holds a ":" and no "@", and an "@" comes later on the same line; a "/" ending the authority is read as part of a password the cut split when what precedes it is no host and numeric port */
-func cutAuthorityUserInfoEnd(text string, authorityStart int, matchEnd int) int {
+/* answers -1 unless the authority holds a ":" and no "@", and an "@" comes later on the same line, which ends at lineEnd; a "/" ending the authority is read as part of a password the cut split when what precedes it is no host and numeric port */
+func cutAuthorityUserInfoEnd(text string, authorityStart int, matchEnd int, lineEnd int) int {
     authority := text[authorityStart:matchEnd]
     if 0 <= strings.IndexAny(authority, "?#@") {
         return -1
@@ -269,10 +302,7 @@ func cutAuthorityUserInfoEnd(text string, authorityStart int, matchEnd int) int 
         return -1
     }
 
-    rest := text[matchEnd:]
-    if lineEnd := strings.IndexAny(rest, "\r\n"); 0 <= lineEnd {
-        rest = rest[:lineEnd]
-    }
+    rest := text[matchEnd:lineEnd]
     if nextUrl := strings.Index(rest, "://"); 0 <= nextUrl {
         rest = rest[:nextUrl]
     }

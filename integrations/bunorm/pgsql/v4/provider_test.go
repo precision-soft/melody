@@ -4,6 +4,7 @@ import (
     "context"
     "crypto/tls"
     "crypto/x509"
+    "database/sql"
     "errors"
     "fmt"
     "io"
@@ -2031,4 +2032,179 @@ func TestOpenWithRetry_ACancellationDuringTheBackoffRecordsTheCancellationAsItsC
     }
 
     t.Fatalf("expected a record of the cancelled retry, got %v", logger.entries)
+}
+
+func probeDatabaseAt(t *testing.T, provider *Provider, address string) *bun.DB {
+    t.Helper()
+
+    connector := pgdriver.NewConnector(pgdriver.WithAddr(address), pgdriver.WithUser("melody"), pgdriver.WithTLSConfig(nil))
+
+    sqlDatabase := sql.OpenDB(connector)
+    t.Cleanup(func() { _ = sqlDatabase.Close() })
+
+    provider.probeConnectors.Remember(sqlDatabase, connector)
+
+    return bun.NewDB(sqlDatabase, pgdialect.New())
+}
+
+func TestProvider_ProbeConnection_AServerThatAcceptsAndNeverAnswersIsCutAtTheContextsBound(t *testing.T) {
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    accepted := make(chan net.Conn, 4)
+    go func() {
+        for {
+            connection, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+            accepted <- connection
+        }
+    }()
+
+    defer func() {
+        _ = listener.Close()
+        close(accepted)
+        for connection := range accepted {
+            _ = connection.Close()
+        }
+    }()
+
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    database := probeDatabaseAt(t, provider, listener.Addr().String())
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), 100*time.Millisecond)
+    defer cancelProbe()
+
+    startedAt := time.Now()
+    if probeErr := provider.ProbeConnection(probeContext, database); nil == probeErr {
+        t.Fatalf("expected a server that never answers to fail its probe")
+    }
+
+    if elapsed := time.Since(startedAt); 2*time.Second < elapsed {
+        t.Fatalf("expected the probe cut at its context's bound, it took %s", elapsed)
+    }
+}
+
+func TestProvider_ProbeConnection_AServerAtItsConnectionCapIsInconclusive(t *testing.T) {
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    database := probeDatabaseAt(t, provider, listenAsAServerAtItsConnectionCap(t, "53300", "sorry, too many clients already"))
+
+    probeErr := provider.ProbeConnection(context.Background(), database)
+    if false == errors.Is(probeErr, bunorm.ErrProbeInconclusive) || "53300" != sqlStateOf(probeErr) {
+        t.Fatalf("expected the refusal filed under bunorm.ErrProbeInconclusive with the driver error kept, got %v", probeErr)
+    }
+}
+
+func TestProvider_ProbeConnection_AnotherRefusalOfTheServerStaysAProbeFailure(t *testing.T) {
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    database := probeDatabaseAt(t, provider, listenAsAServerAtItsConnectionCap(t, "57P03", "the database system is starting up"))
+
+    probeErr := provider.ProbeConnection(context.Background(), database)
+    if nil == probeErr || true == errors.Is(probeErr, bunorm.ErrProbeInconclusive) {
+        t.Fatalf("expected a server that cannot take connections yet to fail the probe, got %v", probeErr)
+    }
+}
+
+func TestProvider_ProbeConnection_AClosedPortFailsTheProbe(t *testing.T) {
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    address := listener.Addr().String()
+    _ = listener.Close()
+
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    database := probeDatabaseAt(t, provider, address)
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), time.Second)
+    defer cancelProbe()
+
+    if probeErr := provider.ProbeConnection(probeContext, database); nil == probeErr {
+        t.Fatalf("expected a closed port to fail its probe")
+    }
+}
+
+func TestProvider_ProbeConnection_APoolTheProviderDidNotOpenIsRefused(t *testing.T) {
+    sqlDatabase := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithAddr("127.0.0.1:1")))
+    defer sqlDatabase.Close()
+
+    probeErr := NewProvider(ProviderConfig{Insecure: true}).ProbeConnection(context.Background(), bun.NewDB(sqlDatabase, pgdialect.New()))
+    if false == errors.Is(probeErr, bunorm.ErrProbeConnectorNotFound) {
+        t.Fatalf("expected ErrProbeConnectorNotFound, got %v", probeErr)
+    }
+}
+
+func TestProvider_ProbeConnection_ARoleAtItsConnectionLimitIsInconclusiveWhileItsPoolServesOnPgSql(t *testing.T) {
+    host := os.Getenv("PGSQL_HOST")
+    if "" == host {
+        t.Skip("PGSQL_HOST not set; skipping the pgsql probe test")
+    }
+
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    administration, openErr := provider.Open(testRuntime(), newTestParameters(host, os.Getenv("PGSQL_PORT"), os.Getenv("PGSQL_DATABASE"), os.Getenv("PGSQL_USER"), os.Getenv("PGSQL_PASSWORD")), logging.NewNopLogger())
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer administration.Close()
+
+    role := fmt.Sprintf("melody_probe_cap_%d", time.Now().UnixNano())
+    if _, createErr := administration.ExecContext(context.Background(), "CREATE ROLE "+role+" LOGIN PASSWORD 'probe' CONNECTION LIMIT 1"); nil != createErr {
+        t.Fatalf("create role: %v", createErr)
+    }
+    defer administration.ExecContext(context.Background(), "DROP ROLE IF EXISTS "+role)
+
+    database, roleOpenErr := provider.Open(testRuntime(), newTestParameters(host, os.Getenv("PGSQL_PORT"), os.Getenv("PGSQL_DATABASE"), role, "probe"), logging.NewNopLogger())
+    if nil != roleOpenErr {
+        t.Fatalf("open as the capped role: %v", roleOpenErr)
+    }
+    defer database.Close()
+
+    database.SetMaxOpenConns(1)
+    held, heldErr := database.Conn(context.Background())
+    if nil != heldErr {
+        t.Fatalf("conn: %v", heldErr)
+    }
+    defer held.Close()
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancelProbe()
+
+    if probeErr := provider.ProbeConnection(probeContext, database); false == errors.Is(probeErr, bunorm.ErrProbeInconclusive) || "53300" != sqlStateOf(probeErr) {
+        t.Fatalf("expected the role's connection limit answered as an inconclusive probe, got %v", probeErr)
+    }
+
+    if _, queryErr := held.ExecContext(context.Background(), "SELECT 1"); nil != queryErr {
+        t.Fatalf("expected the pool's connection to serve at the cap, got %v", queryErr)
+    }
+}
+
+func TestProvider_ProbeConnection_AnOpenPoolIsProbedOutsideItsSaturatedConnectionsOnPgSql(t *testing.T) {
+    host := os.Getenv("PGSQL_HOST")
+    if "" == host {
+        t.Skip("PGSQL_HOST not set; skipping the pgsql probe test")
+    }
+
+    provider := NewProvider(ProviderConfig{Insecure: true})
+    database, openErr := provider.Open(testRuntime(), newTestParameters(host, os.Getenv("PGSQL_PORT"), os.Getenv("PGSQL_DATABASE"), os.Getenv("PGSQL_USER"), os.Getenv("PGSQL_PASSWORD")), logging.NewNopLogger())
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    defer database.Close()
+
+    database.SetMaxOpenConns(1)
+    held, heldErr := database.Conn(context.Background())
+    if nil != heldErr {
+        t.Fatalf("conn: %v", heldErr)
+    }
+    defer held.Close()
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancelProbe()
+
+    if probeErr := provider.ProbeConnection(probeContext, database); nil != probeErr {
+        t.Fatalf("expected the probe answered over a connection of its own, got %v", probeErr)
+    }
 }

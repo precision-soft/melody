@@ -29,35 +29,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-type recordingCommand struct {
-    commandName string
-    runCount    int
-    runErr      error
-    resolveName string
-}
-
-func (instance *recordingCommand) Name() string {
-    return instance.commandName
-}
-
-func (instance *recordingCommand) Description() string {
-    return "recording command"
-}
-
-func (instance *recordingCommand) Flags() []clicontract.Flag {
-    return nil
-}
-
-func (instance *recordingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-    instance.runCount++
-
-    if "" != instance.resolveName {
-        _ = runtimeInstance.Scope().MustGet(runtimeInstance.Context(), instance.resolveName)
-    }
-
-    return instance.runErr
-}
-
 type panickingCommand struct {
     commandName string
 }
@@ -1405,34 +1376,6 @@ func TestRunnerCommand_LoopStopsOnContextCancellation(t *testing.T) {
     }
 }
 
-type contextWatchingCommand struct {
-    commandName string
-    started     chan struct{}
-}
-
-func (instance *contextWatchingCommand) Name() string {
-    return instance.commandName
-}
-
-func (instance *contextWatchingCommand) Description() string {
-    return "context watching command"
-}
-
-func (instance *contextWatchingCommand) Flags() []clicontract.Flag {
-    return nil
-}
-
-func (instance *contextWatchingCommand) Run(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-    select {
-    case instance.started <- struct{}{}:
-    default:
-    }
-
-    <-runtimeInstance.Context().Done()
-
-    return runtimeInstance.Context().Err()
-}
-
 type wedgedCommand struct {
     commandName string
     started     chan struct{}
@@ -1944,11 +1887,6 @@ func TestRunnerCommand_InvokeNormalizesATypedNilCommandError(t *testing.T) {
     if nil != invokeErr {
         t.Fatalf("expected the typed-nil command error to normalize to success, got %v", invokeErr)
     }
-}
-
-type capturedRunnerRecord struct {
-    message string
-    context map[string]any
 }
 
 func TestRunnerCommand_DispatchFailureRecordCarriesTheExceptionContext(t *testing.T) {
@@ -4171,18 +4109,6 @@ func TestLoadLocation_RefusalCarriesTheStandardLibrarysReason(t *testing.T) {
     if false == isString || "" == loadReason {
         t.Fatalf("expected the standard library's reason in the context, got %v", melodyErr.Context())
     }
-}
-
-type cyclicChainError struct {
-    next error
-}
-
-func (instance *cyclicChainError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *cyclicChainError) Unwrap() error {
-    return instance.next
 }
 
 func TestRunnerFailureDoors_ReturnOnACyclicChain(t *testing.T) {

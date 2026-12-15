@@ -95,8 +95,14 @@ func (instance commandWrapper) wrappedCommand(words []string) ([]string, bool) {
     for index := 0; index < len(words); index = index + 1 {
         word := words[index]
 
+        /* past --, env still reads its assignments before the command, and an operand is still an operand */
         if "--" == word {
-            index = index + 1 + operandsLeft
+            index = index + 1
+            for true == instance.assignments && index < len(words) && true == strings.Contains(words[index], "=") {
+                index = index + 1
+            }
+
+            index = index + operandsLeft
             if index > len(words) {
                 return nil, false
             }

@@ -79,7 +79,7 @@ func (instance *Registry) Describe(routeName string, descriptor Descriptor) *Reg
     return instance
 }
 
-/* copyDescriptor detaches Tags, Responses and the request body's content map, so neither a later write by the caller nor a reader of Get reaches the stored descriptor; a repeated status keeps the place of its first entry and the type of its last. */
+/* copyDescriptor detaches Tags, Responses and the request body's content map with every schema in it, so neither a later write by the caller nor a reader of Get reaches the stored descriptor; a repeated status keeps the place of its first entry and the type of its last. */
 func copyDescriptor(descriptor Descriptor) Descriptor {
     copied := descriptor
 
@@ -90,7 +90,9 @@ func copyDescriptor(descriptor Descriptor) Descriptor {
     if nil != descriptor.RequestBody {
         requestBody := *descriptor.RequestBody
         requestBody.Content = make(map[string]MediaType, len(descriptor.RequestBody.Content))
+        copies := make(map[*Schema]*Schema)
         for mediaType, content := range descriptor.RequestBody.Content {
+            content.Schema = copySchema(content.Schema, copies)
             requestBody.Content[mediaType] = content
         }
         copied.RequestBody = &requestBody
@@ -115,6 +117,69 @@ func copyDescriptor(descriptor Descriptor) Descriptor {
     }
 
     return copied
+}
+
+/* copySchema copies a schema and every schema it reaches, each once, so a shared or cyclic node stays shared or cyclic in the copy */
+func copySchema(schema *Schema, copies map[*Schema]*Schema) *Schema {
+    if nil == schema {
+        return nil
+    }
+
+    if copied, isCopied := copies[schema]; true == isCopied {
+        return copied
+    }
+
+    copied := *schema
+    copies[schema] = &copied
+
+    if nil != schema.AllOf {
+        copied.AllOf = make([]*Schema, len(schema.AllOf))
+        for index, member := range schema.AllOf {
+            copied.AllOf[index] = copySchema(member, copies)
+        }
+    }
+
+    if nil != schema.Properties {
+        copied.Properties = make(map[string]*Schema, len(schema.Properties))
+        for name, property := range schema.Properties {
+            copied.Properties[name] = copySchema(property, copies)
+        }
+    }
+
+    if nil != schema.Required {
+        copied.Required = append(make([]string, 0, len(schema.Required)), schema.Required...)
+    }
+
+    copied.Items = copySchema(schema.Items, copies)
+    copied.AdditionalProperties = copySchema(schema.AdditionalProperties, copies)
+    copied.Not = copySchema(schema.Not, copies)
+    copied.MinLength = copyPointer(schema.MinLength)
+    copied.MaxLength = copyPointer(schema.MaxLength)
+    copied.MinItems = copyPointer(schema.MinItems)
+    copied.MaxItems = copyPointer(schema.MaxItems)
+    copied.MinProperties = copyPointer(schema.MinProperties)
+    copied.MaxProperties = copyPointer(schema.MaxProperties)
+    copied.Minimum = copyPointer(schema.Minimum)
+    copied.Maximum = copyPointer(schema.Maximum)
+    copied.ExclusiveMinimum = copyPointer(schema.ExclusiveMinimum)
+    copied.ExclusiveMaximum = copyPointer(schema.ExclusiveMaximum)
+
+    if nil != schema.Enum {
+        enum := append(make([]any, 0, len(*schema.Enum)), (*schema.Enum)...)
+        copied.Enum = &enum
+    }
+
+    return &copied
+}
+
+func copyPointer[T any](value *T) *T {
+    if nil == value {
+        return nil
+    }
+
+    copied := *value
+
+    return &copied
 }
 
 func copySecurityRequirements(requirements []SecurityRequirement) []SecurityRequirement {

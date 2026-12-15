@@ -39,6 +39,13 @@ func (instance *MapCatalog) Add(domain string, messageId string, message string)
         )
     }
 
+    instance.addValidated(domain, messageId, message)
+
+    return instance
+}
+
+/* addValidated files a message whose pattern its caller already judged */
+func (instance *MapCatalog) addValidated(domain string, messageId string, message string) {
     messages, exists := instance.messagesByDomain[domain]
     if false == exists {
         messages = make(map[string]string)
@@ -46,8 +53,6 @@ func (instance *MapCatalog) Add(domain string, messageId string, message string)
     }
 
     messages[messageId] = message
-
-    return instance
 }
 
 func malformedPatternContext(locale string, domain string, messageId string, defect *patternDefect) exceptioncontract.Context {

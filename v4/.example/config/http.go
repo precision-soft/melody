@@ -36,7 +36,6 @@ import (
     bun "github.com/uptrace/bun"
 )
 
-/* ProductPictureMaxBodyBytes is the picture upload's own body cap, above the application's MELODY_HTTP_MAX_REQUEST_BODY_BYTES: the largest picture and the multipart envelope around it */
 const ProductPictureMaxBodyBytes = service.ProductPictureMaximumBytes + 64<<10
 
 func SecurityHeaders() melodyhttpmiddleware.SecurityHeadersConfig {
@@ -46,32 +45,26 @@ func SecurityHeaders() melodyhttpmiddleware.SecurityHeadersConfig {
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
     router := kernelInstance.HttpRouter()
 
-    /* exposed and zoned public as working proof of melody:routes:manifest */
     router.Handle(
         route.HealthPattern,
         handler.HealthHandler(instance.applicationVersion),
         melodyhttp.RouteOptions{Name: route.HealthName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZonePublic)},
     )
 
-    /* zoned internal, not public: the document lists every path and is ROLE_ADMIN's alone */
     router.Handle(
         route.OpenApiPattern,
         melodyopenapi.SpecificationHandler(),
         melodyhttp.RouteOptions{Name: route.OpenApiName, Methods: []string{"GET"}, Attributes: melodyhttp.ExposedRouteAttributes(melodyhttp.RouteZoneInternal)},
     )
 
-    /* the write budget is built before the first door it guards */
     if true == instance.redisConfigured() {
         instance.buildCatalogWriteThrottle()
     } else {
         instance.buildInProcessCatalogWriteThrottle(kernelInstance.Clock())
     }
 
-    router.Handle(route.PlatformCheckPattern, instance.platformCheckHandler(), melodyhttp.RouteOptions{Name: route.PlatformCheckName, Methods: []string{"GET"}})
-
-    /* the example.metrics route is contributed by the opentelemetry module */
-
-    /* the /ws route is contributed by the websocket module */
+    /* a POST: it takes the lock and writes, so the csrf check covers it and no prefetcher reaches it */
+    router.Handle(route.PlatformCheckPattern, instance.platformCheckHandler(), melodyhttp.RouteOptions{Name: route.PlatformCheckName, Methods: []string{"POST"}})
 
     deviceIdentifierMaximumBytes := instance.deviceIdentifierMaximumBytes()
     router.Handle(route.AccessTokenIssuePattern, instance.accessTokenIssueHandler(deviceIdentifierMaximumBytes), melodyhttp.RouteOptions{Name: route.AccessTokenIssueName, Methods: []string{"POST"}, RequestType: reflect.TypeFor[accesstoken.IssueRequest]()})
@@ -83,7 +76,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
     secondFactorReplayGuard := instance.buildSecondFactorReplayGuard(kernelInstance.Clock())
 
-    /* the sign-in door is declared in RegisterSecurity, before the kernel-built parts of its chain exist, so they are handed over here */
     loginAuthentication := instance.buildLoginAuthentication(kernelInstance.Clock(), secondFactorReplayGuard)
     instance.loginDoorAuthenticator.Bind(loginAuthentication)
 
@@ -101,7 +93,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 
     router.Handle(route.InternalWhoamiPattern, handlerinternalauth.WhoamiHandler(), melodyhttp.RouteOptions{Name: route.InternalWhoamiName, Methods: []string{"POST"}})
 
-    /* resolved at each request, so a store its migration refused answers 503 until it heals */
     /* the enroll, confirm and verify doors share the sign-in's replay memory and budget, so a code is spent once across them */
     if true == instance.catalogueWired {
         router.Handle(route.TwoFactorPagePattern, handlertwofactor.PageHandler(), frontendRoute(route.TwoFactorPageName, "GET"))
@@ -111,7 +102,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
         router.Handle(route.TwoFactorVerifyPattern, handlertwofactor.VerifyHandler(twofactor.StoreFromRuntime, secondFactorReplayGuard, secondFactorBudget), melodyhttp.RouteOptions{Name: route.TwoFactorVerifyName, Methods: []string{"POST"}})
     }
 
-    /* the lazy handles resolve at the first request, so registering the routes touches neither the outbox schema nor the transport */
     if true == instance.catalogueWired {
         outboxStore := melodycontainer.Lazy[*outboxintegration.Store](kernelInstance.ServiceContainer(), outboxintegration.ServiceStore)
         outboxRelay := melodycontainer.Lazy[*outboxintegration.Relay](kernelInstance.ServiceContainer(), outboxintegration.ServiceRelay)
@@ -125,7 +115,6 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     router.Handle(route.EventsStreamPattern, handlerevent.StreamHandler(instance.eventStreamSlots, instance.eventStreamRevision()), melodyhttp.RouteOptions{Name: route.EventsStreamName, Methods: []string{"GET"}})
     router.Handle(route.EventsPublishPattern, instance.throttledWrite(handlerevent.PublishHandler(instance.messageBusDispatch)), melodyhttp.RouteOptions{Name: route.EventsPublishName, Methods: []string{"POST"}})
 
-    /* exposed: the admin SPA generates every one of their URLs by name */
     router.Handle(route.ReportsApiHistoryPattern, handlerreport.ApiHistoryHandler(), frontendRoute(route.ReportsApiHistoryName, "GET"))
     router.Handle(route.ReportsApiExportPattern, handlerreport.ApiExportHandler(), frontendRoute(route.ReportsApiExportName, "GET"))
 
@@ -139,12 +128,10 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
     router.Handle(route.ProductsApiReadAllPattern, handlerproduct.ApiReadAllHandler(), frontendRoute(route.ProductsApiReadAllName, "GET"))
     router.Handle(route.ProductsApiReadPattern, handlerproduct.ApiReadHandler(), frontendRoute(route.ProductsApiReadName, "GET"))
     router.Handle(route.ProductsApiUpdatePattern, instance.throttledWrite(handlerproduct.ApiUpdateHandler()), frontendJsonRoute(route.ProductsApiUpdateName, "PUT", reflect.TypeFor[handlerproduct.UpdateProductRequest]()))
-    /* the S3 storage with S3_ENDPOINT, the local disk otherwise, resolved at each request, so the first upload after an outage checks the bucket again */
     pictureStorage := melodycontainer.Lazy[melodystoragecontract.Storage](kernelInstance.ServiceContainer(), melodystorage.ServiceStorage)
 
     router.Handle(route.ProductsApiDeletePattern, instance.throttledWrite(handlerproduct.ApiDeleteHandler(pictureStorage)), frontendRoute(route.ProductsApiDeleteName, "DELETE"))
 
-    /* the one route whose body may outgrow the application's cap carries its own, so no other door is raised with it */
     pictureUploadOptions := frontendRoute(route.ProductsApiPictureUploadName, "POST")
     pictureUploadOptions.Protection = melodyhttp.RouteProtectionConfig{MaxBodyBytes: melodybound.Of(ProductPictureMaxBodyBytes)}
     router.Handle(route.ProductsApiPicturePattern, instance.throttledWrite(handlerproduct.ApiPictureUploadHandler(pictureStorage)), pictureUploadOptions)
@@ -206,7 +193,6 @@ func localizedFrontendRoute(name string, method string, localeList []string) mel
     return options
 }
 
-/* declares the bound body type so the boot verifies its validate tags */
 func frontendJsonRoute(name string, method string, requestType reflect.Type) melodyhttpcontract.RouteOptions {
     options := frontendRoute(name, method)
     options.RequestType = requestType
@@ -224,7 +210,6 @@ func (instance *Module) loginSeededCredentialsHint() string {
 
 var _ melodyapplicationcontract.HttpModule = (*Module)(nil)
 
-/* the counter lives in redis so replicas share one limit; with redis unreachable it fails closed */
 func (instance *Module) buildCatalogWriteThrottle() {
     limiter := &runtimeResolvedRateLimiter{serviceName: serviceCatalogWriteLimiter}
 
@@ -235,7 +220,6 @@ func (instance *Module) buildCatalogWriteThrottle() {
     })
 }
 
-/* limits this process only; past 10,000 addresses the longest-unseen one whose budget is not spent is evicted, and a newcomer waits while every one is spent */
 func (instance *Module) buildInProcessCatalogWriteThrottle(clockInstance melodyclockcontract.Clock) {
     limiter := melodyhttpmiddleware.NewSlidingWindowLimiter(catalogWriteLimiterName, catalogWriteAllowance, catalogWriteWindow, melodyhttpmiddleware.LimiterConfig{
         MaxKeys: melodybound.Of(inProcessWriteThrottleMaxAddresses),
@@ -249,12 +233,10 @@ func (instance *Module) buildInProcessCatalogWriteThrottle(clockInstance melodyc
     })
 }
 
-/* every call raises a device counter the store keeps, so the device revocation spends the write budget as the other writes do */
 func (instance *Module) accessTokenRevokeDeviceHandler() melodyhttpcontract.Handler {
     return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.RevokeDevice, melodyhttp.JsonHandlerConfig{}))
 }
 
-/* every call stores a token for an hour, so the issue spends the write budget as the device revocation does */
 func (instance *Module) accessTokenIssueHandler(deviceIdentifierMaximumBytes int) melodyhttpcontract.Handler {
     return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.Issue(deviceIdentifierMaximumBytes), melodyhttp.JsonHandlerConfig{}))
 }
@@ -263,7 +245,6 @@ func (instance *Module) accessTokenRevokeUserHandler() melodyhttpcontract.Handle
     return instance.throttledWrite(melodyhttp.JsonHandler(accesstoken.RevokeUser, melodyhttp.JsonHandlerConfig{}))
 }
 
-/* every call takes the distributed lock and writes, reads and removes an object in storage */
 func (instance *Module) platformCheckHandler() melodyhttpcontract.Handler {
     return instance.throttledWrite(handler.PlatformCheckHandler())
 }
@@ -277,7 +258,6 @@ func (instance *Module) throttledWrite(next melodyhttpcontract.Handler) melodyht
     return instance.catalogWriteThrottle(next)
 }
 
-/* the sign-in door is declared before the budget is built */
 type lateBoundRateLimiter struct {
     limiter melodyhttpcontract.RateLimiter
 }

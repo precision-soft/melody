@@ -157,13 +157,5 @@ func CacheControlForbidsTransform(cacheControlLines []string) bool {
 
 /* AddVaryAcceptEncoding adds Accept-Encoding to Vary unless a line already names it, keeping every other token */
 func AddVaryAcceptEncoding(headers nethttp.Header) {
-    for _, existing := range headers.Values("Vary") {
-        for _, token := range strings.Split(existing, ",") {
-            if "accept-encoding" == strings.ToLower(strings.TrimSpace(token)) {
-                return
-            }
-        }
-    }
-
-    headers.Add("Vary", "Accept-Encoding")
+    internal.AddVaryField(headers, "Accept-Encoding")
 }

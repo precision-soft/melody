@@ -27,8 +27,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-var tickDedupMinute = time.Date(2026, time.July, 15, 9, 0, 0, 0, time.UTC)
-
 func newTickDedupRunner(command clicontract.Command, entry EntryConfig, config RunnerConfig) *RunnerCommand {
     config.Commands = []clicontract.Command{command}
 
@@ -407,6 +405,7 @@ func TestTickDedup_MarkerIsNotReleasedWhenTheCommandReturns(t *testing.T) {
 
     runner.sweepWonTicks(runtimeInstance, tickDedupMinute)
     runner.sweepWonTicks(runtimeInstance, tickDedupMinute)
+    runner.inFlight.Wait()
 
     if 1 != locker.releases.Load() {
         t.Fatalf("expected one release at the hold, got %d", locker.releases.Load())
@@ -419,9 +418,44 @@ func TestTickDedup_MarkerIsNotReleasedWhenTheCommandReturns(t *testing.T) {
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
     stopping.sweepWonTicks(newRunnerTestRuntime(ctx), tickDedupMinute)
+    stopping.inFlight.Wait()
 
     if 1 != locker.releases.Load() {
         t.Fatalf("expected a stopping runner to release nothing, got %d", locker.releases.Load())
+    }
+}
+
+func TestTickDedup_ReleasesOfAnOutageDoNotSerializeOnTheSchedulerLoop(t *testing.T) {
+    job := &countingCommand{commandName: "job:every-minute"}
+    runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{TickDedup: TickDedupConfig{Locker: newSessionTickLocker(), CallTimeout: bound.Of(400 * time.Millisecond)}})
+    runtimeInstance := newRunnerTestRuntime(context.Background())
+
+    blocking := &blockingReleaseTickLock{}
+    for index := 0; index < 4; index++ {
+        runner.wonTicks.record(fmt.Sprintf("tick-%d", index), tickDedupMinute, blocking, time.Minute)
+    }
+
+    runner.elapsedSince = func(time.Time) time.Duration {
+        return 5 * time.Minute
+    }
+
+    startedAt := time.Now()
+    runner.sweepWonTicks(runtimeInstance, tickDedupMinute)
+    sweepTook := time.Since(startedAt)
+
+    runner.inFlight.Wait()
+    allTook := time.Since(startedAt)
+
+    if 100*time.Millisecond < sweepTook {
+        t.Fatalf("expected the sweep to hand its releases off the scheduler loop, it held the loop %s", sweepTook)
+    }
+
+    if 4 != blocking.releases.Load() {
+        t.Fatalf("expected every due tick released once, got %d", blocking.releases.Load())
+    }
+
+    if 1200*time.Millisecond < allTook {
+        t.Fatalf("expected the releases to run concurrently, each bounded by the call timeout, got %s", allTook)
     }
 }
 
@@ -782,6 +816,31 @@ func TestTickDedup_KeyNamesTheEntryAndTheMinute(t *testing.T) {
     }
 }
 
+func TestTickDedup_AConfigurationNamingNoKernelStillWritesTheWarning(t *testing.T) {
+    logger := &capturingRunnerLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
+    serviceContainer.MustRegister(
+        melodyconfig.ServiceConfig,
+        func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+            return newStubConfiguration(nil), nil
+        },
+        container.RegisterOptions{},
+    )
+
+    writeTickDedupWarning(runtime.NewRun(context.Background(), serviceContainer.NewScope()), TickDedupLockerNotSharedLeaseBootWarningName, "the warning", map[string]any{})
+
+    if _, written := logger.recordByMessageProbe("the warning"); false == written {
+        t.Fatalf("expected the warning written under a configuration naming no kernel")
+    }
+}
+
 func TestTickDedup_TheKeyPrefixDefaultCarriesTheNamespace(t *testing.T) {
     newNamespacedRuntime := func(namespace string) containercontract.Runtime {
         configuration := &stubConfigurationWithKernel{
@@ -840,6 +899,7 @@ func TestTickDedup_SessionLockerHoldsOneLockPerWonTickUntilTheHold(t *testing.T)
         return 5 * time.Minute
     }
     runner.sweepWonTicks(runtimeInstance, tickDedupMinute.Add(6*time.Minute))
+    runner.inFlight.Wait()
 
     if 0 != locker.heldCount() {
         t.Fatalf("expected the sweep to release the lock at the hold, got %d", locker.heldCount())

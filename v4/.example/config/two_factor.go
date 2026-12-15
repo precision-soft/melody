@@ -110,6 +110,7 @@ func (instance *Module) buildLoginAuthentication(
         budget,
         twofactor.NewEnrollments(twofactor.StoreFromRuntime),
         melodysecurity.TotpSecondFactorAuthenticatorConfig{
+            Name:        mainFirewallName,
             ReplayGuard: replayGuard,
             Clock:       clockInstance,
         },
@@ -138,7 +139,6 @@ func checkEnrollmentPassword(runtimeInstance melodycontainercontract.Runtime, us
     return service.MustGetUserService(runtimeInstance.Context(), runtimeInstance.Scope()).PasswordMatchesById(runtimeInstance, userIdentifier, password)
 }
 
-/* the web doors act on the caller's own factor, so the account is the actor */
 func recordTwoFactorChange(transactionRuntime melodycontainercontract.Runtime, userIdentifier string, change twofactor.Change) error {
     storage, resolveErr := melodyruntime.FromRuntime[*persistence.CatalogStorage](transactionRuntime, persistence.ServiceCatalogStorage)
     if nil != resolveErr {

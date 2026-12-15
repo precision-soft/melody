@@ -167,3 +167,33 @@ func TestProcessVariableIgnored_NamesADeclaredKey(t *testing.T) {
         t.Fatalf("expected %v, got %v", expected, names)
     }
 }
+
+func TestProcessVariableIgnored_ADeclaredKeyAnOverrideRewroteIsComparedWithItsLoadedLine(t *testing.T) {
+    environment, environmentErr := config.NewEnvironment(context.Background(), &mapEnvironmentSource{values: map[string]string{config.LogLevelKey: "warning"}})
+    if nil != environmentErr {
+        t.Fatalf("unexpected environment error: %v", environmentErr)
+    }
+
+    configuration, configurationErr := config.NewConfiguration(environment, t.TempDir(), config.ConfigurationConfig{
+        ParameterOverrides: map[string]string{config.KernelLogLevel: "error"},
+    })
+    if nil != configurationErr {
+        t.Fatalf("unexpected configuration error: %v", configurationErr)
+    }
+
+    if resolveErr := configuration.Resolve(); nil != resolveErr {
+        t.Fatalf("unexpected resolve error: %v", resolveErr)
+    }
+
+    for _, testCase := range []struct {
+        value    string
+        expected int
+    }{
+        {"warning", 0},
+        {"error", 1},
+    } {
+        if bootWarnings := ignoredProcessEnvironmentBootWarnings(configuration, []string{config.LogLevelKey + "=" + testCase.value}); testCase.expected != len(bootWarnings) {
+            t.Fatalf("expected %d warnings for a variable %q beside the line \"warning\" the override rewrote, got %v", testCase.expected, testCase.value, bootWarnings)
+        }
+    }
+}

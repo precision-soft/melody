@@ -201,8 +201,12 @@ func (instance *Connection) Namespace() string {
     return instance.namespace
 }
 
-/* CloseWithContext closes the wrapped client exactly once, the wait bounded by the caller's deadline; see the README. */
+/* CloseWithContext closes the wrapped client exactly once, the wait bounded by the caller's deadline, a nil context read as none; see the README. */
 func (instance *Connection) CloseWithContext(closeContext context.Context) error {
+    if nil == closeContext {
+        closeContext = context.Background()
+    }
+
     instance.closeOnce.Do(func() {
         instance.mutex.Lock()
         instance.closed = true

@@ -103,22 +103,6 @@ func (instance *recordingLogger) errorMessages() []string {
 
 var _ loggingcontract.Logger = (*recordingLogger)(nil)
 
-type repoCall struct {
-    kind        string
-    id          int64
-    attempts    int
-    lastError   string
-    availableAt time.Time
-}
-
-type releaseCall struct {
-    ids             []int64
-    runtimeInstance containercontract.Runtime
-    contextErr      error
-    deadline        time.Time
-    hasDeadline     bool
-}
-
 type fakeLocker struct {
     acquire   bool
     lock      *fakeLock
@@ -1696,6 +1680,76 @@ func TestRelay_AMarkedFailureWhoseProbeTheBrokerRefusesIsChargedAsTheMessages(t 
         if true == record.logContext["transportUnavailable"] {
             t.Fatalf("expected no outage record for a transport that answered, got %+v", record)
         }
+    }
+}
+
+func TestRelay_AProbeRefusedOnAVerdictWhoseOwnWriteFailedStillChargesTheFirstRow(t *testing.T) {
+    repository := &fakeRepository{
+        due: []Pending{
+            {Id: 7, TypeName: "string", Payload: []byte("oversize"), Attempts: 0},
+            {Id: 8, TypeName: "string", Payload: []byte("refused"), Attempts: 0},
+            {Id: 9, TypeName: "string", Payload: []byte("z"), Attempts: 0},
+        },
+        rescheduleErrFor: map[int64]error{8: errors.New("database unreachable")},
+    }
+    transport := &fakeTransport{unavailableFor: map[any]bool{"oversize": true}, failFor: map[any]bool{"refused": true}}
+    logger := &recordingLogger{}
+
+    relay := NewRelay(repository, transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(4)})
+
+    if _, runErr := relay.RunOnce(relayTestRuntimeWithLogger(logger)); nil == runErr {
+        t.Fatal("expected the probe's failed write reported")
+    }
+
+    for _, call := range repository.calls {
+        if "uncharged" == call.kind && int64(7) == call.id {
+            t.Fatalf("expected the first row charged, the transport having answered the probe, got it handed back uncharged: %+v", repository.calls)
+        }
+    }
+
+    if 2 > len(repository.calls) || "reschedule" != repository.calls[1].kind || 7 != repository.calls[1].id || 1 != repository.calls[1].attempts {
+        t.Fatalf("expected the first row charged one attempt, got %+v", repository.calls)
+    }
+
+    if 0 != relay.outagePasses.Load() {
+        t.Fatalf("expected no outage pass counted, got %d", relay.outagePasses.Load())
+    }
+
+    for _, record := range logger.errorRecords() {
+        if true == record.logContext["transportUnavailable"] {
+            t.Fatalf("expected no outage record for a transport that answered, got %+v", record)
+        }
+    }
+}
+
+func TestRelay_AProbeWhoseResolutionWriteFailedHandsTheFirstRowBackAsAnOutage(t *testing.T) {
+    repository := &fakeRepository{
+        due: []Pending{
+            {Id: 1, TypeName: "string", Payload: []byte("down"), Attempts: 2},
+            {Id: 2, TypeName: "string", Payload: []byte("b"), Headers: "{", Attempts: 0},
+        },
+        markDeadErr: errors.New("database unreachable"),
+    }
+
+    relay := NewRelay(repository, &fakeTransport{unavailableFor: map[any]bool{"down": true}}, &stringCodec{}, RelayConfig{})
+
+    if _, runErr := relay.RunOnce(relayTestRuntime()); nil == runErr {
+        t.Fatal("expected the probe's failed write reported")
+    }
+
+    handedBack := false
+    for _, call := range repository.calls {
+        if "uncharged" == call.kind && int64(1) == call.id {
+            handedBack = true
+        }
+
+        if "reschedule" == call.kind && int64(1) == call.id {
+            t.Fatalf("expected the first row uncharged, got %+v", repository.calls)
+        }
+    }
+
+    if false == handedBack || 1 != relay.outagePasses.Load() {
+        t.Fatalf("expected the first row handed back uncharged and one outage pass counted, got %+v, %d", repository.calls, relay.outagePasses.Load())
     }
 }
 

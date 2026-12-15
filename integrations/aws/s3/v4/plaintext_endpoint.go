@@ -12,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -119,7 +120,7 @@ func (instance *plaintextEndpointWarning) write(runtimeInstance containercontrac
 /* a storage used outside an application finds no configuration and writes */
 func silencedByBootWarningsIgnored(runtimeInstance containercontract.Runtime) bool {
     configuration, configurationErr := config.ConfigFromRuntime(runtimeInstance)
-    if nil != configurationErr || nil == configuration {
+    if nil != configurationErr || true == exception.IsNil(configuration) || true == exception.IsNil(configuration.Kernel()) {
         return false
     }
 

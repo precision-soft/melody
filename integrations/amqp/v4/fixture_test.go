@@ -987,3 +987,66 @@ type testMessage struct {
     Id   int
     Name string
 }
+
+func newRecordingLoggerRuntime(ctx context.Context) (containercontract.Runtime, *recordingLogger) {
+    logger := &recordingLogger{}
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](
+        serviceContainer,
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    return runtime.NewRun(ctx, serviceContainer.NewScope()), logger
+}
+
+func receiveWithin(t *testing.T, queue <-chan messagebuscontract.Envelope, timeout time.Duration) messagebuscontract.Envelope {
+    t.Helper()
+
+    select {
+    case envelopeInstance := <-queue:
+        return envelopeInstance
+    case <-time.After(timeout):
+        t.Fatalf("timed out waiting for a message")
+        return nil
+    }
+}
+
+func openHeadersTestConnection(t *testing.T) *amqp091.Connection {
+    t.Helper()
+
+    dsn := os.Getenv("AMQP_DSN")
+    if "" == dsn {
+        t.Skip("AMQP_DSN not set; skipping amqp integration test")
+    }
+
+    connectionOwner, openErr := NewProvider("melody", ProviderConfig{}).Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    t.Cleanup(func() {
+        connectionOwner.CloseWithContext(context.Background())
+    })
+
+    return connectionOwner.Raw()
+}
+
+func deleteHeadersTestQueues(t *testing.T, connection *amqp091.Connection, queueName string) {
+    t.Helper()
+
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        t.Fatalf("open cleanup channel: %v", channelErr)
+    }
+    defer channel.Close()
+
+    for _, name := range []string{queueName, queueName + ".dlq", queueName + ".delay"} {
+        if _, deleteErr := channel.QueueDelete(name, false, false, false); nil != deleteErr {
+            t.Fatalf("delete %s: %v", name, deleteErr)
+        }
+    }
+}

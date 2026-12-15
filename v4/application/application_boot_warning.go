@@ -204,15 +204,14 @@ func (instance *Application) logTransportOutsideDevelopmentWarning() internal.Bo
     return internal.BootWarning{
         Name:    internal.BootWarningNameMailerLogTransportOutsideDevelopment,
         Message: "a mailer log transport was built outside the development environment: every message it is handed, its recipients, subject and bodies, is written to the journal instead of being delivered; wire a delivering transport, or silence the code where the journal is meant to hold the mail",
-        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "transports": internal.LogTransportsBuilt()},
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "transports": instance.builtValueCount(internal.BootWarningNameMailerLogTransportOutsideDevelopment)},
     }
 }
 
-/* builtValueWarning is a boot warning about a kind of value a provider may build at boot or after it: the boot writes it when one was built, and the first one built after the warnings were written writes it then */
+/* builtValueWarning is written by the boot when this application built a value of its kind, otherwise by the first one built after */
 type builtValueWarning struct {
     name    string
-    built   func() int64
-    arm     func(hook func()) func()
+    claim   func(owns func() bool) *internal.BuiltValueClaim
     warning func() internal.BootWarning
     /* httpOnly marks a value that serves http alone, a firewall's, so a console run does not warn of it */
     httpOnly bool
@@ -220,10 +219,51 @@ type builtValueWarning struct {
 
 func (instance *Application) builtValueWarnings() []builtValueWarning {
     return []builtValueWarning{
-        {name: internal.BootWarningNameMailerLogTransportOutsideDevelopment, built: internal.LogTransportsBuilt, arm: internal.ArmLogTransportBuiltAfterBoot, warning: instance.logTransportOutsideDevelopmentWarning},
-        {name: internal.BootWarningNameTotpInMemoryReplayGuard, built: internal.InMemoryTotpReplayGuardsBuilt, arm: internal.ArmInMemoryTotpReplayGuardBuiltAfterBoot, warning: instance.totpInMemoryReplayGuardWarning, httpOnly: true},
-        {name: internal.BootWarningNameHmacInMemoryNonceGuard, built: internal.InMemoryHmacNonceGuardsBuilt, arm: internal.ArmInMemoryHmacNonceGuardBuiltAfterBoot, warning: instance.hmacInMemoryNonceGuardWarning, httpOnly: true},
+        {name: internal.BootWarningNameMailerLogTransportOutsideDevelopment, claim: internal.ClaimLogTransportsBuilt, warning: instance.logTransportOutsideDevelopmentWarning},
+        {name: internal.BootWarningNameTotpInMemoryReplayGuard, claim: internal.ClaimInMemoryTotpReplayGuardsBuilt, warning: instance.totpInMemoryReplayGuardWarning, httpOnly: true},
+        {name: internal.BootWarningNameHmacInMemoryNonceGuard, claim: internal.ClaimInMemoryHmacNonceGuardsBuilt, warning: instance.hmacInMemoryNonceGuardWarning, httpOnly: true},
     }
+}
+
+/* claimBuiltValues takes this application's share of every kind, before any provider of the boot runs */
+func (instance *Application) claimBuiltValues() {
+    if nil != instance.builtValueClaims {
+        return
+    }
+
+    owns := func() bool { return false }
+    if owner, probes := instance.kernel.ServiceContainer().(interface{ OwnsCreationOnCurrentGoroutine() bool }); true == probes {
+        owns = owner.OwnsCreationOnCurrentGoroutine
+    }
+
+    instance.builtValueClaims = make(map[string]*internal.BuiltValueClaim)
+    for _, warning := range instance.builtValueWarnings() {
+        instance.builtValueClaims[warning.name] = warning.claim(owns)
+    }
+}
+
+func (instance *Application) releaseBuiltValueClaims() {
+    for _, claim := range instance.builtValueClaims {
+        claim.Release()
+    }
+}
+
+/* builtValueCount answers this application's share, the process count where the application claimed none */
+func (instance *Application) builtValueCount(name string) int64 {
+    if claim, claimed := instance.builtValueClaims[name]; true == claimed {
+        return claim.Built()
+    }
+
+    switch name {
+    case internal.BootWarningNameMailerLogTransportOutsideDevelopment:
+        return internal.LogTransportsBuilt()
+    case internal.BootWarningNameTotpInMemoryReplayGuard:
+        return internal.InMemoryTotpReplayGuardsBuilt()
+    case internal.BootWarningNameHmacInMemoryNonceGuard:
+        return internal.InMemoryHmacNonceGuardsBuilt()
+    }
+
+    return 0
 }
 
 /* the http process alone serves a firewall; a run without runtime flags is judged as one, the default mode */
@@ -242,7 +282,7 @@ func (instance *Application) builtValueWarningApplies(warning builtValueWarning)
 /* collectBuiltValueWarnings files the warning of every kind of value the boot built */
 func (instance *Application) collectBuiltValueWarnings() {
     for _, warning := range instance.builtValueWarnings() {
-        if 0 == warning.built() || false == instance.builtValueWarningApplies(warning) {
+        if 0 == instance.builtValueCount(warning.name) || false == instance.builtValueWarningApplies(warning) {
             continue
         }
 
@@ -250,21 +290,22 @@ func (instance *Application) collectBuiltValueWarnings() {
     }
 }
 
-/* armBuiltValueWarningsAfterBoot writes each warning once for the first value of its kind a provider builds after the warnings were written, when the boot built none */
+/* armBuiltValueWarningsAfterBoot writes each warning once for the first value of its kind this application builds after the warnings were written, when the boot built none */
 func (instance *Application) armBuiltValueWarningsAfterBoot(logger loggingcontract.Logger, ignored []string) {
     for _, warning := range instance.builtValueWarnings() {
-        if 0 < warning.built() || false == instance.builtValueWarningApplies(warning) || true == slices.Contains(ignored, warning.name) {
+        claim, claimed := instance.builtValueClaims[warning.name]
+        if false == claimed || 0 < claim.Built() || false == instance.builtValueWarningApplies(warning) || true == slices.Contains(ignored, warning.name) {
             continue
         }
 
         var writeOnce sync.Once
         warningOf := warning.warning
 
-        instance.disarmBuiltValueWarnings = append(instance.disarmBuiltValueWarnings, warning.arm(func() {
+        claim.ArmAfterBoot(func() {
             writeOnce.Do(func() {
                 internal.WriteBootWarning(logger, warningOf())
             })
-        }))
+        })
     }
 }
 
@@ -273,7 +314,7 @@ func (instance *Application) totpInMemoryReplayGuardWarning() internal.BootWarni
     return internal.BootWarning{
         Name:    internal.BootWarningNameTotpInMemoryReplayGuard,
         Message: "a totp second factor authenticator was built on its default in-process replay guard: a code accepted by one replica can be replayed on another within its validity window; set TotpSecondFactorAuthenticatorConfig.ReplayGuard to a shared guard, or silence the code where one replica serves",
-        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "authenticators": internal.InMemoryTotpReplayGuardsBuilt()},
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "authenticators": instance.builtValueCount(internal.BootWarningNameTotpInMemoryReplayGuard)},
     }
 }
 
@@ -282,30 +323,30 @@ func (instance *Application) hmacInMemoryNonceGuardWarning() internal.BootWarnin
     return internal.BootWarning{
         Name:    internal.BootWarningNameHmacInMemoryNonceGuard,
         Message: "an hmac token source was built on its default in-process nonce guard: an envelope accepted by one replica can be replayed once on every other within its validity window; set HmacTokenSourceConfig.NonceGuard to a shared guard, or silence the code where one replica serves",
-        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "sources": internal.InMemoryHmacNonceGuardsBuilt()},
+        Context: loggingcontract.Context{"environment": instance.configuration.Kernel().Environment(), "sources": instance.builtValueCount(internal.BootWarningNameHmacInMemoryNonceGuard)},
     }
 }
 
-/* a pair handed over before the boot warnings' logger is known waits for it */
+/* a late collaborator handed over before the boot warnings' logger is known waits for it */
 type lateTeardownCollaborators struct {
     mutex   sync.Mutex
     logger  loggingcontract.Logger
     ignored bool
     armed   bool
-    queued  [][2]string
+    queued  [][3]string
 }
 
-func (instance *lateTeardownCollaborators) record(holderServiceName string, collaboratorServiceName string) {
+func (instance *lateTeardownCollaborators) record(closingServiceName string, holderServiceName string, collaboratorServiceName string) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
 
     if false == instance.armed {
-        instance.queued = append(instance.queued, [2]string{holderServiceName, collaboratorServiceName})
+        instance.queued = append(instance.queued, [3]string{closingServiceName, holderServiceName, collaboratorServiceName})
 
         return
     }
 
-    instance.writeLocked(holderServiceName, collaboratorServiceName)
+    instance.writeLocked(closingServiceName, holderServiceName, collaboratorServiceName)
 }
 
 func (instance *lateTeardownCollaborators) arm(logger loggingcontract.Logger, ignored bool) {
@@ -316,25 +357,26 @@ func (instance *lateTeardownCollaborators) arm(logger loggingcontract.Logger, ig
     instance.ignored = ignored
     instance.armed = true
 
-    for _, pair := range instance.queued {
-        instance.writeLocked(pair[0], pair[1])
+    for _, late := range instance.queued {
+        instance.writeLocked(late[0], late[1], late[2])
     }
 
     instance.queued = nil
 }
 
-func (instance *lateTeardownCollaborators) writeLocked(holderServiceName string, collaboratorServiceName string) {
+func (instance *lateTeardownCollaborators) writeLocked(closingServiceName string, holderServiceName string, collaboratorServiceName string) {
     if true == instance.ignored {
         return
     }
 
-    internal.WriteBootWarning(instance.logger, teardownCollaboratorFiledAfterBootWarning(holderServiceName, collaboratorServiceName))
+    internal.WriteBootWarning(instance.logger, teardownCollaboratorFiledAfterBootWarning(closingServiceName, holderServiceName, collaboratorServiceName))
 }
 
-func teardownCollaboratorFiledAfterBootWarning(holderServiceName string, collaboratorServiceName string) internal.BootWarning {
+/* the closing service is the holder itself, or a service the teardown closes that reaches the holder in the graph */
+func teardownCollaboratorFiledAfterBootWarning(closingServiceName string, holderServiceName string, collaboratorServiceName string) internal.BootWarning {
     return internal.BootWarning{
         Name:    internal.BootWarningNameTeardownCollaboratorFiledAfterBoot,
-        Message: "a service built during the boot holds a service filed only after it: the teardown cannot order the pair, so the holder may close after what it holds; declare the collaborator in the holder's RegisterOptions.TeardownDependencyNames",
-        Context: loggingcontract.Context{"serviceName": holderServiceName, "collaborator": collaboratorServiceName},
+        Message: "a service built during the boot holds a service filed only after it, and a service the teardown closes is that holder or reaches it: the teardown cannot order the closing service after the collaborator, so it may close after what it uses; declare the collaborator in the closing service's RegisterOptions.TeardownDependencyNames",
+        Context: loggingcontract.Context{"serviceName": closingServiceName, "holder": holderServiceName, "collaborator": collaboratorServiceName},
     }
 }

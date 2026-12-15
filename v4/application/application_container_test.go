@@ -1296,6 +1296,21 @@ func TestApplicationBoot_RequestTypeOfAnUnnamedRoute_NamedByItsPattern(t *testin
     }
 }
 
+func TestApplicationBoot_TwoRefusedRequestTypesUnderOneLabel_BothNamed(t *testing.T) {
+    applicationInstance := newRequestTypeBootApplication(t)
+    applicationInstance.kernel.HttpRouter().Handle("/items", requestTypeTestHandler, httpcontract.RouteOptions{Methods: []string{"POST"}, RequestType: reflect.TypeFor[requestTypeBrokenPatternBody]()})
+    applicationInstance.kernel.HttpRouter().Handle("/items", requestTypeTestHandler, httpcontract.RouteOptions{Methods: []string{"PUT"}, RequestType: reflect.TypeFor[requestTypeUnknownRuleBody]()})
+
+    refusal := requestTypeRefusal(t, applicationInstance)
+    if nil == refusal {
+        t.Fatalf("expected the boot refused")
+    }
+
+    if routes, _ := refusal.Context()["routes"].(map[string]string); "application.requestTypeBrokenPatternBody, application.requestTypeUnknownRuleBody" != routes["/items"] {
+        t.Fatalf("expected both refused types named under the one label, got %#v", refusal.Context()["routes"])
+    }
+}
+
 func TestApplicationBoot_TypeDescribedThroughOpenApi_Refused(t *testing.T) {
     applicationInstance := newRequestTypeBootApplication(t)
     registry := openapi.NewRegistry()
@@ -1753,7 +1768,7 @@ func TestApplicationFrameworkProviders_AClockThatRefusesIsTheirErrorNotAPanic(t 
     }
 }
 
-func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *ttlRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -1771,10 +1786,10 @@ type slidingRecordingSessionStorage struct {
     admitOptions   []sessioncontract.AdmitOptions
 }
 
-func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *slidingRecordingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     instance.touchIntervals = append(instance.touchIntervals, interval)
 
-    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *slidingRecordingSessionStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {

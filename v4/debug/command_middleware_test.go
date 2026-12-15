@@ -692,3 +692,23 @@ func TestMiddlewareCommand_TheBuildAndDescriptionFailuresRedactAUrlPassword(t *t
         }
     }
 }
+
+func TestMiddlewareCommand_ABuildFailureWithoutACauseRendersAnEmptyCauseChain(t *testing.T) {
+    command := NewMiddlewareCommand(
+        func() ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
+            return nil, nil, nil
+        },
+        func() ([]httpcontract.Middleware, error) {
+            return nil, exception.NewError("the factory refused", nil, nil)
+        },
+    )
+
+    rendered, runErr := runDebugCommand(command, newMiddlewareTestRuntime(), []string{"--format=json", "--build"})
+    if nil == runErr {
+        t.Fatalf("expected the failure to carry an error, got nil")
+    }
+
+    if true == strings.Contains(rendered, `"causeChain":null`) || false == strings.Contains(rendered, `"causeChain":[]`) {
+        t.Fatalf("expected the cause chain an empty array, as debug:container renders it, got %q", rendered)
+    }
+}

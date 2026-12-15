@@ -26,6 +26,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/legacyv3"
+    "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
@@ -1604,5 +1605,64 @@ func TestHmacTokenSource_OnlyTheDefaultNonceGuardIsCountedForTheBootWarning(t *t
     t.Cleanup(internal.ForgetInMemoryHmacNonceGuardBuilt)
     if before+1 != internal.InMemoryHmacNonceGuardsBuilt() {
         t.Fatalf("expected the default in-process guard counted once")
+    }
+}
+
+func hmacFormatVersionRuntimeWithLogger(supported []serializercontract.FormatVersion) (containercontract.Runtime, *recordingLogger) {
+    logger := &recordingLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        config.ServiceConfig,
+        func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+            return formatVersionConfiguration{kernel: formatVersionKernel{supported: supported}}, nil
+        },
+        container.RegisterOptions{},
+    )
+    scope := serviceContainer.NewScope()
+    scope.MustOverrideProtectedInstance(logging.ServiceLogger, logger, container.OverrideOptions{})
+
+    return runtime.NewRequest(context.Background(), scope), logger
+}
+
+func hmacLegacyWarnings(logger *recordingLogger) int {
+    count := 0
+    for _, record := range logger.recordsAtLevel(loggingcontract.LevelWarning) {
+        if serializercontract.LegacyFormatReadWarningMessage == record.message || serializercontract.LegacyFormatRefusedWarningMessage == record.message {
+            count++
+        }
+    }
+
+    return count
+}
+
+func TestHmacTokenSource_AnUnsignedThirdMajorHeaderWritesNoLegacyWarning(t *testing.T) {
+    source := NewHmacTokenSource(hmacTestSecrets(), hmacTestApplications(), HmacTokenSourceConfig{})
+
+    for name, header := range map[string]string{
+        "unmarked":       `{}`,
+        "foreign marker": `{"_melody":9}`,
+    } {
+        legacyv3.ForgetLegacyReadWarnings()
+        runtimeInstance, logger := hmacFormatVersionRuntimeWithLogger(legacyv3.DefaultSupportedFormatVersions())
+        headerValue := base64.RawURLEncoding.EncodeToString([]byte(header)) + ".x.y"
+
+        if token, _ := source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, headerValue)); nil != token && true == token.IsAuthenticated() {
+            t.Fatalf("%s: expected the unsigned header refused", name)
+        }
+
+        if 0 != hmacLegacyWarnings(logger) {
+            t.Fatalf("%s: expected no legacy format warning for a header no key signed, got %d", name, hmacLegacyWarnings(logger))
+        }
+    }
+
+    legacyv3.ForgetLegacyReadWarnings()
+    runtimeInstance, logger := hmacFormatVersionRuntimeWithLogger(legacyv3.DefaultSupportedFormatVersions())
+    signed := signHmacTestEnvelope(t, `{"alg":"HS256","typ":"melody-internal","kid":"key-current"}`, hmacTestEnvelopePayload(`"_melody":4,`, `{"identifier":"user-7","type":"user"}`))
+    if token, resolveErr := source.Resolve(runtimeInstance, hmacRequest("GET", "/internal/ping", nil, DefaultHmacHeaderName, signed)); nil != resolveErr || false == token.IsAuthenticated() {
+        t.Fatalf("expected the signed third major header admitted, got %v", resolveErr)
+    }
+
+    if 1 != hmacLegacyWarnings(logger) {
+        t.Fatalf("expected the signed third major header to write the legacy read warning, got %d", hmacLegacyWarnings(logger))
     }
 }

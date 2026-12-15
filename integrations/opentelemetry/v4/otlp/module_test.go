@@ -114,6 +114,24 @@ func TestModule_RegisterBootWarningsNamesTheIgnoredEnvironmentKeysWithoutTheirVa
     }
 }
 
+func TestModule_RegisterBootWarningsLeavesOutAKeySetEmpty(t *testing.T) {
+    t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+    t.Setenv("OTEL_SERVICE_NAME", " ")
+    t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "authorization=secret")
+
+    registrar := &spyBootWarningRegistrar{}
+    NewModule(ModuleConfig{Endpoint: "otel-collector:4317"}).RegisterBootWarnings(registrar)
+
+    if 1 != len(registrar.warnings) {
+        t.Fatalf("expected the ignored environment warning, got %v", registrar.warnings)
+    }
+
+    rendered := fmt.Sprint(registrar.warnings[0].Context)
+    if true == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_ENDPOINT") || true == strings.Contains(rendered, "OTEL_SERVICE_NAME") || false == strings.Contains(rendered, "OTEL_EXPORTER_OTLP_HEADERS") {
+        t.Fatalf("expected a key set empty, which the sdk reads as unset, left out, got %s", rendered)
+    }
+}
+
 func TestModule_RegisterBootWarningsNamesTheProtocolKeysConfigOverrides(t *testing.T) {
     t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
     t.Setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")

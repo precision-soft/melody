@@ -120,9 +120,9 @@ func ValidateUserField(label string, value string) error {
     )
 }
 
-/* ValidateApplicationName refuses a control character: the name is written verbatim into the ownership line, where a newline would start an active line. */
+/* ValidateApplicationName refuses control characters and the line and paragraph separators: the name is written verbatim into the one-line ownership marker. */
 func ValidateApplicationName(applicationName string) error {
-    if -1 != strings.IndexFunc(applicationName, unicode.IsControl) {
+    if -1 != strings.IndexFunc(applicationName, breaksTheMarkerLine) {
         return exception.NewError(
             fmt.Sprintf("cron: the application name %q contains a control character, so it cannot be written into a one-line ownership marker; configure a single-line cli name", applicationName),
             exceptioncontract.Context{"applicationName": applicationName},
@@ -131,6 +131,10 @@ func ValidateApplicationName(applicationName string) error {
     }
 
     return nil
+}
+
+func breaksTheMarkerLine(character rune) bool {
+    return true == unicode.IsControl(character) || '\u2028' == character || '\u2029' == character
 }
 
 /* vixie crond refuses a stepped single value ("5/15"), busybox accepts it and robfig reads a range to the field maximum */

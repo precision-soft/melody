@@ -59,6 +59,14 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
                 }
             }
 
+            if forgeryErr := refuseStatedCrossSiteRequest(requestEvent, firewall); nil != forgeryErr {
+                setSecurityContextOnRuntime(runtimeInstance, firewall, NewAnonymousToken())
+
+                requestEvent.Refuse(forgeryErr)
+
+                return nil
+            }
+
             token, resolveErr, panicked := resolveTokenSourceSafely(firewall, runtimeInstance, requestEvent)
 
             /* a marked error is the second spelling of the unavailable token; a panic stays a refusal, whatever it carried, and an http status around the mark is kept */

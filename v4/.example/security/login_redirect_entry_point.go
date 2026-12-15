@@ -18,14 +18,17 @@ type loginRedirectEntryPoint struct {
 }
 
 func (instance *loginRedirectEntryPoint) Start(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
-    if true == melodyhttp.PrefersHtml(request) {
-        return melodyhttp.RedirectFound(instance.loginPath), nil
-    }
-
-    return melodyhttp.JsonErrorResponse(
+    var response melodyhttpcontract.Response = melodyhttp.JsonErrorResponse(
         401,
         "unauthorized",
-    ), nil
+    )
+    if true == melodyhttp.PrefersHtml(request) {
+        response = melodyhttp.RedirectFound(instance.loginPath)
+    }
+
+    melodyhttp.AddVary(response, melodyhttp.HeaderAccept)
+
+    return response, nil
 }
 
 var _ melodysecuritycontract.EntryPoint = (*loginRedirectEntryPoint)(nil)

@@ -13,6 +13,8 @@ var (
     ErrHeartbeatUserMissing               = errors.New("cron: heartbeat is configured but no user is set")
     ErrHeartbeatDestinationUnmatched      = errors.New("cron: heartbeat destination does not match any written destination")
     ErrHeartbeatDestinationDefaultMissing = errors.New("cron: heartbeat destination 'default' requested but the default destination has no entries")
+    ErrHeartbeatPathUnresolved            = errors.New("cron: the heartbeat is enabled but neither a heartbeat path nor a logs directory to derive it from is set")
+    ErrHeartbeatCommandEmpty              = errors.New("cron: the heartbeat command names no program")
     ErrDestinationEscape                  = errors.New("cron: path escapes the allowed directory")
     ErrEntryEmptyUser                     = errors.New("cron: entry has empty user")
     ErrLogsDirectoryNotWritable           = errors.New("cron: the logs directory cannot be written by an entry's user")

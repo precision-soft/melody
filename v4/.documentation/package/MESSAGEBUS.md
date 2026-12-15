@@ -124,7 +124,7 @@ func buildBus() (*melodymessagebus.Manager, *melodymessagebus.InMemoryTransport)
 }
 ```
 
-The routing is built with [`NewRouting`](../../messagebus/routing.go) and [`RouteType[T]`](../../messagebus/routing.go) and handed to [`NewSendMessageMiddleware`](../../messagebus/middleware_send.go), which copies it. `RouteType[T]` and `RegisterHandler` refuse an interface `T`, since a route and a handler are looked up under the dispatched message's concrete type. A handler receives the envelope beside the typed message, so it reads the message id and the redelivery count of the delivery it handles (`messagebus.MessageId(envelope)`).
+The routing is built with [`NewRouting`](../../messagebus/routing.go) and [`RouteType[T]`](../../messagebus/routing.go) and handed to [`NewSendMessageMiddleware`](../../messagebus/middleware_send.go), which copies it. `RouteType[T]` and `RegisterHandler` refuse an interface `T`, since a route and a handler are looked up under the dispatched message's concrete type. `RouteType[T]` refuses a `T` already routed under another name or to another transport, a type travelling one transport, and admits the same route repeated; `RegisterHandler` refuses a nil locator by name. A handler receives the envelope beside the typed message, so it reads the message id and the redelivery count of the delivery it handles (`messagebus.MessageId(envelope)`).
 
 Consuming asynchronously is done with the [`ConsumeCommand`](../../messagebus/consume_command.go), registered as a CLI command:
 

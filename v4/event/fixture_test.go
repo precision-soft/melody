@@ -3,6 +3,7 @@ package event
 import (
     "context"
     "errors"
+    "strings"
     "testing"
 
     "github.com/precision-soft/melody/v4/clock"
@@ -127,4 +128,22 @@ func (instance testValueSubscriber) SubscribedEvents() map[string][]eventcontrac
             ),
         },
     }
+}
+
+type tagsTestRecorder struct {
+    ran           []string
+    priorFailures map[string]error
+}
+
+func (instance *tagsTestRecorder) listener(name string, answer error) eventcontract.EventListener {
+    return func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        instance.ran = append(instance.ran, name)
+        instance.priorFailures[name] = PriorFailureOf(runtimeInstance)
+
+        return answer
+    }
+}
+
+func (instance *tagsTestRecorder) ranList() string {
+    return strings.Join(instance.ran, ",")
 }

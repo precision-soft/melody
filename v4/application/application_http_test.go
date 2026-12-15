@@ -3411,7 +3411,7 @@ func TestApplicationClose_HandedOut_WaitsForAHookWithinTheShutdownTimeout(t *tes
     }
 }
 
-func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *loadFailingApplicationSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 

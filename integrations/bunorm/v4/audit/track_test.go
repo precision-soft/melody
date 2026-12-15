@@ -19,16 +19,6 @@ import (
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
-type fakeConnector struct{}
-
-func (instance fakeConnector) Connect(context.Context) (driver.Conn, error) {
-    return nil, errors.New("fake connector never connects")
-}
-
-func (instance fakeConnector) Driver() driver.Driver {
-    return fakeDriver{}
-}
-
 type fakeDriver struct{}
 
 func (instance fakeDriver) Open(string) (driver.Conn, error) {
@@ -124,90 +114,7 @@ func TestEntityIdFromModel_DerivesPrimaryKey(t *testing.T) {
     }
 }
 
-type auditedAccount struct {
-    bun.BaseModel `bun:"table:audited_account"`
-
-    Id      int64  `bun:"id,pk"`
-    Name    string `bun:"name"`
-    Email   string `bun:"email"`
-    Balance int64  `bun:"balance"`
-}
-
 var auditedAccountColumnList = []string{"id", "name", "email", "balance"}
-
-type scriptedDriver struct{}
-
-func (instance scriptedDriver) Open(string) (driver.Conn, error) {
-    return nil, errors.New("scripted driver opens only through its connector")
-}
-
-type scriptedConnection struct {
-    database *scriptedDatabase
-}
-
-func (instance *scriptedConnection) Prepare(string) (driver.Stmt, error) {
-    return nil, errors.New("scripted connection prepares no statements")
-}
-
-func (instance *scriptedConnection) Close() error {
-    return nil
-}
-
-func (instance *scriptedConnection) Begin() (driver.Tx, error) {
-    return instance.BeginTx(context.Background(), driver.TxOptions{})
-}
-
-func (instance *scriptedConnection) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-    instance.database.begins++
-
-    return scriptedTransaction{database: instance.database}, nil
-}
-
-func (instance *scriptedConnection) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
-    if true == strings.Contains(query, "version()") {
-        return &scriptedRows{columns: []string{"version"}, values: [][]driver.Value{{"8.0.0"}}}, nil
-    }
-
-    instance.database.statements = append(instance.database.statements, query)
-
-    if nil != instance.database.rowColumns {
-        return &scriptedRows{columns: instance.database.rowColumns, values: [][]driver.Value{instance.database.rowValues}}, nil
-    }
-
-    if nil == instance.database.row {
-        return &scriptedRows{columns: auditedAccountColumnList}, nil
-    }
-
-    row := instance.database.row
-
-    return &scriptedRows{
-        columns: auditedAccountColumnList,
-        values:  [][]driver.Value{{row.Id, row.Name, row.Email, row.Balance}},
-    }, nil
-}
-
-func (instance *scriptedConnection) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
-    instance.database.statements = append(instance.database.statements, query)
-
-    if nil != instance.database.execErr {
-        if execErr := instance.database.execErr(query); nil != execErr {
-            return nil, execErr
-        }
-    }
-
-    if true == strings.HasPrefix(strings.ToUpper(strings.TrimSpace(query)), "DELETE") {
-        affected := int64(0)
-        if nil != instance.database.row {
-            affected = 1
-        }
-
-        instance.database.row = nil
-
-        return scriptedResult{affected: affected}, nil
-    }
-
-    return scriptedResult{affected: 1}, nil
-}
 
 type scriptedTransaction struct {
     database *scriptedDatabase
@@ -734,4 +641,3 @@ func TestAuditTracker_OverATwinInsideAUnitBuildsItsStatementsThroughTheTwin(t *t
         t.Fatalf("expected the twin's hook to see the tracked insert and the origin's none, got twin %d origin %d", twinHook.queries, originHook.queries)
     }
 }
-

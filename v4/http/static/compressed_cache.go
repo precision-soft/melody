@@ -763,6 +763,9 @@ func (instance *compressedCacheSourceReader) Read(buffer []byte) (int, error) {
     return read, readErr
 }
 
+/* compressedCacheBeforeRename is a test seam: it runs between the temporary's sync and its rename */
+var compressedCacheBeforeRename = func(temporaryPath string) {}
+
 /* write compresses the source into a temporary file of the directory and renames it into place, so a reader never sees a part of an entry */
 func (instance *compressedCache) write(name string, openSource func() (io.ReadCloser, error)) error {
     opened, sourceErr := openSource()
@@ -838,15 +841,30 @@ func (instance *compressedCache) write(name string, openSource func() (io.ReadCl
         return syncErr
     }
 
-    if closeErr := temporary.Close(); nil != closeErr {
-        return closeErr
+    entryPath := filepath.Join(instance.directory, name)
+
+    /* where the lock marks the temporary live, it is renamed before its descriptor closes, so a sweep of another process cannot take it between the two; elsewhere no lock is held and an open file may not be renamed */
+    if false == internal.ExclusiveFileLockSupported {
+        if closeErr := temporary.Close(); nil != closeErr {
+            return closeErr
+        }
     }
 
-    if renameErr := os.Rename(temporaryPath, filepath.Join(instance.directory, name)); nil != renameErr {
+    compressedCacheBeforeRename(temporaryPath)
+
+    if renameErr := os.Rename(temporaryPath, entryPath); nil != renameErr {
         return renameErr
     }
 
     renamed = true
+
+    if true == internal.ExclusiveFileLockSupported {
+        if closeErr := temporary.Close(); nil != closeErr {
+            _ = os.Remove(entryPath)
+
+            return closeErr
+        }
+    }
 
     instance.mutex.Lock()
     defer instance.mutex.Unlock()

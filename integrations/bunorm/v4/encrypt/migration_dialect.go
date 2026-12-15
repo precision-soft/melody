@@ -16,20 +16,23 @@ type migrationDialect interface {
     relationArgument(table string, relation string) string
     tableColumnsQuery() string
     indexParts(ctx context.Context, queries sqlSession, table string, relation string) ([]indexPart, error)
-    columnWidthQuery() string
-    characterWidth(dataType sql.NullString, width sql.NullInt64, octetWidth sql.NullInt64) (int, bool)
     columnCharsets(ctx context.Context, queries sqlSession, table string) (map[string]string, error)
-    columnBytes(column string, charset string) string
     binaryComparison(column string, charset string) string
-    byteLength(expression string) string
-    sealedLengthWithoutKeyIdQuery(relation string, column string, charset string) string
     judgeIdentifiers(specification TableSpecification) error
     judgeConnection(ctx context.Context, queries sqlSession, specification TableSpecification) error
     judgeSession(ctx context.Context, migrator *Migrator, specification TableSpecification, mode string) (bool, error)
-    judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (bool, error)
+    judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (capacityMeasurer, error)
     judgePagingKeyType(ctx context.Context, queries sqlSession, specification TableSpecification, databaseTypeName string) error
     valueArgument(value string) any
     withholdQuotedValue(execErr error) (error, bool)
+}
+
+type capacityMeasurer interface {
+    columnWidthQuery() string
+    characterWidth(dataType sql.NullString, width sql.NullInt64, octetWidth sql.NullInt64) (int, bool)
+    columnBytes(column string, charset string) string
+    byteLength(expression string) string
+    sealedLengthWithoutKeyIdQuery(relation string, column string, charset string) string
 }
 
 type indexPart struct {

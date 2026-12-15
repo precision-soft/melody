@@ -1,6 +1,7 @@
 package internal
 
 import (
+    "runtime/debug"
     "strings"
     "testing"
 )
@@ -29,5 +30,17 @@ func TestDescribeRecoveredValue_NamesByTypeAValueWhoseRenderingPanicsTwice(t *te
 
     if false == strings.Contains(text, "internal.recoveredValueNestedPanic") || false == strings.Contains(text, "rendering panicked") {
         t.Fatalf("expected the value to be named by its type, got %q", text)
+    }
+}
+
+func TestDescribeRecoveredValue_RendersAMapThatHoldsItselfWithTheCycleMarker(t *testing.T) {
+    previous := debug.SetMaxStack(64 << 20)
+    defer debug.SetMaxStack(previous)
+
+    cyclic := map[string]any{"name": "loop"}
+    cyclic["self"] = cyclic
+
+    if text := DescribeRecoveredValue(cyclic); "map[name:loop self:<cycle>]" != text {
+        t.Fatalf("expected the cycle rendered as the marker, got %q", text)
     }
 }

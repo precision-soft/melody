@@ -67,7 +67,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
     }
 
     for index, template := range instance.config.Templates {
-        if nil == template {
+        if true == exception.IsNil(template) {
             exception.Panic(
                 exception.NewError(
                     "cron module template is nil",

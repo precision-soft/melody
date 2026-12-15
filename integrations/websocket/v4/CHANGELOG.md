@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `handler.go`: a malformed `StreamHandlerConfig.OriginPatterns` glob, an unclosed `[`, is refused at `NewStreamHandler` and at the module's registration naming `StreamHandlerConfig.OriginPatterns[<index>]`, with `filepath.ErrBadPattern` in its chain, where it was read at every cross-origin handshake as no refusal, the handshake taking a hub slot before the library refused it with a warning per request.
 - `handler.go`: a handshake whose method is not GET, a HEAD upgrade the kernel's HEAD fallback routes to the stream handler, is answered 405 before the hub, as the other refusals `Accept` would give are, where it took a hub slot and wrote a `websocket upgrade refused` warning per request.
 
 ### Security
@@ -44,4 +45,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
+- `README.md`: the refusals answered before the hub name the `405` of a method other than `GET`.
 - the long GoDoc of `StreamHandlerConfig.IdleTimeout` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Send` and the module's `RegisterHttpRoutes`.

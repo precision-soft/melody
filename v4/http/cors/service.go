@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 type Service struct {
@@ -528,13 +529,5 @@ func parseSchemeWildcard(pattern string) (string, string, bool) {
 }
 
 func addVaryOrigin(headers nethttp.Header) {
-    for _, existing := range headers.Values("Vary") {
-        for _, token := range strings.Split(existing, ",") {
-            if "origin" == strings.ToLower(strings.TrimSpace(token)) {
-                return
-            }
-        }
-    }
-
-    headers.Add("Vary", "Origin")
+    internal.AddVaryField(headers, "Origin")
 }

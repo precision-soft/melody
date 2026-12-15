@@ -587,6 +587,10 @@ func mergeAccessControls(
         localRules = append(localRules, localAccessControl.Rules()...)
     }
 
+    if shadowErr := refuseFirewallRuleShadowedByGlobal(firewallName, globalRules, localRules, strategy); nil != shadowErr {
+        return nil, shadowErr
+    }
+
     mergedRules := make([]security.AccessControlRule, 0)
 
     if AccessControlMergeGlobalFirst == strategy {
@@ -598,6 +602,66 @@ func mergeAccessControls(
     }
 
     return security.NewAccessControl(mergedRules), nil
+}
+
+/* the prefix and regex passes run before the empty-prefix fallback, and the first matching regex wins, so a global rule claiming every path would decide every request the firewall's own rule was declared for */
+func refuseFirewallRuleShadowedByGlobal(
+    firewallName string,
+    globalRules []security.AccessControlRule,
+    localRules []security.AccessControlRule,
+    strategy AccessControlMergeStrategy,
+) error {
+    for localIndex, localRule := range localRules {
+        isFallback := accesscontrol.MatchingRawPrefix == localRule.Matching() && "" == localRule.PathPrefix()
+        isRegex := accesscontrol.MatchingRegex == localRule.Matching()
+
+        if false == isFallback && false == isRegex {
+            continue
+        }
+
+        for globalIndex, globalRule := range globalRules {
+            if false == globalRule.ClaimsEveryPath() {
+                continue
+            }
+
+            globalIsRegex := accesscontrol.MatchingRegex == globalRule.Matching()
+            globalIsFallback := accesscontrol.MatchingRawPrefix == globalRule.Matching() && "" == globalRule.PathPrefix()
+
+            shadows := false
+            fix := ""
+            if true == isFallback && false == globalIsFallback {
+                shadows = true
+                fix = "declare the firewall's catch-all as a prefix rule claiming the firewall's whole prefix, or set FirewallConfig.Override.GlobalAccessControlDisabled"
+            } else if true == isRegex && true == globalIsRegex && AccessControlMergeGlobalFirst == strategy {
+                shadows = true
+                fix = "merge with AccessControlMergeLocalFirst, or set FirewallConfig.Override.GlobalAccessControlDisabled"
+            }
+
+            if false == shadows {
+                continue
+            }
+
+            return exception.NewError(
+                "security firewall access rule never decides: an inherited global rule claiming every path answers each request first; "+fix,
+                exceptioncontract.Context{
+                    "firewallName":    firewallName,
+                    "field":           "FirewallConfig.Override.AccessControl",
+                    "ruleIndex":       localIndex,
+                    "matching":        localRule.Matching().String(),
+                    "path":            localRule.PathPrefix(),
+                    "pattern":         localRule.Pattern(),
+                    "globalRuleIndex": globalIndex,
+                    "globalMatching":  globalRule.Matching().String(),
+                    "globalPath":      globalRule.PathPrefix(),
+                    "globalPattern":   globalRule.Pattern(),
+                    "mergeStrategy":   string(strategy),
+                },
+                nil,
+            )
+        }
+    }
+
+    return nil
 }
 
 /* a role attribute no role voter supports may be granted by the other voters */

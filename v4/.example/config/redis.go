@@ -17,20 +17,14 @@ import (
 )
 
 const (
-    /* the allowance covers a person editing the nomenclature and stops a script: a burst of catalogue writes from one address is refused until the window rolls over. */
     catalogWriteAllowance = 30
 
-    /* the window the write allowance is counted over */
     catalogWriteWindow = time.Minute
 
-    /* catalogWriteLimiterName keys the write budget's counters, shared by the write routes and the sign-in door */
     catalogWriteLimiterName = "catalog_write"
 
-    /* the addresses the in-process budget tracks without redis; past it an unseen address takes the slot of the one seen longest ago rather than growing the map */
     inProcessWriteThrottleMaxAddresses = 10000
 )
-
-/* the four examples share one redis in development, so every key opens with MELODY_NAMESPACE, which carries the major */
 
 /* redisTokenStoreKeyPrefix is the token store's default, written out because the token namespace reads the same keys */
 func redisTokenStoreKeyPrefix(namespace string) string {
@@ -42,33 +36,33 @@ func cacheKeyPrefix(namespace string) string {
     return namespace + ":cache:" + examplecache.LayoutToken() + ":"
 }
 
-/* buildRedis keeps what opening redis needs, and opens nothing: the connection is opened inside Boot, under the boot runtime, by the rueidis module's connection factory. */
 func (instance *Module) buildRedis() {
     address := instance.parameterValue(parameterRedisAddress)
     if "" == address {
         return
     }
 
-    /* a cold-start race against the redis container retries transient errors within the boot's context */
     instance.redisProvider = melodyrueidis.NewProvider(instance.namespace(), melodyrueidis.ProviderConfig{
         Retry: melodyrueidis.RetryConfig{
             MaxAttempts: bound.Of(10),
             Backoff:     bound.Backoff{Initial: bound.Of(time.Second), Max: bound.Of(5 * time.Second)},
         },
     })
-    instance.redisParameters = melodyrueidis.ConnectionParameters{Address: address}
+    instance.redisParameters = melodyrueidis.ConnectionParameters{
+        Address:  address,
+        User:     instance.parameterValue(parameterRedisUser),
+        Password: instance.parameterValue(parameterRedisPassword),
+    }
 }
 
 func (instance *Module) redisConfigured() bool {
     return nil != instance.redisProvider
 }
 
-/* redisConnectionFromResolver answers the connection service; resolving it records the edge that closes it after the caller's service */
 func redisConnectionFromResolver(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
     return melodycontainer.FromResolver[*melodyrueidis.Connection](resolver.Runtime().Context(), resolver, melodyrueidis.ServiceConnection)
 }
 
-/* redisInfrastructure is the one switch for a process that has redis: the connection, the token store, the session storage APP_SESSION_STORAGE may name and the cache backend live on the same client, so they are registered together or not at all, rather than as registrations that must stay paired by hand. */
 type redisInfrastructure struct {
     namespace      string
     provider       *melodyrueidis.Provider
@@ -90,7 +84,6 @@ func newRedisInfrastructure(
     }
 }
 
-/* openConnection opens redis under the boot runtime; the hub's provider installs the backplane over it. */
 func (instance *redisInfrastructure) openConnection(resolver melodycontainercontract.Resolver) (*melodyrueidis.Connection, error) {
     return instance.provider.Open(resolver.Runtime(), instance.parameters)
 }
@@ -99,7 +92,6 @@ func (instance *redisInfrastructure) Modules() []melodyapplicationcontract.Modul
     return []melodyapplicationcontract.Module{
         melodyrueidis.NewModule(melodyrueidis.ModuleConfig{
             Connection: instance.openConnection,
-            /* redis fails the boot as the database does: a process whose store is unreachable is not started */
             ConnectionBuiltAtBoot: true, ConnectionBootFailure: melodycontainer.BootFailureFailsBoot,
             Locker:     &melodyrueidis.LockerConfig{},
             TokenStore: &melodyrueidis.TokenStoreConfig{Prefix: redisTokenStoreKeyPrefix(instance.namespace)},
@@ -117,7 +109,6 @@ func (instance *redisInfrastructure) Modules() []melodyapplicationcontract.Modul
 
 var _ melodyapplicationcontract.ModuleProvider = (*redisInfrastructure)(nil)
 
-/* runtimeResolvedRateLimiter is a redis limiter as a middleware built at wiring holds it: the limiter is a service over the connection opened at boot, resolved through each call's runtime. */
 type runtimeResolvedRateLimiter struct {
     serviceName string
 }
@@ -151,7 +142,6 @@ func (instance *runtimeResolvedRateLimiter) Refund(runtimeInstance melodycontain
 
 var _ melodyhttpcontract.RateLimiter = (*runtimeResolvedRateLimiter)(nil)
 
-/* runtimeResolvedNonceGuard is a redis nonce guard as a firewall built at wiring holds it, resolved through each call's runtime */
 type runtimeResolvedNonceGuard struct {
     serviceName string
 }
@@ -175,7 +165,6 @@ const (
     serviceInternalNonceGuard         = "service.example.redis.internal_nonce_guard"
 )
 
-/* registerRedisServices registers the redis-backed collaborators over the connection service, each built at its first resolve, after the boot opened the connection */
 func (instance *Module) registerRedisServices(registrar melodyapplicationcontract.ServiceRegistrar) {
     if false == instance.redisConfigured() {
         return
@@ -218,7 +207,6 @@ func (instance *Module) registerRedisServices(registrar melodyapplicationcontrac
         )
     }
 
-    /* an empty suffix is the guard's default, <namespace>:nonce */
     for _, guard := range []struct {
         serviceName string
         keySuffix   string

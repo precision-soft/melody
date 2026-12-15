@@ -232,7 +232,9 @@ func runCommandAction(
         errorBanner := commandBanner{writer: commandErrorWriter(commandContext), noColor: resolvedOption.NoColor}
         causeChainDepth := errorLineCauseChainDepth(commandContext)
         causeChain, _ := exception.LogContext(aggregatedErr, exception.LogContextOptions{CauseChainDepth: 2 * causeChainDepth})["causeChain"].([]string)
-        errorBanner.printStatusLine(AnsiBackgroundRed, internal.AppendCauseChain(internal.EscapeDiagnosticText(fmt.Sprintf("[error] %s", aggregatedErr.Error())), causeChain, causeChainDepth))
+        /* the first link is redacted before its cut, which could split a credential from its "@" */
+        firstLink := internal.BoundDiagnosticText(internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(aggregatedErr.Error())))
+        errorBanner.printStatusLine(AnsiBackgroundRed, internal.AppendCauseChain("[error] "+firstLink, causeChain, causeChainDepth))
         return aggregatedErr
     }
 

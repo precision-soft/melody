@@ -342,18 +342,6 @@ func TestMetricsMiddleware_ACommittedStatusWinsOverWhatTheHandlerReturnsAfterIt(
     }
 }
 
-type cyclicChainError struct {
-    next error
-}
-
-func (instance *cyclicChainError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *cyclicChainError) Unwrap() error {
-    return instance.next
-}
-
 func TestStatusCodeForError_ReturnsOnACyclicChain(t *testing.T) {
     assertReturnsOnACyclicChain(t, func() {
         if 500 != statusCodeForError(newCyclicChainError()) {
@@ -585,5 +573,34 @@ func TestMetricsMiddleware_LabelsTheRouteByItsMatchedPatternOrUnmatched(t *testi
 
     if 2 != len(routes) || false == routes["/orders/:id"] || false == routes["unmatched"] {
         t.Fatalf("expected the routes labelled by the matched pattern and unmatched, never the raw path, got %v", routes)
+    }
+}
+
+func TestMetricsMiddleware_ATypedNilResponseIsReadAsAbsentInsteadOfPanicking(t *testing.T) {
+    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-typed-nil-test"})
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
+
+    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
+    }
+
+    typedNilHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        var response *typedNilProneResponse
+
+        return response, nil
+    }
+
+    request, runtimeInstance := testRequestAndRuntime()
+
+    if _, handlerErr := middleware(typedNilHandler)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+        t.Fatalf("handler: %v", handlerErr)
+    }
+
+    if false == gatheredStatusLabels(t, registry)["200"] {
+        t.Fatalf("expected the typed-nil response to be read as absent and the committed 200 recorded, got %v", gatheredStatusLabels(t, registry))
     }
 }

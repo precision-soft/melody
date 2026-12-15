@@ -6538,7 +6538,7 @@ func TestKernel_TheSingletonsTheRequestPathBuildsFirstReadKindRequest(t *testing
     }
 }
 
-func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *failingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6550,7 +6550,7 @@ func (instance *failingSessionStorage) Admit(runtimeInstance containercontract.R
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *panicOnceSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6562,7 +6562,7 @@ func (instance *panicOnceSessionStorage) Admit(runtimeInstance containercontract
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *loadFailingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6574,7 +6574,7 @@ func (instance *loadFailingSessionStorage) Admit(runtimeInstance containercontra
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *operationCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6586,7 +6586,7 @@ func (instance *operationCountingSessionStorage) Admit(runtimeInstance container
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *outageCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -6652,14 +6652,14 @@ type touchCountingSessionStorage struct {
     touchErr error
 }
 
-func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *touchCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     atomic.AddInt64(&instance.touches, 1)
 
     if nil != instance.touchErr {
         return false, instance.touchErr
     }
 
-    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func TestKernel_ARequestThatOnlyReadsItsSessionTouchesItOnce(t *testing.T) {

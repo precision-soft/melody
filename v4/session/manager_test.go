@@ -855,7 +855,7 @@ func (instance *closeCountingStorage) Delete(containercontract.Runtime, string, 
     return nil
 }
 
-func (instance *closeCountingStorage) Touch(containercontract.Runtime, string, bound.Duration, time.Duration) (bool, error) {
+func (instance *closeCountingStorage) Touch(containercontract.Runtime, string, bound.Duration, time.Duration, sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2742,7 +2742,7 @@ func TestContextEndedError_NamesTheSessionReferenceUnderItsOneKey(t *testing.T) 
     }
 }
 
-func (instance *nilMapStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *nilMapStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2754,7 +2754,7 @@ func (instance *nilMapStorage) Admit(runtimeInstance containercontract.Runtime, 
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *ttlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *ttlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2766,7 +2766,7 @@ func (instance *ttlRecordingStorage) Admit(runtimeInstance containercontract.Run
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *probeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *probeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2778,7 +2778,7 @@ func (instance *probeFailingStorage) Admit(runtimeInstance containercontract.Run
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *writeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *writeFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2790,7 +2790,7 @@ func (instance *writeFailingStorage) Admit(runtimeInstance containercontract.Run
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *deleteFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *deleteFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2802,8 +2802,8 @@ func (instance *deleteFailingStorage) Admit(runtimeInstance containercontract.Ru
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *blockingSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *blockingSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *blockingSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2814,8 +2814,8 @@ func (instance *blockingSaveStorage) Admit(runtimeInstance containercontract.Run
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *heldSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *heldSaveStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *heldSaveStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2826,8 +2826,8 @@ func (instance *heldSaveStorage) Admit(runtimeInstance containercontract.Runtime
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *removingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *removingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *removingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2838,8 +2838,8 @@ func (instance *removingFailingStorage) Admit(runtimeInstance containercontract.
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *keepingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *keepingFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *keepingFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2850,8 +2850,8 @@ func (instance *keepingFailingStorage) Admit(runtimeInstance containercontract.R
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *readCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *readCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *readCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2862,8 +2862,8 @@ func (instance *readCountingStorage) Admit(runtimeInstance containercontract.Run
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *deleteCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *deleteCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *deleteCountingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2874,7 +2874,7 @@ func (instance *deleteCountingStorage) Admit(runtimeInstance containercontract.R
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *storageCallCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *storageCallCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     return false, nil
 }
 
@@ -2886,8 +2886,8 @@ func (instance *storageCallCountingStorage) Admit(runtimeInstance containercontr
     return sessioncontract.AdmitResult{}, nil
 }
 
-func (instance *burialProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *burialProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *burialProbeStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -2898,8 +2898,8 @@ func (instance *burialProbeStorage) Admit(runtimeInstance containercontract.Runt
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *cancellingProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *cancellingProbeStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *cancellingProbeStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -2924,10 +2924,10 @@ type touchCountingStorage struct {
     touchWrites int64
 }
 
-func (instance *touchCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *touchCountingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     atomic.AddInt64(&instance.touchCalls, 1)
 
-    touched, touchErr := instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+    touched, touchErr := instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval, options)
     if true == touched {
         atomic.AddInt64(&instance.touchWrites, 1)
     }
@@ -3643,12 +3643,12 @@ func (instance *sessionTtlRecordingStorage) Save(runtimeInstance containercontra
     return instance.InMemoryStorage.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *sessionTtlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *sessionTtlRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     instance.mutex.Lock()
     instance.touchTtls = append(instance.touchTtls, ttl)
     instance.mutex.Unlock()
 
-    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval)
+    return instance.InMemoryStorage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *sessionTtlRecordingStorage) lastSaveTtl() bound.Duration {
@@ -4102,12 +4102,12 @@ func (instance *doorFailingStorage) Delete(runtimeInstance containercontract.Run
     return instance.Storage.Delete(runtimeInstance, sessionId, options)
 }
 
-func (instance *doorFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *doorFailingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if failErr := instance.fail("Touch"); nil != failErr {
         return false, failErr
     }
 
-    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *doorFailingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -4363,7 +4363,7 @@ func rememberedSession(t *testing.T, manager *Manager, ttl time.Duration) sessio
     return sessionInstance
 }
 
-func TestManager_SaveSession_WritesTheInstantOfTheSaveAndSessionTakesItOutOfTheValues(t *testing.T) {
+func TestManager_SaveSession_WritesTheInstantOfTheSaveAndOfTheTouchAndSessionTakesItOutOfTheValues(t *testing.T) {
     runEveryStorage(t, func(t *testing.T, factory storageFactory) {
         frozenClock := conformanceClock()
         storage := factory(t, frozenClock)
@@ -4387,8 +4387,8 @@ func TestManager_SaveSession_WritesTheInstantOfTheSaveAndSessionTakesItOutOfTheV
             t.Fatalf("expected the touch to write, got %t (%v)", wrote, touchErr)
         }
 
-        if savedAt != storedEntryValues(t, storage, saved.Id())[SessionKeyWrittenAt] {
-            t.Fatalf("expected a touch to leave the instant of the save, got %v", storedEntryValues(t, storage, saved.Id()))
+        if formatSessionInstant(frozenClock.Now()) != storedEntryValues(t, storage, saved.Id())[SessionKeyWrittenAt] {
+            t.Fatalf("expected a touch to store the instant of the touch, got %v", storedEntryValues(t, storage, saved.Id()))
         }
     })
 }
@@ -4698,11 +4698,11 @@ func (instance *touchRecordingStorage) Save(runtimeInstance containercontract.Ru
     return instance.Storage.Save(runtimeInstance, sessionId, data, ttl)
 }
 
-func (instance *touchRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *touchRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     instance.touchTtls = append(instance.touchTtls, ttl)
     instance.touchIntervals = append(instance.touchIntervals, interval)
 
-    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval)
+    return instance.Storage.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *touchRecordingStorage) Admit(runtimeInstance containercontract.Runtime, sessionId string, account string, options sessioncontract.AdmitOptions) (sessioncontract.AdmitResult, error) {
@@ -5282,7 +5282,7 @@ func TestManager_TouchSession_ACopyHeldPastTheAbsoluteLifetimeWritesNothing(t *t
         frozenClock := conformanceClock()
         storage := factory(t, frozenClock)
         unbounded := NewManager(storage, ManagerConfig{Ttl: bound.Of(8*time.Hour + 2*time.Minute), Clock: frozenClock})
-        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
+        manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(8*time.Hour + 2*time.Minute), TouchInterval: bound.Of(20 * time.Minute), Clock: frozenClock, SlidingExpiry: true, AbsoluteLifetime: bound.Of(8 * time.Hour)})
 
         signedIn := signedInSession(t, unbounded, sessionRuntime(), "account-1")
 
@@ -5686,4 +5686,103 @@ func TestManager_AdmitSession_OfAClearedSessionIsRefusedAsDeleted(t *testing.T) 
     if admitErr := manager.AdmitSession(sessionRuntime(), loaded, "u-1"); false == errors.Is(admitErr, ErrSessionDeleted) {
         t.Fatalf("expected the admission of a cleared session refused as deleted, got %v", admitErr)
     }
+}
+
+func TestManager_TouchSession_ARecoveredAdmissionOfAnEntryThatLapsedSinceTheLoadAnswersNoTouchAndNoError(t *testing.T) {
+    frozenClock := conformanceClock()
+    storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+
+    pendingId := "0123456789abcdef0123456789abcdef"
+    seedPendingEntry(t, storage, pendingId, "account-1", nil)
+
+    loaded := mustSession(manager.Session(sessionRuntime(), pendingId))
+    frozenClock.Advance(25 * time.Hour)
+
+    touched, touchErr := manager.TouchSession(sessionRuntime(), loaded)
+    if true == touched || nil != touchErr {
+        t.Fatalf("expected an entry gone since the load to answer no touch and no error, got %v and %v", touched, touchErr)
+    }
+}
+
+func newLoweredTtlManagers(storage sessioncontract.Storage, frozenClock *clock.FrozenClock) (*Manager, *Manager) {
+    longer := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, SlidingExpiry: true})
+    lowered := NewManager(storage, ManagerConfig{Ttl: bound.Of(12 * time.Hour), Clock: frozenClock, SlidingExpiry: true})
+
+    return longer, lowered
+}
+
+func TestManager_Session_ALoweredTtlClampsAnEntryStoredUnderTheLongerOneAtLoad(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        longer, lowered := newLoweredTtlManagers(storage, frozenClock)
+
+        pastTheLoweredTtl := savedSession(t, longer, sessionRuntime())
+        frozenClock.Advance(2 * time.Hour)
+        withinTheLoweredTtl := savedSession(t, longer, sessionRuntime())
+
+        frozenClock.Advance(11 * time.Hour)
+
+        if gone, loadErr := lowered.Session(sessionRuntime(), pastTheLoweredTtl.Id()); nil != gone || nil != loadErr {
+            t.Fatalf("expected an entry saved 13h ago ended under a 12h ttl, got %v, %v", gone, loadErr)
+        }
+
+        requireNotStored(t, storage, pastTheLoweredTtl.Id())
+
+        loaded := mustSession(lowered.Session(sessionRuntime(), withinTheLoweredTtl.Id()))
+        if nil == loaded || false == loaded.(*Session).Ttl().IsAbsent() {
+            t.Fatalf("expected the entry within the lowered ttl answered on the manager's ttl, got %v", loaded)
+        }
+
+        if stored := storedEntryValues(t, storage, withinTheLoweredTtl.Id()); "12h0m0s" != stored[SessionKeyStoredTtl] || true == hasKey(stored, SessionKeyTtl) {
+            t.Fatalf("expected the shorten to record the lowered ttl and give the entry no ttl of its own, got %v", stored)
+        }
+
+        frozenClock.Advance(time.Hour + time.Second)
+
+        requireNotStored(t, storage, withinTheLoweredTtl.Id())
+    })
+}
+
+func hasKey(values map[string]any, key string) bool {
+    _, has := values[key]
+
+    return has
+}
+
+func TestManager_TouchSession_ASlidingSessionTouchedSinceItsSaveIsNotEndedByALoweredMaximum(t *testing.T) {
+    runEveryStorage(t, func(t *testing.T, factory storageFactory) {
+        frozenClock := conformanceClock()
+        storage := factory(t, frozenClock)
+        remembering := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(720 * time.Hour)})
+        lowered := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Hour), Clock: frozenClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+        remembered := rememberedSession(t, remembering, 720*time.Hour)
+
+        frozenClock.Advance(71 * time.Hour)
+        held := mustSession(remembering.Session(sessionRuntime(), remembered.Id()))
+        if wrote, touchErr := remembering.TouchSession(sessionRuntime(), held); nil != touchErr || false == wrote {
+            t.Fatalf("expected the touch to write, got %t (%v)", wrote, touchErr)
+        }
+
+        if stored := storedEntryValues(t, storage, remembered.Id()); formatSessionInstant(frozenClock.Now()) != stored[SessionKeyWrittenAt] || "720h0m0s" != stored[SessionKeyStoredTtl] {
+            t.Fatalf("expected the touch to record its instant and its ttl, got %v", stored)
+        }
+
+        frozenClock.Advance(time.Hour)
+        if alive := mustSession(lowered.Session(sessionRuntime(), remembered.Id())); nil == alive {
+            t.Fatal("expected a session touched an hour ago alive under the lowered maximum")
+        }
+
+        frozenClock.Advance(47*time.Hour - time.Second)
+        if alive := mustSession(lowered.Session(sessionRuntime(), remembered.Id())); nil == alive {
+            t.Fatal("expected the session alive a second before 48h after its last touch")
+        }
+
+        frozenClock.Advance(time.Second)
+        if gone, _ := lowered.Session(sessionRuntime(), remembered.Id()); nil != gone {
+            t.Fatal("expected the entry gone 48h after its last touch")
+        }
+    })
 }

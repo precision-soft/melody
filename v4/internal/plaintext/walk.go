@@ -456,7 +456,39 @@ func (instance *Walk) item(indent string, value reflect.Value, depth int) {
 
 /* scalarText spells a value that holds no other value: a number, a bool, a byte sequence, a channel or a func; the entry or the item it is written in counted it */
 func (instance *Walk) scalarText(reflected reflect.Value) string {
+    if true == instance.exhausted() {
+        return "..."
+    }
+
+    if prefix, bounded := instance.byteSequencePrefix(reflected); true == bounded {
+        return instance.spend(fmt.Sprint(prefix))
+    }
+
     return instance.spend(fmt.Sprint(reflected))
+}
+
+/* byteSequencePrefix answers the head of a byte sequence fmt spells element by element, long enough that its spelling passes the budget, so a large one is never spelled whole to be cut; a type with a method fmt calls is left to fmt */
+func (instance *Walk) byteSequencePrefix(reflected reflect.Value) ([]byte, bool) {
+    if (reflect.Slice != reflected.Kind() && reflect.Array != reflected.Kind()) || reflect.Uint8 != reflected.Type().Elem().Kind() || 0 < reflected.Type().Elem().NumMethod() || false == reflected.CanInterface() {
+        return nil, false
+    }
+
+    switch reflected.Interface().(type) {
+    case fmt.Formatter, fmt.Stringer, error:
+        return nil, false
+    }
+
+    /* each element spells at least one digit and one separator, so one more element than the budget passes it */
+    if reflected.Len() <= instance.remainingBytes {
+        return nil, false
+    }
+
+    prefix := make([]byte, instance.remainingBytes+1)
+    for index := range prefix {
+        prefix[index] = byte(reflected.Index(index).Uint())
+    }
+
+    return prefix, true
 }
 
 /* keyText spells a map key: a pointer or a channel by its address, whatever its methods, since fmt would print what a pointer reaches, which may hold the map itself, and a nil one's method may panic */

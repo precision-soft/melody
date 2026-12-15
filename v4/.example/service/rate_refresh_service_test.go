@@ -14,6 +14,7 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
+    melodyclockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -992,5 +993,29 @@ func TestRateRefreshServiceRefresh_ListsTheCatalogueThroughTheRunsContext(t *tes
     _, err := refresh.Refresh(melodyruntime.WithContext(runtimeInstance, ctx))
     if false == errors.Is(err, context.Canceled) {
         t.Fatalf("expected the interrupted run to end on its context, got %v", err)
+    }
+}
+
+type timerCountingClock struct {
+    melodyclockcontract.Clock
+    durationList []time.Duration
+}
+
+func (instance *timerCountingClock) NewTimer(duration time.Duration) melodyclockcontract.Timer {
+    instance.durationList = append(instance.durationList, duration)
+
+    return instance.Clock.NewTimer(0)
+}
+
+func TestReadRateDocument_WaitsItsBackoffOnTheInjectedClock(t *testing.T) {
+    provider := newCountingRateProvider(t, func(writer http.ResponseWriter, request *http.Request) {
+        writer.WriteHeader(http.StatusServiceUnavailable)
+    })
+
+    clockInstance := &timerCountingClock{Clock: melodyclock.NewSystemClock()}
+    _, attempts, _ := readRateDocument(httpclient.For(exampleTestRuntime(), provider.client(t)), clockInstance)
+
+    if 3 != attempts || 2 != len(clockInstance.durationList) || rateRefreshRetryBackoff != clockInstance.durationList[0] {
+        t.Fatalf("expected the two backoffs between three attempts asked of the injected clock, got %d attempts and %v", attempts, clockInstance.durationList)
     }
 }

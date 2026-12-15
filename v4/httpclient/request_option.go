@@ -165,7 +165,8 @@ func resolveRequestOptions(options RequestOptions, positionalJson any, hasPositi
         resolved.json = true
     }
 
-    if true == hasPositionalJson {
+    /* an untyped nil is no body, so no json type is written over zero bytes */
+    if true == hasPositionalJson && nil != positionalJson {
         resolved.body = positionalJson
         resolved.json = true
     }

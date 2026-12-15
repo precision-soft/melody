@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -89,7 +90,7 @@ func (instance *defaultLogger) formatContext(context loggingcontract.Context) st
 
     pairs := make([]string, 0, len(context))
     for _, key := range keys {
-        pairs = append(pairs, key+"="+renderTextValue(context[key]))
+        pairs = append(pairs, key+"="+textvalue.Render(context[key]))
     }
 
     return fmt.Sprintf("{%s}", strings.Join(pairs, " "))

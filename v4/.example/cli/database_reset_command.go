@@ -5,6 +5,7 @@ import (
     "fmt"
     "io"
     "os"
+    "strings"
 
     "github.com/go-sql-driver/mysql"
     melodyaudit "github.com/precision-soft/melody/integrations/bunorm/v4/audit"
@@ -29,12 +30,10 @@ const (
     DatabaseResetFlagConfirmEnvironment = "confirm-environment"
 )
 
-/* DatabaseResetCommand brings the example's databases back to a fresh volume's state. */
 type DatabaseResetCommand struct {
     environment string
 }
 
-/* NewDatabaseResetCommand takes the running environment: outside development a forced reset also names it through --confirm-environment. */
 func NewDatabaseResetCommand(environment string) *DatabaseResetCommand {
     return &DatabaseResetCommand{environment: environment}
 }
@@ -47,7 +46,6 @@ func (instance *DatabaseResetCommand) Description() string {
     return "drops this example's schema, applies it again and reseeds it (requires --force)"
 }
 
-/* Flags declares --force because the command destroys every row this example holds. Without it the command says what it would do and exits zero, which is what makes a mistyped invocation harmless. */
 func (instance *DatabaseResetCommand) Flags() []melodyclicontract.Flag {
     return []melodyclicontract.Flag{
         &melodyclicontract.BoolFlag{
@@ -70,7 +68,6 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         return resolveErr
     }
 
-    /* resolved before the plan is printed, since the plan names the archive's tables */
     archiveStorage, archiveResolveErr := melodyruntime.FromRuntime[*persistence.ArchiveStorage](
         runtimeInstance,
         persistence.ServiceArchiveStorage,
@@ -79,7 +76,6 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         return archiveResolveErr
     }
 
-    /* registered in every environment so the command surface is stable; refused only when neither database is wired */
     if false == storage.IsPersistent() && false == archiveStorage.IsPersistent() {
         return exception.NewError(
             "the example has no database configured, so there is nothing to reset",
@@ -88,13 +84,11 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         )
     }
 
-    /* the output is the list of what is about to be destroyed, so a nil writer prints to stdout */
     writer := commandContext.Writer
     if nil == writer {
         writer = os.Stdout
     }
 
-    /* the token store's namespace on redis is resolved before the plan is printed, because the plan says whether the device tokens of the removed accounts are released or stay in a server's own memory */
     tokenNamespace := examplesecurity.TokenNamespaceFromResolver(runtimeInstance.Context(), runtimeInstance.Scope())
 
     printDatabaseResetPlan(writer, storage, archiveStorage, tokenNamespace)
@@ -136,70 +130,57 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         }
     }()
 
-    /* the runtime's context, not a background one: the drops run under the same signal every other command of this application honours, so an operator's interrupt is not the one thing a reset ignores */
     ctx := runtimeInstance.Context()
 
     /* the catalogue is reset whole before the archive, so an archive refusal cannot leave an empty catalogue behind */
     if true == storage.IsPersistent() {
-        /* the pictures go under the migration lock and before the rows that name them, so a store that refuses leaves the catalogue untouched and a reset refused at the lock deletes no picture */
-        picturesDeleted := false
-        pictureCount := 0
-        var pictureErr error
-        resetErr := migration.ResetWith(ctx, storage.Database(), func() error {
-            pictureCount, pictureErr = deleteProductPictures(runtimeInstance, storage)
-            picturesDeleted = nil == pictureErr
+        /* keys read before the drop, pictures deleted after: a failure in between leaves orphan pictures, never a product naming a deleted one */
+        pictureKeyList := []string{}
+        var pictureListErr error
+        var lockedStepErr error
+        resetErr := migration.ResetWith(ctx, storage.Database(), migration.ResetSteps{
+            BeforeDrop: func() error {
+                pictureKeyList, pictureListErr = productPictureKeyList(runtimeInstance, storage)
 
-            return pictureErr
+                return pictureListErr
+            },
+            /* before the marker and the lock go, so a process booting meanwhile waits instead of seeding rows this reset deletes */
+            AfterMigrate: func() error {
+                fmt.Fprintln(writer, "catalogue reset: the schema was dropped and recreated on "+databaseLocationLabel(storage.Location()))
+
+                lockedStepErr = instance.refillCatalogue(runtimeInstance, storage, tokenNamespace, writer)
+
+                return lockedStepErr
+            },
         })
-        if nil != pictureErr {
-            /* the reset's error carries the picture failure and a failed lock release joined to it */
-            return databaseResetStepFailure("deleting the products' pictures from the object store", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
+        if nil != pictureListErr {
+            return databaseResetStepFailure("listing the products' pictures", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
         }
 
-        if true == picturesDeleted {
-            fmt.Fprintf(writer, "catalogue reset: %d product pictures were deleted from the object store\n", pictureCount)
+        if nil != lockedStepErr {
+            printPicturesLeft(writer, pictureKeyList)
+
+            return resetErr
         }
 
         if nil != resetErr {
+            printPicturesLeft(writer, pictureKeyList)
+
             return databaseResetStepFailure("dropping and recreating the schema", "catalogue", databaseLocationLabel(storage.Location()), resetErr)
         }
 
-        fmt.Fprintln(writer, "catalogue reset: the schema was dropped and recreated on "+databaseLocationLabel(storage.Location()))
+        deletedCount, pictureErr := deleteProductPictures(runtimeInstance, pictureKeyList)
+        if nil != pictureErr {
+            printPicturesLeft(writer, pictureKeyList[deletedCount:])
 
-        /* the reseed hands the account identifiers out again, so their tokens go before anything can fail */
-        if nil != tokenNamespace {
-            released, releaseErr := tokenNamespace.Clear(runtimeInstance)
-            if nil != releaseErr {
-                return databaseResetStepFailure("releasing the device tokens of the removed accounts", "catalogue", databaseLocationLabel(storage.Location()), releaseErr)
-            }
-
-            fmt.Fprintf(writer, "catalogue reset: the token store released %d keys, every device token and revocation generation of the removed accounts, so a bearer token minted before the reset is refused under the incarnation a later read creates\n", released)
+            return exception.NewError(
+                "database reset: deleting the products' pictures from the object store did not complete; the catalogue was reset, so the pictures left name no product, and the archive was not touched",
+                exceptioncontract.Context{"step": "deleting the products' pictures", "deletedCount": deletedCount, "leftCount": len(pictureKeyList) - deletedCount},
+                pictureErr,
+            )
         }
 
-        if trailErr := clearAuditTrail(runtimeInstance, storage); nil != trailErr {
-            return databaseResetStepFailure("emptying the audit trail", "catalogue", databaseLocationLabel(storage.Location()), trailErr)
-        }
-
-        fmt.Fprintln(writer, "catalogue reset: the audit trail was emptied")
-
-        if outboxErr := clearOutbox(runtimeInstance, storage); nil != outboxErr {
-            return databaseResetStepFailure("emptying the outbox", "catalogue", databaseLocationLabel(storage.Location()), outboxErr)
-        }
-
-        fmt.Fprintln(writer, "catalogue reset: the outbox was emptied")
-
-        /* one audited operation, so the trail names the console run as the reseed's actor */
-        actor := service.ActorFromRuntime(runtimeInstance)
-        seedCtx, _, transactionErr := melodyaudit.BeginTransaction(persistence.WithActor(ctx, actor), storage.Database(), melodyaudit.TransactionOptions{Actor: actor, Extras: map[string]any{"command": instance.Name()}})
-        if nil != transactionErr {
-            return databaseResetStepFailure("opening the audit transaction of the reseed", "catalogue", databaseLocationLabel(storage.Location()), transactionErr)
-        }
-
-        if seedErr := repository.SeedAll(melodyruntime.WithContext(runtimeInstance, seedCtx)); nil != seedErr {
-            return databaseResetStepFailure("reseeding the nomenclature", "catalogue", databaseLocationLabel(storage.Location()), seedErr)
-        }
-
-        fmt.Fprintln(writer, "catalogue reset: the nomenclature was reseeded")
+        fmt.Fprintf(writer, "catalogue reset: %d product pictures were deleted from the object store\n", deletedCount)
 
         /* cleared before the archive, so a refused archive leaves no removed account authenticating from the cache */
         if clearErr := clearTheCache(); nil != clearErr {
@@ -211,7 +192,6 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         }
     }
 
-    /* skipped, not refused, when no archive is wired */
     if true == archiveStorage.IsPersistent() {
         if archiveResetErr := migration.ResetArchive(ctx, archiveStorage.Database()); nil != archiveResetErr {
             return databaseResetStepFailure("dropping and recreating the reading archive", "archive", databaseLocationLabel(archiveStorage.Location()), archiveResetErr)
@@ -220,7 +200,6 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
         fmt.Fprintln(writer, "archive reset: the reading archive was dropped and recreated on "+databaseLocationLabel(archiveStorage.Location()))
     }
 
-    /* cleared without a catalogue too, so a reset leaves the same state whichever halves are wired */
     if false == storage.IsPersistent() {
         if clearErr := clearTheCache(); nil != clearErr {
             return clearErr
@@ -230,7 +209,46 @@ func (instance *DatabaseResetCommand) Run(runtimeInstance melodycontainercontrac
     return nil
 }
 
-/* the cli engine echoes the message alone, so it names the step and the database */
+func (instance *DatabaseResetCommand) refillCatalogue(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage, tokenNamespace *examplesecurity.TokenNamespace, writer io.Writer) error {
+    location := databaseLocationLabel(storage.Location())
+
+    /* the reseed hands the account identifiers out again, so their tokens go before anything can fail */
+    if nil != tokenNamespace {
+        released, releaseErr := tokenNamespace.Clear(runtimeInstance)
+        if nil != releaseErr {
+            return databaseResetStepFailure("releasing the device tokens of the removed accounts", "catalogue", location, releaseErr)
+        }
+
+        fmt.Fprintf(writer, "catalogue reset: the token store released %d keys, every device token and revocation generation of the removed accounts, so a bearer token minted before the reset is refused under the incarnation a later read creates\n", released)
+    }
+
+    if trailErr := clearAuditTrail(runtimeInstance, storage); nil != trailErr {
+        return databaseResetStepFailure("emptying the audit trail", "catalogue", location, trailErr)
+    }
+
+    fmt.Fprintln(writer, "catalogue reset: the audit trail was emptied")
+
+    if outboxErr := clearOutbox(runtimeInstance, storage); nil != outboxErr {
+        return databaseResetStepFailure("emptying the outbox", "catalogue", location, outboxErr)
+    }
+
+    fmt.Fprintln(writer, "catalogue reset: the outbox was emptied")
+
+    actor := service.ActorFromRuntime(runtimeInstance)
+    seedCtx, _, transactionErr := melodyaudit.BeginTransaction(persistence.WithActor(runtimeInstance.Context(), actor), storage.Database(), melodyaudit.TransactionOptions{Actor: actor, Extras: map[string]any{"command": instance.Name()}})
+    if nil != transactionErr {
+        return databaseResetStepFailure("opening the audit transaction of the reseed", "catalogue", location, transactionErr)
+    }
+
+    if seedErr := repository.SeedAll(melodyruntime.WithContext(runtimeInstance, seedCtx)); nil != seedErr {
+        return databaseResetStepFailure("reseeding the nomenclature", "catalogue", location, seedErr)
+    }
+
+    fmt.Fprintln(writer, "catalogue reset: the nomenclature was reseeded")
+
+    return nil
+}
+
 func databaseResetStepFailure(step string, database string, location string, cause error) error {
     return exception.NewError(
         "database reset: "+step+" did not complete on the "+database+" database at "+location,
@@ -239,7 +257,6 @@ func databaseResetStepFailure(step string, database string, location string, cau
     )
 }
 
-/* a list, so a test reads what the reset says it will destroy without capturing a stream */
 func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStorage *persistence.ArchiveStorage, tokenNamespace *examplesecurity.TokenNamespace) []string {
     lineList := []string{"example:db:reset would drop and recreate:"}
 
@@ -258,7 +275,6 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
             "  - the product pictures the products name, in the object store under product/",
         )
 
-        /* a console command cannot reach a server's own memory, so the plan says those tokens stay */
         if nil != tokenNamespace {
             lineList = append(lineList, "  - every device token and revocation generation of the token store on the shared redis, since the accounts they name are removed; a bearer token minted before the reset is refused afterwards")
         } else {
@@ -268,7 +284,6 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
         lineList = append(lineList, "  and then reseed the nomenclature and clear the cache, the welcome email store and the product view store")
     }
 
-    /* read from the archive set's own list so a new table cannot be left out, and named only when this environment wires an archive */
     if true == archiveStorage.IsPersistent() {
         lineList = append(lineList, "on the archive database at "+databaseLocationLabel(archiveStorage.Location())+":")
 
@@ -277,7 +292,6 @@ func databaseResetPlanLineList(storage *persistence.CatalogStorage, archiveStora
         }
     }
 
-    /* without a catalogue half the plan names the clear on its own line */
     if false == storage.IsPersistent() {
         lineList = append(lineList, "and then clear the cache, the welcome email store and the product view store")
     }
@@ -311,7 +325,6 @@ func printDatabaseResetPlan(writer io.Writer, storage *persistence.CatalogStorag
     }
 }
 
-/* clearAuditTrail deletes rows rather than dropping tables, since the schema is the registry's. */
 func clearAuditTrail(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) error {
     if schemaErr := storage.EnsureAuditSchema(runtimeInstance); nil != schemaErr {
         return schemaErr
@@ -326,7 +339,6 @@ func clearAuditTrail(runtimeInstance melodycontainercontract.Runtime, storage *p
     return nil
 }
 
-/* clearOutbox empties the outbox table the store's boot creates; a table the boot never created holds nothing to deliver */
 func clearOutbox(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) error {
     _, execErr := storage.Database().ExecContext(runtimeInstance.Context(), "DELETE FROM `"+outbox.DefaultTableName+"`")
 
@@ -338,16 +350,15 @@ func clearOutbox(runtimeInstance melodycontainercontract.Runtime, storage *persi
     return execErr
 }
 
-/* deleteProductPictures deletes from the object store every picture a product names and answers how many; a product table the schema never created names none */
-func deleteProductPictures(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) (int, error) {
+func productPictureKeyList(runtimeInstance melodycontainercontract.Runtime, storage *persistence.CatalogStorage) ([]string, error) {
     rows, queryErr := storage.Database().QueryContext(runtimeInstance.Context(), "SELECT `picture_key` FROM `"+migration.ProductTableName+"` WHERE `picture_key` IS NOT NULL")
 
     var mysqlErr *mysql.MySQLError
     if true == errors.As(queryErr, &mysqlErr) && mysqlTableMissingErrorNumber == mysqlErr.Number {
-        return 0, nil
+        return []string{}, nil
     }
     if nil != queryErr {
-        return 0, queryErr
+        return nil, queryErr
     }
     defer rows.Close()
 
@@ -355,15 +366,27 @@ func deleteProductPictures(runtimeInstance melodycontainercontract.Runtime, stor
     for rows.Next() {
         pictureKey := ""
         if scanErr := rows.Scan(&pictureKey); nil != scanErr {
-            return 0, scanErr
+            return nil, scanErr
         }
 
         pictureKeyList = append(pictureKeyList, pictureKey)
     }
     if rowsErr := rows.Err(); nil != rowsErr {
-        return 0, rowsErr
+        return nil, rowsErr
     }
 
+    return pictureKeyList, nil
+}
+
+func printPicturesLeft(writer io.Writer, pictureKeyList []string) {
+    if 0 == len(pictureKeyList) {
+        return
+    }
+
+    fmt.Fprintln(writer, "catalogue reset: these product pictures were not deleted from the object store, and a catalogue the drop reached names none of them: "+strings.Join(pictureKeyList, ", "))
+}
+
+func deleteProductPictures(runtimeInstance melodycontainercontract.Runtime, pictureKeyList []string) (int, error) {
     if 0 == len(pictureKeyList) {
         return 0, nil
     }
@@ -373,17 +396,16 @@ func deleteProductPictures(runtimeInstance melodycontainercontract.Runtime, stor
         return 0, resolveErr
     }
 
-    for _, pictureKey := range pictureKeyList {
+    for index, pictureKey := range pictureKeyList {
         deleteErr := pictureStorage.Delete(pictureKey, melodystoragecontract.DeleteOptions{})
         if nil != deleteErr && false == exception.ChainIs(deleteErr, melodystoragecontract.ErrObjectNotFound) {
-            return 0, deleteErr
+            return index, deleteErr
         }
     }
 
     return len(pictureKeyList), nil
 }
 
-/* mysqlTableMissingErrorNumber is ER_NO_SUCH_TABLE */
 const mysqlTableMissingErrorNumber = 1146
 
 var _ melodyclicontract.Command = (*DatabaseResetCommand)(nil)

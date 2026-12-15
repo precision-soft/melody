@@ -1818,6 +1818,44 @@ func TestLeaderGate_StopsRenewingPastTheStopRenewalLimit(t *testing.T) {
     }
 }
 
+func TestLeaderGate_StopsRenewingAtTheStopRenewalLimitNotAtTheNextRenewalTick(t *testing.T) {
+    runContext, cancel := context.WithCancel(context.Background())
+    runtimeInstance, logger := runtimeWithRecordingLogger(runContext)
+
+    const stopRenewalLimit = 2200 * time.Millisecond
+    const observationLimit = 4500 * time.Millisecond
+
+    var elapsed atomic.Int64
+    config := fastGateConfig(bound.Of(8 * time.Second))
+    config.RefreshInterval = bound.Of(2 * time.Second)
+    config.StopRenewalLimit = bound.Of(stopRenewalLimit)
+    config.OnElected = func(termRuntime containercontract.Runtime) {
+        stoppedAt := time.Now()
+        cancel()
+
+        for observationLimit > time.Since(stoppedAt) {
+            if true == logger.hasMessageContaining("stop renewal limit") {
+                elapsed.Store(int64(time.Since(stoppedAt)))
+                return
+            }
+
+            time.Sleep(10 * time.Millisecond)
+        }
+    }
+
+    NewLeaderGate(NewInMemoryLocker(InMemoryLockerConfig{}), "worker:limit-arm", config).Run(runtimeInstance)
+
+    ended := time.Duration(elapsed.Load())
+    if 0 == ended {
+        t.Fatalf("expected the stop renewal limit record within %s of the stop, none was written", observationLimit)
+    }
+
+    /* the limit falls at 2.2s after the stop, the next renewal tick at about 4s: the midpoint parts them with 900ms either side */
+    if stopRenewalLimit > ended || 3100*time.Millisecond < ended {
+        t.Fatalf("expected the renewal ended at the %s limit, before the next tick, it ended %s after the stop", stopRenewalLimit, ended)
+    }
+}
+
 func TestNewLeaderGate_RefusesAStopRenewalLimitBelowTheRefreshInterval(t *testing.T) {
     config := fastGateConfig(bound.Of(time.Second))
     config.RefreshInterval = bound.Of(200 * time.Millisecond)

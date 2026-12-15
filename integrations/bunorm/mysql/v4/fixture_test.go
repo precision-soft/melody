@@ -5,7 +5,9 @@ import (
     "database/sql"
     "database/sql/driver"
     "errors"
+    "encoding/binary"
     "io"
+    "net"
     "strings"
     "sync"
     "testing"
@@ -245,4 +247,60 @@ func newLockRuntime() containercontract.Runtime {
 
 func newMysqlDatabase() *bun.DB {
     return bun.NewDB(sql.OpenDB(fakeConnector{}), mysqldialect.New())
+}
+
+func newLockRuntimeWithContext(ctx context.Context) containercontract.Runtime {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    return melodyruntime.NewRun(ctx, serviceContainer.NewScope())
+}
+
+type fakeConnector struct{}
+
+func (instance fakeConnector) Connect(context.Context) (driver.Conn, error) {
+    return nil, errors.New("fake connector never connects")
+}
+
+func (instance fakeConnector) Driver() driver.Driver {
+    return fakeDriver{}
+}
+
+type cyclicChainError struct {
+    next error
+}
+
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
+}
+
+func listenAsAServerAtItsConnectionCap(t *testing.T, number uint16, message string) string {
+    t.Helper()
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    t.Cleanup(func() { _ = listener.Close() })
+
+    payload := []byte{0xff, 0, 0}
+    binary.LittleEndian.PutUint16(payload[1:], number)
+    payload = append(payload, []byte("#08004"+message)...)
+    packet := append([]byte{byte(len(payload)), byte(len(payload) >> 8), byte(len(payload) >> 16), 0}, payload...)
+
+    go func() {
+        for {
+            accepted, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+
+            _, _ = accepted.Write(packet)
+            _ = accepted.Close()
+        }
+    }()
+
+    return listener.Addr().String()
 }

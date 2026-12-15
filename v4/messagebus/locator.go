@@ -59,6 +59,10 @@ func RegisterHandler[T any](
     locator *HandlerLocator,
     handle func(runtimeInstance containercontract.Runtime, message T, envelope messagebuscontract.Envelope) error,
 ) {
+    if nil == locator {
+        exception.Panic(exception.NewError("message handler locator is nil; build it with NewHandlerLocator", map[string]any{"messageType": reflect.TypeOf((*T)(nil)).Elem().String()}, nil))
+    }
+
     if nil == handle {
         exception.Panic(exception.NewError("message handler function is nil", map[string]any{"messageType": reflect.TypeOf((*T)(nil)).Elem().String()}, nil))
     }

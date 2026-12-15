@@ -16,13 +16,12 @@ type HealthPayload struct {
     Time    string `json:"time"`
 }
 
-/* HealthHandler answers the liveness probe with the version of the build that serves it, so a supervisor or a rollout reads which build answers without a shell on the host */
 func HealthHandler(applicationVersion string) melodyhttpcontract.Handler {
     return func(runtimeInstance melodycontainercontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
         payload := HealthPayload{
             Status:  "ok",
             Version: applicationVersion,
-            Time:    melodyclock.ClockMustFromRuntime(runtimeInstance).Now().Format(time.RFC3339),
+            Time:    melodyclock.ClockMustFromRuntime(runtimeInstance).Now().UTC().Format(time.RFC3339),
         }
 
         return presenter.ApiSuccess(runtimeInstance, request, nethttp.StatusOK, payload), nil

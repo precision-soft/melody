@@ -253,6 +253,7 @@ const (
     patternDefectNestedTooDeep       = "a select or plural is nested deeper than 32 levels"
     patternDefectUnclosedQuote       = "an apostrophe before # in a plural block must be '#' or ''#"
     patternDefectRepeatedKeyword     = "a selector keyword appears twice in one select or plural"
+    patternDefectUnknownPluralKeyword = "a plural keyword is neither a plural category (zero, one, two, few, many, other) nor =N with N written as the number renders"
 )
 
 type patternDefect struct {
@@ -316,15 +317,32 @@ func findArgumentDefect(inner []rune, openOffset int, depth int, inPlural bool) 
 
     switch strings.TrimSpace(string(argType)) {
     case "plural":
-        return findSelectorDefect(style, styleOffset, openOffset, depth, true)
+        return findSelectorDefect(style, styleOffset, openOffset, depth, true, true)
     case "select":
-        return findSelectorDefect(style, styleOffset, openOffset, depth, inPlural)
+        return findSelectorDefect(style, styleOffset, openOffset, depth, inPlural, false)
     default:
         return nil
     }
 }
 
-func findSelectorDefect(style []rune, base int, argumentOffset int, depth int, inPlural bool) *patternDefect {
+/* isPluralKeyword answers a CLDR plural category, or =N whose N is the text # writes for that number, the only text an exact block is matched against */
+func isPluralKeyword(keyword string) bool {
+    switch keyword {
+    case "zero", "one", "two", "few", "many", "other":
+        return true
+    }
+
+    exact, isExact := strings.CutPrefix(keyword, "=")
+    if false == isExact {
+        return false
+    }
+
+    number, isNumber := toFloat(exact)
+
+    return true == isNumber && exact == formatPoundValue(exact, number)
+}
+
+func findSelectorDefect(style []rune, base int, argumentOffset int, depth int, inPlural bool, isPlural bool) *patternDefect {
     if depth+1 > maxInterpolationDepth {
         return &patternDefect{offset: argumentOffset, reason: patternDefectNestedTooDeep}
     }
@@ -369,6 +387,11 @@ func findSelectorDefect(style []rune, base int, argumentOffset int, depth int, i
 
         if _, repeated := seenKeywords[keyword]; true == repeated {
             return &patternDefect{offset: base + keywordStart, reason: patternDefectRepeatedKeyword}
+        }
+
+        /* a block no number can select would never render */
+        if true == isPlural && false == isPluralKeyword(keyword) {
+            return &patternDefect{offset: base + keywordStart, reason: patternDefectUnknownPluralKeyword}
         }
         seenKeywords[keyword] = struct{}{}
 
@@ -448,7 +471,8 @@ func formatPoundValue(raw any, number float64) string {
     case uint64:
         return strconv.FormatUint(typed, 10)
     case json.Number:
-        return typed.String()
+        /* the digits json.Decoder kept are read as the string door reads them */
+        return formatPoundValue(string(typed), number)
     case string:
         /* past 2^53 the integer's own digits, which the float would round, written without a plus sign or leading zeros; a fraction is written from the float */
         if canonical, isInteger := canonicalIntegerText(strings.TrimSpace(typed)); maxExactInteger <= math.Abs(number) && true == isInteger {
@@ -539,11 +563,8 @@ func toFloat(value any) (float64, bool) {
     case float64:
         return finiteNumber(typed)
     case json.Number:
-        parsed, parseErr := typed.Float64()
-        if nil != parseErr {
-            return 0, false
-        }
-        return finiteNumber(parsed)
+        /* the decimal grammar of the string door, so "1e3" and "0x10" stay text whichever door hands them */
+        return toFloat(string(typed))
     case string:
         /* the decimal grammar of the other numeric doors: "Inf", "NaN", "0x10" and "1e3" are text, not numbers */
         parsed, _, parseErr := internal.Float64(typed, "plural")

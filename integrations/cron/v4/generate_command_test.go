@@ -6,11 +6,13 @@ import (
     "encoding/json"
     "errors"
     "os"
+    "os/user"
     "path/filepath"
     "strings"
     "testing"
     "time"
 
+    melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
     melodyconfig "github.com/precision-soft/melody/v4/config"
@@ -2267,10 +2269,183 @@ func TestGenerateCommand_LogsDirectoryCheckDisabledReachesTheRun(t *testing.T) {
     }
 }
 
+func TestGenerateCommand_LogsDirectoryCheckDisabledReachesTheSubdirectoryJudgement(t *testing.T) {
+    withLogDirectoryOwnership(t, 0, knownAccount)
+
+    previousGroups := logDirectoryGroupIds
+    t.Cleanup(func() { logDirectoryGroupIds = previousGroups })
+    logDirectoryGroupIds = func(*user.User) ([]string, error) { return []string{}, nil }
+
+    directory := t.TempDir()
+    logsDirectory := filepath.Join(directory, "logs")
+    if mkdirErr := os.MkdirAll(filepath.Join(logsDirectory, "shared"), 0o750); nil != mkdirErr {
+        t.Fatalf("mkdir: %v", mkdirErr)
+    }
+
+    if chmodErr := os.Chmod(logsDirectory, 0o777); nil != chmodErr {
+        t.Fatalf("chmod: %v", chmodErr)
+    }
+
+    if chmodErr := os.Chmod(filepath.Join(logsDirectory, "shared"), 0o750); nil != chmodErr {
+        t.Fatalf("chmod: %v", chmodErr)
+    }
+
+    configuration := buildConfigurationFromFakeCommands([]clicontract.Command{newFakeCommandWithConfig("reports:daily", EntryConfig{Schedule: &Schedule{Minute: "0"}, User: "uma", LogFileName: "shared/daily.log"})})
+    arguments := []string{"--out=" + filepath.Join(directory, "app.crontab"), "--logs-directory=" + logsDirectory, "--user=deploy", "--binary=/usr/local/bin/app"}
+
+    if _, runErr := dispatchGenerateCommand(newGenerateCommand(configuration, nil, defaultResolvedGenerator()), nil, arguments); false == errors.Is(runErr, ErrLogsDirectoryNotWritable) {
+        t.Fatalf("expected the judgement to refuse the subdirectory the user cannot write, got %v", runErr)
+    }
+
+    generator, _ := resolveGeneratorConfig(GeneratorConfig{LogsDirectoryCheckDisabled: true})
+    if _, runErr := dispatchGenerateCommand(newGenerateCommand(configuration, nil, generator), nil, arguments); nil != runErr {
+        t.Fatalf("expected the door to skip the subdirectory judgement, got %v", runErr)
+    }
+}
+
 func TestErrorDetailsOf_ReturnsOnACyclicChain(t *testing.T) {
     assertReturnsOnACyclicChain(t, func() {
         if details := errorDetailsOf(newCyclicChainError()); 0 != len(details) {
             t.Errorf("expected no details from a chain carrying no context, got: %v", details)
         }
     })
+}
+
+func TestRun_TheHeartbeatOptInWithoutALogsDirectoryIsRefused(t *testing.T) {
+    tempDir := t.TempDir()
+    commands := []clicontract.Command{newFakeCommandWithConfig("backup:run", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "2"}, LogDisabled: true})}
+
+    _, runErr := runGenerateCommandWithConfiguration(
+        t,
+        commands,
+        []string{"--out", filepath.Join(tempDir, "crontab"), "--binary", "/usr/local/bin/fakeapp", "--user", "apache"},
+        newStubConfiguration(map[string]string{ParameterHeartbeatEnabled: "true"}),
+    )
+    if false == errors.Is(runErr, ErrHeartbeatPathUnresolved) || false == strings.Contains(runErr.Error(), ParameterHeartbeatEnabled) {
+        t.Fatalf("expected the opt-in without a logs directory nor a heartbeat path refused naming the parameter, got %v", runErr)
+    }
+
+    if _, statErr := os.Stat(filepath.Join(tempDir, "crontab")); false == errors.Is(statErr, os.ErrNotExist) {
+        t.Fatalf("expected nothing written, got %v", statErr)
+    }
+}
+
+func TestRun_AHeartbeatDestinationWithoutAHeartbeatIsReportedIgnored(t *testing.T) {
+    tempDir := t.TempDir()
+    commands := []clicontract.Command{newFakeCommandWithConfig("backup:run", EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "2"}, LogDisabled: true})}
+
+    stdout, runErr := runGenerateCommandWithConfiguration(
+        t,
+        commands,
+        []string{"--out", filepath.Join(tempDir, "crontab"), "--binary", "/usr/local/bin/fakeapp", "--user", "apache", "--heartbeat-destination", "default"},
+        newStubConfiguration(nil),
+    )
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if false == strings.Contains(stdout, "heartbeat destinations are set but no heartbeat is configured") {
+        t.Fatalf("expected the ignored heartbeat destination reported, got %q", stdout)
+    }
+}
+
+func dispatchGenerateCommandThroughItsRun(t *testing.T, generateCommand *GenerateCommand, configuration configcontract.Configuration, arguments []string) (string, error) {
+    t.Helper()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    if nil != configuration {
+        serviceContainer.MustRegister(
+            melodyconfig.ServiceConfig,
+            func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+                return configuration, nil
+            },
+            container.RegisterOptions{},
+        )
+    }
+
+    var stdout bytes.Buffer
+    runErr := melodycli.DispatchCommand(
+        context.Background(),
+        generateCommand,
+        runtime.NewRun(context.Background(), serviceContainer.NewScope()),
+        append([]string{generateCommand.Name()}, arguments...),
+        &stdout,
+        melodycli.DispatchOptions{},
+    )
+
+    return stdout.String(), runErr
+}
+
+func TestGenerateCommand_RunRefusesARuntimeWithoutAConfiguration(t *testing.T) {
+    _, runErr := dispatchGenerateCommandThroughItsRun(t, newGenerateCommand(NewConfiguration(), nil, defaultResolvedGenerator()), nil, []string{"--out=" + filepath.Join(t.TempDir(), "app.crontab")})
+    if nil == runErr || false == strings.Contains(runErr.Error(), "could not resolve the configuration service") {
+        t.Fatalf("expected the missing configuration service named, got %v", runErr)
+    }
+}
+
+func TestGenerateCommand_RunReportsNothingToWriteInTheJsonDocument(t *testing.T) {
+    directory := t.TempDir()
+    stdout, runErr := dispatchGenerateCommandThroughItsRun(t, newGenerateCommand(NewConfiguration(), nil, defaultResolvedGenerator()), newStubConfiguration(nil), []string{"--out=" + filepath.Join(directory, "app.crontab"), "--format=json"})
+    if nil != runErr {
+        t.Fatalf("run: %v", runErr)
+    }
+
+    if false == strings.Contains(stdout, NothingToWriteWarningCode) || false == strings.Contains(stdout, "nothing to write") {
+        t.Fatalf("expected the json document to carry %s, got %q", NothingToWriteWarningCode, stdout)
+    }
+}
+
+type refusingTemplate struct {
+    refusedCommand string
+}
+
+func (instance *refusingTemplate) Name() string {
+    return "refusing-cron"
+}
+
+func (instance *refusingTemplate) Render(entries []Entry, options RenderOptions) (string, error) {
+    for _, entry := range entries {
+        if instance.refusedCommand == entry.Name {
+            return "", errors.New("the template refuses this destination")
+        }
+    }
+
+    return "rendered\n", nil
+}
+
+func (instance *refusingTemplate) OwnershipMarker(applicationName string) string {
+    return ""
+}
+
+func (instance *refusingTemplate) RendersUserColumn() bool {
+    return true
+}
+
+func TestRun_ADestinationRefusedAtRenderLeavesEveryDestinationAsItWas(t *testing.T) {
+    tempDir := t.TempDir()
+    firstDestination := filepath.Join(tempDir, "a.crontab")
+    if writeErr := os.WriteFile(firstDestination, []byte("previous\n"), 0o644); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    commands := []clicontract.Command{
+        newFakeCommandWithConfig("a:job", EntryConfig{Schedule: &Schedule{Minute: "0"}, LogDisabled: true, DestinationFile: firstDestination}),
+        newFakeCommandWithConfig("b:job", EntryConfig{Schedule: &Schedule{Minute: "0"}, LogDisabled: true, DestinationFile: filepath.Join(tempDir, "b.crontab")}),
+    }
+
+    _, runErr := runGenerateCommandWithRegistrar(
+        t,
+        commands,
+        []string{"--out", filepath.Join(tempDir, "default.crontab"), "--binary", "/usr/local/bin/fakeapp", "--user", "deploy", "--template", "refusing-cron"},
+        func(command *GenerateCommand) {
+            command.installTemplate(&refusingTemplate{refusedCommand: "b:job"})
+        },
+    )
+    if nil == runErr {
+        t.Fatalf("expected the refused render to fail the run")
+    }
+
+    if body, _ := os.ReadFile(firstDestination); "previous\n" != string(body) {
+        t.Fatalf("expected the earlier destination left as it was, got %q", string(body))
+    }
 }

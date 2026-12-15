@@ -34,7 +34,7 @@ func (instance *fakeAmqpBroker) Version() string {
     return "4.1.0"
 }
 
-func (instance *fakeAmqpBroker) QueueDepth(queue string) (int, bool, error) {
+func (instance *fakeAmqpBroker) QueueDepth(runtimeInstance melodycontainercontract.Runtime, queue string, timeout time.Duration) (int, bool, error) {
     depth, exists := instance.depths[queue]
 
     return depth, exists, nil
@@ -340,5 +340,89 @@ func TestAmqpCheckCommand_WithoutADsnSaysSoAndExitsZero(t *testing.T) {
 
     if false == strings.Contains(output, "no AMQP_DSN") {
         t.Errorf("expected the report to say no dsn is configured, got %q", output)
+    }
+}
+
+type stalledPassiveChannel struct {
+    released chan struct{}
+}
+
+func (instance *stalledPassiveChannel) QueueDeclarePassive(name string, durable bool, autoDelete bool, exclusive bool, noWait bool, arguments amqp091.Table) (amqp091.Queue, error) {
+    <-instance.released
+
+    return amqp091.Queue{}, amqp091.ErrClosed
+}
+
+func (instance *stalledPassiveChannel) Close() error {
+    return nil
+}
+
+func TestAmqpCheckCommand_AStalledBrokerEndsWithTheRuntimeAndWithinItsTimeout(t *testing.T) {
+    for name, stallOpen := range map[string]bool{"a stalled passive declare": false, "a stalled channel open": true} {
+        released := make(chan struct{})
+        command := newAmqpCheckCommand("amqp://guest:guest@rabbitmq:5672/", []string{"welcome_email"}, func(melodycontainercontract.Runtime) (amqpBroker, error) {
+            return newAmqpConnectionBroker(
+                amqp091.Table{"product": "RabbitMQ", "version": "4.1.0"},
+                func() (amqpPassiveChannel, error) {
+                    if true == stallOpen {
+                        <-released
+                    }
+
+                    return &stalledPassiveChannel{released: released}, nil
+                },
+                func(melodycontainercontract.Runtime) error {
+                    return nil
+                },
+            ), nil
+        })
+
+        ctx, cancel := context.WithCancel(context.Background())
+        time.AfterFunc(100*time.Millisecond, cancel)
+
+        finished := make(chan error, 1)
+        go func() {
+            finished <- command.Run(melodyruntime.WithContext(exampleTestRuntime(), ctx), &melodyclicontract.CommandContext{Writer: &bytes.Buffer{}})
+        }()
+
+        select {
+        case runErr := <-finished:
+            if nil == runErr || false == errors.Is(runErr, context.Canceled) {
+                t.Errorf("%s: expected the check ended by the cancelled runtime, got %v", name, runErr)
+            }
+        case <-time.After(3 * time.Second):
+            t.Errorf("%s: expected the check to end with its runtime, it still waits on the broker", name)
+        }
+
+        close(released)
+        cancel()
+    }
+}
+
+func TestAmqpConnectionBroker_AStalledInspectionEndsAtItsTimeout(t *testing.T) {
+    released := make(chan struct{})
+    t.Cleanup(func() { close(released) })
+
+    broker := newAmqpConnectionBroker(
+        amqp091.Table{},
+        func() (amqpPassiveChannel, error) {
+            return &stalledPassiveChannel{released: released}, nil
+        },
+        func(melodycontainercontract.Runtime) error {
+            return nil
+        },
+    )
+
+    startedAt := time.Now()
+    _, _, depthErr := broker.QueueDepth(exampleTestRuntime(), "welcome_email", 50*time.Millisecond)
+    if false == errors.Is(depthErr, context.DeadlineExceeded) || time.Second < time.Since(startedAt) || false == strings.Contains(depthErr.Error(), "did not answer the queue inspection in time") {
+        t.Fatalf("expected the inspection ended at its 50ms timeout, got %v after %s", depthErr, time.Since(startedAt))
+    }
+
+    if refusal := amqpCheckTimeout(99 * time.Millisecond); nil == refusal {
+        t.Fatalf("expected a timeout under the minimum refused")
+    }
+
+    if refusal := amqpCheckTimeout(amqpCheckMinimumTimeout); nil != refusal {
+        t.Fatalf("expected the minimum admitted, got %v", refusal)
     }
 }

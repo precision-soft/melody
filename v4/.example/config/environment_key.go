@@ -51,6 +51,8 @@ const (
     parameterPgsqlInsecure = "app.pgsql.insecure"
 
     parameterRedisAddress      = "app.redis.address"
+    parameterRedisUser         = "app.redis.user"
+    parameterRedisPassword     = "app.redis.password"
     parameterSessionFile       = "app.session.file"
     parameterSessionStorage    = "app.session.storage"
     parameterMetricsToken      = "app.metrics.token"
@@ -104,11 +106,9 @@ const (
     defaultProductViewsWindow       = 24 * time.Hour
     defaultCatalogueSeed            = "true"
 
-    /* the seed quotes against the euro; a deployment names another base only when it reseeds against another */
     defaultRatesBaseCurrency = "EUR"
 )
 
-/* a key with no default and no rule is an integration switch: absent or blank leaves its door unwired; a credential whose name the framework's secret name patterns match is marked by its name, so only the others are declared secret */
 func EnvironmentKeys() []configcontract.EnvironmentKey {
     return []configcontract.EnvironmentKey{
         exampleKey(environmentKeyHttpAddress, parameterHttpAddress, defaultHttpAddress, false, nameRule),
@@ -116,7 +116,6 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         exampleKey(environmentKeyCatalogTitle, parameterCatalogTitle, defaultCatalogTitle, false, nil),
         exampleKey(environmentKeyCronProductUser, parameterCronProductUser, defaultCronProductUser, false, nil),
         exampleKey(environmentKeyReportingRefreshInterval, parameterReportingRefreshInterval, defaultReportingRefreshInterval.String(), false, melodyconfig.LimitKeyRule(melodybound.Rule[time.Duration]{Default: defaultReportingRefreshInterval})),
-        /* a counter's ttl is at least a second, so a shorter window refuses the boot rather than every read */
         exampleKey(environmentKeyProductViewsWindow, parameterProductViewsWindow, defaultProductViewsWindow.String(), false, melodyconfig.LimitKeyRule(melodybound.Rule[time.Duration]{Default: defaultProductViewsWindow, Minimum: time.Second})),
         exampleKey(environmentKeyEventStreamRevisionInterval, parameterEventStreamRevisionInterval, defaultEventStreamRevisionInterval.String(), false, melodyconfig.LimitKeyRule(eventStreamRevisionIntervalRule)),
         exampleKey(environmentKeyTwoFactorPendingLifetime, parameterTwoFactorPendingLifetime, twofactor.DefaultPendingEnrollmentLifetime.String(), false, melodyconfig.LimitKeyRule(twoFactorPendingLifetimeRule)),
@@ -137,6 +136,8 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
         exampleKey(environmentKeyPgsqlInsecure, parameterPgsqlInsecure, "", false, switchRule),
 
         exampleKey(environmentKeyRedisAddress, parameterRedisAddress, "", false, nil),
+        exampleKey(environmentKeyRedisUser, parameterRedisUser, "", false, nil),
+        exampleKey(environmentKeyRedisPassword, parameterRedisPassword, "", false, nil),
         exampleKey(environmentKeySessionFile, parameterSessionFile, "", false, nil),
         exampleKey(environmentKeySessionStorage, parameterSessionStorage, sessionStorageMemory, false, melodyconfig.ChoiceKeyRule([]string{sessionStorageMemory, sessionStorageFile, sessionStorageRedis})),
         exampleKey(environmentKeyMetricsToken, parameterMetricsToken, "", false, nil),
@@ -184,7 +185,6 @@ func EnvironmentKeys() []configcontract.EnvironmentKey {
     }
 }
 
-/* a .env line that still sets MELODY_HTTP_ADDRESS refuses the boot */
 func ParameterOverrides() map[string]string {
     return map[string]string{
         melodyconfig.KernelHttpAddress: "%env(" + environmentKeyHttpAddress + ")%",
@@ -208,10 +208,8 @@ func exampleKey(
     }
 }
 
-/* switchRule admits what booleanSwitch reads: empty, "true" or "false", exactly */
 var switchRule = melodyconfig.ChoiceKeyRule([]string{"true", "false"})
 
-/* a rule that admits every text, so a blank line takes the declared default */
 var nameRule configcontract.EnvironmentKeyRule = nameKeyRule{}
 
 type nameKeyRule struct{}
@@ -224,7 +222,6 @@ func (instance nameKeyRule) Describe() string {
     return "name"
 }
 
-/* namespace is the application namespace every store family is handed, MELODY_NAMESPACE */
 func (instance *Module) namespace() string {
     return instance.configuration.Kernel().Namespace()
 }

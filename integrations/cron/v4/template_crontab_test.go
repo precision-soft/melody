@@ -312,6 +312,14 @@ func TestRenderEmitsHeartbeatCommandWhenProvided(t *testing.T) {
     }
 }
 
+func TestRenderRefusesAHeartbeatCommandNamingNoProgram(t *testing.T) {
+    for _, command := range [][]string{{""}, {"   "}, {"\t", "--ping"}} {
+        if _, err := Render(nil, RenderOptions{HeartbeatUser: "monitor", HeartbeatCommand: command}); false == errors.Is(err, ErrHeartbeatCommandEmpty) {
+            t.Fatalf("%q: expected a heartbeat command naming no program refused, got %v", command, err)
+        }
+    }
+}
+
 func TestRenderHeartbeatCommandTakesPrecedenceOverPath(t *testing.T) {
     content, err := Render(nil, RenderOptions{
         HeartbeatUser:    "monitor",

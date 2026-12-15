@@ -252,3 +252,11 @@ func TestRender_HandsAContextParameterTheResolutionContext(t *testing.T) {
         t.Fatal("expected no by-type lookup of the context or the runtime")
     }
 }
+
+func TestImportAliasTable_SuffixesADirectoryNamedInit(t *testing.T) {
+    importAliases := newImportAliasTable()
+
+    if alias := importAliases.alias("github.com/acme/app/init"); "init2" != alias {
+        t.Fatalf("expected an init directory, which the import clause refuses as a name, to be suffixed, got %q", alias)
+    }
+}

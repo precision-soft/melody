@@ -12,7 +12,6 @@ import (
     "strconv"
     "strings"
     "sync"
-    "syscall"
     "testing"
     "time"
 
@@ -150,27 +149,6 @@ func recoveredPanicContext(callback func()) (context exceptioncontract.Context) 
     callback()
 
     return nil
-}
-
-/* the umask is process-wide: no logging test runs in parallel, so setting it here narrows no other test's files */
-func withZeroUmask(t *testing.T) {
-    t.Helper()
-
-    previousUmask := syscall.Umask(0)
-    t.Cleanup(func() { syscall.Umask(previousUmask) })
-}
-
-func assertPermission(t *testing.T, path string, expected os.FileMode) {
-    t.Helper()
-
-    information, statErr := os.Stat(path)
-    if nil != statErr {
-        t.Fatalf("unexpected stat error on %s: %v", path, statErr)
-    }
-
-    if expected != information.Mode().Perm() {
-        t.Fatalf("expected %s at mode %o, got %o", path, expected, information.Mode().Perm())
-    }
 }
 
 type lockedBuffer struct {

@@ -2,9 +2,11 @@ package internal
 
 import (
     "fmt"
+
+    "github.com/precision-soft/melody/v4/internal/textvalue"
 )
 
-/* DescribeRecoveredValue renders a recovered panic value with %v inside the defer reporting it, under a recover of its own: fmt contains a panicking Error or String, but not one that panics with a value whose own rendering panics, which would raise a second panic out of the recovery. Such a value is named by its type, which calls none of its methods. */
+/* DescribeRecoveredValue renders a recovered panic value as %v does, a self-holding container as the cycle marker and a value whose rendering panics by its type */
 func DescribeRecoveredValue(value any) (text string) {
     defer func() {
         if nil == recover() {
@@ -14,5 +16,5 @@ func DescribeRecoveredValue(value any) (text string) {
         text = fmt.Sprintf("a value of type %T whose rendering panicked", value)
     }()
 
-    return fmt.Sprintf("%v", value)
+    return textvalue.Render(value)
 }

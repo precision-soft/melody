@@ -103,6 +103,12 @@ func NewReadWriteSplitter(registry *ManagerRegistry, primaryName string, config 
 
     replicaNames := splitter.distinctReplicaNames()
 
+    for _, replicaName := range replicaNames {
+        if _, isProber := registry.providerOf(replicaName).(ConnectionProber); false == isProber {
+            exception.Panic(exception.NewError(ErrReplicaProviderCannotProbe.Error(), map[string]any{"replica": replicaName, "field": "SplitterConfig.ReplicaNames"}, ErrReplicaProviderCannotProbe))
+        }
+    }
+
     if false == config.QueryFailureWatchDisabled {
         for _, replicaName := range replicaNames {
             splitter.watchQueries(replicaName)
@@ -638,21 +644,14 @@ func (instance *ReadWriteSplitter) endVerification(replicaName string) {
     delete(instance.verifyingReplicas, replicaName)
 }
 
-/* pingReplica judges an open replica by a ping under the probe's own bound and the registry's close: a failure remembers it unreachable, an answer forgets it, and a ping the registry's close ended files nothing */
+/* pingReplica probes over a connection of its own, outside the pool its reads may saturate */
 func (instance *ReadWriteSplitter) pingReplica(replicaName string, database *bun.DB) {
     pingContext, cancelPing := context.WithTimeout(instance.registry.closeSignal, instance.probeTimeout)
     defer cancelPing()
 
-    pingErr := database.PingContext(pingContext)
+    pingErr := instance.registry.providerOf(replicaName).(ConnectionProber).ProbeConnection(pingContext, database)
     if nil != instance.registry.closeSignal.Err() {
         return
-    }
-
-    /* a ping that waited out its bound on a pool whose every connection is in use met the pool's cap, not the replica: inconclusive, so a healthy replica under load is not marked */
-    if nil != pingErr && true == errors.Is(pingErr, context.DeadlineExceeded) {
-        if stats := database.Stats(); 0 < stats.MaxOpenConnections && stats.MaxOpenConnections <= stats.InUse {
-            return
-        }
     }
 
     if nil == pingErr {
@@ -661,8 +660,13 @@ func (instance *ReadWriteSplitter) pingReplica(replicaName string, database *bun
         return
     }
 
+    /* a server refusing the probe at its connection cap is alive, and the pool it already granted still serves */
+    if true == exception.ChainIs(pingErr, ErrProbeInconclusive) {
+        return
+    }
+
     instance.rememberUnreachable(replicaName, DatabaseUnreachable(exception.NewError(
-        "read replica did not answer its ping",
+        "read replica did not answer its probe",
         map[string]any{"replica": replicaName, "probeTimeout": instance.probeTimeout.String(), "field": "SplitterConfig.ProbeTimeout"},
         pingErr,
     )), false)

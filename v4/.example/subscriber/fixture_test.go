@@ -23,6 +23,10 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyhttp "github.com/precision-soft/melody/v4/http"
+    melodylogging "github.com/precision-soft/melody/v4/logging"
+    melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
+    melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/feature"
@@ -214,8 +218,10 @@ func notificationUnderTest(t *testing.T) notificationFixture {
         },
         melodycontainer.RegisterOptions{},
     )
-    /* the view counters share the catalogue's cache here, so a test reads them where it primed them */
     registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance, cacheInstance)
+    melodycontainer.MustRegister(containerInstance, melodylogging.ServiceLogger, func(resolver melodycontainercontract.Resolver) (melodyloggingcontract.Logger, error) {
+        return melodylogging.NewNopLogger(), nil
+    }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(
         containerInstance,
         ServiceCatalogNotificationHub,
@@ -368,4 +374,75 @@ func (instance namespacedFixture) heldBy(key string) map[string]bool {
     }
 
     return held
+}
+
+type deleteCountingCache struct {
+    melodycachecontract.Cache
+    mutex   sync.Mutex
+    deletes map[string]int
+}
+
+func (instance *deleteCountingCache) Delete(runtimeInstance melodycontainercontract.Runtime, key string) error {
+    instance.mutex.Lock()
+    instance.deletes[key]++
+    instance.mutex.Unlock()
+
+    return instance.Cache.Delete(runtimeInstance, key)
+}
+
+func userUpdateUnderTest(t *testing.T) (*deleteCountingCache, melodycontainercontract.Runtime) {
+    t.Helper()
+
+    clockInstance := melodyclock.NewSystemClock()
+    manager := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{MaxItems: melodybound.Of(128), CleanupInterval: melodybound.Of(time.Minute), Clock: clockInstance}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    cacheInstance := &deleteCountingCache{Cache: manager, deletes: map[string]int{}}
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(
+        containerInstance,
+        melodycache.ServiceCache,
+        func(resolver melodycontainercontract.Resolver) (melodycachecontract.Cache, error) {
+            return cacheInstance, nil
+        },
+        melodycontainer.RegisterOptions{},
+    )
+    registerNamespacedCaches(containerInstance, cacheInstance, cacheInstance, cacheInstance)
+
+    return cacheInstance, melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+}
+
+type refusingCache struct {
+    melodycachecontract.Cache
+}
+
+func (instance *refusingCache) Delete(runtimeInstance melodycontainercontract.Runtime, key string) error {
+    return errors.New("redis: connection refused")
+}
+
+func releaseTestRuntime() melodycontainercontract.Runtime {
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+
+    return melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+}
+
+type revocationFailingTokenStore struct {
+    *melodysecurity.InMemoryTokenStore
+    revokeErr      error
+    deleteErr      error
+    revokeFailures int
+    revokeCalls    int
+}
+
+func (instance *revocationFailingTokenStore) RevokeAll(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, options melodysecuritycontract.RevocationOptions) (melodysecuritycontract.RevocationGeneration, error) {
+    instance.revokeCalls += 1
+    if 0 > instance.revokeFailures || instance.revokeCalls <= instance.revokeFailures {
+        return melodysecuritycontract.RevocationGeneration{}, instance.revokeErr
+    }
+
+    return instance.InMemoryTokenStore.RevokeAll(runtimeInstance, userIdentifier, options)
+}
+
+func (instance *revocationFailingTokenStore) DeleteByUser(_ melodycontainercontract.Runtime, _ string) (int, error) {
+    return 0, instance.deleteErr
 }

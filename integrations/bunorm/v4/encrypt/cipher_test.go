@@ -1,6 +1,7 @@
 package encrypt
 
 import (
+    "errors"
     "bytes"
     "encoding/base64"
     "reflect"
@@ -509,6 +510,36 @@ func (instance *invalidIdKeyProvider) ActiveKeyIds() []string {
 
 func (instance *invalidIdKeyProvider) Key(keyId string) ([]byte, error) {
     return newKey(1), nil
+}
+
+type lengthKeyProvider struct {
+    length int
+}
+
+func (instance *lengthKeyProvider) CurrentKeyId() string {
+    return "v1"
+}
+
+func (instance *lengthKeyProvider) ActiveKeyIds() []string {
+    return []string{"v1"}
+}
+
+func (instance *lengthKeyProvider) Key(keyId string) ([]byte, error) {
+    return newKey(1)[:instance.length], nil
+}
+
+func TestCipher_RefusesAKeyOfAProviderOfItsOwnThatIsNotThirtyTwoBytes(t *testing.T) {
+    for _, length := range []int{16, 24} {
+        _, encryptErr := NewCipher(&lengthKeyProvider{length: length}).Encrypt("plaintext", EncryptOptions{})
+        if false == errors.Is(encryptErr, ErrEncryptionKeyLengthInvalid) {
+            t.Fatalf("expected a %d-byte key refused with ErrEncryptionKeyLengthInvalid, got %v", length, encryptErr)
+        }
+
+        context := exception.FromError(encryptErr).Context()
+        if "KeyProvider.Key" != context["field"] || "v1" != context["keyId"] {
+            t.Fatalf("expected the refusal to name the field and the key id, got %v", context)
+        }
+    }
 }
 
 func TestCipher_SealRefusesAKeyIdTheWireFormatCannotCarry(t *testing.T) {

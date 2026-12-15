@@ -8,6 +8,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -50,7 +51,7 @@ func LogError(logger loggingcontract.Logger, err error) {
         if true == exception.IsNil(logger) {
             /* this fallback writes through the raw standard logger, so keeping one record on one line is its own duty */
             if 0 < len(enrichedContext) {
-                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(exceptionValue.Message())), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
+                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(exceptionValue.Message())), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(textvalue.Render(enrichedContext))))
             } else {
                 log.Printf("[%s] %s", levelUpper, internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(exceptionValue.Message())))
             }
@@ -79,7 +80,7 @@ func LogError(logger loggingcontract.Logger, err error) {
 
     if true == exception.IsNil(logger) {
         if 0 < len(enrichedContext) {
-            log.Printf("[ERROR] %s context=%v", internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderedMessage)), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderTextValue(enrichedContext))))
+            log.Printf("[ERROR] %s context=%v", internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderedMessage)), internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(textvalue.Render(enrichedContext))))
         } else {
             log.Printf("[ERROR] %s", internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText(renderedMessage)))
         }

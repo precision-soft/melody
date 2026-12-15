@@ -46,8 +46,6 @@ func (instance *ApplicationInformationCommand) Run(runtimeInstance melodycontain
     router := melodyhttp.RouterMustFromRuntime(runtimeInstance)
     fmt.Fprintln(writer, "routes:", len(router.RouteDefinitions()))
 
-
-    /* the catalog report is registered only by melody:wiring:generate; its provider resolves a collaborator by type and reads three bound parameters */
     catalogReport := melodyruntime.MustFromRuntimeByType[*reporting.CatalogReportService](runtimeInstance)
     fmt.Fprintln(writer, "catalog_report:", catalogReport.Title())
     fmt.Fprintln(writer, "catalog_report_page_size:", catalogReport.PageSize())

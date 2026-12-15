@@ -1148,6 +1148,67 @@ func TestGenerate_ADescribedRequestBodyIsPublishedOnEachOperationAsItsOwnCopy(t 
     }
 }
 
+func TestGenerate_TheOperationsOfOneRouteDoNotShareTheSchemaOfADescribedRequestBody(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("products.picture", Descriptor{RequestBody: &RequestBody{Content: map[string]MediaType{"multipart/form-data": {Schema: &Schema{Type: "object", Properties: map[string]*Schema{"picture": {Type: "string"}}}}}}})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.picture", pattern: "/products/picture/", methods: []string{"POST", "PUT"}},
+    }
+
+    document := Generate(Info{Title: "Example", Version: "1.0.0"}, routes, registry)
+    document.Paths["/products/picture/"].Post.RequestBody.Content["multipart/form-data"].Schema.Properties["picture"].Format = "binary"
+
+    if "" != document.Paths["/products/picture/"].Put.RequestBody.Content["multipart/form-data"].Schema.Properties["picture"].Format {
+        t.Fatalf("expected the PUT operation to keep its own schema")
+    }
+
+    described, _ := registry.Get("products.picture")
+    if "" != described.RequestBody.Content["multipart/form-data"].Schema.Properties["picture"].Format {
+        t.Fatalf("expected the registry's descriptor untouched by a write into the document")
+    }
+}
+
+func TestGenerate_ADescribedRequestBodyOnARouteOfNoMethodTakingABodyIsRefused(t *testing.T) {
+    registry := NewRegistry()
+    registry.Describe("products.list", Descriptor{RequestBody: &RequestBody{Content: map[string]MediaType{"application/json": {Schema: &Schema{Type: "object"}}}}})
+
+    routes := []httpcontract.RouteDefinition{
+        fakeRoute{name: "products.list", pattern: "/products/", methods: []string{"GET", "HEAD", "DELETE"}},
+    }
+
+    refusal := generateRefusal(routes, registry)
+    if nil == refusal || "products.list" != exception.LogContext(refusal, exception.LogContextOptions{})["routeName"] {
+        t.Fatalf("expected the body no method carries refused naming the route, got %v", refusal)
+    }
+
+    if verifyErr := VerifyDescriptors(routes, registry); nil == verifyErr {
+        t.Fatalf("expected VerifyDescriptors to refuse it too")
+    }
+}
+
+func TestGenerate_TwoOperationsUnderOneOperationIdAreRefused(t *testing.T) {
+    for name, routes := range map[string][]httpcontract.RouteDefinition{
+        "a method suffix beside a route of that name": {
+            fakeRoute{name: "users", pattern: "/users/", methods: []string{"GET", "POST"}},
+            fakeRoute{name: "users.get", pattern: "/users/search/", methods: []string{"GET"}},
+        },
+        "an optional tail's mirror beside a route of that name": {
+            fakeRoute{name: "users.show", pattern: "/users/:id?", methods: []string{"GET"}},
+            fakeRoute{name: "users.show.without.id", pattern: "/members/", methods: []string{"GET"}},
+        },
+    } {
+        refusal := generateRefusal(routes, nil)
+        if nil == refusal || false == strings.Contains(refusal.Error(), "operationId") {
+            t.Fatalf("%s: expected the shared operationId refused, got %v", name, refusal)
+        }
+
+        if verifyErr := VerifyDescriptors(routes, nil); nil == verifyErr {
+            t.Fatalf("%s: expected VerifyDescriptors to refuse it too", name)
+        }
+    }
+}
+
 func TestGenerate_ADescribedRequestBodyBesideARequestTypeIsRefused(t *testing.T) {
     for name, scenario := range map[string]struct {
         descriptor Descriptor

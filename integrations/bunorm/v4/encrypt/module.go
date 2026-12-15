@@ -2,6 +2,7 @@ package encrypt
 
 import (
     "reflect"
+    "regexp"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -46,6 +47,9 @@ type CommandContextConfig struct {
     Cipher          Cipher
     DatabaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
 }
+
+/* the name ends melody:encrypt:database:<name>, so no space, colon or upper case */
+var contextNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_\-]*$`)
 
 func NewModule(config ModuleConfig) *Module {
     return &Module{config: config}
@@ -254,6 +258,14 @@ func (instance *Module) validateConfig() {
             exception.Panic(exception.NewError(
                 "encrypt module context name is empty",
                 map[string]any{"field": "CommandContextConfig.Name", "index": position},
+                nil,
+            ))
+        }
+
+        if false == contextNamePattern.MatchString(contextConfig.Name) {
+            exception.Panic(exception.NewError(
+                "encrypt module context name is not a lower-case ascii letter followed by lower-case ascii letters, digits, '_' or '-'",
+                map[string]any{"field": "CommandContextConfig.Name", "index": position, "context": escapeControlCharacters(contextConfig.Name, false)},
                 nil,
             ))
         }

@@ -14,6 +14,7 @@ import (
 
 type logDirectoryOwnership struct {
     rendersUserColumn bool
+    judgementDisabled bool
     unowned           []unownedLogDirectory
     /* a later entry of another user is refused before its >> fails every tick */
     handedTo map[string]handedLogDirectory
@@ -80,8 +81,9 @@ var (
 
 /* the ordinary build-host case: the directories stay root's and the run warns */
 type logDirectoryHandOff struct {
-    commandName      string
-    owner            string
+    commandName       string
+    owner             string
+    judgementDisabled bool
     resolved         bool
     unknownOwner     bool
     hands            bool
@@ -161,6 +163,10 @@ func (instance *logDirectoryHandOff) hand(directory string, descriptor int) erro
 
 /* another account owns it and neither its group nor others may write it */
 func (instance *logDirectoryHandOff) judge(directory string, descriptor int) error {
+    if true == instance.judgementDisabled {
+        return nil
+    }
+
     if resolveErr := instance.resolve(directory); nil != resolveErr {
         return resolveErr
     }
@@ -181,7 +187,7 @@ func (instance *logDirectoryHandOff) judge(directory string, descriptor int) err
         )
     }
 
-    if ownerUserId == instance.userId {
+    if ownerUserId == instance.userId || true == logDirectoryHasAccessControlList(directory) {
         return nil
     }
 

@@ -226,6 +226,29 @@ func refuseForgedRequest(
     return checkForgedRequest(runtimeInstance, requestEvent, firewall, request.RouteName())
 }
 
+/* refuseStatedCrossSiteRequest runs before the token source resolves, so a forged request reaches no authenticator, no login listener and no session read */
+func refuseStatedCrossSiteRequest(requestEvent *http.KernelRequestEvent, firewall *CompiledFirewall) error {
+    if true == firewall.CsrfExempt() {
+        return nil
+    }
+
+    request := requestEvent.Request()
+    httpRequest := request.HttpRequest()
+    if nil == httpRequest || true == http.IsSafeMethod(httpRequest.Method) || true == http.RouteProtection(request).CsrfDisabled {
+        return nil
+    }
+
+    if firewallDoorNone != firewallDoorOf(firewall, httpRequest) {
+        return nil
+    }
+
+    if _, crossSite := requestOriginStatement(request, firewall.csrf.TrustedOrigins); true == crossSite {
+        return newCsrfRefusal(firewall, request, "cross-site request refused", CsrfReasonCrossSite)
+    }
+
+    return nil
+}
+
 /* refuseForgedDoorRequest checks a door's request: a stated other origin is refused without a session cookie and on a stateless firewall too, since a sign-in is where a credential is exchanged */
 func refuseForgedDoorRequest(
     runtimeInstance containercontract.Runtime,

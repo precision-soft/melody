@@ -249,7 +249,12 @@ type container struct {
     pendingHeldByValue   map[pointerIdentity][]pointerIdentity
     pendingHeldByNodeKey map[string][]pointerIdentity
     teardownIdentitiesSealed bool
-    lateHeldCollaborator     func(holderServiceName string, collaboratorServiceName string)
+    lateHeldCollaborator     func(closingServiceName string, holderServiceName string, collaboratorServiceName string)
+    /* lateHeldCollaboratorDeliveries are the hook calls handed out, each closed once its call returned */
+    lateHeldCollaboratorDeliveries []chan struct{}
+    /* lateHeldPairs are the holders of a collaborator filed after the seal, by node key, so a closing service built later that reaches one is named too; lateHeldReachesNamed keeps each call to one */
+    lateHeldPairs        []lateHeldPair
+    lateHeldReachesNamed map[[3]string]struct{}
     /* reflectionSkippedNodeKeys are the nodes registered with TeardownReflectionDisabled; opaqueIdentities are their filed values, which a walk records and never enters, kept alive so an address is not reused under them */
     reflectionSkippedNodeKeys map[string]struct{}
     opaqueIdentities          map[pointerIdentity]any

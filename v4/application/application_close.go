@@ -58,9 +58,7 @@ func (instance *Application) close(closeContext context.Context) error {
         _ = instance.finishBoot()
     }
 
-    for _, disarm := range instance.disarmBuiltValueWarnings {
-        disarm()
-    }
+    instance.releaseBuiltValueClaims()
 
     performed := false
     var performErr error

@@ -404,15 +404,11 @@ func TestTablePrinter_KeepsTheBlankLinesInsideAMultiLineCell(t *testing.T) {
     }
 }
 
-func TestTablePrinter_NormalizesTheLineEndingsAndAlwaysAnswersALine(t *testing.T) {
+func TestTablePrinter_BreaksOnANewlineOnlyAndAlwaysAnswersALine(t *testing.T) {
     printer := NewTablePrinter(TablePrinterConfig{})
 
-    for _, value := range []string{"first\r\nsecond", "first\rsecond"} {
-        lines := printer.wrapCellValue(value, 10)
-
-        if 2 != len(lines) || "first" != lines[0] || "second" != lines[1] {
-            t.Fatalf("expected %q to split into two lines, got %#v", value, lines)
-        }
+    if lines := printer.wrapCellValue("first\nsecond", 10); 2 != len(lines) || "first" != lines[0] || "second" != lines[1] {
+        t.Fatalf("expected a newline to split into two lines, got %#v", lines)
     }
 
     for _, value := range []string{"", "\n", "\n\n", "x"} {
@@ -804,7 +800,7 @@ func TestTablePrinter_MeasuresAMultiLineColumnHeaderByItsWidestLine(t *testing.T
 }
 
 func TestTablePrinter_ACellOfOneColumnWidthStillBreaksAtItsNewlines(t *testing.T) {
-    lines := (&TablePrinter{}).wrapCellValue("1\r\n2\n3", 1)
+    lines := (&TablePrinter{}).wrapCellValue("1\n2\n3", 1)
 
     if 3 != len(lines) || "1" != lines[0] || "2" != lines[1] || "3" != lines[2] {
         t.Fatalf("expected one line per newline, got %q", lines)

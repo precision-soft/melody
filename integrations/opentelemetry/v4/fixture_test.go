@@ -186,31 +186,14 @@ func (instance *typedNilProneResponse) SetHeaders(headers nethttp.Header) { inst
 func (instance *typedNilProneResponse) BodyReader() io.Reader             { return instance.body }
 func (instance *typedNilProneResponse) SetBodyReader(reader io.Reader)    { instance.body = reader }
 
-func TestMetricsMiddleware_ATypedNilResponseIsReadAsAbsentInsteadOfPanicking(t *testing.T) {
-    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-typed-nil-test"})
-    if nil != meterErr {
-        t.Fatalf("meter: %v", meterErr)
-    }
-    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
+type cyclicChainError struct {
+    next error
+}
 
-    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
-    if nil != middlewareErr {
-        t.Fatalf("middleware: %v", middlewareErr)
-    }
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
 
-    typedNilHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        var response *typedNilProneResponse
-
-        return response, nil
-    }
-
-    request, runtimeInstance := testRequestAndRuntime()
-
-    if _, handlerErr := middleware(typedNilHandler)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
-        t.Fatalf("handler: %v", handlerErr)
-    }
-
-    if false == gatheredStatusLabels(t, registry)["200"] {
-        t.Fatalf("expected the typed-nil response to be read as absent and the committed 200 recorded, got %v", gatheredStatusLabels(t, registry))
-    }
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
 }

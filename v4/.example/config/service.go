@@ -246,7 +246,7 @@ func (instance *Module) registerCatalogStorageService(registrar melodyapplicatio
 
             database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceDatabase)
             if nil != resolveErr {
-                return nil, resolveErr
+                return nil, repository.MarkCatalogOutage(resolveErr)
             }
 
             return catalogStorageSeeding(persistence.NewCatalogStorageAt(database, instance.catalogLocation).WithProductDeletionNotice(productDeletionNotice(outboxStoreFromRuntime)).WithAccountWelcomeNotice(accountWelcomeNotice(outboxStoreFromRuntime)), seedsAccounts, seedsNomenclature), nil
@@ -298,7 +298,7 @@ func (instance *Module) registerArchiveStorageService(registrar melodyapplicatio
 
             database, resolveErr := melodycontainer.FromResolver[*bun.DB](resolver.Runtime().Context(), resolver, serviceArchiveDatabase)
             if nil != resolveErr {
-                return nil, resolveErr
+                return nil, repository.MarkArchiveOutage(resolveErr)
             }
 
             return persistence.NewArchiveStorageAt(database, instance.archiveLocation).WithContext(instance.processContext), nil
@@ -360,7 +360,6 @@ func registerNamespacedCaches(registrar melodyapplicationcontract.ServiceRegistr
     )
 }
 
-/* registerStoreCaches registers the two layout-free stores: on redis each is a backend of its own over the shared connection, under its own prefix, and without redis a namespace of the in-process backend, which no deploy outlives */
 func (instance *Module) registerStoreCaches(registrar melodyapplicationcontract.ServiceRegistrar) {
     redisConfigured := instance.redisConfigured()
     namespace := instance.namespace()

@@ -78,7 +78,6 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
             return nil, putErr
         }
 
-        /* a deletion between the session's resolution and the write released the tokens before this one existed */
         account, accountFound, accountErr := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope()).FindById(runtimeInstance, principal.UserIdentifier())
         if nil != accountErr {
             withdrawMintedToken(store, tokenString)
@@ -99,13 +98,13 @@ func Issue(deviceIdentifierMaximumBytes int) func(runtimeInstance melodycontaine
             return nil, lookupErr
         }
 
+        /* a revocation of the account or the device landed between the write and the read: the token is already refused, as a deleted account's is */
         if false == found {
             withdrawMintedToken(store, tokenString)
 
-            return presenter.ApiError(runtimeInstance, request, nethttp.StatusInternalServerError, "the minted token did not resolve"), nil
+            return presenter.ApiError(runtimeInstance, request, nethttp.StatusUnauthorized, "unauthorized"), nil
         }
 
-        /* a minted credential keeps a record of its minter */
         examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Info(
             "an access token was issued to a device",
             map[string]any{"userIdentifier": principal.UserIdentifier(), "deviceIdentifier": stored.DeviceIdentifier, "actor": service.ActorFromRuntime(runtimeInstance)},
@@ -152,7 +151,6 @@ func RevokeUser(runtimeInstance melodycontainercontract.Runtime, request melodyh
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusBadRequest, "userIdentifier names no account"), nil
     }
 
-    /* a counter is kept for every identifier revoked, so one no account ever held is refused before the store keeps it; a deleted account is admitted, its tokens outliving a deletion whose revocation failed */
     userRepository := repository.MustGetUserRepository(runtimeInstance.Context(), runtimeInstance.Scope())
     account, accountFound, accountErr := userRepository.FindById(runtimeInstance, body.UserIdentifier)
     if nil != accountErr {

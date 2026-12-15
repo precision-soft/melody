@@ -1624,7 +1624,7 @@ done < <(list_repository_path 'v3/*.go' 'integrations/*/v3/*.go' 'v4/*.go' 'inte
 check_comment_baseline "${COMMENT_BASELINE_PATH_STRING}" "the third and fourth majors" "${COMMENT_FILE_STRING_LIST[@]}"
 
 # the first and second majors, their integrations and their example applications: every Go file outside the
-# third major and outside .dev.
+# third and fourth majors and outside .dev.
 COMMENT_FROZEN_FILE_STRING_LIST=()
 while IFS= read -r COMMENT_FILE_STRING; do
     case "${COMMENT_FILE_STRING}" in

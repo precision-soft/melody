@@ -65,7 +65,7 @@ func runOpenApiCheck(target supervisedExample) {
     assertOpenApiInfo(document)
     assertOpenApiBootedRoutes(document, openApiPinFor(target))
     assertOpenApiReferencesResolve(document)
-    assertOpenApiRequestSchemaCarriesTheValidateConstraints(document)
+    assertOpenApiRequestSchemaCarriesTheValidateConstraints(document, target)
 
     if true == target.catalogueTranslated {
         assertOpenApiPictureUploadCarriesItsMultipartBody(document)
@@ -338,7 +338,7 @@ func openApiSortedKeys(node map[string]any) []string {
 }
 
 /* reached through the operation's reference: two request types share the name CreateRequest and the generator suffixes the second */
-func assertOpenApiRequestSchemaCarriesTheValidateConstraints(document map[string]any) {
+func assertOpenApiRequestSchemaCarriesTheValidateConstraints(document map[string]any, target supervisedExample) {
     paths, _ := document["paths"].(map[string]any)
     pathItem, _ := paths[openApiValidatedPath].(map[string]any)
     operation, _ := pathItem["post"].(map[string]any)
@@ -381,10 +381,16 @@ func assertOpenApiRequestSchemaCarriesTheValidateConstraints(document map[string
         {"name", "minLength", float64(2)},
         {"name", "maxLength", float64(120)},
         {"id", "maxLength", float64(60)},
-        {"id", "pattern", `^\S+$`},
         {"price", "minimum", float64(0)},
         {"price", "exclusiveMinimum", true},
         {"stock", "minimum", float64(-1)},
+    }
+    if false == target.ecmaIncompatiblePatternOmitted {
+        expectedList = append(expectedList, struct {
+            property string
+            keyword  string
+            value    any
+        }{"id", "pattern", `^\S+$`})
     }
     for _, expected := range expectedList {
         property, _ := properties[expected.property].(map[string]any)
@@ -392,5 +398,17 @@ func assertOpenApiRequestSchemaCarriesTheValidateConstraints(document map[string
             fail("%s: %s.%s carries %s %v, wanted %v from the validate tag", openApiLabel, reference, expected.property, expected.keyword, property[expected.keyword], expected.value)
         }
     }
-    pass("post %s references %s, which requires the notBlank fields and carries the length, pattern and bound constraints of the validate tags", openApiValidatedPath, reference)
+    idProperty, _ := properties["id"].(map[string]any)
+    if false == target.ecmaIncompatiblePatternOmitted {
+        pass("post %s references %s, which requires the notBlank fields and carries the length, pattern and bound constraints of the validate tags", openApiValidatedPath, reference)
+
+        return
+    }
+    if nil != idProperty["pattern"] {
+        fail("%s: %s.id publishes pattern %v, which holds \\S that ECMA-262 reads otherwise than RE2", openApiLabel, reference, idProperty["pattern"])
+    }
+    if idDescription, _ := idProperty["description"].(string); false == strings.Contains(idDescription, "`regex`") {
+        fail("%s: %s.id leaves its regex rule out without naming it in the description (%q)", openApiLabel, reference, idDescription)
+    }
+    pass("post %s references %s, which requires the notBlank fields, carries the length and bound constraints of the validate tags and names the RE2-only regex it leaves out", openApiValidatedPath, reference)
 }

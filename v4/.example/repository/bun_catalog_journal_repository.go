@@ -53,7 +53,9 @@ type bunCatalogJournalRepository struct {
     database *bun.DB
 }
 
-func (instance *bunCatalogJournalRepository) Append(runtimeInstance melodycontainercontract.Runtime, entry *CatalogJournalEntry) (*CatalogJournalEntry, error) {
+func (instance *bunCatalogJournalRepository) Append(runtimeInstance melodycontainercontract.Runtime, entry *CatalogJournalEntry) (_ *CatalogJournalEntry, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Append"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -77,7 +79,9 @@ func (instance *bunCatalogJournalRepository) Append(runtimeInstance melodycontai
     return row.toEntry(), nil
 }
 
-func (instance *bunCatalogJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*CatalogJournalEntry) error {
+func (instance *bunCatalogJournalRepository) AppendBatch(runtimeInstance melodycontainercontract.Runtime, entryList []*CatalogJournalEntry) (resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.AppendBatch"); nil != refuseErr {
         return refuseErr
     }
@@ -108,7 +112,9 @@ func (instance *bunCatalogJournalRepository) AppendBatch(runtimeInstance melodyc
     return insertErr
 }
 
-func (instance *bunCatalogJournalRepository) Latest(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*CatalogJournalEntry, error) {
+func (instance *bunCatalogJournalRepository) Latest(runtimeInstance melodycontainercontract.Runtime, limit int) (_ []*CatalogJournalEntry, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Latest"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -140,7 +146,9 @@ func (instance *bunCatalogJournalRepository) Latest(runtimeInstance melodycontai
     return entries, nil
 }
 
-func (instance *bunCatalogJournalRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+func (instance *bunCatalogJournalRepository) Count(runtimeInstance melodycontainercontract.Runtime) (_ int, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogJournalRepository.Count"); nil != refuseErr {
         return 0, refuseErr
     }

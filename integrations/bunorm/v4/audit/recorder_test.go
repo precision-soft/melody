@@ -18,11 +18,6 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
-type capturedSave struct {
-    table   string
-    entries []Entry
-}
-
 func TestRecorder_RoutesPerEntityTableAndHonorsIgnoredFields(t *testing.T) {
     storage := &fakeStorage{}
     registry := NewRegistry(RegistryConfig{DefaultTable: "melody_audit", GlobalIgnoredFields: []string{"secret"}}).

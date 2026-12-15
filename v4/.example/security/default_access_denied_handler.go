@@ -12,7 +12,6 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* NewDefaultAccessDeniedHandler answers a refusal of the session firewall. */
 func NewDefaultAccessDeniedHandler(homePath string, logoutPath string) melodysecuritycontract.AccessDeniedHandler {
     return &defaultAccessDeniedHandler{
         homePath:   homePath,
@@ -27,7 +26,6 @@ type defaultAccessDeniedHandler struct {
 
 func (instance *defaultAccessDeniedHandler) Handle(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request, decisionErr error) (melodyhttpcontract.Response, error) {
     if true == melodyhttp.PrefersHtml(request) {
-        /* the logout door checks the csrf token like any other form, so a client sending no Origin still signs out from here */
         csrfToken, csrfTokenErr := melodyhttp.CsrfToken(request)
         if nil != csrfTokenErr {
             csrfToken = ""
@@ -37,16 +35,22 @@ func (instance *defaultAccessDeniedHandler) Handle(runtimeInstance melodycontain
             )
         }
 
-        return melodyhttp.HtmlResponse(
+        page := melodyhttp.HtmlResponse(
             403,
             accessDeniedPage(instance.homePath, instance.logoutPath, csrfToken),
-        ), nil
+        )
+        melodyhttp.AddVary(page, melodyhttp.HeaderAccept)
+
+        return page, nil
     }
 
-    return melodyhttp.JsonErrorResponse(
+    answer := melodyhttp.JsonErrorResponse(
         403,
         "forbidden",
-    ), nil
+    )
+    melodyhttp.AddVary(answer, melodyhttp.HeaderAccept)
+
+    return answer, nil
 }
 
 func accessDeniedPage(homePath string, logoutPath string, csrfToken string) string {

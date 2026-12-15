@@ -4,6 +4,7 @@ import (
     "encoding/json"
     "errors"
     "fmt"
+    "math"
     "reflect"
     "runtime"
     "strconv"
@@ -3784,5 +3785,44 @@ func TestValidator_AMapOfScalarValuesIsNotWalkedEntryByEntry(t *testing.T) {
 
     if renders := testRenderCountingMapKeyRenders.Load(); 0 != renders {
         t.Fatalf("expected the scalar map not to be sorted or walked, its keys rendered %d times", renders)
+    }
+}
+
+func TestValidator_AMapEntryUnderANaNKeyIsValidated(t *testing.T) {
+    type item struct {
+        Name string `json:"name" validate:"notBlank"`
+    }
+    type payload struct {
+        Items map[float64]item `json:"items"`
+    }
+
+    target := payload{Items: map[float64]item{math.NaN(): {}, 1: {Name: "kept"}}}
+
+    errors := requireValidationErrors(t, NewValidator(ValidatorConfig{}).Validate(testValidationRuntime(), &target, ValidateOptions{}))
+    if 1 != len(errors) {
+        t.Fatalf("expected the blank name under the NaN key refused, got %v", errors)
+    }
+}
+
+type verifyTypeUnknownParameterPayloads struct {
+    MinLength   string `json:"minLength" validate:"min(value=3,max=9)"`
+    MaxLength   string `json:"maxLength" validate:"max(value=9,min=1)"`
+    GreaterThan int    `json:"greaterThan" validate:"greaterThan(value=1,inclusive=true)"`
+    LessThan    int    `json:"lessThan" validate:"lessThan(value=9,strict=true)"`
+    Regex       string `json:"regex" validate:"regex(pattern=^a$,flags=i)"`
+    RegexTwice  string `json:"regexTwice" validate:"regex(pattern=^a$,value=^b$)"`
+}
+
+func TestValidatorVerifyType_AParameterTheRuleDoesNotRead_Refused(t *testing.T) {
+    faults := verifiedTypeFaults(t, NewValidator(ValidatorConfig{}).VerifyType(reflect.TypeFor[verifyTypeUnknownParameterPayloads]()))
+
+    if 6 != len(faults) {
+        t.Fatalf("expected each rule given a parameter it does not read refused, got %#v", faults)
+    }
+
+    for _, fault := range faults {
+        if ErrorInvalidRuleSyntax != fault["code"] {
+            t.Fatalf("expected the refusal coded %s, got %#v", ErrorInvalidRuleSyntax, fault)
+        }
     }
 }

@@ -169,6 +169,10 @@ func (instance *AnsibleCronTemplate) buildHeartbeatTask(options melodycron.Rende
             return "", validationErr
         }
 
+        if "" == strings.TrimSpace(options.HeartbeatCommand[0]) {
+            return "", exception.NewError("ansible-cron: the heartbeat command names no program", exceptioncontract.Context{"field": "RenderOptions.HeartbeatCommand"}, melodycron.ErrHeartbeatCommandEmpty)
+        }
+
         job = melodycron.JoinShellTokens(options.HeartbeatCommand)
     } else if "" != options.HeartbeatPath {
         if validationErr := melodycron.ValidateNoForbiddenCharacters([]string{options.HeartbeatPath}, melodycron.CrontabForbiddenCharacters, "ansible-cron heartbeat path"); nil != validationErr {

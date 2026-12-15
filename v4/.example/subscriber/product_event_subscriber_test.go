@@ -5,7 +5,9 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/v4/.example/entity"
     "github.com/precision-soft/melody/v4/.example/event"
+    "github.com/precision-soft/melody/v4/.example/repository"
     "github.com/precision-soft/melody/v4/.example/service"
     "github.com/precision-soft/melody/v4/bound"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
@@ -115,4 +117,59 @@ func TestProductEventSubscriber_DropsTheViewCountersFromTheProductViewStoreAlone
             t.Fatalf("expected %s dropped from the product view store alone, held: %v", key, held)
         }
     }
+}
+
+func assertProductChangeHandled(t *testing.T, eventName string, payload any, action string) {
+    t.Helper()
+
+    fixture := notificationUnderTest(t)
+    keyList := []string{service.CacheKeyProductById("product-7"), service.CacheKeyProductList}
+    for _, key := range keyList {
+        if setErr := fixture.cache.Set(exampleTestRuntime(), key, "cached", bound.UnlimitedDuration(), cachecontract.SetOptions{}); nil != setErr {
+            t.Fatalf("prime %s: %v", key, setErr)
+        }
+    }
+    if setErr := fixture.cache.Set(exampleTestRuntime(), service.CacheKeyProductById("product-8"), "cached", bound.UnlimitedDuration(), cachecontract.SetOptions{}); nil != setErr {
+        t.Fatalf("prime the neighbour: %v", setErr)
+    }
+
+    listener := NewProductEventSubscriber().SubscribedEvents()[eventName][0].Listener()
+    if listenErr := listener(fixture.runtimeInstance, melodyevent.NewEvent(eventName, payload, melodyclock.NewSystemClock().Now())); nil != listenErr {
+        t.Fatalf("%s: the listener failed: %v", eventName, listenErr)
+    }
+
+    for _, key := range keyList {
+        if held, _ := fixture.cache.Has(exampleTestRuntime(), key); true == held {
+            t.Fatalf("%s: expected %s dropped", eventName, key)
+        }
+    }
+    if held, _ := fixture.cache.Has(exampleTestRuntime(), service.CacheKeyProductById("product-8")); false == held {
+        t.Fatalf("%s: expected another product's entry kept", eventName)
+    }
+
+    notification := receivedNotification(t, fixture.catalogPage, eventName+" on the catalogue topic")
+    if action != notification.Action || service.CatalogJournalSubjectProduct != notification.Subject || "product-7" != notification.SubjectId {
+        t.Fatalf("%s: unexpected notification %+v", eventName, notification)
+    }
+
+    assertNoNotification(t, fixture.userDirectoryPage, eventName+" on the user directory topic")
+
+    entryList, latestErr := fixture.journalRepository.Latest(exampleTestRuntime(), 10)
+    if nil != latestErr {
+        t.Fatalf("%s: read the journal: %v", eventName, latestErr)
+    }
+
+    if 1 != len(entryList) || action != entryList[0].Action || service.CatalogJournalSubjectProduct != entryList[0].Subject || "product-7" != entryList[0].SubjectId {
+        t.Fatalf("%s: expected one journal entry for the change, got %+v", eventName, entryList)
+    }
+}
+
+func TestProductEventSubscriber_CreatedDropsItsEntriesJournalsAndNotifiesTheCatalogueTopic(t *testing.T) {
+    product := &entity.Product{Id: "product-7", Name: "Lamp", UpdatedAt: time.Now()}
+    assertProductChangeHandled(t, event.EventProductCreated, event.NewProductCreatedEvent(product), repository.CatalogJournalActionCreated)
+}
+
+func TestProductEventSubscriber_UpdatedDropsItsEntriesJournalsAndNotifiesTheCatalogueTopic(t *testing.T) {
+    product := &entity.Product{Id: "product-7", Name: "Desk lamp", UpdatedAt: time.Now()}
+    assertProductChangeHandled(t, event.EventProductUpdated, event.NewProductUpdatedEvent(product), repository.CatalogJournalActionUpdated)
 }

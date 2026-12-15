@@ -13,6 +13,7 @@ import (
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -72,7 +73,7 @@ func plaintextJournalOf(runtimeInstance containercontract.Runtime) *plaintextJou
     }
 
     configuration, configurationErr := config.ConfigFromRuntime(runtimeInstance)
-    ignored := nil == configurationErr && nil != configuration && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), PlaintextDsnBootWarningName)
+    ignored := nil == configurationErr && false == exception.IsNil(configuration) && false == exception.IsNil(configuration.Kernel()) && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), PlaintextDsnBootWarningName)
 
     return &plaintextJournal{logger: logger, ignored: ignored}
 }

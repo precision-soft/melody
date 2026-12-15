@@ -266,7 +266,7 @@ func (instance *ReopenableFileWriter) reportFailure(failing *bool, message strin
     }
 
     *failing = true
-    _, _ = fmt.Fprintf(instance.errorOutput, "melody: %s: %s\n", message, strings.Join(exception.BuildCauseChain(cause, 8), ": "))
+    _, _ = fmt.Fprintf(instance.errorOutput, "melody: %s: %s\n", message, strings.Join(exception.BuildCauseChain(cause, causeChainDefaultDepth), ": "))
 }
 
 /* restartIdleGeneration moves the origin of an empty generation past MaxAge to its first record, so an idle journal does not rotate a generation of one record */

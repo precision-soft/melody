@@ -25,3 +25,13 @@ func IsDuplicateKey(err error) bool {
 func (instance *Provider) IsConnectionFailure(err error) bool {
     return errors.Is(err, driver.ErrInvalidConn)
 }
+
+/* 1040 ER_CON_COUNT_ERROR, 1203 ER_TOO_MANY_USER_CONNECTIONS */
+func isConnectionCapRefusal(err error) bool {
+    var mysqlError *driver.MySQLError
+    if false == exception.ChainAs(err, &mysqlError) {
+        return false
+    }
+
+    return 1040 == mysqlError.Number || 1203 == mysqlError.Number
+}

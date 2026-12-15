@@ -43,3 +43,8 @@ func (instance *Provider) IsConnectionFailure(err error) bool {
 
     return "08" == sqlState[:2] || "57P01" == sqlState || "57P02" == sqlState || "57P03" == sqlState
 }
+
+/* SQLSTATE 53300, too_many_connections */
+func isConnectionCapRefusal(err error) bool {
+    return "53300" == sqlStateOf(err)
+}

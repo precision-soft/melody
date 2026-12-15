@@ -161,30 +161,51 @@ func serveFirewallDoor(
         return
     }
 
-    httpRequest := requestEvent.Request().HttpRequest()
+    switch firewallDoorOf(firewall, requestEvent.Request().HttpRequest()) {
+    case firewallDoorLogin:
+        serveLoginDoor(runtimeInstance, requestEvent, firewall, token)
+    case firewallDoorLogout:
+        serveLogoutDoor(runtimeInstance, requestEvent, firewall, token)
+    case firewallDoorCsrfToken:
+        serveCsrfTokenDoor(runtimeInstance, requestEvent, firewall)
+    }
+}
+
+type firewallDoor int
+
+const (
+    firewallDoorNone firewallDoor = iota
+    firewallDoorLogin
+    firewallDoorLogout
+    firewallDoorCsrfToken
+)
+
+func firewallDoorOf(firewall *CompiledFirewall, httpRequest *nethttp.Request) firewallDoor {
+    if "" == firewall.loginPath && "" == firewall.logoutPath && "" == firewall.csrfTokenPath {
+        return firewallDoorNone
+    }
+
     if nil == httpRequest || nil == httpRequest.URL {
-        return
+        return firewallDoorNone
     }
 
     /* the spelling the router matched, not the decoded URL.Path, so "%2F" cannot alias a door */
     path := FirewallDoorPathForm(http.RequestPathAsRouted(internal.RequestPathAsSent(httpRequest.URL)))
 
     if "" != firewall.loginPath && FirewallDoorPathForm(firewall.loginPath) == path && true == firewall.loginDoor.serves(httpRequest.Method) {
-        serveLoginDoor(runtimeInstance, requestEvent, firewall, token)
-
-        return
+        return firewallDoorLogin
     }
 
     if "" != firewall.logoutPath && FirewallDoorPathForm(firewall.logoutPath) == path && true == firewall.logoutDoor.serves(httpRequest.Method) {
-        serveLogoutDoor(runtimeInstance, requestEvent, firewall, token)
-
-        return
+        return firewallDoorLogout
     }
 
     /* HEAD rides the GET the door publishes, as the router's HEAD fallback does */
     if "" != firewall.csrfTokenPath && FirewallDoorPathForm(firewall.csrfTokenPath) == path && (nethttp.MethodGet == httpRequest.Method || nethttp.MethodHead == httpRequest.Method) {
-        serveCsrfTokenDoor(runtimeInstance, requestEvent, firewall)
+        return firewallDoorCsrfToken
     }
+
+    return firewallDoorNone
 }
 
 /* serveCsrfTokenDoor answers the session's masked token, issuing its secret, to a client that renders no page to carry it */
@@ -722,7 +743,9 @@ func answerFirewallDoor(
     }
 
     if true == http.PrefersHtml(requestEvent.Request()) {
-        requestEvent.SetResponse(http.RedirectFound(targetPath))
+        redirect := http.RedirectFound(targetPath)
+        http.AddVary(redirect, http.HeaderAccept)
+        requestEvent.SetResponse(redirect)
 
         return
     }
@@ -734,5 +757,6 @@ func answerFirewallDoor(
         return
     }
 
+    http.AddVary(answer, http.HeaderAccept)
     requestEvent.SetResponse(answer)
 }

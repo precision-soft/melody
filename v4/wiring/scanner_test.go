@@ -878,3 +878,49 @@ func TestScan_RefusesASecondServiceDirectiveAndASecondBindOfOneArgument(t *testi
         }
     }
 }
+
+func TestScan_SkipsAConstructorTakingOrReturningAPointerToAScalar(t *testing.T) {
+    scanResult := scanSource(t, map[string]string{
+        "domain/service.go": `package domain
+
+import (
+    "time"
+)
+
+func NewWithPointerToString(name *string) *Named {
+    return &Named{}
+}
+
+func NewWithPointerToDuration(timeout *time.Duration) *Named {
+    return &Named{}
+}
+
+func NewWithPointerToPointerToInt(count **int) *Named {
+    return &Named{}
+}
+
+func NewPointerToString() *string {
+    return nil
+}
+
+type Named struct{}
+`,
+    })
+
+    for _, name := range []string{"NewWithPointerToString", "NewWithPointerToDuration", "NewWithPointerToPointerToInt", "NewPointerToString"} {
+        if nil != constructorByName(scanResult, name) {
+            t.Fatalf("expected %s skipped, the container neither binds nor resolves a pointer to a scalar", name)
+        }
+
+        reported := false
+        for _, skipped := range scanResult.Skipped {
+            if name == skipped.Name && true == strings.Contains(skipped.Reason, "pointer to a scalar") {
+                reported = true
+            }
+        }
+
+        if false == reported {
+            t.Fatalf("expected %s reported as skipped naming the pointer to a scalar, got %+v", name, scanResult.Skipped)
+        }
+    }
+}

@@ -806,6 +806,7 @@ func newSecondFactorLoginWith(t *testing.T, options secondFactorLoginOptions) *s
 
     secondFactor := melodysecurity.NewTotpSecondFactorAuthenticator(
         budget, enrollments, melodysecurity.TotpSecondFactorAuthenticatorConfig{
+            Name:               "main",
             ReplayGuard:        melodysecurity.NewMemoryNonceGuard(melodysecurity.MemoryNonceGuardConfig{Clock: clockInstance}),
             Clock:              clockInstance,
             FailedAttemptStore: melodysecurity.NewCacheFailedAttemptStore(melodysecurity.CacheFailedAttemptStoreConfig{Cache: failedAttemptCache, Clock: clockInstance}),
@@ -1396,4 +1397,88 @@ func mustSession(sessionInstance melodysessioncontract.Session, sessionErr error
 
 func exampleTestRuntime() melodycontainercontract.Runtime {
     return melodyruntime.NewRun(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+}
+
+type acceptingLoginChain struct {
+    calls int
+}
+
+func (instance *acceptingLoginChain) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
+    instance.calls++
+
+    return melodysecurity.NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil), nil
+}
+
+func loginDoorRequest(t *testing.T, body io.Reader) melodyhttpcontract.Request {
+    t.Helper()
+
+    httpRequest := httptest.NewRequest(nethttp.MethodPost, "/login", body)
+    httpRequest.Header.Set("Content-Type", "application/json")
+
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope())
+
+    return melodyhttp.NewRequest(httpRequest, runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("login-door-test", time.Now())})
+}
+
+func TestLoginDoorAuthenticator_RefusesAnOverLongCredentialAsWrongCredentialsBeforeTheChain(t *testing.T) {
+    for name, credentials := range map[string][2]string{
+        "a password past the bcrypt bound": {"user", strings.Repeat("p", security.PasswordMaximumBytes+1)},
+        "a username past the column":       {strings.Repeat("u", security.UsernameMaximumBytes+1), "password"},
+    } {
+        chain := &acceptingLoginChain{}
+        door := &security.LoginDoorAuthenticator{}
+        door.Bind(chain)
+
+        request := loginDoorRequest(t, loginJsonBody(t, credentials[0], credentials[1]))
+        token, authenticateErr := door.Authenticate(request.RuntimeInstance(), request)
+        if nil != authenticateErr || nil == token || true == token.IsAuthenticated() {
+            t.Fatalf("%s: expected the refused-credentials token wrong credentials earn, got %v %v", name, token, authenticateErr)
+        }
+
+        if 0 != chain.calls {
+            t.Fatalf("%s: expected no lookup and no bcrypt, got %d chain calls", name, chain.calls)
+        }
+    }
+
+    for name, credentials := range map[string][2]string{
+        "a password at the bcrypt bound": {"user", strings.Repeat("p", security.PasswordMaximumBytes)},
+        "a username at the column":       {strings.Repeat("u", security.UsernameMaximumBytes), "password"},
+    } {
+        chain := &acceptingLoginChain{}
+        door := &security.LoginDoorAuthenticator{}
+        door.Bind(chain)
+
+        request := loginDoorRequest(t, loginJsonBody(t, credentials[0], credentials[1]))
+        if token, authenticateErr := door.Authenticate(request.RuntimeInstance(), request); nil != authenticateErr || false == token.IsAuthenticated() || 1 != chain.calls {
+            t.Fatalf("%s: expected the credential handed to the chain, got %v %v after %d calls", name, token, authenticateErr, chain.calls)
+        }
+    }
+}
+
+func TestLoginDoorAuthenticator_RefusesABodyCarryingDataAfterItsJsonValue(t *testing.T) {
+    for _, body := range []string{
+        `{"username":"user","password":"password"}{"username":"admin"}`,
+        `{"username":"user","password":"password"} trailing`,
+    } {
+        chain := &acceptingLoginChain{}
+        door := &security.LoginDoorAuthenticator{}
+        door.Bind(chain)
+
+        request := loginDoorRequest(t, strings.NewReader(body))
+        _, authenticateErr := door.Authenticate(request.RuntimeInstance(), request)
+
+        httpException := melodyexception.AsHttpException(authenticateErr)
+        if nil == httpException || nethttp.StatusBadRequest != httpException.StatusCode() || 0 != chain.calls {
+            t.Fatalf("%q: expected 400 before the chain, got %v after %d calls", body, authenticateErr, chain.calls)
+        }
+    }
+
+    chain := &acceptingLoginChain{}
+    door := &security.LoginDoorAuthenticator{}
+    door.Bind(chain)
+
+    request := loginDoorRequest(t, strings.NewReader("{\"username\":\"user\",\"password\":\"password\"}\n  \n"))
+    if _, authenticateErr := door.Authenticate(request.RuntimeInstance(), request); nil != authenticateErr || 1 != chain.calls {
+        t.Fatalf("expected trailing white space admitted, got %v after %d calls", authenticateErr, chain.calls)
+    }
 }

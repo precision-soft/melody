@@ -144,16 +144,15 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
     ctx := runtimeInstance.Context()
     indexName := claimIndexName(instance.tableName)
 
-    for position, statement := range statements {
-        if _, execErr := instance.database.ExecContext(ctx, statement); nil != execErr {
-            /* CREATE INDEX IF NOT EXISTS is not safe against a concurrent creation on PostgreSQL: the loser reads the winner's index back */
-            if dialect.PG == instance.database.Dialect().Name() && len(statements)-1 == position {
-                if columns, _ := instance.claimIndexColumns(ctx, indexName); "" != columns {
-                    continue
-                }
+    if dialect.PG == instance.database.Dialect().Name() {
+        if schemaErr := instance.ensurePgsqlSchema(ctx, statements, indexName); nil != schemaErr {
+            return schemaErr
+        }
+    } else {
+        for _, statement := range statements {
+            if _, execErr := instance.database.ExecContext(ctx, statement); nil != execErr {
+                return execErr
             }
-
-            return execErr
         }
     }
 

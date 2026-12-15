@@ -222,6 +222,30 @@ func TestNewTracerProvider_ARefusedEndpointSpellsNoCredentialInItsCauses(t *test
     }
 }
 
+func TestNewTracerProvider_ATokenHoldingASlashReachesNoWarningNorRefusal(t *testing.T) {
+    endpoint := "user:to/ken-s3cr3t@collector.example.com:4317"
+
+    if warning, warned := insecureCollectorWarningOf(endpoint, Config{Insecure: true}); false == warned || true == strings.Contains(fmt.Sprint(warning.Context), "s3cr3t") || true == strings.Contains(fmt.Sprint(warning.Context), ":to") {
+        t.Fatalf("expected the warning to name the endpoint without its token, got %v", warning.Context)
+    }
+
+    provider, providerErr := NewTracerProvider(tracerTestRuntime(), endpoint, Config{Protocol: ProtocolHttp, Insecure: true})
+    if nil != provider || nil == providerErr {
+        t.Fatalf("expected the endpoint refused, got %v", providerErr)
+    }
+
+    for link := error(providerErr); nil != link; link = errors.Unwrap(link) {
+        if true == strings.Contains(link.Error(), "s3cr3t") || true == strings.Contains(link.Error(), ":to") {
+            t.Fatalf("expected no link of the chain to spell the token, got %q", link.Error())
+        }
+    }
+
+    logContext := fmt.Sprint(exception.LogContext(providerErr, exception.LogContextOptions{CauseChainDepth: 8}))
+    if true == strings.Contains(logContext, "s3cr3t") || true == strings.Contains(logContext, ":to") {
+        t.Fatalf("expected the log context to spell no token, got %s", logContext)
+    }
+}
+
 func exportOneSpan(t *testing.T, endpoint string, config Config) {
     t.Helper()
 

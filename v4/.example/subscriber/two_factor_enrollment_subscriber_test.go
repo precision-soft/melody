@@ -46,11 +46,11 @@ func deleteEnrollmentStatementsAfter(t *testing.T, eventName string, payload any
 func TestTwoFactorEnrollmentSubscriber_ADeletedAccountReleasesItsEnrollment(t *testing.T) {
     statements := deleteEnrollmentStatementsAfter(t, event.EventUserDeleted, event.NewUserDeletedEvent("user-4", "dave"))
 
-    if 2 != len(statements) || "DELETE FROM `melody_example_v4_two_factor_pending` WHERE (user_identifier = 'user-4')" != statements[0] {
-        t.Fatalf("expected the pending enrollment, then the active one, deleted for the account, got %d: %v", len(statements), statements)
+    if 2 != len(statements) || "DELETE FROM `melody_example_v4_two_factor_pending` WHERE (user_identifier = 'user-4')" != statements[1] {
+        t.Fatalf("expected the active enrollment, then the pending one, deleted for the account, got %d: %v", len(statements), statements)
     }
 
-    statement := statements[1]
+    statement := statements[0]
     if false == strings.HasPrefix(statement, "DELETE FROM `melody_example_v4_two_factor`") || false == strings.Contains(statement, "WHERE (user_identifier = 'user-4')") {
         t.Fatalf("expected the enrollment of user-4 alone to be deleted, got %q", statement)
     }
@@ -65,14 +65,6 @@ func TestTwoFactorEnrollmentSubscriber_APayloadThatIsNotADeletionReleasesNothing
     if statements := deleteEnrollmentStatementsAfter(t, event.EventUserDeleted, absent); 0 != len(statements) {
         t.Fatalf("expected no statement for a nil deletion, got %v", statements)
     }
-}
-
-type refusingCache struct {
-    melodycachecontract.Cache
-}
-
-func (instance *refusingCache) Delete(runtimeInstance melodycontainercontract.Runtime, key string) error {
-    return errors.New("redis: connection refused")
 }
 
 func TestTwoFactorEnrollmentSubscriber_ReleasesTheEnrollmentBeforeTheCacheListenerRuns(t *testing.T) {

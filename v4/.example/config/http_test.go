@@ -205,7 +205,6 @@ func TestPlatformCheckAndAccessTokenDoors_SpendTheWriteBudget(t *testing.T) {
                 }
             }
 
-            /* the door's own handler is never reached once the address spent its budget */
             if status := statusFrom(guarded); nethttp.StatusTooManyRequests != status {
                 t.Fatalf("expected the %s past the write allowance refused 429, got %d", name, status)
             }
@@ -487,7 +486,7 @@ func TestRegisterHttpRoutes_RegistersEachNamedDoorUnderItsPatternAndMethod(t *te
         method  string
         pattern string
     }{
-        {name: "example.platform.check", method: "GET", pattern: "/platform/check"},
+        {name: "example.platform.check", method: "POST", pattern: "/platform/check"},
         {name: route.AccessTokenIssueName, method: "POST", pattern: route.AccessTokenIssuePattern},
         {name: route.AccessTokenRevokeDeviceName, method: "POST", pattern: route.AccessTokenRevokeDevicePattern},
         {name: route.AccessTokenRevokeUserName, method: "POST", pattern: route.AccessTokenRevokeUserPattern},

@@ -48,7 +48,9 @@ type bunCatalogReadingRepository struct {
     database *bun.DB
 }
 
-func (instance *bunCatalogReadingRepository) Append(runtimeInstance melodycontainercontract.Runtime, reading *CatalogReadingRecord) error {
+func (instance *bunCatalogReadingRepository) Append(runtimeInstance melodycontainercontract.Runtime, reading *CatalogReadingRecord) (resultErr error) {
+    defer markArchiveOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogReadingRepository.Append"); nil != refuseErr {
         return refuseErr
     }
@@ -65,7 +67,9 @@ func (instance *bunCatalogReadingRepository) Append(runtimeInstance melodycontai
     return asReadingAlreadyRecorded(insertErr)
 }
 
-func (instance *bunCatalogReadingRepository) Recent(runtimeInstance melodycontainercontract.Runtime, limit int) ([]*CatalogReadingRecord, error) {
+func (instance *bunCatalogReadingRepository) Recent(runtimeInstance melodycontainercontract.Runtime, limit int) (_ []*CatalogReadingRecord, resultErr error) {
+    defer markArchiveOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogReadingRepository.Recent"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -96,7 +100,9 @@ func (instance *bunCatalogReadingRepository) Recent(runtimeInstance melodycontai
     return recordList, nil
 }
 
-func (instance *bunCatalogReadingRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+func (instance *bunCatalogReadingRepository) Count(runtimeInstance melodycontainercontract.Runtime) (_ int, resultErr error) {
+    defer markArchiveOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCatalogReadingRepository.Count"); nil != refuseErr {
         return 0, refuseErr
     }

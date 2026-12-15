@@ -1238,3 +1238,27 @@ func TestChangeSet_RecordsAQuotedColumnNameWithoutItsQuotes(t *testing.T) {
         t.Fatalf("expected the change recorded under the column title, got %#v", ChangeSet(quotedColumn{Id: 1, Title: "a"}, quotedColumn{Id: 1, Title: "b"}))
     }
 }
+
+func TestValuesEqual_APointerToATimeComparesItsInstant(t *testing.T) {
+    instant := time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC)
+    sameInstantElsewhere := instant.In(time.FixedZone("plus two", 2*60*60))
+    later := instant.Add(time.Second)
+    var unset *time.Time
+
+    for name, row := range map[string]struct {
+        left  any
+        right any
+        equal bool
+    }{
+        "the same instant in two zones":       {left: &instant, right: &sameInstantElsewhere, equal: true},
+        "a value and a pointer to its instant": {left: instant, right: &sameInstantElsewhere, equal: true},
+        "two instants":                        {left: &instant, right: &later, equal: false},
+        "an unset pointer and a set one":      {left: unset, right: &instant, equal: false},
+        "a set pointer and an unset one":      {left: &instant, right: unset, equal: false},
+        "two unset pointers":                  {left: unset, right: (*time.Time)(nil), equal: true},
+    } {
+        if row.equal != valuesEqual(row.left, row.right) {
+            t.Fatalf("%s: expected equal %v", name, row.equal)
+        }
+    }
+}

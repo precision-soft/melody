@@ -13,6 +13,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/clock"
     container "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     runtime "github.com/precision-soft/melody/v4/container/runtime"
@@ -291,7 +292,7 @@ func requireHeld(t *testing.T, storage sessioncontract.Storage, expected map[str
 func requireTouched(t *testing.T, storage sessioncontract.Storage, sessionId string, ttl bound.Duration, interval time.Duration, expected bool, step string) {
     t.Helper()
 
-    touched, touchErr := storage.Touch(liveRuntime(), idOf(sessionId), ttl, interval)
+    touched, touchErr := storage.Touch(liveRuntime(), idOf(sessionId), ttl, interval, sessioncontract.TouchOptions{})
     if nil != touchErr || expected != touched {
         t.Fatalf("%s: expected touched %t, got %t %v", step, expected, touched, touchErr)
     }
@@ -327,6 +328,11 @@ func conformanceRows() []conformanceRow {
         {name: "touch has nothing to move under an unlimited ttl", run: rowTouchHasNothingToMoveUnderAnUnlimitedTtl},
         {name: "shorten brings a later or unlimited expiry in and never lengthens or creates", run: rowShortenBringsALaterOrUnlimitedExpiryIn},
         {name: "shorten stores the recorded ttl in the same write and creates nothing", run: rowShortenStoresTheRecordedTtl},
+        {name: "touch stores the instant and the ttl in the write that moves the expiry", run: rowTouchStoresTheInstantAndTheTtlInTheWriteThatMovesTheExpiry},
+        {name: "shorten stores the stored ttl and gives the entry no ttl of its own", run: rowShortenStoresTheStoredTtlAndGivesNoTtlOfItsOwn},
+        {name: "a manager's save stores the ttl it saved under and its instant", run: rowAManagersSaveStoresTheTtlAndTheInstant},
+        {name: "a lowered ttl clamps an entry stored under the longer one at its load", run: rowALoweredTtlClampsAnEntryStoredUnderTheLongerOne},
+        {name: "a sliding session touched since its save is not ended early by a lowered maximum", run: rowASlidingSessionIsNotEndedEarlyByALoweredMaximum},
         {name: "admit past the limit removes the account's oldest and answers them", run: rowAdmitPastTheLimitRemovesTheAccountsOldest},
         {name: "admit forgets lapsed and deleted sessions before counting", run: rowAdmitForgetsLapsedAndDeletedSessionsBeforeCounting},
         {name: "admit is idempotent for a pair already recorded", run: rowAdmitIsIdempotentForAPairAlreadyRecorded},
@@ -368,7 +374,7 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
 
         requireRuntimeRefused(t, "Delete", storage.Delete(refused, "", sessioncontract.DeleteOptions{}))
 
-        _, touchErr := storage.Touch(refused, "", bound.Duration{}, -time.Second)
+        _, touchErr := storage.Touch(refused, "", bound.Duration{}, -time.Second, sessioncontract.TouchOptions{})
         requireRuntimeRefused(t, "Touch", touchErr)
 
         _, shortenErr := storage.Shorten(refused, "", bound.Duration{}, sessioncontract.ShortenOptions{})
@@ -381,7 +387,7 @@ func rowEveryDoorRefusesAnAbsentRuntimeFirst(t *testing.T, table *suite) {
 
 func everyDoor(storage sessioncontract.Storage, runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration) map[string]error {
     _, _, loadErr := storage.Load(runtimeInstance, sessionId)
-    _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, 0)
+    _, touchErr := storage.Touch(runtimeInstance, sessionId, ttl, 0, sessioncontract.TouchOptions{})
     _, shortenErr := storage.Shorten(runtimeInstance, sessionId, ttl, sessioncontract.ShortenOptions{})
     _, admitErr := storage.Admit(runtimeInstance, sessionId, "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
 
@@ -424,7 +430,7 @@ func rowABadIdAndARefusedTtlAreJudgedBeforeADoneContext(t *testing.T, table *sui
 
     requireErrorMessage(t, storage.Save(cancelledRuntime(), contractSessionId, map[string]any{}, bound.Duration{}), "the session ttl is required")
 
-    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Duration{}, 0)
+    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Duration{}, 0, sessioncontract.TouchOptions{})
     requireErrorMessage(t, touchErr, "the session ttl is required")
 
     _, shortenErr := storage.Shorten(cancelledRuntime(), contractSessionId, bound.Duration{}, sessioncontract.ShortenOptions{})
@@ -462,7 +468,7 @@ func rowADoneContextAnswersItsBareErrorBeforeTheStoreIsTouched(t *testing.T, tab
     store(t, storage, "shortened", bound.Of(time.Hour))
     store(t, storage, "admitted", bound.Of(time.Hour))
 
-    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Of(2*time.Hour), 0)
+    _, touchErr := storage.Touch(cancelledRuntime(), contractSessionId, bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{})
     requireBareContextError(t, "Touch", touchErr)
 
     _, shortenErr := storage.Shorten(cancelledRuntime(), idOf("shortened"), bound.Of(time.Minute), sessioncontract.ShortenOptions{})
@@ -625,7 +631,7 @@ func rowTouchHasNothingToMoveUnderAnUnlimitedTtl(t *testing.T, table *suite) {
 
     requireTouched(t, storage, "read", bound.UnlimitedDuration(), 0, false, "an unlimited ttl")
 
-    if _, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), -time.Second); nil == touchErr {
+    if _, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(time.Hour), -time.Second, sessioncontract.TouchOptions{}); nil == touchErr {
         t.Fatal("expected a negative interval refused")
     }
 }
@@ -715,6 +721,191 @@ func rowShortenStoresTheRecordedTtl(t *testing.T, table *suite) {
     }
 
     requireHeld(t, storage, map[string]bool{"earlier": false})
+}
+
+func requireStoredValues(t *testing.T, storage sessioncontract.Storage, sessionId string, expected map[string]any, step string) map[string]any {
+    t.Helper()
+
+    data, exists, loadErr := storage.Load(liveRuntime(), sessionId)
+    if nil != loadErr || false == exists {
+        t.Fatalf("%s: expected %s stored, got %t %v", step, sessionId, exists, loadErr)
+    }
+
+    for key, value := range expected {
+        if nil == value {
+            if _, has := data[key]; true == has {
+                t.Fatalf("%s: expected no %s stored, got %v", step, key, data)
+            }
+
+            continue
+        }
+
+        if value != data[key] {
+            t.Fatalf("%s: expected %s stored as %v, got %v", step, key, value, data)
+        }
+    }
+
+    return data
+}
+
+func instantText(instant time.Time) string {
+    return instant.UTC().Format(time.RFC3339Nano)
+}
+
+func rowTouchStoresTheInstantAndTheTtlInTheWriteThatMovesTheExpiry(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    storage := harness.Storage
+    touchedAt := time.Date(2026, time.March, 1, 12, 40, 0, 0, time.UTC)
+
+    storeValues(t, storage, "read", map[string]any{"id": "read", session.SessionKeyWrittenAt: "2026-03-01T12:00:00Z", session.SessionKeyStoredTtl: "1h0m0s"}, bound.Of(time.Hour))
+    harness.Advance(10 * time.Minute)
+
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), 30*time.Minute, sessioncontract.TouchOptions{WrittenAt: touchedAt}); nil != touchErr || false == touched {
+        t.Fatalf("expected the touch past the interval to write, got %t %v", touched, touchErr)
+    }
+
+    requireStoredValues(t, storage, idOf("read"), map[string]any{"id": "read", session.SessionKeyWrittenAt: instantText(touchedAt), session.SessionKeyStoredTtl: "2h0m0s"}, "the touch that moved the expiry")
+
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("read"), bound.Of(2*time.Hour), 30*time.Minute, sessioncontract.TouchOptions{WrittenAt: touchedAt.Add(time.Minute)}); nil != touchErr || true == touched {
+        t.Fatalf("expected the touch inside the interval to write nothing, got %t %v", touched, touchErr)
+    }
+
+    requireStoredValues(t, storage, idOf("read"), map[string]any{session.SessionKeyWrittenAt: instantText(touchedAt), session.SessionKeyStoredTtl: "2h0m0s"}, "the touch inside the interval")
+
+    harness.Advance(31 * time.Minute)
+
+    requireTouched(t, storage, "read", bound.Of(2*time.Hour), 30*time.Minute, true, "a touch with no instant")
+    requireStoredValues(t, storage, idOf("read"), map[string]any{session.SessionKeyWrittenAt: instantText(touchedAt), session.SessionKeyStoredTtl: "2h0m0s"}, "a touch with no instant")
+
+    if touched, touchErr := storage.Touch(liveRuntime(), idOf("missing"), bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{WrittenAt: touchedAt}); nil != touchErr || true == touched {
+        t.Fatalf("expected a missing id neither written nor created, got %t %v", touched, touchErr)
+    }
+
+    requireHeld(t, storage, map[string]bool{"missing": false})
+}
+
+func rowShortenStoresTheStoredTtlAndGivesNoTtlOfItsOwn(t *testing.T, table *suite) {
+    storage := table.fresh(t, FactoryOptions{}).Storage
+    lowered := sessioncontract.ShortenOptions{StoredTtl: bound.Of(12 * time.Hour)}
+
+    storeValues(t, storage, "plain", map[string]any{"id": "plain", session.SessionKeyStoredTtl: "24h0m0s"}, bound.Of(24*time.Hour))
+
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("plain"), bound.Of(12*time.Hour), lowered); nil != shortenErr || false == shortened {
+        t.Fatalf("expected the shorten to write, got %t %v", shortened, shortenErr)
+    }
+
+    requireStoredValues(t, storage, idOf("plain"), map[string]any{"id": "plain", session.SessionKeyStoredTtl: "12h0m0s", session.SessionKeyTtl: nil}, "the shorten")
+
+    if shortened, shortenErr := storage.Shorten(liveRuntime(), idOf("plain"), bound.Of(12*time.Hour), lowered); nil != shortenErr || true == shortened {
+        t.Fatalf("expected a second shorten to the same end and ttl to write nothing, got %t %v", shortened, shortenErr)
+    }
+}
+
+/* the manager's clock is its own, the storage's time is moved through the harness: both move together */
+func managerClockAndAdvance(harness Harness) (*clock.FrozenClock, func(elapsed time.Duration)) {
+    managerClock := clock.NewFrozenClock(time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC))
+
+    return managerClock, func(elapsed time.Duration) {
+        managerClock.Advance(elapsed)
+        harness.Advance(elapsed)
+    }
+}
+
+func savedManagerSession(t *testing.T, manager *session.Manager, ttl bound.Duration) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance, newErr := manager.NewSession(liveRuntime())
+    if nil != newErr {
+        t.Fatalf("unexpected new session error: %v", newErr)
+    }
+
+    sessionInstance.Set("user", "alice")
+
+    if false == ttl.IsAbsent() {
+        if ttlErr := manager.SetSessionTtl(sessionInstance, ttl); nil != ttlErr {
+            t.Fatalf("unexpected ttl error: %v", ttlErr)
+        }
+    }
+
+    if saveErr := manager.SaveSession(liveRuntime(), sessionInstance); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    return sessionInstance
+}
+
+func requireManagerSession(t *testing.T, manager *session.Manager, sessionId string, alive bool, step string) sessioncontract.Session {
+    t.Helper()
+
+    sessionInstance, loadErr := manager.Session(liveRuntime(), sessionId)
+    if nil != loadErr || alive != (nil != sessionInstance) {
+        t.Fatalf("%s: expected the session alive %t, got %v %v", step, alive, sessionInstance, loadErr)
+    }
+
+    return sessionInstance
+}
+
+func rowAManagersSaveStoresTheTtlAndTheInstant(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    managerClock, _ := managerClockAndAdvance(harness)
+    manager := session.NewManager(harness.Storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: managerClock, MaxSessionTtl: bound.Of(720 * time.Hour)})
+
+    plain := savedManagerSession(t, manager, bound.Duration{})
+    requireStoredValues(t, harness.Storage, plain.Id(), map[string]any{"user": "alice", session.SessionKeyStoredTtl: "24h0m0s", session.SessionKeyWrittenAt: instantText(managerClock.Now()), session.SessionKeyTtl: nil}, "a save on the manager's ttl")
+
+    remembered := savedManagerSession(t, manager, bound.Of(720*time.Hour))
+    requireStoredValues(t, harness.Storage, remembered.Id(), map[string]any{session.SessionKeyStoredTtl: "720h0m0s", session.SessionKeyTtl: "720h0m0s"}, "a save on a ttl of its own")
+}
+
+func rowALoweredTtlClampsAnEntryStoredUnderTheLongerOne(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    managerClock, advance := managerClockAndAdvance(harness)
+    longer := session.NewManager(harness.Storage, session.ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: managerClock})
+    lowered := session.NewManager(harness.Storage, session.ManagerConfig{Ttl: bound.Of(12 * time.Hour), Clock: managerClock})
+
+    pastTheLoweredTtl := savedManagerSession(t, longer, bound.Duration{})
+    advance(2 * time.Hour)
+    withinTheLoweredTtl := savedManagerSession(t, longer, bound.Duration{})
+    advance(11 * time.Hour)
+
+    requireManagerSession(t, lowered, pastTheLoweredTtl.Id(), false, "an entry saved 13h ago under a 12h ttl")
+    requireHeld(t, harness.Storage, map[string]bool{pastTheLoweredTtl.Id(): false})
+
+    requireManagerSession(t, lowered, withinTheLoweredTtl.Id(), true, "an entry saved 11h ago under a 12h ttl")
+    requireStoredValues(t, harness.Storage, withinTheLoweredTtl.Id(), map[string]any{"user": "alice", session.SessionKeyStoredTtl: "12h0m0s", session.SessionKeyTtl: nil}, "the shorten at load")
+
+    advance(time.Hour + 2*time.Second)
+
+    requireHeld(t, harness.Storage, map[string]bool{withinTheLoweredTtl.Id(): false})
+}
+
+/* a second of slack each side, since a store keeping its own expiry also ages by the real time a call takes */
+func rowASlidingSessionIsNotEndedEarlyByALoweredMaximum(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    managerClock, advance := managerClockAndAdvance(harness)
+    remembering := session.NewManager(harness.Storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: managerClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(720 * time.Hour)})
+    lowered := session.NewManager(harness.Storage, session.ManagerConfig{Ttl: bound.Of(time.Hour), Clock: managerClock, SlidingExpiry: true, MaxSessionTtl: bound.Of(48 * time.Hour)})
+
+    remembered := savedManagerSession(t, remembering, bound.Of(720*time.Hour))
+    advance(71 * time.Hour)
+
+    held := requireManagerSession(t, remembering, remembered.Id(), true, "the read before the touch")
+    if wrote, touchErr := remembering.TouchSession(liveRuntime(), held); nil != touchErr || false == wrote {
+        t.Fatalf("expected the touch to write, got %t %v", wrote, touchErr)
+    }
+
+    requireStoredValues(t, harness.Storage, remembered.Id(), map[string]any{session.SessionKeyWrittenAt: instantText(managerClock.Now()), session.SessionKeyStoredTtl: "720h0m0s"}, "the touch")
+
+    advance(time.Hour)
+
+    requireManagerSession(t, lowered, remembered.Id(), true, "an hour after the touch, 72h after the save")
+    requireStoredValues(t, harness.Storage, remembered.Id(), map[string]any{session.SessionKeyTtl: "48h0m0s", session.SessionKeyStoredTtl: "48h0m0s"}, "the shorten at load")
+
+    advance(47*time.Hour - 2*time.Second)
+    requireManagerSession(t, lowered, remembered.Id(), true, "before 48h after the touch")
+
+    advance(3 * time.Second)
+    requireManagerSession(t, lowered, remembered.Id(), false, "48h after the touch")
 }
 
 func rowAdmitPastTheLimitRemovesTheAccountsOldest(t *testing.T, table *suite) {

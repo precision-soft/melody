@@ -44,6 +44,8 @@ func (instance *Configuration) registerFrameworkEnvironmentKey(key configcontrac
         instance.recordExplicitSecretEnvironmentKeyLocked(key.Key)
         instance.recordExplicitSecretParameterLocked(key.Parameter)
         parameter.isSecret.Store(true)
+        /* the live set too, which a parameter reading %env(KEY)% asks at its resolution, as DeclareEnvironmentKey writes it */
+        instance.propagateEnvironmentKeySecretMarkLocked(key.Key)
     }
 }
 

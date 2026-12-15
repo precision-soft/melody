@@ -116,16 +116,6 @@ func identifierMintLockAnswering(acquired int64) func(query string) ([]string, [
     }
 }
 
-func indexOfFirstQuery(queries []string, matcher func(query string) bool) int {
-    for index, query := range queries {
-        if true == matcher(query) {
-            return index
-        }
-    }
-
-    return -1
-}
-
 func TestInsertWithMintedIdentifier_ReadsAndInsertsUnderTheTablesAdvisoryLock(t *testing.T) {
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = identifierMintLockAnswering(1)
@@ -347,17 +337,6 @@ func TestSeedIfEmptyAudited_LeavesATableAnotherProcessSeededFirst(t *testing.T) 
     if 2 != counts || 1 != countEqual(recorder.recordedQueries(), "ROLLBACK") || 1 != recorder.countMatching(isProductInsert) {
         t.Fatalf("expected one lost insert, one rollback and the count read again, got %d counts and %q", counts, recorder.recordedQueries())
     }
-}
-
-func countEqual(queries []string, statement string) int {
-    count := 0
-    for _, query := range queries {
-        if statement == query {
-            count++
-        }
-    }
-
-    return count
 }
 
 func TestInsertWithMintedIdentifier_MintsPastTheSequenceAndRecordsWhatItStored(t *testing.T) {
@@ -732,16 +711,6 @@ func preparedNotice(writer persistence.ProductDeletionNoticeWriter) persistence.
     return func(runtimeInstance melodycontainercontract.Runtime) (persistence.ProductDeletionNoticeWriter, error) {
         return writer, nil
     }
-}
-
-func indexOfEqual(queries []string, statement string) int {
-    for index, query := range queries {
-        if statement == query {
-            return index
-        }
-    }
-
-    return -1
 }
 
 func TestSeedIfEmptyAudited_UnderAUnitOfWorkJoinsItsTransaction(t *testing.T) {
@@ -1266,7 +1235,6 @@ func TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql(t 
     })
 }
 
-/* the planted row is one the unit holds uncommitted above every committed identifier and the floor, so only a mint that reads the unit's rows mints past it */
 func assertAMintInsideAUnitReadsTheUnitsRows(t *testing.T, database *bun.DB, prefix string, committedIdentifierList func(ctx context.Context, executor bun.IDB) ([]string, error), plant func(transactionRuntime melodycontainercontract.Runtime, id string) error, create func(transactionRuntime melodycontainercontract.Runtime) (string, error), find func(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error)) {
     t.Helper()
 
@@ -1311,7 +1279,6 @@ func assertAMintInsideAUnitReadsTheUnitsRows(t *testing.T, database *bun.DB, pre
         t.Fatalf("expected the rolled back %s gone, got found=%v err=%v", minted, found, findErr)
     }
 
-    /* the raise committed on the lock's connection beside the unit: the rolled back identifier is a gap the next mint steps over */
     floorAfter, floorErr := mintFloor(t.Context(), database, prefix)
     if nil != floorErr || highestIdSuffix([]string{floorAfter}, prefix) < highestIdSuffix([]string{minted}, prefix) {
         t.Fatalf("expected the sequence raised to %s past the rollback, got %s err=%v", minted, floorAfter, floorErr)

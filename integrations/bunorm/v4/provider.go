@@ -1,6 +1,7 @@
 package bunorm
 
 import (
+    "context"
     "net"
     "strconv"
     "strings"
@@ -27,6 +28,11 @@ type ConnectionParametersValidator interface {
 /* ConnectionFailureClassifier tells, from a failed query, that a connection or its server is gone; see the README. */
 type ConnectionFailureClassifier interface {
     IsConnectionFailure(err error) bool
+}
+
+/* ConnectionProber judges a pool's server over one connection dialled outside the pool; the splitter requires it of every replica's provider. */
+type ConnectionProber interface {
+    ProbeConnection(ctx context.Context, database *bun.DB) error
 }
 
 /* ValidateHost answers a refusal under ErrConnectionHostIsInvalid for a host carrying a colon that is not an IPv6 literal, bracketed or not, a zone admitted, since the dialer reads every such host as one and a host:port written there fails its lookup and reads as an outage. */

@@ -819,8 +819,8 @@ func captureEmergencyLogger(t *testing.T, action func()) string {
     return string(written)
 }
 
-func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *contextBlockingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *contextBlockingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {

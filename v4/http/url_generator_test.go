@@ -648,3 +648,24 @@ func TestGeneratePath_AFailureNamesTheSuppliedParametersWithoutTheirValuesAndBou
         t.Fatalf("expected the value bounded, got %d bytes", len(value))
     }
 }
+
+func TestGeneratePath_ARefusedNonCanonicalPathNamesNoParameterValue(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    handler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        return EmptyResponse(200), nil
+    }
+    router.Handle("/reset/:token/:step", handler, RouteOptions{Name: "reset", Methods: []string{nethttp.MethodGet}})
+
+    _, err := urlGenerator.GeneratePath("reset", httpcontract.PathOptions{Parameters: map[string]string{"token": "secret-reset-token", "step": ".."}})
+    if nil == err {
+        t.Fatal("expected the non-canonical path refused")
+    }
+
+    context := fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{}))
+    if true == strings.Contains(context, "secret-reset-token") || false == strings.Contains(context, "token") || false == strings.Contains(context, "step") {
+        t.Fatalf("expected the parameter names without their values, got %s", context)
+    }
+}

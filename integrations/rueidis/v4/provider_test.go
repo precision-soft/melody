@@ -260,6 +260,12 @@ func TestProvider_OpenWithRetry_ReportsEachRetryAndTheExhaustionOnTheLoggerItIsH
     if loggingcontract.LevelError != logger.records[1].level || "redis connection failed after max retry attempts" != logger.records[1].message {
         t.Fatalf("expected the second record to be the exhaustion error, got %+v", logger.records[1])
     }
+
+    for _, record := range logger.records {
+        if rendered := fmt.Sprint(record.context["error"]); false == strings.Contains(rendered, "127.0.0.1:1") || true == strings.Contains(rendered, "s3cret-value") {
+            t.Fatalf("expected each record to carry the dial cause naming the address, never the password, got %q", rendered)
+        }
+    }
 }
 
 func TestProvider_WithoutALoggerTheRetryReportsReachTheEmergencyLogger(t *testing.T) {
@@ -448,8 +454,8 @@ func TestProviderOpen_TheRetryWaitEndsWithTheContext(t *testing.T) {
         t.Fatalf("expected attempt 1 of 10, got %v", errorContext)
     }
 
-    if lastError, isString := errorContext["lastError"].(string); false == isString || "" == lastError {
-        t.Fatalf("expected the last dial error, got %v", errorContext)
+    if lastError, isString := errorContext["lastError"].(string); false == isString || false == strings.Contains(lastError, "127.0.0.1:1") {
+        t.Fatalf("expected the last dial error with its cause, got %v", errorContext)
     }
 }
 
@@ -463,6 +469,15 @@ func TestProviderOpen_TheLastErrorIsBounded(t *testing.T) {
 
     if "short" != boundLastError("short") {
         t.Fatalf("expected a short text kept whole")
+    }
+}
+
+func TestProviderOpen_TheDialCauseOfTheWarningAndTheErrorIsBoundedAsTheLastErrorIs(t *testing.T) {
+    longCause := errors.New(strings.Repeat("é", 400))
+
+    rendered := dialErrorText(exception.NewError("redis client creation failed", nil, longCause))
+    if maxLastErrorLength+64 < len(rendered) || false == strings.Contains(rendered, "...(truncated ") || false == utf8.ValidString(rendered) {
+        t.Fatalf("expected the dial cause bounded as lastError is, got %d bytes", len(rendered))
     }
 }
 

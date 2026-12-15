@@ -17,7 +17,7 @@ type Routing struct {
     routes map[reflect.Type]transportRouting
 }
 
-/* RouteType routes the messages of type T to the named transport; a nil routing, an interface T and a nil or typed-nil transport panic naming what is missing, and a zero Routing is usable as NewRouting's. */
+/* RouteType routes the messages of type T to the named transport; a nil routing, an interface T, a nil or typed-nil transport and a T already routed elsewhere panic naming what is wrong, and a zero Routing is usable as NewRouting's. */
 func RouteType[T any](routing *Routing, name string, transport messagebuscontract.Transport) *Routing {
     if nil == routing {
         exception.Panic(exception.NewError("messagebus routing is nil; build it with NewRouting", map[string]any{"name": name}, nil))
@@ -39,12 +39,31 @@ func RouteType[T any](routing *Routing, name string, transport messagebuscontrac
         routing.routes = make(map[reflect.Type]transportRouting)
     }
 
+    /* one type travels one transport, so a second route of it is a wiring error, not a replacement */
+    if existing, routed := routing.routes[messageType]; true == routed && (existing.Name != name || false == sameTransport(existing.Transport, transport)) {
+        exception.Panic(exception.NewError(
+            "messagebus route type is already routed to another transport",
+            map[string]any{"messageType": messageType.String(), "name": name, "routedName": existing.Name},
+            nil,
+        ))
+    }
+
     routing.routes[messageType] = transportRouting{
         Name:      name,
         Transport: transport,
     }
 
     return routing
+}
+
+/* a transport whose dynamic type is not comparable is never the same one, so comparing it cannot panic */
+func sameTransport(left messagebuscontract.Transport, right messagebuscontract.Transport) bool {
+    leftType := reflect.TypeOf(left)
+    if leftType != reflect.TypeOf(right) || false == leftType.Comparable() {
+        return false
+    }
+
+    return left == right
 }
 
 func (instance *Routing) build() map[reflect.Type]transportRouting {

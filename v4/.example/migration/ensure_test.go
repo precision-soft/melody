@@ -377,7 +377,6 @@ func TestResetDropsTheSchemaAndTheBookkeepingThenAppliesTheSchemaAgain(t *testin
     queries := recorder.recordedQueries()
 
     schemaDropIndex := indexOfQueryContaining(queries, "DROP TABLE IF EXISTS `melody_example_v4_category`")
-    /* bun renders the bookkeeping's truncation as a DELETE on a dialect without TRUNCATE */
     bookkeepingDropIndex := max(indexOfQueryContaining(queries, "TRUNCATE TABLE bun_migrations"), indexOfQueryContaining(queries, "DELETE FROM bun_migrations"))
     schemaCreateIndex := indexOfQueryContaining(queries, "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`")
 
@@ -644,7 +643,6 @@ func TestResetThatFailsHalfWayLeavesTheHandleToBeMigratedAgain(t *testing.T) {
     }
 }
 
-/* postgresFieldError answers Field the way pgdriver.Error does, so the classification is exercised without a server */
 type postgresFieldError struct {
     fields map[byte]string
 }
@@ -891,7 +889,6 @@ func TestEnsureMigratedRetriesATransientLockRefusalAndTakesTheLock(t *testing.T)
         {name: "lock wait timeout", refusal: &mysqldriver.MySQLError{Number: 1205, Message: "Lock wait timeout exceeded; try restarting transaction"}, times: 2},
         {name: "deadlock", refusal: &mysqldriver.MySQLError{Number: 1213, Message: "Deadlock found when trying to get lock; try restarting transaction"}, times: 2},
         {name: "network", refusal: &net.OpError{Op: "write", Net: "tcp", Err: errors.New("broken pipe")}, times: 2},
-        /* database/sql retries a bad connection itself before answering it, so the refusal has to outlast those attempts to reach the lock wait */
         {name: "bad connection", refusal: driver.ErrBadConn, times: 4},
     }
 
@@ -1050,7 +1047,6 @@ func TestEnsureMigratedWaitsForAResetInProgressInsteadOfReadingItsBookkeeping(t 
     attempts := refuseLockInsertTimes(recorder, lockRowExists(), 3)
     recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
         if true == isResetMarkerSelect(query) {
-            /* the reset stands while the lock is refused and is gone once the lock is free */
             if 3 >= attempts() {
                 columns, rows := resetMarkerRows(1)
 
@@ -1245,5 +1241,62 @@ func TestResetTakesOverTheMarkerACrashedResetLeftAndRemovesIt(t *testing.T) {
 
     if 1 != recorder.countMatching(isResetMarkerDelete) {
         t.Fatal("expected the marker removed once the schema is back")
+    }
+}
+
+func TestResetWithRunsItsAfterMigrateStepOnceTheSchemaIsBackAndBeforeTheMarkerAndTheLockGo(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    stepQuery := "DELETE FROM `melody_example_v4_after_migrate_probe`"
+    resetErr := ResetWith(context.Background(), database, ResetSteps{
+        AfterMigrate: func() error {
+            _, execErr := database.ExecContext(context.Background(), stepQuery)
+
+            return execErr
+        },
+    })
+    if nil != resetErr {
+        t.Fatalf("expected the reset to succeed, got %v", resetErr)
+    }
+
+    queries := recorder.recordedQueries()
+
+    markerRemovedIndex, unlockIndex := -1, -1
+    for position, query := range queries {
+        switch {
+        case true == isResetMarkerDelete(query):
+            markerRemovedIndex = position
+        case true == isMigrationLockDelete(query):
+            unlockIndex = position
+        }
+    }
+
+    schemaCreateIndex := indexOfQueryContaining(queries, "CREATE TABLE IF NOT EXISTS `melody_example_v4_category`")
+    stepIndex := indexOfQueryContaining(queries, stepQuery)
+
+    if false == (0 <= schemaCreateIndex && schemaCreateIndex < stepIndex && stepIndex < markerRemovedIndex && markerRemovedIndex < unlockIndex) {
+        t.Fatalf("expected create < after-migrate step < marker removed < unlock, got %d %d %d %d: %v", schemaCreateIndex, stepIndex, markerRemovedIndex, unlockIndex, queries)
+    }
+}
+
+func TestResetWithWhoseAfterMigrateStepFailsKeepsItsMarkerAndReleasesTheLock(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+
+    stepRefused := errors.New("the reseed was refused")
+    resetErr := ResetWith(context.Background(), database, ResetSteps{
+        AfterMigrate: func() error {
+            return stepRefused
+        },
+    })
+    if false == errors.Is(resetErr, stepRefused) {
+        t.Fatalf("expected the step's failure, got %v", resetErr)
+    }
+
+    if 0 != recorder.countMatching(isResetMarkerDelete) {
+        t.Fatal("expected the marker kept by a reset whose rows were not written")
+    }
+
+    if 1 != recorder.countMatching(isMigrationLockDelete) {
+        t.Fatal("expected the migration lock released")
     }
 }

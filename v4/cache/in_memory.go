@@ -221,6 +221,7 @@ func (instance *InMemoryBackend) Get(runtimeInstance containercontract.Runtime, 
         return nil, false, nil
     }
 
+    /* a lapsed entry is answered absent and left to the sweep, which holds the exclusive lock */
     if true == instance.isExpiredAt(entry.item, now) {
         instance.mutex.RUnlock()
         return nil, false, nil
@@ -233,9 +234,12 @@ func (instance *InMemoryBackend) Get(runtimeInstance containercontract.Runtime, 
 
     instance.mutex.RUnlock()
 
-    /* a lapsed entry is answered absent and left to the sweep, which holds the exclusive lock */
     if false == promotionDue {
         return payload, true, nil
+    }
+
+    if nil != inMemoryBackendBeforePromotionLock {
+        inMemoryBackendBeforePromotionLock()
     }
 
     instance.mutex.Lock()
@@ -461,6 +465,10 @@ func (instance *InMemoryBackend) Many(runtimeInstance containercontract.Runtime,
 
     if 0 == len(promotedKeys) {
         return result, nil
+    }
+
+    if nil != inMemoryBackendBeforePromotionLock {
+        inMemoryBackendBeforePromotionLock()
     }
 
     instance.mutex.Lock()
@@ -764,6 +772,9 @@ const evictionProbeLimit = 8
 
 /* the promotion grain: eviction prefers an expired victim, so the order needs no finer grain */
 const recencyPromotionInterval = time.Second
+
+/* inMemoryBackendBeforePromotionLock is a test seam run between a read's shared lock and the exclusive lock its promotion takes; nil outside the tests */
+var inMemoryBackendBeforePromotionLock func()
 
 /* swept in chunks with the lock released between them, so a large map does not stall writers */
 func (instance *InMemoryBackend) cleanupExpired() {

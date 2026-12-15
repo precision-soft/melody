@@ -2,6 +2,7 @@ package twofactor
 
 import (
     "context"
+    "database/sql"
     "errors"
     "strings"
     "testing"
@@ -11,6 +12,8 @@ import (
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
 func renderedEnrollmentUpsert(t *testing.T) string {
@@ -44,7 +47,6 @@ func TestEnrollmentUpsertReplacesAnEnrollmentThatIsAlreadyThere(t *testing.T) {
         )
     }
 
-    /* the form bun renders for a dialect without the feature — mysql refuses it */
     if true == strings.Contains(rendered, "UPDATE SET") {
         t.Fatalf("expected the mysql upsert form, got the generic one mysql refuses: %q", rendered)
     }
@@ -150,5 +152,26 @@ func TestEnrollment_SecretAndRecoveryCodesAreBoundToTheirColumns(t *testing.T) {
     unbound, _ := cipher.Encrypt("zz-secret", melodyencrypt.EncryptOptions{})
     if scanErr := secret.Scan(unbound); nil == scanErr || false == errors.Is(scanErr, melodyencrypt.ErrUnboundValueRefused) {
         t.Fatalf("expected an unbound seal refused by the secret column, got %v", scanErr)
+    }
+}
+
+func TestDeleteEnrollment_RunsAgainTheTransactionTheServerChoseAsTheDeadlockVictim(t *testing.T) {
+    connector := &deadlockOnceConnector{}
+    store := NewStore(bun.NewDB(sql.OpenDB(connector), mysqldialect.New()), StoreConfig{})
+
+    removed, deleteErr := store.DeleteEnrollment(melodyruntime.NewRequest(context.Background(), melodycontainer.NewContainer(melodycontainer.ContainerConfig{}).NewScope()), "user-4", nil)
+    if nil != deleteErr || false == removed {
+        t.Fatalf("expected the deletion run again past the deadlock, got %v %v (%q)", removed, deleteErr, connector.recorded())
+    }
+
+    deleteCount := 0
+    for _, statement := range connector.recorded() {
+        if true == strings.HasPrefix(statement, "DELETE ") {
+            deleteCount++
+        }
+    }
+
+    if 3 != deleteCount {
+        t.Fatalf("expected the refused delete and both deletes of the second run, got %q", connector.recorded())
     }
 }

@@ -225,7 +225,7 @@ func TestSessionStorage_ADoneContextRefusesBeforeTheStoreIsTouched(t *testing.T)
     _, _, loadErr := storage.Load(cancelled, sessionStorageTestId)
     saveErr := storage.Save(cancelled, sessionStorageTestId, map[string]any{"a": 1}, bound.Of(time.Hour))
     deleteErr := storage.Delete(cancelled, sessionStorageTestId, sessioncontract.DeleteOptions{})
-    _, touchErr := storage.Touch(cancelled, sessionStorageTestId, bound.Of(time.Hour), time.Minute)
+    _, touchErr := storage.Touch(cancelled, sessionStorageTestId, bound.Of(time.Hour), time.Minute, sessioncontract.TouchOptions{})
     _, admitErr := storage.Admit(cancelled, sessionStorageTestId, "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
 
     for door, doorErr := range map[string]error{"load": loadErr, "save": saveErr, "delete": deleteErr, "touch": touchErr, "admit": admitErr} {
@@ -253,7 +253,7 @@ func TestSessionStorage_JudgesItsArgumentsInTheContractsOrder(t *testing.T) {
         t.Fatalf("expected an empty account refused before the context, got %v", admitErr)
     }
 
-    if _, touchErr := storage.Touch(cancelled, sessionStorageTestId, bound.Of(time.Hour), -time.Second); nil == touchErr || true == errors.Is(touchErr, context.Canceled) {
+    if _, touchErr := storage.Touch(cancelled, sessionStorageTestId, bound.Of(time.Hour), -time.Second, sessioncontract.TouchOptions{}); nil == touchErr || true == errors.Is(touchErr, context.Canceled) {
         t.Fatalf("expected a negative interval refused before the context, got %v", touchErr)
     }
 
@@ -288,7 +288,7 @@ func TestSessionStorage_AValuePastMaxValueBytesIsRefusedNamingTheField(t *testin
 }
 
 func TestSessionStorage_TouchHasNothingToMoveUnderAnUnlimitedTtlWithoutARoundTrip(t *testing.T) {
-    touched, touchErr := offlineSessionStorage(SessionStorageConfig{}).Touch(sessionStorageRuntime(), sessionStorageTestId, bound.UnlimitedDuration(), 0)
+    touched, touchErr := offlineSessionStorage(SessionStorageConfig{}).Touch(sessionStorageRuntime(), sessionStorageTestId, bound.UnlimitedDuration(), 0, sessioncontract.TouchOptions{})
     if nil != touchErr || true == touched {
         t.Fatalf("expected nothing moved, got %t %v", touched, touchErr)
     }
@@ -308,7 +308,7 @@ func TestSessionStorage_AnOutageIsMarkedAnInfrastructureFailureOnEveryDoor(t *te
     _, _, loadErr := storage.Load(sessionStorageRuntime(), sessionStorageTestId)
     saveErr := storage.Save(sessionStorageRuntime(), sessionStorageTestId, map[string]any{"a": 1}, bound.Of(time.Hour))
     deleteErr := storage.Delete(sessionStorageRuntime(), sessionStorageTestId, sessioncontract.DeleteOptions{})
-    _, touchErr := storage.Touch(sessionStorageRuntime(), sessionStorageTestId, bound.Of(time.Hour), time.Minute)
+    _, touchErr := storage.Touch(sessionStorageRuntime(), sessionStorageTestId, bound.Of(time.Hour), time.Minute, sessioncontract.TouchOptions{})
     _, admitErr := storage.Admit(sessionStorageRuntime(), sessionStorageTestId, "account", sessioncontract.AdmitOptions{Limit: bound.Of(1)})
 
     for door, doorErr := range map[string]error{"load": loadErr, "save": saveErr, "delete": deleteErr, "touch": touchErr, "admit": admitErr} {
@@ -600,7 +600,7 @@ func TestSessionStorage_TheStoreNeitherHoldsNorReceivesASessionId(t *testing.T) 
         t.Fatalf("unexpected save error: %v", saveErr)
     }
 
-    if _, touchErr := storage.Touch(sessionStorageRuntime(), sessionIds[1], bound.Of(2*time.Hour), time.Second); nil != touchErr {
+    if _, touchErr := storage.Touch(sessionStorageRuntime(), sessionIds[1], bound.Of(2*time.Hour), time.Second, sessioncontract.TouchOptions{}); nil != touchErr {
         t.Fatalf("unexpected touch error: %v", touchErr)
     }
 
@@ -902,6 +902,67 @@ func TestSessionStorage_AShortenOverAStaleReadKeepsTheValuesOfTheSaveThatLandedA
     requireSessionKeyExpiry(t, client, storage, "stale-shorten", 59*time.Minute, time.Hour, "the shorten over a stale read")
 }
 
+func TestSessionStorage_ATouchWhoseRecordedValuesPassMaxValueBytesStillRecordsThemAsTheFileStorageDoes(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := NewSessionStorage(NewConnection(client, "melody"), SessionStorageConfig{KeyPrefix: prefix, MaxValueBytes: bound.Of(1024)})
+
+    writtenAt := time.Date(2026, time.March, 1, 12, 40, 0, 0, time.UTC)
+    values := map[string]any{"marker": "at-cap"}
+    for padding := 0; padding < 1024; padding++ {
+        values["padding"] = strings.Repeat("x", padding)
+        encoded, _ := session.EncodeValues(values)
+        touchedValues, _ := session.TouchedValues(values, bound.Of(time.Hour), sessioncontract.TouchOptions{WrittenAt: writtenAt})
+        touchedEncoded, _ := session.EncodeValues(touchedValues)
+        if 1024 >= len(encoded) && 1024 < len(touchedEncoded) {
+            break
+        }
+    }
+
+    if saveErr := storage.Save(sessionStorageRuntime(), "touch-at-cap", values, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    ageSessionKeys(t, client, prefix, 40*time.Minute)
+
+    touched, touchErr := storage.Touch(sessionStorageRuntime(), "touch-at-cap", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{WrittenAt: writtenAt})
+    if nil != touchErr || false == touched {
+        t.Fatalf("expected the touch written, got %t %v", touched, touchErr)
+    }
+
+    loaded := requireStoredMarker(t, storage, "touch-at-cap", "at-cap", "touch")
+    if _, recorded := loaded[session.SessionKeyWrittenAt]; false == recorded {
+        t.Fatalf("expected the moved expiry recorded at %s, got %v", session.SessionKeyWrittenAt, loaded)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, "touch-at-cap", 59*time.Minute, time.Hour, "the touch at the value bound")
+}
+
+func TestSessionStorage_ATouchOverAStaleReadKeepsTheValuesOfTheSaveThatLandedAndWritesNothing(t *testing.T) {
+    client := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, client)
+    storage := liveSessionStorage(t, client, prefix)
+
+    if saveErr := storage.Save(sessionStorageRuntime(), "stale-touch", map[string]any{"marker": "first"}, bound.Of(time.Hour)); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    ageSessionKeys(t, client, prefix, 40*time.Minute)
+    landSaveAfterTheRead(t, storage, "stale-touch", map[string]any{"marker": "second"}, bound.Of(30*time.Minute))
+
+    touched, touchErr := storage.Touch(sessionStorageRuntime(), "stale-touch", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{WrittenAt: time.Date(2026, time.March, 1, 12, 40, 0, 0, time.UTC)})
+    if nil != touchErr || true == touched {
+        t.Fatalf("expected the touch over a stale read to write nothing, got %t %v", touched, touchErr)
+    }
+
+    loaded := requireStoredMarker(t, storage, "stale-touch", "second", "touch")
+    if _, recorded := loaded[session.SessionKeyWrittenAt]; true == recorded {
+        t.Fatalf("expected the instant the touch computed over the stale read never written, got %v", loaded)
+    }
+
+    requireSessionKeyExpiry(t, client, storage, "stale-touch", 29*time.Minute, 30*time.Minute, "the touch over a stale read")
+}
+
 func TestSessionStorage_AnAdmitOverAStaleReadKeepsTheValuesOfTheSaveThatLandedAndStillMovesTheAccount(t *testing.T) {
     client := liveSessionClient(t)
     storage := liveSessionStorage(t, client, liveSessionPrefix(t, client))
@@ -1068,7 +1129,7 @@ func TestSessionStorage_TheIndexExpiryFollowsItsLongestLivedEntry(t *testing.T) 
         age(40 * time.Minute)
         requireIndexExpiry(t, client, storage, "account", 19*time.Minute, 20*time.Minute, "aged")
 
-        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(time.Hour), time.Minute); nil != touchErr || false == touched {
+        if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(time.Hour), time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
             t.Fatalf("expected the touch to write, got %t %v", touched, touchErr)
         }
 
@@ -1872,7 +1933,7 @@ func TestSessionStorage_AFullStoreStillSavesTouchesAndShortensAStoredSession(t *
         t.Fatalf("expected a stored session to save at the cap, got %v", saveErr)
     }
 
-    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held", bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
         t.Fatalf("expected a stored session touched at the cap, got %t %v", touched, touchErr)
     }
 
@@ -2061,7 +2122,7 @@ func TestSessionStorage_AnUnlimitedCapKeepsNoLiveSet(t *testing.T) {
         mustAdmitSession(t, storage, fmt.Sprintf("held-%d", index), "account", bound.Of(2))
     }
 
-    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held-1", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "held-1", bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
         t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
     }
 
@@ -2226,7 +2287,7 @@ func TestSessionStorage_AnEntryStoredBeforeTheCapEntersTheLiveSetAtItsNextTouchO
         t.Fatalf("expected the entries stored before the cap uncounted, got %d", liveSetCount(t, client, prefix))
     }
 
-    if touched, touchErr := capped.Touch(sessionStorageRuntime(), "touched", bound.Of(2*time.Hour), 0); nil != touchErr || false == touched {
+    if touched, touchErr := capped.Touch(sessionStorageRuntime(), "touched", bound.Of(2*time.Hour), 0, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
         t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
     }
 
@@ -2292,7 +2353,7 @@ func TestSessionStorage_TheLiveScoreFollowsSaveTouchAndShorten(t *testing.T) {
     mustSaveSession(t, storage, "read", bound.Of(time.Hour))
     requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the save")
 
-    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(3*time.Hour), 0); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(sessionStorageRuntime(), "read", bound.Of(3*time.Hour), 0, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
         t.Fatalf("unexpected touch answer: %t %v", touched, touchErr)
     }
     requireLiveScoreFollowsTheKey(t, client, prefix, "read", "the touch")

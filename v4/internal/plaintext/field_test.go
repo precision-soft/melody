@@ -226,3 +226,38 @@ func TestJsonFields_AnswersTheKeysEncodingJsonWritesForEmbeddingAndOmission(t *t
         }
     }
 }
+
+type fieldTestPointerZeroer struct {
+    Set   bool
+    Noise int
+}
+
+func (instance *fieldTestPointerZeroer) IsZero() bool {
+    return false == instance.Set
+}
+
+type fieldTestZeroerInterface interface {
+    IsZero() bool
+}
+
+type fieldTestStaticOmissions struct {
+    PointerZeroer   fieldTestPointerZeroer   `json:"pointerZeroer,omitzero"`
+    Dynamic         any                      `json:"dynamic,omitzero"`
+    ZeroerInterface fieldTestZeroerInterface `json:"zeroerInterface,omitzero"`
+    NilInside       fieldTestZeroerInterface `json:"nilInside,omitzero"`
+}
+
+func TestJsonFields_OmitZeroDecidesByTheFieldsStaticTypeAsEncodingJsonDoes(t *testing.T) {
+    for name, value := range map[string]any{
+        "zero":     fieldTestStaticOmissions{Dynamic: time.Time{}, ZeroerInterface: fieldTestZeroer{}, NilInside: (*fieldTestPointerZeroer)(nil)},
+        "zero by its pointer method": fieldTestStaticOmissions{PointerZeroer: fieldTestPointerZeroer{Noise: 1}},
+        "not zero": fieldTestStaticOmissions{PointerZeroer: fieldTestPointerZeroer{Set: true}, Dynamic: time.Now(), ZeroerInterface: fieldTestZeroer{Set: true}, NilInside: &fieldTestPointerZeroer{Set: true}},
+    } {
+        expected := jsonKeys(t, value)
+        actual := renderedKeys(value)
+
+        if false == reflect.DeepEqual(expected, actual) {
+            t.Fatalf("%s: expected the keys %v encoding/json writes, got %v", name, expected, actual)
+        }
+    }
+}

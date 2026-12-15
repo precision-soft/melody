@@ -15,9 +15,7 @@ import (
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
 
-    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
-    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -49,6 +47,33 @@ func TestRegistry_RejectsInvalidEntityTableName(t *testing.T) {
     }()
 
     NewRegistry(RegistryConfig{DefaultTable: "melody_audit"}).Register("order", EntityOptions{Table: "orders`; DROP"})
+}
+
+func TestRegistry_RefusesAnAuditTableThatIsTheTransactionTable(t *testing.T) {
+    for name, build := range map[string]struct {
+        field string
+        call  func()
+    }{
+        "default table":             {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: DefaultTransactionTable}) }},
+        "default table by case":     {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{DefaultTable: "Trail", TransactionTable: "trail"}) }},
+        "configured transaction":    {field: "RegistryConfig.DefaultTable", call: func() { NewRegistry(RegistryConfig{TransactionTable: DefaultTable}) }},
+        "entity table":              {field: "EntityOptions.Table", call: func() { NewRegistry(RegistryConfig{}).Register("order", EntityOptions{Table: DefaultTransactionTable}) }},
+    } {
+        t.Run(name, func(t *testing.T) {
+            defer func() {
+                recoveredErr, isError := recover().(error)
+                if false == isError {
+                    t.Fatalf("expected a panic for an audit table that is the transaction table")
+                }
+
+                if build.field != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+                    t.Fatalf("expected the refusal to name %s, got %v", build.field, recoveredErr)
+                }
+            }()
+
+            build.call()
+        })
+    }
 }
 
 func TestNewRegistry_CopiesTheGlobalIgnoredFields(t *testing.T) {
@@ -98,10 +123,6 @@ func TestRegistry_RegisterConcurrentWithReadsIsSafe(t *testing.T) {
             t.Fatalf("expected every concurrent registration kept, %s reads %q", entity, registry.tableFor(entity))
         }
     }
-}
-
-func auditTestRuntime(ctx context.Context) containercontract.Runtime {
-    return runtime.NewRun(ctx, container.NewContainer(container.ContainerConfig{}).NewScope())
 }
 
 func TestRegistry_EnsureSchemaRefusesAnAbsentRuntimeBeforeAnyStatement(t *testing.T) {

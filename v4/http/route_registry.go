@@ -156,19 +156,21 @@ func routeDispatchIdentity(routeValue route) string {
     locales := append([]string{}, routeValue.locales...)
     sort.Strings(locales)
 
-    requirementKeys := make([]string, 0, len(routeValue.requirements))
-    for requirementKey := range routeValue.requirements {
-        requirementKeys = append(requirementKeys, requirementKey)
-    }
-    sort.Strings(requirementKeys)
+    /* a parameter's name does not take part in matching, so it is read by its position */
+    pattern, positionByName := routeDispatchPattern(routeValue.parts)
 
-    requirements := make([]string, 0, len(requirementKeys))
-    for _, requirementKey := range requirementKeys {
-        requirements = append(requirements, requirementKey+"="+routeValue.requirements[requirementKey].String())
+    requirements := make([]string, 0, len(routeValue.requirements))
+    for requirementKey, requirement := range routeValue.requirements {
+        if position, isParameter := positionByName[requirementKey]; true == isParameter {
+            requirementKey = position
+        }
+
+        requirements = append(requirements, requirementKey+"="+requirement.String())
     }
+    sort.Strings(requirements)
 
     identityParts := []string{
-        routeValue.pattern,
+        pattern,
         strings.Join(methods, ","),
         routeValue.host,
         strings.Join(schemes, ","),
@@ -178,6 +180,48 @@ func routeDispatchIdentity(routeValue route) string {
     }
 
     return strings.Join(identityParts, "\x00")
+}
+
+/* routeDispatchPattern renders the segments with each parameter named by its position, as the matcher reads them: an optional parameter, a wildcard segment and a catch-all, a last wildcard being one, stay apart */
+func routeDispatchPattern(parts []string) (string, map[string]string) {
+    rendered := make([]string, 0, len(parts))
+    positionByName := make(map[string]string)
+
+    for index, part := range parts {
+        position := "$" + strconv.Itoa(index)
+
+        if true == strings.HasPrefix(part, ":") {
+            parameterName := strings.TrimSuffix(strings.TrimPrefix(part, ":"), "?")
+            positionByName[parameterName] = position
+
+            if true == strings.HasSuffix(part, "?") {
+                rendered = append(rendered, ":"+position+"?")
+            } else {
+                rendered = append(rendered, ":"+position)
+            }
+
+            continue
+        }
+
+        if true == strings.HasPrefix(part, "*") {
+            parameterName := strings.TrimSuffix(strings.TrimPrefix(part, "*"), "...")
+            if "" != parameterName {
+                positionByName[parameterName] = position
+            }
+
+            if true == strings.HasSuffix(part, "...") || index == len(parts)-1 {
+                rendered = append(rendered, "*"+position+"...")
+            } else {
+                rendered = append(rendered, "*"+position)
+            }
+
+            continue
+        }
+
+        rendered = append(rendered, part)
+    }
+
+    return strings.Join(rendered, "/"), positionByName
 }
 
 func (instance *RouteRegistry) registerDefinitionOnly(routeValue route) {

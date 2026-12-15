@@ -6,6 +6,7 @@ import (
     "database/sql"
     "encoding/hex"
     "errors"
+    "slices"
     "sort"
     "strings"
 
@@ -14,9 +15,6 @@ import (
     "github.com/uptrace/bun"
 )
 
-/* SchemaFingerprintTableName and ArchiveSchemaFingerprintTableName are the tables each set records the fingerprint of
-   the schema it built in, on the set's own database: two names, so the plan the reset prints for the two databases
-   names two tables. */
 const (
     SchemaFingerprintTableName        = "melody_example_v4_schema_fingerprint"
     ArchiveSchemaFingerprintTableName = "melody_example_v4_archive_schema_fingerprint"
@@ -34,13 +32,11 @@ const createArchiveSchemaFingerprintTableSql = "CREATE TABLE IF NOT EXISTS " + A
     "state VARCHAR(16) NOT NULL" +
     ")"
 
-/* schemaSetBuilding and schemaSetBuilt are the two states of a set's row */
 const (
     schemaSetBuilding = "building"
     schemaSetBuilt    = "built"
 )
 
-/* schemaSetRecord is where one set writes the row that vouches for the volume, in its own database's dialect */
 type schemaSetRecord struct {
     setName         string
     tableName       string
@@ -71,12 +67,10 @@ var archiveSchemaSetRecord = schemaSetRecord{
     fingerprint:     archiveSchemaFingerprint,
 }
 
-/* catalogueSchemaFingerprint and archiveSchemaFingerprint are the fingerprints of the schema each set builds */
 var catalogueSchemaFingerprint = schemaFingerprintOf(schemaUpStatementList...)
 
 var archiveSchemaFingerprint = schemaFingerprintOf(archiveUpStatementList...)
 
-/* schemaFingerprintOf hashes the statements that build a schema, in order */
 func schemaFingerprintOf(statementList ...string) string {
     hash := sha256.New()
     for _, statement := range statementList {
@@ -87,7 +81,6 @@ func schemaFingerprintOf(statementList ...string) string {
     return hex.EncodeToString(hash.Sum(nil))
 }
 
-/* heldSchemaSetRecord is the row a set wrote on the volume, and whether there is one */
 type heldSchemaSetRecord struct {
     present     bool
     fingerprint string
@@ -115,15 +108,12 @@ func readSchemaSetRecord(ctx context.Context, database *bun.DB, record schemaSet
     return held, nil
 }
 
-/* sealSchemaSet marks the set's row built, after its last statement: from here the row vouches that every
-   statement of this code ran on the volume */
 func sealSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecord) error {
     _, execErr := database.ExecContext(ctx, record.sealSql, record.setName)
 
     return execErr
 }
 
-/* refuseSchemaFingerprint refuses a volume whose set was applied from other statements than this code's */
 func refuseSchemaFingerprint(ctx context.Context, database *bun.DB, record schemaSetRecord) error {
     setName := record.setName
     expectedFingerprint := record.fingerprint
@@ -135,8 +125,7 @@ func refuseSchemaFingerprint(ctx context.Context, database *bun.DB, record schem
 
     heldFingerprint := held.fingerprint
 
-    /* a row still building vouches for nothing: the set began on this volume and did not finish, and only a run
-       that reaches its seal says every statement ran */
+    /* a row still building vouches for nothing: only a run that reaches its seal says every statement ran */
     if expectedFingerprint == heldFingerprint && schemaSetBuilt == held.state {
         return nil
     }
@@ -169,7 +158,6 @@ func shortFingerprint(fingerprint string) string {
     return fingerprint[:12]
 }
 
-/* beginSchemaSet opens a set's run on a volume */
 func beginSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecord, tableNameList []string) (bool, error) {
     setName := record.setName
 
@@ -239,7 +227,7 @@ func beginSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecor
 
         standsAloneAndEmpty := 1 == len(presentList) && record.tableName == presentList[0] && false == held.present
         if false == standsAloneAndEmpty {
-            return false, adoptionRefusal(setName, presentList, held)
+            return false, adoptionRefusal(setName, tableNameList, presentList, held)
         }
     }
 
@@ -252,14 +240,23 @@ func beginSchemaSet(ctx context.Context, database *bun.DB, record schemaSetRecor
     return false, markErr
 }
 
-/* adoptionRefusal names the tables a set found on a volume it did not build, and a row of another code's unfinished
-   build when the volume holds one */
-func adoptionRefusal(setName string, presentList []string, held heldSchemaSetRecord) error {
+func adoptionRefusal(setName string, tableNameList []string, presentList []string, held heldSchemaSetRecord) error {
     sort.Strings(presentList)
 
+    missingList := []string{}
+    for _, tableName := range tableNameList {
+        if false == slices.Contains(presentList, tableName) {
+            missingList = append(missingList, tableName)
+        }
+    }
+    sort.Strings(missingList)
+
     message := "migration: the " + setName + " set is not recorded on this volume but finds its tables already there (" + strings.Join(presentList, ", ") + "); it does not adopt tables it did not build — run " + schemaResetCommand
-    if true == held.present && schemaSetBuilding == held.state {
+    switch {
+    case true == held.present && schemaSetBuilding == held.state:
         message = "migration: the " + setName + " set finds an unfinished build of another schema on this volume (" + shortFingerprint(held.fingerprint) + ", tables " + strings.Join(presentList, ", ") + "); it does not finish a build of other statements — run " + schemaResetCommand
+    case true == held.present && schemaSetBuilt == held.state && 0 < len(missingList):
+        message = "migration: the " + setName + " set is recorded as built on this volume (" + shortFingerprint(held.fingerprint) + ") but is missing " + strings.Join(missingList, ", ") + "; it does not rebuild part of a schema — run " + schemaResetCommand
     }
 
     return exception.NewError(
@@ -267,6 +264,7 @@ func adoptionRefusal(setName string, presentList []string, held heldSchemaSetRec
         exceptioncontract.Context{
             "set":           setName,
             "presentTables": presentList,
+            "missingTables": missingList,
             "heldState":     held.state,
             "remedy":        schemaResetCommand,
         },

@@ -5,7 +5,9 @@ import (
     "database/sql"
     "database/sql/driver"
     "errors"
+    "encoding/binary"
     "io"
+    "net"
     "os"
     "reflect"
     "strings"
@@ -305,4 +307,49 @@ func pgLockDatabase(t *testing.T) *bun.DB {
     })
 
     return bun.NewDB(sqldb, pgdialect.New())
+}
+
+type cyclicChainError struct {
+    next error
+}
+
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
+}
+
+func listenAsAServerAtItsConnectionCap(t *testing.T, sqlState string, message string) string {
+    t.Helper()
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    t.Cleanup(func() { _ = listener.Close() })
+
+    fields := []byte("SFATAL\x00VFATAL\x00C" + sqlState + "\x00M" + message + "\x00\x00")
+    response := []byte{'E', 0, 0, 0, 0}
+    binary.BigEndian.PutUint32(response[1:], uint32(4+len(fields)))
+    response = append(response, fields...)
+
+    go func() {
+        for {
+            accepted, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+
+            length := make([]byte, 4)
+            if _, readErr := io.ReadFull(accepted, length); nil == readErr {
+                _, _ = io.CopyN(io.Discard, accepted, int64(binary.BigEndian.Uint32(length))-4)
+                _, _ = accepted.Write(response)
+            }
+            _ = accepted.Close()
+        }
+    }()
+
+    return listener.Addr().String()
 }

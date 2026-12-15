@@ -391,3 +391,37 @@ func TestDecode_ARefusedVersionWritesItsWarningOnceAMinutePerKindApartFromTheRea
         t.Fatalf("expected the refusal warning written again once the interval ran out, got %d", len(warnings))
     }
 }
+
+func TestDecodeDeferringWarning_WritesTheReadWarningOnlyWhenTheCallerAsksAndNoneForARefusal(t *testing.T) {
+    current := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+    withClock(t, &current)
+    logger := &legacyLogger{}
+
+    var envelope legacyEnvelope
+    warn, decodeErr := DecodeDeferringWarning(PayloadKindHmacEnvelope, []byte(`{"app":"billing","nonce":"n"}`), &envelope, DefaultSupportedFormatVersions())
+    if nil != decodeErr || "billing" != envelope.Application {
+        t.Fatalf("expected the third major's payload decoded, got %v %+v", decodeErr, envelope)
+    }
+
+    if 0 != len(logger.warnings()) {
+        t.Fatalf("expected no warning before the caller asked, got %+v", logger.warnings())
+    }
+
+    warn(logger)
+    if 1 != len(logger.warnings()) || serializercontract.LegacyFormatReadWarningMessage != logger.warnings()[0].message {
+        t.Fatalf("expected the read warning once the caller asked, got %+v", logger.warnings())
+    }
+
+    current = current.Add(LegacyReadWarningInterval)
+    refusedWarn, refusedErr := DecodeDeferringWarning(PayloadKindHmacEnvelope, []byte(`{"_melody":9}`), &envelope, DefaultSupportedFormatVersions())
+    refusedWarn(logger)
+    if false == errors.Is(refusedErr, serializercontract.ErrFormatVersionRefused) || 1 != len(logger.warnings()) {
+        t.Fatalf("expected the refusal answered and no warning written, got %v %+v", refusedErr, logger.warnings())
+    }
+
+    markedWarn, markedErr := DecodeDeferringWarning(PayloadKindHmacEnvelope, []byte(`{"_melody":4,"app":"billing"}`), &envelope, DefaultSupportedFormatVersions())
+    markedWarn(logger)
+    if nil != markedErr || 1 != len(logger.warnings()) {
+        t.Fatalf("expected a marked payload decoded without a warning, got %v %+v", markedErr, logger.warnings())
+    }
+}

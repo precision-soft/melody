@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `otlp/ignored_environment.go`: an ignored key set empty or to spaces, `OTEL_EXPORTER_OTLP_ENDPOINT=`, is left out of the `opentelemetry.otlp.ignoredEnvironment` warning, the sdk reading it as unset, where the warning named it.
+- `otlp/insecure_collector.go`: a provider built by hand under a configuration naming no kernel journals its warning, where reading the ignored codes panicked.
 - `otlp/tracer_provider.go`: an endpoint the url parse refuses, `user:token@collector:43x18`, hands on only the parse's reason as the cause, where the `*url.Error` it carried spelled the whole url, its credentials included, in the chain the journal writes.
 - `otlp/module.go`, `prometheus.go`: `CloseWithContext(nil)` closes as under a context without a deadline, where it panicked.
 - `otlp`: an endpoint carrying user information, `user:token@collector:4318`, is named with it written as `xxxxx` in the insecure collector boot warning and the two endpoint refusals, where the whole endpoint reached the journal.
@@ -59,6 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
+- `otlp/insecure_collector.go`, `otlp/tracer_provider.go`: the endpoint a warning or a refusal names is written `xxxxx` from after the scheme to its last `@`, where the user information ended at the first `/`, `?` or `#`, so a token holding one of them, base64 among them, was written whole in the `opentelemetry.otlp.insecureCollector` warning and the endpoint refusals; an `@` in a path over-redacts. The url parse's reason, which quotes a piece of the authority, is withheld for an endpoint carrying user information.
 - `golang.org/x/net`, which the otlp exporters and grpc require, is raised to `v0.60.0`, the version that fixes GO-2026-6603, GO-2026-6611, GO-2026-6612 and GO-2026-6617, and the module's go directive to `1.26.0`, which that version requires; the third major keeps `v0.58.0` and the go 1.25 floor.
 - `go.mod`: `google.golang.org/grpc` v1.83.2, past the version the advisory names, which concerns the xDS server this module does not run.
 - `go.mod`: every `go.opentelemetry.io/otel` module is raised in lockstep to v1.47.0, the exporters' `otlptrace` family included, the first with no reachable advisory when the module is built alone (GO-2026-6974, fixed in v1.47.0, reached through `otel/sdk` and `otel/trace`); `otel/exporters/prometheus` stays at v0.66.0 and `prometheus/client_golang` at v1.23.2, the lowest that build and test beside it with no reachable advisory.

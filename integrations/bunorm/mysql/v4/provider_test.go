@@ -4,6 +4,7 @@ import (
     "context"
     "crypto/tls"
     "crypto/x509"
+    "database/sql"
     "errors"
     "fmt"
     "io"
@@ -24,6 +25,7 @@ import (
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/schema"
 )
 
@@ -2073,4 +2075,290 @@ func TestOpenWithRetry_ACancellationDuringTheBackoffRecordsTheCancellationAsItsC
     }
 
     t.Fatalf("expected a record of the cancelled retry, got %v", logger.entries)
+}
+
+type probeProxy struct {
+    listener    net.Listener
+    target      string
+    blackholed  atomic.Bool
+    mutex       sync.Mutex
+    connections []net.Conn
+}
+
+func newProbeProxy(t *testing.T, target string) *probeProxy {
+    t.Helper()
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+
+    proxy := &probeProxy{listener: listener, target: target}
+    t.Cleanup(proxy.close)
+
+    go proxy.serve()
+
+    return proxy
+}
+
+func (instance *probeProxy) serve() {
+    for {
+        accepted, acceptErr := instance.listener.Accept()
+        if nil != acceptErr {
+            return
+        }
+
+        instance.mutex.Lock()
+        instance.connections = append(instance.connections, accepted)
+        instance.mutex.Unlock()
+
+        if true == instance.blackholed.Load() {
+            continue
+        }
+
+        upstream, dialErr := net.Dial("tcp", instance.target)
+        if nil != dialErr {
+            _ = accepted.Close()
+
+            continue
+        }
+
+        instance.mutex.Lock()
+        instance.connections = append(instance.connections, upstream)
+        instance.mutex.Unlock()
+
+        go func() { _, _ = io.Copy(upstream, accepted) }()
+        go func() { _, _ = io.Copy(accepted, upstream) }()
+    }
+}
+
+func (instance *probeProxy) close() {
+    _ = instance.listener.Close()
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    for _, connection := range instance.connections {
+        _ = connection.Close()
+    }
+}
+
+func (instance *probeProxy) port() string {
+    _, port, _ := net.SplitHostPort(instance.listener.Addr().String())
+
+    return port
+}
+
+type versionlessDialect struct {
+    *mysqldialect.Dialect
+}
+
+func (instance versionlessDialect) Init(*sql.DB) {}
+
+func probeDatabaseAt(t *testing.T, provider *Provider, address string) *bun.DB {
+    t.Helper()
+
+    config := driver.NewConfig()
+    config.Net = "tcp"
+    config.Addr = address
+    config.User = "melody"
+
+    connector, connectorErr := driver.NewConnector(config)
+    if nil != connectorErr {
+        t.Fatalf("connector: %v", connectorErr)
+    }
+
+    sqlDatabase := sql.OpenDB(connector)
+    t.Cleanup(func() { _ = sqlDatabase.Close() })
+
+    provider.probeConnectors.Remember(sqlDatabase, connector)
+
+    return bun.NewDB(sqlDatabase, versionlessDialect{Dialect: mysqldialect.New()})
+}
+
+func TestProvider_ProbeConnection_AServerThatAcceptsAndNeverAnswersIsCutAtTheContextsBound(t *testing.T) {
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    defer listener.Close()
+
+    go func() {
+        for {
+            accepted, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+            t.Cleanup(func() { _ = accepted.Close() })
+        }
+    }()
+
+    provider := newTestProvider(ProviderConfig{})
+    database := probeDatabaseAt(t, provider, listener.Addr().String())
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), 100*time.Millisecond)
+    defer cancelProbe()
+
+    startedAt := time.Now()
+    probeErr := provider.ProbeConnection(probeContext, database)
+    if nil == probeErr {
+        t.Fatalf("expected a server that never answers to fail its probe")
+    }
+
+    if elapsed := time.Since(startedAt); 2*time.Second < elapsed {
+        t.Fatalf("expected the probe cut at its context's bound, it took %s", elapsed)
+    }
+}
+
+func TestProvider_ProbeConnection_AServerAtItsConnectionCapIsInconclusive(t *testing.T) {
+    for _, testCase := range []struct {
+        name   string
+        number uint16
+    }{
+        {name: "max_connections", number: 1040},
+        {name: "max_user_connections", number: 1203},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            provider := newTestProvider(ProviderConfig{})
+            database := probeDatabaseAt(t, provider, listenAsAServerAtItsConnectionCap(t, testCase.number, "Too many connections"))
+
+            probeErr := provider.ProbeConnection(context.Background(), database)
+
+            var mysqlError *driver.MySQLError
+            if false == errors.Is(probeErr, bunorm.ErrProbeInconclusive) || false == errors.As(probeErr, &mysqlError) || testCase.number != mysqlError.Number {
+                t.Fatalf("expected the refusal filed under bunorm.ErrProbeInconclusive with the driver error kept, got %v", probeErr)
+            }
+        })
+    }
+}
+
+func TestProvider_ProbeConnection_AnotherRefusalOfTheServerStaysAProbeFailure(t *testing.T) {
+    provider := newTestProvider(ProviderConfig{})
+    database := probeDatabaseAt(t, provider, listenAsAServerAtItsConnectionCap(t, 1045, "Access denied"))
+
+    probeErr := provider.ProbeConnection(context.Background(), database)
+    if nil == probeErr || true == errors.Is(probeErr, bunorm.ErrProbeInconclusive) {
+        t.Fatalf("expected an access denied refusal to fail the probe, got %v", probeErr)
+    }
+}
+
+func TestProvider_ProbeConnection_AClosedPortFailsTheProbe(t *testing.T) {
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    address := listener.Addr().String()
+    _ = listener.Close()
+
+    provider := newTestProvider(ProviderConfig{})
+    database := probeDatabaseAt(t, provider, address)
+
+    probeContext, cancelProbe := context.WithTimeout(context.Background(), time.Second)
+    defer cancelProbe()
+
+    if probeErr := provider.ProbeConnection(probeContext, database); nil == probeErr {
+        t.Fatalf("expected a closed port to fail its probe")
+    }
+}
+
+func TestProvider_ProbeConnection_APoolTheProviderDidNotOpenIsRefused(t *testing.T) {
+    sqlDatabase := sql.OpenDB(&releaseRecordingConnector{})
+    defer sqlDatabase.Close()
+
+    probeErr := newTestProvider(ProviderConfig{}).ProbeConnection(context.Background(), bun.NewDB(sqlDatabase, versionlessDialect{Dialect: mysqldialect.New()}))
+    if false == errors.Is(probeErr, bunorm.ErrProbeConnectorNotFound) {
+        t.Fatalf("expected ErrProbeConnectorNotFound, got %v", probeErr)
+    }
+}
+
+func TestReadWriteSplitter_ABlackholedReplicaBehindASaturatedPoolLeavesTheReadsOnMySql(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping the mysql splitter probe test")
+    }
+
+    dsnConfig, parseErr := driver.ParseDSN(dsn)
+    if nil != parseErr {
+        t.Fatalf("parse dsn: %v", parseErr)
+    }
+
+    host, port, splitErr := net.SplitHostPort(dsnConfig.Addr)
+    if nil != splitErr {
+        t.Skipf("MYSQL_DSN address %q is not host:port; skipping", dsnConfig.Addr)
+    }
+
+    proxy := newProbeProxy(t, dsnConfig.Addr)
+
+    provider := newTestProvider(ProviderConfig{Retry: singleAttemptRetry})
+    registry, registryErr := bunorm.NewManagerRegistry(
+        []bunorm.ProviderDefinition{
+            {Name: "primary", Provider: provider, Parameters: newTestParameters(host, port, dsnConfig.DBName, dsnConfig.User, dsnConfig.Passwd), IsDefault: true},
+            {Name: "replica", Provider: provider, Parameters: newTestParameters("127.0.0.1", proxy.port(), dsnConfig.DBName, dsnConfig.User, dsnConfig.Passwd)},
+        },
+        bunorm.ManagerRegistryConfig{Logger: logging.NewNopLogger()},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+    defer registry.CloseWithContext(context.Background())
+
+    splitter := bunorm.NewReadWriteSplitter(registry, "primary", bunorm.SplitterConfig{
+        ReplicaNames:         []string{"replica"},
+        ReplicaRetryInterval: bound.Of(50 * time.Millisecond),
+        ProbeTimeout:         bound.Of(200 * time.Millisecond),
+    })
+
+    replica := readerOnceSettled(t, splitter, registry, "replica")
+
+    replica.SetMaxOpenConns(1)
+    held, heldErr := replica.Conn(context.Background())
+    if nil != heldErr {
+        t.Fatalf("conn: %v", heldErr)
+    }
+    defer held.Close()
+
+    healthyUntil := time.Now().Add(500 * time.Millisecond)
+    for time.Now().Before(healthyUntil) {
+        if reader, readerErr := splitter.Reader(testRuntime()); nil != readerErr || reader != replica {
+            t.Fatalf("expected a healthy replica behind a saturated pool to keep the reads, got %v (%v)", reader, readerErr)
+        }
+
+        time.Sleep(20 * time.Millisecond)
+    }
+
+    proxy.blackholed.Store(true)
+
+    deadline := time.Now().Add(5 * time.Second)
+    for time.Now().Before(deadline) {
+        reader, readerErr := splitter.Reader(testRuntime())
+        if nil == readerErr && reader != replica {
+            return
+        }
+
+        time.Sleep(20 * time.Millisecond)
+    }
+
+    t.Fatalf("expected the reads to leave a blackholed replica whose pool is saturated")
+}
+
+func readerOnceSettled(t *testing.T, splitter *bunorm.ReadWriteSplitter, registry *bunorm.ManagerRegistry, replicaName string) *bun.DB {
+    t.Helper()
+
+    replica, openErr := registry.Database(testRuntime(), replicaName)
+    if nil != openErr {
+        t.Fatalf("replica open: %v", openErr)
+    }
+
+    deadline := time.Now().Add(5 * time.Second)
+    for time.Now().Before(deadline) {
+        if reader, readerErr := splitter.Reader(testRuntime()); nil == readerErr && reader == replica {
+            return replica
+        }
+
+        time.Sleep(10 * time.Millisecond)
+    }
+
+    t.Fatalf("expected the reads served by the replica once open")
+
+    return nil
 }

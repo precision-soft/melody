@@ -2,7 +2,9 @@ package security
 
 import (
     "errors"
+    "fmt"
     "net/http/httptest"
+    "strings"
     "sync"
     "sync/atomic"
     "testing"
@@ -56,6 +58,7 @@ func totpRequest(codeHeaderValue string) httpcontract.Request {
 
 func totpAuthenticator(secret string, enrolled bool, guard securitycontract.NonceGuard) *TotpSecondFactorAuthenticator {
     return NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{secret: secret, enrolled: enrolled}, TotpSecondFactorAuthenticatorConfig{
+        Name:               totpTestName,
         ReplayGuard:        guard,
         FailedAttemptStore: newRecordingFailedAttemptStore(),
     })
@@ -99,6 +102,7 @@ func TestTotpSecondFactor_AConfigOutsideItsRangesIsRefusedAtConstruction(t *test
     } {
         expectPanicNamingField(t, field, func() {
             NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
+                Name:        totpTestName,
                 Totp:        config,
             })
         })
@@ -115,6 +119,7 @@ func TestTotpSecondFactor_ATotpClockBesideTheAuthenticatorsIsRefused(t *testing.
         t.Run(name, func(t *testing.T) {
             expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.Totp.Clock", func() {
                 NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
+                    Name:        totpTestName,
                     Totp:        totp.Options{Clock: totpClock},
                 })
             })
@@ -257,7 +262,7 @@ func totpRecoveryRequest(recoveryValue string) httpcontract.Request {
 }
 
 func totpAuthenticatorFor(store securitycontract.TwoFactorEnrollmentStore) *TotpSecondFactorAuthenticator {
-    return NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, store, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: newRecordingFailedAttemptStore()})
+    return NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, store, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: newRecordingFailedAttemptStore()})
 }
 
 func TestTotpSecondFactor_RecoveryCodeAuthenticatesAndIsSingleUse(t *testing.T) {
@@ -309,6 +314,7 @@ func TestTotpSecondFactor_RecoveryIgnoredWhenStoreUnsupported(t *testing.T) {
 
 func TestTotpSecondFactor_ReplayWindowCoversEverySpanACodeVerifies(t *testing.T) {
     authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{
+        Name:        totpTestName,
         Totp:        totp.Options{Period: bound.Of(60 * time.Second), Skew: bound.Of(10)},
     })
 
@@ -318,7 +324,7 @@ func TestTotpSecondFactor_ReplayWindowCoversEverySpanACodeVerifies(t *testing.T)
 }
 
 func TestTotpSecondFactor_AnonymousPrimaryPassesThrough(t *testing.T) {
-    authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAnonymousToken()}, &fixedEnrollmentStore{enrolled: true}, TotpSecondFactorAuthenticatorConfig{})
+    authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAnonymousToken()}, &fixedEnrollmentStore{enrolled: true}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName})
 
     token, _ := authenticator.Authenticate(testRuntime(), totpRequest(""))
     if true == token.IsAuthenticated() {
@@ -338,6 +344,7 @@ func TestTotpSecondFactor_VerifiesOnTheInjectedClock(t *testing.T) {
 
     frozen := clock.NewFrozenClock(time.Unix(1_000_000, 0))
     authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{secret: secret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{
+        Name:               totpTestName,
         Clock:              frozen,
         FailedAttemptStore: newRecordingFailedAttemptStore(),
     })
@@ -383,6 +390,7 @@ func TestTotpSecondFactor_AFailingEnrollmentLookupRefusesInsteadOfPassingThrough
     lookupErr := errors.New("enrollment store unavailable")
 
     authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &failingEnrollmentStore{lookupErr: lookupErr}, TotpSecondFactorAuthenticatorConfig{
+        Name:        totpTestName,
         ReplayGuard: nil,
     })
 
@@ -448,11 +456,11 @@ func TestTotpSecondFactor_MarksItsThreeStoreFailures(t *testing.T) {
         request       httpcontract.Request
     }{
         "the enrollment lookup": {
-            authenticator: NewTotpSecondFactorAuthenticator(primary, &failingEnrollmentStore{lookupErr: storeErr}, TotpSecondFactorAuthenticatorConfig{}),
+            authenticator: NewTotpSecondFactorAuthenticator(primary, &failingEnrollmentStore{lookupErr: storeErr}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName}),
             request:       totpRequest(""),
         },
         "the recovery redemption": {
-            authenticator: NewTotpSecondFactorAuthenticator(primary, &failingRecoveryEnrollmentStore{redeemErr: storeErr}, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: newRecordingFailedAttemptStore()}),
+            authenticator: NewTotpSecondFactorAuthenticator(primary, &failingRecoveryEnrollmentStore{redeemErr: storeErr}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: newRecordingFailedAttemptStore()}),
             request:       totpRecoveryRequest("recovery-1"),
         },
         "the replay guard": {
@@ -478,7 +486,7 @@ func TestTotpSecondFactor_ASecretThatCannotBeReadIsAnOutageThatSpendsNoAttempt(t
     for name, secret := range map[string]string{"not base32": "not base32!", "too short": "JBSWY3DP"} {
         t.Run(name, func(t *testing.T) {
             store := newRecordingFailedAttemptStore()
-            authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{secret: secret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+            authenticator := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{secret: secret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
             token, err := authenticator.Authenticate(testRuntime(), totpRequest("123456"))
             if nil != token || nil == err || false == exception.IsInfrastructureFailure(err) {
@@ -507,7 +515,7 @@ func (instance *failingPrimaryAuthenticator) Authenticate(_ containercontract.Ru
 func TestTotpSecondFactor_ThePrimarysErrorPassesThroughUnmarked(t *testing.T) {
     primaryErr := errors.New("malformed credentials")
 
-    _, err := NewTotpSecondFactorAuthenticator(&failingPrimaryAuthenticator{err: primaryErr}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(testRuntime(), totpRequest(""))
+    _, err := NewTotpSecondFactorAuthenticator(&failingPrimaryAuthenticator{err: primaryErr}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName}).Authenticate(testRuntime(), totpRequest(""))
     if false == errors.Is(err, primaryErr) || true == exception.IsInfrastructureFailure(err) {
         t.Fatalf("expected the primary's error untouched, got %v", err)
     }
@@ -517,12 +525,12 @@ func TestTotpSecondFactor_AStoreFailureItsStoreFiledStaysFiled(t *testing.T) {
     filed := exception.NewError("enrollment store unavailable", nil, nil)
     _ = exception.MarkLogged(filed)
 
-    _, filedErr := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &failingEnrollmentStore{lookupErr: filed}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(testRuntime(), totpRequest(""))
+    _, filedErr := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &failingEnrollmentStore{lookupErr: filed}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName}).Authenticate(testRuntime(), totpRequest(""))
     if false == exception.IsAlreadyLogged(filedErr) || false == exception.IsInfrastructureFailure(filedErr) {
         t.Fatalf("expected a filed store failure to stay filed under the mark, got %v", filedErr)
     }
 
-    _, unfiledErr := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &failingEnrollmentStore{lookupErr: errors.New("enrollment store unavailable")}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(testRuntime(), totpRequest(""))
+    _, unfiledErr := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &failingEnrollmentStore{lookupErr: errors.New("enrollment store unavailable")}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName}).Authenticate(testRuntime(), totpRequest(""))
     if true == exception.IsAlreadyLogged(unfiledErr) {
         t.Fatalf("expected an unfiled store failure left to be filed, got %v", unfiledErr)
     }
@@ -531,7 +539,7 @@ func TestTotpSecondFactor_AStoreFailureItsStoreFiledStaysFiled(t *testing.T) {
 func TestTotpSecondFactor_APrimaryThatCouldNotCheckTheCredentialIsPassedThrough(t *testing.T) {
     unavailable := &unavailableAuthenticatedToken{}
 
-    token, err := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: unavailable}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{}).Authenticate(testRuntime(), totpRequest(""))
+    token, err := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: unavailable}, &fixedEnrollmentStore{secret: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", enrolled: true}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName}).Authenticate(testRuntime(), totpRequest(""))
     if nil != err || securitycontract.Token(unavailable) != token {
         t.Fatalf("expected the unavailable token passed through, got %T, %v", token, err)
     }
@@ -551,13 +559,15 @@ func TestNewTotpSecondFactorAuthenticator_RefusesANilRequiredArgumentByName(t *t
     for _, testCase := range cases {
         t.Run(testCase.name, func(t *testing.T) {
             expectPanicNamingTheArgument(t, testCase.argument, func() {
-                NewTotpSecondFactorAuthenticator(testCase.primary, testCase.enrollments, TotpSecondFactorAuthenticatorConfig{})
+                NewTotpSecondFactorAuthenticator(testCase.primary, testCase.enrollments, TotpSecondFactorAuthenticatorConfig{Name: totpTestName})
             })
         })
     }
 }
 
 const throttleTestSecret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+
+const totpTestName = "main"
 
 type countingRecoveryEnrollmentStore struct {
     recoveryEnrollmentStore
@@ -627,7 +637,7 @@ func presentWrongCodes(t *testing.T, authenticator *TotpSecondFactorAuthenticato
 
 func TestTotpSecondFactorAuthenticator_WrongCodesPastMaxFailedAttempts_RightCodeAnsweredLocked(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
     for attempt := 1; attempt <= 5; attempt++ {
         token, err := authenticator.Authenticate(testRuntime(), totpRequest("000000"))
@@ -655,7 +665,7 @@ func TestTotpSecondFactorAuthenticator_WrongCodesPastMaxFailedAttempts_RightCode
 }
 
 func TestTotpSecondFactorAuthenticator_FifthAttemptStillVerified(t *testing.T) {
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: newRecordingFailedAttemptStore()})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: newRecordingFailedAttemptStore()})
 
     presentWrongCodes(t, authenticator, nil, 4)
 
@@ -667,10 +677,10 @@ func TestTotpSecondFactorAuthenticator_FifthAttemptStillVerified(t *testing.T) {
 
 func TestTotpSecondFactorAuthenticator_Locked_VerifiesNothing(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    store.countByKey[failedAttemptKey("user-1")] = 5
+    store.countByKey[failedAttemptKey(totpTestName, "user-1")] = 5
     enrollments := throttleTestEnrollments()
     guard := &runtimeRecordingNonceGuard{}
-    authenticator := throttledTotpAuthenticator(enrollments, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store, ReplayGuard: guard})
+    authenticator := throttledTotpAuthenticator(enrollments, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store, ReplayGuard: guard})
 
     codeToken, codeErr := authenticator.Authenticate(testRuntime(), totpRequest(throttleTestCode(t, time.Now())))
     recoveryToken, recoveryErr := authenticator.Authenticate(testRuntime(), totpRecoveryRequest("recovery-1"))
@@ -722,10 +732,10 @@ func TestTotpSecondFactorAuthenticator_RetryAfter_RoundedUpAtLeastOneSecond(t *t
         {0, 5 * time.Minute},
     } {
         store := newRecordingFailedAttemptStore()
-        store.countByKey[failedAttemptKey("user-1")] = 5
+        store.countByKey[failedAttemptKey(totpTestName, "user-1")] = 5
         store.windowRemaining = row.remaining
 
-        token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
+        token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
         if nil != err {
             t.Fatalf("unexpected error: %v", err)
         }
@@ -750,7 +760,7 @@ func cacheThrottledAuthenticator(t *testing.T, frozen *clock.FrozenClock, config
 
 func TestTotpSecondFactorAuthenticator_WindowLapsed_VerifiesAgain(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1_700_000_000, 0))
-    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{})
+    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{Name: totpTestName})
 
     presentWrongCodes(t, authenticator, runtimeInstance, 6)
 
@@ -764,7 +774,7 @@ func TestTotpSecondFactorAuthenticator_WindowLapsed_VerifiesAgain(t *testing.T) 
 
 func TestTotpSecondFactorAuthenticator_WindowNotExtendedByLockedAttempts(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1_700_000_000, 0))
-    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{})
+    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{Name: totpTestName})
 
     presentWrongCodes(t, authenticator, runtimeInstance, 5)
 
@@ -789,7 +799,7 @@ func TestTotpSecondFactorAuthenticator_WindowNotExtendedByLockedAttempts(t *test
 
 func TestTotpSecondFactorAuthenticator_AcceptedCode_ResetsTheCount(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
     presentWrongCodes(t, authenticator, nil, 4)
 
@@ -797,7 +807,7 @@ func TestTotpSecondFactorAuthenticator_AcceptedCode_ResetsTheCount(t *testing.T)
         t.Fatalf("expected the code accepted, got %v, %v", token, err)
     }
 
-    if 1 != len(store.resets) || failedAttemptKey("user-1") != store.resets[0] {
+    if 1 != len(store.resets) || failedAttemptKey(totpTestName, "user-1") != store.resets[0] {
         t.Fatalf("expected one reset of the account's count, got %v", store.resets)
     }
 
@@ -811,7 +821,7 @@ func TestTotpSecondFactorAuthenticator_AcceptedCode_ResetsTheCount(t *testing.T)
 
 func TestTotpSecondFactorAuthenticator_ReplayedCode_Counts(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
     code := throttleTestCode(t, time.Now())
 
     if token, _ := authenticator.Authenticate(testRuntime(), totpRequest(code)); false == token.IsAuthenticated() {
@@ -823,14 +833,14 @@ func TestTotpSecondFactorAuthenticator_ReplayedCode_Counts(t *testing.T) {
         t.Fatal("expected the replay rejected")
     }
 
-    if 2 != store.incrementCount() || 1 != store.countByKey[failedAttemptKey("user-1")] || 1 != len(store.resets) {
-        t.Fatalf("expected the replay counted and kept, got %d increments, count %d, %d resets", store.incrementCount(), store.countByKey[failedAttemptKey("user-1")], len(store.resets))
+    if 2 != store.incrementCount() || 1 != store.countByKey[failedAttemptKey(totpTestName, "user-1")] || 1 != len(store.resets) {
+        t.Fatalf("expected the replay counted and kept, got %d increments, count %d, %d resets", store.incrementCount(), store.countByKey[failedAttemptKey(totpTestName, "user-1")], len(store.resets))
     }
 }
 
 func TestTotpSecondFactorAuthenticator_RecoveryCodes_ShareTheCount(t *testing.T) {
     enrollments := throttleTestEnrollments()
-    authenticator := throttledTotpAuthenticator(enrollments, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: newRecordingFailedAttemptStore()})
+    authenticator := throttledTotpAuthenticator(enrollments, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: newRecordingFailedAttemptStore()})
 
     presentWrongCodes(t, authenticator, nil, 3)
 
@@ -852,7 +862,7 @@ func TestTotpSecondFactorAuthenticator_RecoveryCodes_ShareTheCount(t *testing.T)
 
 func TestTotpSecondFactorAuthenticator_AcceptedRecoveryCode_ResetsTheCount(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
     presentWrongCodes(t, authenticator, nil, 2)
 
@@ -860,20 +870,20 @@ func TestTotpSecondFactorAuthenticator_AcceptedRecoveryCode_ResetsTheCount(t *te
         t.Fatalf("expected the recovery code accepted, got %v, %v", token, err)
     }
 
-    if 1 != len(store.resets) || 0 != store.countByKey[failedAttemptKey("user-1")] {
-        t.Fatalf("expected the count reset, got %v resets and count %d", store.resets, store.countByKey[failedAttemptKey("user-1")])
+    if 1 != len(store.resets) || 0 != store.countByKey[failedAttemptKey(totpTestName, "user-1")] {
+        t.Fatalf("expected the count reset, got %v resets and count %d", store.resets, store.countByKey[failedAttemptKey(totpTestName, "user-1")])
     }
 }
 
 func TestTotpSecondFactorAuthenticator_NoFactorPresented_CountsNothing(t *testing.T) {
     store := newRecordingFailedAttemptStore()
 
-    pending, _ := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest(""))
+    pending, _ := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest(""))
     if true == secondFactorRejected(t, pending) {
         t.Fatal("expected the plain challenge")
     }
 
-    unreadRecovery, _ := throttledTotpAuthenticator(&fixedEnrollmentStore{secret: throttleTestSecret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(testRuntime(), totpRecoveryRequest("recovery-1"))
+    unreadRecovery, _ := throttledTotpAuthenticator(&fixedEnrollmentStore{secret: throttleTestSecret, enrolled: true}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(testRuntime(), totpRecoveryRequest("recovery-1"))
     if true == secondFactorRejected(t, unreadRecovery) {
         t.Fatal("expected the plain challenge for a recovery header the store can not read")
     }
@@ -886,7 +896,7 @@ func TestTotpSecondFactorAuthenticator_NoFactorPresented_CountsNothing(t *testin
 func TestTotpSecondFactorAuthenticator_NotEnrolled_CountsNothing(t *testing.T) {
     store := newRecordingFailedAttemptStore()
 
-    token, _ := throttledTotpAuthenticator(&fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
+    token, _ := throttledTotpAuthenticator(&fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
     if false == token.IsAuthenticated() || 0 != store.incrementCount() {
         t.Fatalf("expected the primary token and nothing counted, got %v and %d", token, store.incrementCount())
     }
@@ -895,7 +905,7 @@ func TestTotpSecondFactorAuthenticator_NotEnrolled_CountsNothing(t *testing.T) {
 func TestTotpSecondFactorAuthenticator_PrimaryRefused_CountsNothing(t *testing.T) {
     store := newRecordingFailedAttemptStore()
 
-    token, _ := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAnonymousToken()}, throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
+    token, _ := NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAnonymousToken()}, throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(testRuntime(), totpRequest("000000"))
     if true == token.IsAuthenticated() || 0 != store.incrementCount() {
         t.Fatalf("expected the refused primary passed through and nothing counted, got %v and %d", token, store.incrementCount())
     }
@@ -903,7 +913,7 @@ func TestTotpSecondFactorAuthenticator_PrimaryRefused_CountsNothing(t *testing.T
 
 func TestTotpSecondFactorAuthenticator_CountIsPerAccount(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := NewTotpSecondFactorAuthenticator(&headerUserAuthenticator{}, throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := NewTotpSecondFactorAuthenticator(&headerUserAuthenticator{}, throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
     request := func(user string, code string) httpcontract.Request {
         httpRequest := httptest.NewRequest("POST", "/login", nil)
@@ -925,7 +935,7 @@ func TestTotpSecondFactorAuthenticator_CountIsPerAccount(t *testing.T) {
 
 func TestTotpSecondFactorAuthenticator_UnlimitedMaxFailedAttempts_NeverCallsTheStore(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store, MaxFailedAttempts: bound.UnlimitedCount()})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store, MaxFailedAttempts: bound.UnlimitedCount()})
 
     presentWrongCodes(t, authenticator, nil, 10)
 
@@ -946,7 +956,7 @@ func TestTotpSecondFactorAuthenticator_StoreFailure_AnsweredAsInfrastructureFail
     storeErr := errors.New("cache is down")
     guard := &runtimeRecordingNonceGuard{}
 
-    token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: &failingFailedAttemptStore{failure: storeErr}, ReplayGuard: guard}).Authenticate(testRuntime(), totpRequest(throttleTestCode(t, time.Now())))
+    token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: &failingFailedAttemptStore{failure: storeErr}, ReplayGuard: guard}).Authenticate(testRuntime(), totpRequest(throttleTestCode(t, time.Now())))
     if nil != token || false == errors.Is(err, storeErr) || false == exception.IsInfrastructureFailure(err) {
         t.Fatalf("expected the store failure marked, got %v, %v", token, err)
     }
@@ -961,7 +971,7 @@ func TestTotpSecondFactorAuthenticator_ResetFailure_SignInStands_Journaled(t *te
     store.resetErr = errors.New("cache is down")
     runtimeInstance, logger := runtimeWithRecordingLogger()
 
-    token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store}).Authenticate(runtimeInstance, totpRequest(throttleTestCode(t, time.Now())))
+    token, err := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store}).Authenticate(runtimeInstance, totpRequest(throttleTestCode(t, time.Now())))
     if nil != err || false == token.IsAuthenticated() {
         t.Fatalf("expected the sign-in to stand, got %v, %v", token, err)
     }
@@ -974,7 +984,7 @@ func TestTotpSecondFactorAuthenticator_ResetFailure_SignInStands_Journaled(t *te
 
 func TestTotpSecondFactorAuthenticator_ResetFailedAttempts_Unlocks(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store})
 
     presentWrongCodes(t, authenticator, nil, 6)
 
@@ -997,7 +1007,7 @@ func TestTotpSecondFactorAuthenticator_NilStore_CountsInTheRuntimeCache(t *testi
     cacheInstance := newTestCache(t, frozen)
     runtimeInstance, _ := runtimeWithCache(t, cacheInstance)
 
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Clock: frozen})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, Clock: frozen})
 
     presentWrongCodes(t, authenticator, runtimeInstance, 5)
 
@@ -1011,14 +1021,14 @@ func TestTotpSecondFactorAuthenticator_NilStore_CountsInTheRuntimeCache(t *testi
     }
 
     var count int64
-    if found, getErr := cacheInstance.Get(runtimeInstance, NewCacheFailedAttemptStore(CacheFailedAttemptStoreConfig{}).counterKey(failedAttemptKey("user-1")), &count); nil != getErr || false == found || 6 != count {
+    if found, getErr := cacheInstance.Get(runtimeInstance, NewCacheFailedAttemptStore(CacheFailedAttemptStoreConfig{}).counterKey(failedAttemptKey(totpTestName, "user-1")), &count); nil != getErr || false == found || 6 != count {
         t.Fatalf("expected six counted in the runtime's cache, got %v %d %v", found, count, getErr)
     }
 }
 
 func TestTotpSecondFactorAuthenticator_ConcurrentWrongCodes_AtMostMaxVerified(t *testing.T) {
     frozen := clock.NewFrozenClock(time.Unix(1_700_000_000, 0))
-    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{})
+    authenticator, runtimeInstance := cacheThrottledAuthenticator(t, frozen, TotpSecondFactorAuthenticatorConfig{Name: totpTestName})
 
     var verified atomic.Int64
     var group sync.WaitGroup
@@ -1048,19 +1058,19 @@ func TestTotpSecondFactorAuthenticator_ConcurrentWrongCodes_AtMostMaxVerified(t 
 
 func TestNewTotpSecondFactorAuthenticator_MaxFailedAttemptsBelowMinimum_PanicsNamingField(t *testing.T) {
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.MaxFailedAttempts", func() {
-        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{MaxFailedAttempts: bound.Of(0)})
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, MaxFailedAttempts: bound.Of(0)})
     })
 }
 
 func TestNewTotpSecondFactorAuthenticator_LockoutWindowBelowMinimum_PanicsNamingField(t *testing.T) {
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.LockoutWindow", func() {
-        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{LockoutWindow: bound.Of(999 * time.Millisecond)})
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, LockoutWindow: bound.Of(999 * time.Millisecond)})
     })
 }
 
 func TestNewTotpSecondFactorAuthenticator_LockoutWindowUnlimited_PanicsNamingField(t *testing.T) {
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.LockoutWindow", func() {
-        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{LockoutWindow: bound.UnlimitedDuration()})
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, LockoutWindow: bound.UnlimitedDuration()})
     })
 }
 
@@ -1068,7 +1078,7 @@ func TestNewTotpSecondFactorAuthenticator_TypedNilFailedAttemptStore_PanicsNamin
     var typedNil *CacheFailedAttemptStore
 
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.FailedAttemptStore", func() {
-        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: typedNil})
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: typedNil})
     })
 }
 
@@ -1076,13 +1086,13 @@ func TestNewTotpSecondFactorAuthenticator_TypedNilReplayGuard_PanicsNamingField(
     var typedNil *MemoryNonceGuard
 
     expectPanicNamingField(t, "TotpSecondFactorAuthenticatorConfig.ReplayGuard", func() {
-        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{ReplayGuard: typedNil})
+        throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, ReplayGuard: typedNil})
     })
 }
 
 func TestNewTotpSecondFactorAuthenticator_LimitsAtTheirMinimum_Admitted(t *testing.T) {
     store := newRecordingFailedAttemptStore()
-    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{FailedAttemptStore: store, MaxFailedAttempts: bound.Of(1), LockoutWindow: bound.Of(time.Second)})
+    authenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: totpTestName, FailedAttemptStore: store, MaxFailedAttempts: bound.Of(1), LockoutWindow: bound.Of(time.Second)})
 
     presentWrongCodes(t, authenticator, nil, 1)
 
@@ -1124,7 +1134,7 @@ func TestTotpSecondFactorAuthenticator_ReadsItsStoresThroughTheRuntimeItWasHande
     guard := &runtimeRecordingNonceGuard{}
     primary := &runtimeRecordingAuthenticator{}
     failedAttempts := newRecordingFailedAttemptStore()
-    authenticator := NewTotpSecondFactorAuthenticator(primary, store, TotpSecondFactorAuthenticatorConfig{ReplayGuard: guard, FailedAttemptStore: failedAttempts})
+    authenticator := NewTotpSecondFactorAuthenticator(primary, store, TotpSecondFactorAuthenticatorConfig{Name: totpTestName, ReplayGuard: guard, FailedAttemptStore: failedAttempts})
 
     runtimeInstance := newTestRuntime()
     token, err := authenticator.Authenticate(runtimeInstance, totpRequest(code))
@@ -1169,5 +1179,44 @@ func TestTotpSecondFactorAuthenticator_RedeemsARecoveryCodeThroughTheRuntimeItWa
 
     if 1 != len(store.runtimes) || runtimeInstance != store.runtimes[0] {
         t.Fatalf("expected the recovery store handed the authenticator's runtime, got %v", store.runtimes)
+    }
+}
+
+func TestTotpSecondFactorAuthenticator_TwoAuthenticatorsOverOneStoreKeepTheirCountsApart(t *testing.T) {
+    store := newRecordingFailedAttemptStore()
+    adminAuthenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: "admin", FailedAttemptStore: store, ReplayGuard: &runtimeRecordingNonceGuard{}})
+    customerAuthenticator := throttledTotpAuthenticator(throttleTestEnrollments(), TotpSecondFactorAuthenticatorConfig{Name: "customer", FailedAttemptStore: store, ReplayGuard: &runtimeRecordingNonceGuard{}})
+
+    presentWrongCodes(t, adminAuthenticator, testRuntime(), 4)
+
+    customerToken, customerErr := customerAuthenticator.Authenticate(testRuntime(), totpRequest(throttleTestCode(t, time.Now())))
+    if nil != customerErr || false == customerToken.IsAuthenticated() {
+        t.Fatalf("expected the customer sign-in accepted, got %v, %v", customerToken, customerErr)
+    }
+
+    presentWrongCodes(t, adminAuthenticator, testRuntime(), 1)
+
+    adminToken, adminErr := adminAuthenticator.Authenticate(testRuntime(), totpRequest(throttleTestCode(t, time.Now())))
+    if nil != adminErr || true == adminToken.IsAuthenticated() {
+        t.Fatalf("expected the admin factor refused after five failures, got %v, %v", adminToken, adminErr)
+    }
+
+    if locked, _ := secondFactorLockOf(t, adminToken); false == locked {
+        t.Fatal("expected the customer sign-in to leave the admin count standing and the admin factor locked")
+    }
+}
+
+func TestNewTotpSecondFactorAuthenticator_RefusesAnEmptyName(t *testing.T) {
+    for _, name := range []string{"", " ", "admin\x00"} {
+        func() {
+            defer func() {
+                recoveredValue := recover()
+                if nil == recoveredValue || false == strings.Contains(fmt.Sprint(recoveredValue), "TotpSecondFactorAuthenticatorConfig.Name") {
+                    t.Fatalf("name %q: expected a refusal naming TotpSecondFactorAuthenticatorConfig.Name, got %v", name, recoveredValue)
+                }
+            }()
+
+            NewTotpSecondFactorAuthenticator(&fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"}, nil)}, &fixedEnrollmentStore{enrolled: false}, TotpSecondFactorAuthenticatorConfig{Name: name})
+        }()
     }
 }

@@ -239,6 +239,19 @@ func multipartPartSize(size int64, unknownSizePartSize uint64) int64 {
     return partSize
 }
 
+/* the declared size is judged first: the look-ahead byte of a longer body can open a part past the ten thousandth */
+func multipartPartRefusal(key string, partNumber int, total int64, size int64, partSize int64) error {
+    if 0 <= size && total > size {
+        return declaredSizeMismatchError(key, size)
+    }
+
+    if maximumMultipartParts < partNumber {
+        return exception.NewError("object storage body holds more than ten thousand parts", map[string]any{"key": key, "partSize": partSize}, nil)
+    }
+
+    return nil
+}
+
 /* maximumObjectSize is the largest object an S3 bucket stores, 5 TiB */
 const maximumObjectSize = int64(5) * 1024 * 1024 * 1024 * 1024
 
@@ -317,17 +330,11 @@ func (instance *Storage) putMultipart(ctx context.Context, key string, normalize
 
     for partNumber := 1; ; partNumber++ {
         if 0 < read {
-            if maximumMultipartParts < partNumber {
-                instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
-
-                return exception.NewError("object storage body holds more than ten thousand parts", map[string]any{"key": key, "partSize": partSize}, nil)
-            }
-
             total += int64(read)
-            if 0 <= size && total > size {
+            if refusal := multipartPartRefusal(key, partNumber, total, size, partSize); nil != refusal {
                 instance.abortMultipartUpload(ctx, normalizedKey, uploadId)
 
-                return declaredSizeMismatchError(key, size)
+                return refusal
             }
 
             digest := md5.Sum(buffer[:read])

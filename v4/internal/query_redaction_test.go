@@ -3,6 +3,7 @@ package internal
 import (
     "strings"
     "testing"
+    "time"
 )
 
 func TestRedactQueryValuesForDiagnostics_KeepsNamesAndRedactsValues(t *testing.T) {
@@ -277,6 +278,77 @@ func TestRedactUrlUserInfoInText_AGoSqlDsnPasswordHoldingASpaceIsRedacted(t *tes
     } {
         if redacted := RedactUrlUserInfoInText(text); expected != redacted {
             t.Fatalf("%q: expected %q, got %q", text, expected, redacted)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoInText_ALongHostileLineIsRedactedInLinearTime(t *testing.T) {
+    for _, testCase := range []struct {
+        name string
+        text string
+    }{
+        {"go sql driver addresses after short words", strings.Repeat("a@/ ", 64<<10)},
+        {"go sql driver addresses in one word", strings.Repeat("a@/", 85<<10)},
+        {"urls whose authority holds a colon", strings.Repeat("a://b:c ", 128<<10) + "@"},
+    } {
+        startedAt := time.Now()
+        redacted := RedactUrlUserInfoInText(testCase.text)
+        elapsed := time.Since(startedAt)
+
+        /* linear work takes tens of milliseconds, under -race about a second */
+        if 10*time.Second < elapsed {
+            t.Fatalf("%s: expected %d bytes redacted in linear time, took %v", testCase.name, len(testCase.text), elapsed)
+        }
+
+        if "" == redacted {
+            t.Fatalf("%s: expected the text answered", testCase.name)
+        }
+    }
+}
+
+func TestRedactUrlUserInfoInText_ALongOrManyAddressedTextIsRedactedAsItsShortLines(t *testing.T) {
+    padding := strings.Repeat("word ", 20000)
+    goSqlWords := strings.Repeat("a@/ ", 1000)
+
+    for name, testCase := range map[string]struct {
+        text     string
+        expected string
+    }{
+        "addresses far apart on one line": {
+            text:     "open " + padding + "app:secret@tcp(db:3306)/x and " + padding + "redis://:token@two:6379/0 done",
+            expected: "open " + padding + "xxxxx@tcp(db:3306)/x and " + padding + "redis://xxxxx@two:6379/0 done",
+        },
+        "one url per line": {
+            text:     strings.Repeat("dial postgres://app:s3cret@db:5432/app failed\n", 2000),
+            expected: strings.Repeat("dial postgres://xxxxx@db:5432/app failed\n", 2000),
+        },
+        "urls on one line": {
+            text:     strings.Repeat("amqp://a:b@one/ ", 5000),
+            expected: strings.Repeat("amqp://xxxxx@one/ ", 5000),
+        },
+        "a dsn after go sql driver words": {
+            text:     goSqlWords + "app:secret@tcp(db)/x",
+            expected: goSqlWords + "xxxxx@tcp(db)/x",
+        },
+        "a pair and a dsn repeated": {
+            text:     strings.Repeat("open a:b then app:secret@tcp(db)/x ", 2000),
+            expected: strings.Repeat("open a:b then xxxxx@tcp(db)/x ", 2000),
+        },
+        "a colon word before a line break, repeated": {
+            text:     strings.Repeat("a:b\nss@tcp(db)/x\n", 2000),
+            expected: strings.Repeat("a:b\nss@tcp(db)/x\n", 2000),
+        },
+        "a dsn opening each line after a word of the line before": {
+            text:     strings.Repeat("dial\napp:secret@tcp(db)/x\n", 2000),
+            expected: strings.Repeat("dial\nxxxxx@tcp(db)/x\n", 2000),
+        },
+        "a password holding a space before a long tail": {
+            text:     "open app:pw x //h:p@/db " + padding,
+            expected: "open xxxxx@/db " + padding,
+        },
+    } {
+        if redacted := RedactUrlUserInfoInText(testCase.text); testCase.expected != redacted {
+            t.Fatalf("%s: expected the long text redacted as its short form, got %d bytes against %d", name, len(redacted), len(testCase.expected))
         }
     }
 }

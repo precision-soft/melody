@@ -137,7 +137,7 @@ func (instance *Provider) dialWithRetry(openContext context.Context, parameters 
                 map[string]any{
                     "attempt":     attempt,
                     "maxAttempts": maxAttempts,
-                    "error":       openErr.Error(),
+                    "error":       dialErrorText(openErr),
                 },
             )
 
@@ -152,7 +152,7 @@ func (instance *Provider) dialWithRetry(openContext context.Context, parameters 
                 "attempt":     attempt,
                 "maxAttempts": maxAttempts,
                 "retryIn":     delay.String(),
-                "error":       openErr.Error(),
+                "error":       dialErrorText(openErr),
             },
         )
 
@@ -183,7 +183,7 @@ func (instance *Provider) waitBeforeRetry(
     waitContext := instance.connectionContext(parameters)
     waitContext["attempt"] = attempt
     waitContext["maxAttempts"] = maxAttempts
-    waitContext["lastError"] = boundLastError(lastErr.Error())
+    waitContext["lastError"] = dialErrorText(lastErr)
 
     return exception.NewError(
         "redis connection retry ended by the caller's context",
@@ -191,6 +191,12 @@ func (instance *Provider) waitBeforeRetry(
         context.Cause(openContext),
     )
 }
+
+func dialErrorText(err error) string {
+    return boundLastError(strings.Join(exception.BuildCauseChain(err, dialErrorChainDepth), ": "))
+}
+
+const dialErrorChainDepth = 8
 
 /* maxLastErrorLength bounds the dial error a refusal carries: the error can quote whatever the address answered */
 const maxLastErrorLength = 512

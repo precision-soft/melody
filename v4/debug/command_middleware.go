@@ -188,18 +188,7 @@ func (instance *MiddlewareCommand) populateDescription(
     output.ApplySortOrder(items, options.Order)
 
     total := len(items)
-    windowed, windowItemsErr := output.WindowItems(items, options.Limit, options.Offset)
-    if nil != windowItemsErr {
-        envelope.SetError(
-            "debug.optionRefused",
-            "the list window cannot be applied",
-            output.ErrorConfig{
-                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
-            },
-        )
-
-        return
-    }
+    windowed := windowOf(items, options)
 
     items = windowed
 
@@ -273,7 +262,7 @@ func (instance *MiddlewareCommand) populateBuiltChain(
                     internal.RedactUrlUserInfoInText(buildErr.Error()),
                     map[string]any{
                         /* built from the failure with the head dropped, so a joined failure keeps its causes; the url and dsn passwords redacted as debug:container redacts them */
-                        "causeChain": redactedCauseChain(resolveErrorCauseChain(buildErr)),
+                        "causeChain": normalizeErrorCauseChain(redactedCauseChain(resolveErrorCauseChain(buildErr))),
                     },
                 ),
             },
@@ -300,18 +289,7 @@ func (instance *MiddlewareCommand) populateBuiltChain(
     output.ApplySortOrder(items, options.Order)
 
     total := len(items)
-    windowed, windowItemsErr := output.WindowItems(items, options.Limit, options.Offset)
-    if nil != windowItemsErr {
-        envelope.SetError(
-            "debug.optionRefused",
-            "the list window cannot be applied",
-            output.ErrorConfig{
-                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
-            },
-        )
-
-        return
-    }
+    windowed := windowOf(items, options)
 
     items = windowed
 

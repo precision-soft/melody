@@ -14,6 +14,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -321,6 +322,7 @@ type hubRecordingLogger struct {
     mutex    sync.Mutex
     warnings []string
     errors   []string
+    contexts []loggingcontract.Context
 }
 
 func (instance *hubRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
@@ -335,6 +337,7 @@ func (instance *hubRecordingLogger) Warning(message string, context loggingcontr
     defer instance.mutex.Unlock()
 
     instance.warnings = append(instance.warnings, message)
+    instance.contexts = append(instance.contexts, context)
 }
 
 func (instance *hubRecordingLogger) Error(message string, context loggingcontract.Context) {
@@ -342,6 +345,7 @@ func (instance *hubRecordingLogger) Error(message string, context loggingcontrac
     defer instance.mutex.Unlock()
 
     instance.errors = append(instance.errors, message)
+    instance.contexts = append(instance.contexts, context)
 }
 
 func (instance *hubRecordingLogger) Emergency(message string, context loggingcontract.Context) {}
@@ -1522,4 +1526,59 @@ func TestDeliverUntilOverflow_NoEventIsSentToADisconnectingSubscriberAfterTheOne
     if 2 != subscriber.DroppedCount() || 0 != len(subscriber.channel) {
         t.Fatalf("expected two drops and nothing buffered, got %d and %d", subscriber.DroppedCount(), len(subscriber.channel))
     }
+}
+
+func TestServerSentEventHubFullError_BoundsTheTopic(t *testing.T) {
+    topic := strings.Repeat("t", 100000) + "\x1b[2J"
+
+    context := exception.FromError(serverSentEventHubFullError(topic, "field", 1)).Context()
+    recorded, _ := context["topic"].(string)
+    if internal.BoundDiagnosticText(topic) != recorded || true == strings.Contains(recorded, "\x1b") {
+        t.Fatalf("expected the topic cut at %d bytes with its count, got %d bytes", internal.DiagnosticTextMaxLength, len(recorded))
+    }
+}
+
+func TestServerSentEventHub_ItsRecordsBoundTheTopic(t *testing.T) {
+    topic := strings.Repeat("t", 100000)
+
+    assertBounded := func(t *testing.T, logger *hubRecordingLogger, records int) {
+        t.Helper()
+
+        logger.mutex.Lock()
+        defer logger.mutex.Unlock()
+
+        if records != len(logger.contexts) {
+            t.Fatalf("expected %d records, got %d", records, len(logger.contexts))
+        }
+
+        for _, context := range logger.contexts {
+            if recorded, _ := context["topic"].(string); internal.BoundDiagnosticText(topic) != recorded {
+                t.Fatalf("expected the topic cut at %d bytes with its count, got %d bytes", internal.DiagnosticTextMaxLength, len(recorded))
+            }
+        }
+    }
+
+    for name, overflow := range map[string]ServerSentEventOverflow{"drop": ServerSentEventOverflowDrop, "disconnect": ServerSentEventOverflowDisconnect} {
+        t.Run(name, func(t *testing.T) {
+            logger := &hubRecordingLogger{}
+            hub := NewServerSentEventHub(ServerSentEventHubConfig{SubscriberBuffer: bound.Of(1), Logger: logger, Overflow: overflow})
+            subscribeTestTopic(t, hub, topic)
+
+            for index := 0; index < 3; index++ {
+                hub.DeliverLocal(topic, ServerSentEvent{Data: "payload"})
+            }
+
+            assertBounded(t, logger, 1)
+        })
+    }
+
+    t.Run("backplane", func(t *testing.T) {
+        logger := &hubRecordingLogger{}
+        hub := NewServerSentEventHub(ServerSentEventHubConfig{Logger: logger})
+        hub.SetBackplane(&recordingBackplane{publishErr: exception.NewError("redis is down", nil, nil)})
+
+        hub.Broadcast(newTestRuntime(), topic, ServerSentEvent{Data: "payload"})
+
+        assertBounded(t, logger, 1)
+    })
 }

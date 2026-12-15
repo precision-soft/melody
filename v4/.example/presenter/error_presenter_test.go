@@ -14,7 +14,6 @@ import (
 
     "github.com/precision-soft/melody/v4/.example/route"
     melodyconfig "github.com/precision-soft/melody/v4/config"
-    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -29,59 +28,6 @@ import (
 )
 
 const causeSecret = "connection to 10.0.0.7 refused: password=hunter2"
-
-type stubEnvironmentSource struct {
-    values map[string]string
-}
-
-func (instance *stubEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return instance.values, nil
-}
-
-type containerRuntime struct {
-    melodycontainercontract.Runtime
-    serviceContainer melodycontainercontract.Container
-}
-
-func runtimeForEnvironment(t *testing.T, environmentName string) *containerRuntime {
-    t.Helper()
-
-    source := &stubEnvironmentSource{
-        values: map[string]string{
-            melodyconfig.EnvironmentNameKey: environmentName,
-            melodyconfig.SecretKey:          "example-test-framework-secret-0123456789",
-        },
-    }
-
-    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), source)
-    if nil != environmentErr {
-        t.Fatalf("new environment: %v", environmentErr)
-    }
-
-    configuration, configurationErr := melodyconfig.NewConfiguration(environment, "/tmp/melody", melodyconfig.ConfigurationConfig{})
-    if nil != configurationErr {
-        t.Fatalf("new configuration: %v", configurationErr)
-    }
-
-    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
-
-    registerErr := melodycontainer.Register[melodyconfigcontract.Configuration](
-        containerInstance,
-        melodyconfig.ServiceConfig,
-        func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
-            return configuration, nil
-        },
-        melodycontainer.RegisterOptions{},
-    )
-    if nil != registerErr {
-        t.Fatalf("register configuration: %v", registerErr)
-    }
-
-    return &containerRuntime{
-        Runtime:          melodyruntime.NewRequest(context.Background(), containerInstance.NewScope()),
-        serviceContainer: containerInstance,
-    }
-}
 
 func runtimeRefusingEveryMediaType(t *testing.T) (melodycontainercontract.Runtime, melodyhttpcontract.Request) {
     t.Helper()
@@ -180,22 +126,6 @@ func TestBuildApiResponseReadsEveryAcceptLine(t *testing.T) {
     if nethttp.StatusOK != response.StatusCode() {
         t.Fatalf("expected the success path to serve the type named on the second line, got %d", response.StatusCode())
     }
-}
-
-func responseBodyOf(t *testing.T, response melodyhttpcontract.Response) string {
-    t.Helper()
-
-    reader := response.BodyReader()
-    if nil == reader {
-        return ""
-    }
-
-    body, readErr := io.ReadAll(reader)
-    if nil != readErr {
-        t.Fatalf("read body: %v", readErr)
-    }
-
-    return string(body)
 }
 
 func TestBuildApiResponseKeepsTheStatusOfARefusalTheClientRefusesToRead(t *testing.T) {
@@ -800,6 +730,48 @@ func TestApiRefusalOfErrorAnswersAMarkedErrorAsUnavailable(t *testing.T) {
 
         if true == strings.Contains(responseBodyOf(t, response), "no such row") {
             t.Fatalf("%s: expected the store's message kept out of the body", name)
+        }
+    }
+}
+
+func TestApiErrorWithErrAnswersAMarkedServerFailureAsUnavailableWithTheDeploymentsRetryAfter(t *testing.T) {
+    markedErr := melodyexception.MarkInfrastructureFailure(errors.New("the archive database is down"))
+
+    defaultRuntime, defaultRequest := runtimeRefusingNothing(t)
+    response := ApiErrorWithErr(defaultRuntime, defaultRequest, nethttp.StatusInternalServerError, "the reading archive is unavailable", markedErr)
+    if nethttp.StatusServiceUnavailable != response.StatusCode() || "5" != response.Headers().Get("Retry-After") {
+        t.Fatalf("expected 503 with the default Retry-After 5, got %d %q", response.StatusCode(), response.Headers().Get("Retry-After"))
+    }
+
+    configuredRuntime := runtimeForEnvironmentValues(t, map[string]string{
+        melodyconfig.EnvironmentNameKey:          melodyconfig.EnvironmentProduction,
+        melodyconfig.SecretKey:                   "example-test-framework-secret-0123456789",
+        melodyconfig.HttpUnavailableRetryAfterKey: "7s",
+    })
+    httpRequest := httptest.NewRequest(nethttp.MethodGet, "/reports/api/history/", nil)
+    httpRequest.Header.Set("Accept", "application/json")
+    configuredRequest := melodyhttp.NewRequest(httpRequest, configuredRuntime, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("test", time.Now())})
+
+    response = ApiErrorWithErr(configuredRuntime, configuredRequest, nethttp.StatusInternalServerError, "the reading archive is unavailable", markedErr)
+    if nethttp.StatusServiceUnavailable != response.StatusCode() || "7" != response.Headers().Get("Retry-After") {
+        t.Fatalf("expected 503 with the deployment's Retry-After 7, got %d %q", response.StatusCode(), response.Headers().Get("Retry-After"))
+    }
+
+    response = ApiErrorWithErr(defaultRuntime, defaultRequest, nethttp.StatusInternalServerError, "failed", errors.New("a defect"))
+    if nethttp.StatusInternalServerError != response.StatusCode() || "" != response.Headers().Get("Retry-After") {
+        t.Fatalf("expected an unmarked failure kept at 500 without Retry-After, got %d %q", response.StatusCode(), response.Headers().Get("Retry-After"))
+    }
+}
+
+func TestApiErrorVariesOnAccept(t *testing.T) {
+    runtimeInstance, request, _ := runtimeWithJournal(t)
+
+    for name, response := range map[string]melodyhttpcontract.Response{
+        "ApiError":        ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"),
+        "ApiErrorWithErr": ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "failed", errors.New("cause")),
+    } {
+        if false == strings.Contains(response.Headers().Get("Vary"), "Accept") {
+            t.Fatalf("expected %s to answer Vary: Accept, got %q", name, response.Headers().Get("Vary"))
         }
     }
 }

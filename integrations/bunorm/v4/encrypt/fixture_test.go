@@ -21,6 +21,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     melodycli "github.com/precision-soft/melody/v4/cli"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -101,7 +102,7 @@ func preserveRegistries(t *testing.T) {
 type crmIbanBinding struct{}
 
 func (instance crmIbanBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance crmIbanBinding) SealBinding() string {
@@ -111,7 +112,7 @@ func (instance crmIbanBinding) SealBinding() string {
 type crmEmailBinding struct{}
 
 func (instance crmEmailBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance crmEmailBinding) SealBinding() string {
@@ -129,7 +130,7 @@ func (instance defaultSecretBinding) SealBinding() string {
 type undeclaredBinding struct{}
 
 func (instance undeclaredBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance undeclaredBinding) SealBinding() string {
@@ -422,7 +423,6 @@ func newScriptedMigrator(t *testing.T, responses []scriptedSqlResponse) (*Migrat
     if false == answersCharsets {
         responses = append([]scriptedSqlResponse{{fragment: "CHARACTER_SET_NAME", columns: []string{"COLUMN_NAME", "CHARACTER_SET_NAME"}}}, responses...)
     }
-
 
     stub := &scriptedSqlDriver{responses: responses}
     driverName := fmt.Sprintf("scripted-migrate-%d", scriptedSqlSequence.Add(1))
@@ -1049,7 +1049,7 @@ func (instance *countingKeyProvider) Key(keyId string) ([]byte, error) {
 type crmCipherReference struct{}
 
 func (instance crmCipherReference) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 type fakeDriver struct{}
@@ -1171,7 +1171,7 @@ func (instance pgSqlNamedDialect) Name() dialect.Name {
 type pointerBinding struct{}
 
 func (instance *pointerBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance *pointerBinding) SealBinding() string {
@@ -1258,6 +1258,50 @@ func useCompartmentCiphers(t *testing.T) {
     crmProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}})
     billingProvider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "billing-v1", Keys: map[string][]byte{"billing-v1": newKey(23)}})
 
-    installCipher(t, "test:crm", NewCipher(crmProvider))
+    installCipher(t, "test-crm", NewCipher(crmProvider))
     installCipher(t, "test:billing", NewCipher(billingProvider))
+}
+
+type fakeConnector struct{}
+
+func (instance fakeConnector) Connect(context.Context) (driver.Conn, error) {
+    return nil, errors.New("fake connector never connects")
+}
+
+func (instance fakeConnector) Driver() driver.Driver {
+    return fakeDriver{}
+}
+
+type moduleRegistrar struct {
+    containercontract.Container
+}
+
+func (instance moduleRegistrar) Environment() string {
+    return melodyconfig.EnvironmentDevelopment
+}
+
+func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
+    instance.MustRegister(serviceName, provider, options)
+}
+
+type foreignDialect struct {
+    schema.Dialect
+}
+
+func (instance foreignDialect) Name() dialect.Name {
+    return dialect.SQLite
+}
+
+func pgSqlTableResponses(sealed string, standardConformingStrings string, notesType string) []scriptedSqlResponse {
+    return []scriptedSqlResponse{
+        {fragment: "pg_inherits", columns: []string{"nspname", "relkind", "exists"}, rows: [][]driver.Value{{"public", "r", false}}},
+        {fragment: "is_nullable", columns: []string{"column_name", "is_nullable"}, rows: [][]driver.Value{{"id", "NO"}, {"notes", "YES"}, {"email", "YES"}}},
+        {fragment: "pg_index", columns: []string{"relname", "attname", "unique", "indisprimary"}, rows: [][]driver.Value{{"accounts_pkey", "id", true, true}}},
+        {fragment: "standard_conforming_strings", columns: []string{"current_setting"}, rows: [][]driver.Value{{standardConformingStrings}}},
+        {fragment: "column_name, data_type", columns: []string{"column_name", "data_type"}, rows: [][]driver.Value{{"id", "bigint"}, {"notes", notesType}, {"email", "bytea"}}},
+        {fragment: "character_maximum_length", columns: []string{"data_type", "character_maximum_length", "character_octet_length"}, rows: [][]driver.Value{{"bytea", nil, nil}}},
+        {fragment: "MAX(OCTET_LENGTH(", columns: []string{"longest"}, rows: [][]driver.Value{{int64(5)}}},
+        {fragment: " > ", columns: []string{"id", "notes", "email"}},
+        {fragment: "ORDER BY", columns: []string{"id", "notes", "email"}, rows: [][]driver.Value{{int64(1), "alpha", "alpha@example.com"}, {int64(2), sealed, nil}}},
+    }
 }

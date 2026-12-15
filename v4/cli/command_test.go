@@ -1385,3 +1385,31 @@ func TestAggregateCliErrors_ACloseFailureOfASucceededCommandIsTheCauseAndKeepsIt
         t.Fatalf("expected the shutdown message, got %q", exitError.Error())
     }
 }
+
+func TestRegister_AFailingCommandBoundsTheFirstLinkOfItsErrorLine(t *testing.T) {
+    buffer := &bytes.Buffer{}
+
+    rootCommand := NewRoot("app", "desc", RootConfig{Writer: buffer, ErrorWriter: buffer})
+
+    longValue := strings.Repeat("v", 4096)
+    command := &testCommand{
+        nameValue:        "hello",
+        descriptionValue: "hello command",
+        flagsValue:       output.StandardFlags(),
+        runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+            return errors.New("the command failed on " + longValue)
+        },
+    }
+
+    rootCommand.Register(command, newTestRuntime(t))
+
+    _ = rootCommand.Run(context.Background(), []string{"app", "hello", "--no-color"})
+
+    if true == strings.Contains(buffer.String(), longValue) || 1024 < len(buffer.String()) {
+        t.Fatalf("expected the error line's first link bounded, got %d bytes", len(buffer.String()))
+    }
+
+    if false == strings.Contains(buffer.String(), "[error] the command failed on vvv") {
+        t.Fatalf("expected the error line kept, got %q", buffer.String())
+    }
+}

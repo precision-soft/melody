@@ -261,7 +261,7 @@ func (instance *InMemoryStorage) Delete(runtimeInstance containercontract.Runtim
     return nil
 }
 
-func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.InMemoryStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -304,6 +304,7 @@ func (instance *InMemoryStorage) Touch(runtimeInstance containercontract.Runtime
 
     expiration := now.Add(expiry)
     entry.expiresAt = &expiration
+    entry.data, _ = TouchedValues(entry.data, ttl, options)
     instance.sessions[sessionId] = entry
 
     return true, nil
@@ -342,7 +343,7 @@ func (instance *InMemoryStorage) Shorten(runtimeInstance containercontract.Runti
         return false, nil
     }
 
-    shortenedData, recorded := ShortenedValues(entry.data, options.RecordedTtl)
+    shortenedData, recorded := ShortenedValues(entry.data, options)
     entry.data = shortenedData
 
     expiration := now.Add(expiry)

@@ -7,6 +7,7 @@ import (
     "math"
     "net"
     "reflect"
+    "runtime"
     "strings"
     "testing"
     "time"
@@ -460,5 +461,27 @@ func TestRender_AMapLargerThanTheMemberBudgetWritesItsFirstKeysInOrder(t *testin
 
     if written(smallest) != written(value) || false == strings.HasPrefix(written(value), "key00: 0\nkey01: 1\n") {
         t.Fatalf("expected the large map written as its first keys in order, got %q", written(value))
+    }
+}
+
+func TestWalk_ALargeByteSequenceIsRenderedOnlyAsFarAsTheBudgetReaches(t *testing.T) {
+    options := Options{MaxDepth: DefaultMaxDepth, MaxLines: math.MaxInt, MaxBytes: 48, MaxMembers: math.MaxInt}
+
+    large := make([]byte, 8<<20)
+    for index := range large {
+        large[index] = byte(index)
+    }
+
+    var before, after runtime.MemStats
+    runtime.ReadMemStats(&before)
+    body := Render(map[string]any{"payload": large, "array": [4]byte{1, 2, 3, 4}}, options)
+    runtime.ReadMemStats(&after)
+
+    if "array: [1 2 3 4]\npayload: [0 1 2 3 4 5 6 7 8 9 10 11 ...\n...(truncated)\n" != body {
+        t.Fatalf("expected the same text the whole rendering cut gives, got %q", body)
+    }
+
+    if allocated := after.TotalAlloc - before.TotalAlloc; 1<<20 < allocated {
+        t.Fatalf("expected the rendering bounded by the budget, allocated %d bytes for an 8 MiB sequence", allocated)
     }
 }

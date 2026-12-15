@@ -1989,3 +1989,85 @@ func TestInMemoryBackend_CloseWithANilContextSetsNoDeadline(t *testing.T) {
         t.Fatalf("expected the backend closed")
     }
 }
+
+/* readAcrossThePromotionLock runs read with change run, under the exclusive lock, in the gap between the read's shared lock and its promotion's exclusive one */
+func readAcrossThePromotionLock(t *testing.T, backend *InMemoryBackend, read func(), change func()) {
+    t.Helper()
+
+    inMemoryBackendBeforePromotionLock = func() {
+        backend.mutex.Lock()
+        defer backend.mutex.Unlock()
+
+        change()
+    }
+    defer func() { inMemoryBackendBeforePromotionLock = nil }()
+
+    read()
+}
+
+func TestInMemoryBackend_APromotionReChecksTheEntryUnderTheExclusiveLock(t *testing.T) {
+    expiredAt := time.Unix(5, 0)
+
+    for name, read := range map[string]func(backend *InMemoryBackend) ([]byte, error){
+        "Get": func(backend *InMemoryBackend) ([]byte, error) {
+            value, _, getErr := backend.Get(testRuntime(), "product.1")
+            return value, getErr
+        },
+        "Many": func(backend *InMemoryBackend) ([]byte, error) {
+            values, manyErr := backend.Many(testRuntime(), []string{"product.1"})
+            return values["product.1"], manyErr
+        },
+    } {
+        t.Run(name+" an entry replaced by an expired one is deleted", func(t *testing.T) {
+            backend := NewInMemoryBackend(InMemoryBackendConfig{CleanupInterval: bound.Of(time.Hour), Clock: &cacheTestClock{now: time.Unix(10, 0)}})
+            defer backend.CloseWithContext(context.Background())
+
+            if setErr := backend.Set(testRuntime(), "product.1", []byte("payload"), bound.UnlimitedDuration(), cachecontract.SetOptions{}); nil != setErr {
+                t.Fatalf("set: %v", setErr)
+            }
+            backend.entries["product.1"].lastPromotedAtNano.Store(0)
+
+            var value []byte
+            var readErr error
+            readAcrossThePromotionLock(t, backend, func() { value, readErr = read(backend) }, func() {
+                backend.entries["product.1"].item = NewItem("product.1", []byte("replaced"), ItemConfig{ExpiresAt: &expiredAt})
+            })
+
+            if nil != readErr || "payload" != string(value) {
+                t.Fatalf("expected the payload read before the gap, got %q (%v)", value, readErr)
+            }
+
+            if _, exists := backend.entries["product.1"]; true == exists {
+                t.Fatalf("expected the entry that expired in the gap deleted, not promoted")
+            }
+        })
+
+        t.Run(name+" an entry deleted in the gap is not promoted", func(t *testing.T) {
+            backend := NewInMemoryBackend(InMemoryBackendConfig{CleanupInterval: bound.Of(time.Hour), Clock: &cacheTestClock{now: time.Unix(10, 0)}})
+            defer backend.CloseWithContext(context.Background())
+
+            if setErr := backend.Set(testRuntime(), "product.1", []byte("payload"), bound.UnlimitedDuration(), cachecontract.SetOptions{}); nil != setErr {
+                t.Fatalf("set: %v", setErr)
+            }
+            backend.entries["product.1"].lastPromotedAtNano.Store(0)
+
+            var readErr error
+            readAcrossThePromotionLock(t, backend, func() { _, readErr = read(backend) }, func() {
+                backend.deleteLocked("product.1")
+            })
+
+            if nil != readErr || 0 != len(backend.entries) || 0 != backend.lruList.Len() {
+                t.Fatalf("expected nothing promoted back, got %d entries, %d listed (%v)", len(backend.entries), backend.lruList.Len(), readErr)
+            }
+        })
+    }
+}
+
+func TestRenderedCacheKey_CutsOnARuneBoundary(t *testing.T) {
+    key := strings.Repeat("a", 127) + "é" + strings.Repeat("b", 10)
+
+    rendered := renderedCacheKey(key)
+    if false == utf8.ValidString(rendered) || strings.Repeat("a", 127)+"...(truncated)" != rendered {
+        t.Fatalf("expected the cut moved back before the two-byte rune, got %q", rendered)
+    }
+}

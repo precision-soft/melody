@@ -504,17 +504,17 @@ func (instance *HttpClient) Get(runtimeInstance containercontract.Runtime, urlSt
     return instance.Request(runtimeInstance, nethttp.MethodGet, urlString, options)
 }
 
-/* Post sends the body as json; a Body or a Json in the options beside it is refused. */
+/* Post sends the body as json, an untyped nil sending no body and no Content-Type; a Body or a Json in the options beside it is refused. */
 func (instance *HttpClient) Post(runtimeInstance containercontract.Runtime, urlString string, body any, options RequestOptions) (httpclientcontract.Response, error) {
     return instance.requestWithJson(runtimeInstance, nethttp.MethodPost, urlString, body, options, "httpclient.HttpClient.Post")
 }
 
-/* Put sends the body as json; a Body or a Json in the options beside it is refused. */
+/* Put sends the body as json, an untyped nil sending no body and no Content-Type; a Body or a Json in the options beside it is refused. */
 func (instance *HttpClient) Put(runtimeInstance containercontract.Runtime, urlString string, body any, options RequestOptions) (httpclientcontract.Response, error) {
     return instance.requestWithJson(runtimeInstance, nethttp.MethodPut, urlString, body, options, "httpclient.HttpClient.Put")
 }
 
-/* Patch sends the body as json; a Body or a Json in the options beside it is refused. */
+/* Patch sends the body as json, an untyped nil sending no body and no Content-Type; a Body or a Json in the options beside it is refused. */
 func (instance *HttpClient) Patch(runtimeInstance containercontract.Runtime, urlString string, body any, options RequestOptions) (httpclientcontract.Response, error) {
     return instance.requestWithJson(runtimeInstance, nethttp.MethodPatch, urlString, body, options, "httpclient.HttpClient.Patch")
 }

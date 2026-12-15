@@ -15,6 +15,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
+    "github.com/uptrace/bun/dialect/feature"
     "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/schema"
 )
@@ -357,6 +359,10 @@ type fakeProvider struct {
     openCount int
 }
 
+func (instance *fakeProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
+
 func (instance *fakeProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     instance.openCount = instance.openCount + 1
 
@@ -408,6 +414,10 @@ type sharedPoolProvider struct {
     database *bun.DB
 }
 
+func (instance *sharedPoolProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
+
 func (instance *sharedPoolProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return instance.database, nil
 }
@@ -435,4 +445,101 @@ func (instance sliceCarryingLogger) Enabled(level loggingcontract.Level) bool {
 
 func (instance sliceCarryingLogger) CauseChainDepth() int {
     return 8
+}
+
+type closeRaceDialect struct {
+    schema.BaseDialect
+
+    tables *schema.Tables
+}
+
+func (instance *closeRaceDialect) Init(database *sql.DB) {
+}
+
+func (instance *closeRaceDialect) Name() dialect.Name {
+    return dialect.SQLite
+}
+
+func (instance *closeRaceDialect) Features() feature.Feature {
+    return 0
+}
+
+func (instance *closeRaceDialect) Tables() *schema.Tables {
+    return instance.tables
+}
+
+func (instance *closeRaceDialect) OnTable(table *schema.Table) {
+}
+
+func (instance *closeRaceDialect) IdentQuote() byte {
+    return '"'
+}
+
+func (instance *closeRaceDialect) AppendSequence(b []byte, table *schema.Table, field *schema.Field) []byte {
+    return b
+}
+
+func (instance *closeRaceDialect) DefaultVarcharLen() int {
+    return 0
+}
+
+func (instance *closeRaceDialect) DefaultSchema() string {
+    return "main"
+}
+
+type closeRaceConnector struct {
+    closeSignal chan struct{}
+    closeOnce   sync.Once
+}
+
+func (instance *closeRaceConnector) Connect(ctx context.Context) (driver.Conn, error) {
+    return nil, errors.New("connect is not supported by the close-race connector")
+}
+
+func (instance *closeRaceConnector) Driver() driver.Driver {
+    return &closeRaceDriver{}
+}
+
+func (instance *closeRaceConnector) Close() error {
+    instance.closeOnce.Do(
+        func() {
+            close(instance.closeSignal)
+        },
+    )
+
+    return nil
+}
+
+type closeRaceDriver struct{}
+
+func (instance *closeRaceDriver) Open(name string) (driver.Conn, error) {
+    return nil, errors.New("open by data source name is not supported by the close-race driver")
+}
+
+type failClosingConnector struct {
+    closeErr error
+}
+
+func (instance *failClosingConnector) Connect(ctx context.Context) (driver.Conn, error) {
+    return nil, errors.New("connect is not supported by the fail-closing connector")
+}
+
+func (instance *failClosingConnector) Driver() driver.Driver {
+    return &closeRaceDriver{}
+}
+
+func (instance *failClosingConnector) Close() error {
+    return instance.closeErr
+}
+
+type cyclicChainError struct {
+    next error
+}
+
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
 }

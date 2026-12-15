@@ -1655,12 +1655,6 @@ func (instance *deeplyPanickingCloseService) panicAtDepth(remaining int) {
     instance.panicAtDepth(remaining - 1)
 }
 
-type panickingUnwrapError struct{}
-
-func (instance panickingUnwrapError) Error() string { return "the drain refused" }
-
-func (instance panickingUnwrapError) Unwrap() error { panic("unwrap of a half-built error") }
-
 func TestContainer_Close_APanickingCloseWithoutAnErrorValueStillRecordsTheStack(t *testing.T) {
     closeErr := closeServiceValueWithin(t.Context(), &panickingCloseWithTextService{}, bound.Resolved[int]{Unlimited: true})
 

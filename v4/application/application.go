@@ -98,8 +98,8 @@ type Application struct {
     bootWarnings              []internal.BootWarning
     /* the run writes the boot warnings when it starts and an exit handler when the process dies before that, so the two never write them twice */
     bootWarningsWritten       bool
-    /* disarmBuiltValueWarnings takes back the hooks armBuiltValueWarningsAfterBoot installed, at the close */
-    disarmBuiltValueWarnings []func()
+    /* builtValueClaims are this application's shares of the kinds of value the boot warns of, released at the close */
+    builtValueClaims map[string]*internal.BuiltValueClaim
     lateTeardownCollaborators lateTeardownCollaborators
     bootWarningRegistry       *internal.BootWarningRegistry
     /* the module that declared each code, so a second declaration names both owners */
@@ -146,6 +146,8 @@ func (instance *Application) Boot() kernelcontract.Kernel {
     }
 
     instance.booting = true
+
+    instance.claimBuiltValues()
 
     defer instance.logOnRecoverAndExit()
 

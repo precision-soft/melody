@@ -15,6 +15,7 @@ import (
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     melodyconfig "github.com/precision-soft/melody/v4/config"
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -357,6 +358,47 @@ func TestRegisterSessionStorageService_TheContainerLoggerFillsOnlyAnAbsentConfig
     kept, _ := resolveSessionRoleStorage(t, map[string]string{}, SessionStorageConfig{Logger: ownLogger})
     if ownLogger != kept.logger {
         t.Fatalf("expected the config's own logger kept, got %v", kept.logger)
+    }
+}
+
+type httplessConfiguration struct {
+    configcontract.Configuration
+}
+
+func (instance *httplessConfiguration) Http() configcontract.HttpConfiguration {
+    return nil
+}
+
+func TestWarnOfUnboundedSessionTtl_AConfigurationNamingNoKernelOrNoHttpIsReadWithoutPanicking(t *testing.T) {
+    environment, environmentErr := melodyconfig.NewEnvironment(context.Background(), &plaintextAddressEnvironmentSource{values: map[string]string{melodyconfig.HttpSessionTtlKey: "unlimited"}})
+    if nil != environmentErr {
+        t.Fatalf("environment: %v", environmentErr)
+    }
+
+    configuration, configurationErr := melodyconfig.NewConfiguration(environment, t.TempDir(), melodyconfig.ConfigurationConfig{})
+    if nil != configurationErr {
+        t.Fatalf("configuration: %v", configurationErr)
+    }
+
+    for _, testCase := range []struct {
+        name          string
+        configuration configcontract.Configuration
+        warnings      int
+    }{
+        {name: "no kernel", configuration: &kernellessConfiguration{Configuration: configuration}, warnings: 1},
+        {name: "no http", configuration: &httplessConfiguration{Configuration: configuration}, warnings: 0},
+    } {
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+            return testCase.configuration, nil
+        }, container.RegisterOptions{})
+
+        logger := &capturingLogger{}
+        warnOfUnboundedSessionTtl(serviceContainer.NewScope(), logger, 0)
+
+        if testCase.warnings != len(logger.records) {
+            t.Fatalf("%s: expected %d warning(s), got %+v", testCase.name, testCase.warnings, logger.records)
+        }
     }
 }
 

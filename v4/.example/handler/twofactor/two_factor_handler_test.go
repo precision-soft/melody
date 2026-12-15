@@ -567,7 +567,7 @@ func TestConfirmHandlerMovesThePendingEnrollmentOnItsCode(t *testing.T) {
         switch {
         case strings.Contains(statement, "melody_example_v4_two_factor_pending") && strings.Contains(statement, "FOR UPDATE") && -1 == lockIndex:
             lockIndex = index
-        case strings.HasPrefix(statement, "INSERT INTO `melody_example_v4_two_factor` ") && strings.Contains(statement, "pending-one") == false:
+        case true == strings.HasPrefix(statement, "INSERT INTO `melody_example_v4_two_factor` ") && false == strings.Contains(statement, "pending-one"):
             insertIndex = index
         case strings.HasPrefix(statement, "DELETE FROM `melody_example_v4_two_factor_pending`"):
             deleteIndex = index
@@ -576,6 +576,34 @@ func TestConfirmHandlerMovesThePendingEnrollmentOnItsCode(t *testing.T) {
 
     if -1 == lockIndex || lockIndex > insertIndex || insertIndex > deleteIndex {
         t.Fatalf("expected the pending row locked, then moved, then deleted, got %q", connector.recorded())
+    }
+}
+
+func TestConfirmHandlerLocksTheActiveFactorBeforeThePendingEnrollment(t *testing.T) {
+    store, connector, secret := pendingFixture(t)
+
+    code, codeErr := totp.GenerateCodeAt(secret, time.Now(), totp.Options{})
+    if nil != codeErr {
+        t.Fatalf("code: %v", codeErr)
+    }
+
+    response := confirmWith(t, ConfirmHandler(fixedStore(store), nil, nil), map[string]string{melodysecurity.DefaultTotpCodeHeaderName: code})
+    if nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected 200, got %d", response.StatusCode())
+    }
+
+    recorded := connector.recorded()
+    firstLockIndex := -1
+    for index, statement := range recorded {
+        if true == strings.Contains(statement, "FOR UPDATE") {
+            firstLockIndex = index
+
+            break
+        }
+    }
+
+    if -1 == firstLockIndex || true == strings.Contains(recorded[firstLockIndex], "melody_example_v4_two_factor_pending") || len(recorded) <= firstLockIndex+1 || false == strings.HasPrefix(recorded[firstLockIndex+1], "DELETE FROM `melody_example_v4_two_factor_pending`") {
+        t.Fatalf("expected the active factor locked first and the pending enrollment purged and locked after it, got %q", recorded)
     }
 }
 

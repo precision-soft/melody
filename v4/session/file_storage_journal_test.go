@@ -1027,7 +1027,7 @@ func TestFileStorage_Touch_AppendsOneJournalRecordAndTheReplayKeepsTheLaterExpir
     recordsBefore := journalRecordCount(t, path)
     frozenClock.Advance(40 * time.Minute)
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
         t.Fatalf("expected the touch to write, got %t %v", touched, touchErr)
     }
 
@@ -1113,7 +1113,7 @@ func TestFileStorage_Journal_AFailedTouchAppendRestoresTheExpiry(t *testing.T) {
     frozenClock.Advance(40 * time.Minute)
     previousExpiresAt := storage.sessionById["first"].ExpiresAt
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute); nil == touchErr || true == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{}); nil == touchErr || true == touched {
         t.Fatalf("expected the refused append reported, got %t %v", touched, touchErr)
     }
 

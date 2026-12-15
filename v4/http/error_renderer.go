@@ -87,6 +87,9 @@ func renderErrorResponse(
         setResponseHeader(response, HeaderRequestId, requestId)
     }
 
+    /* html, a negotiated body or the json default, each chosen on Accept */
+    AddVary(response, HeaderAccept)
+
     return response
 }
 

@@ -29,6 +29,14 @@ type AdmitOptions struct {
 /* ShortenOptions.RecordedTtl is the ttl Shorten stores at session.SessionKeyTtl in the same write, so a load under a lowered maximum shortens an entry once; absent leaves the stored ttl as it is. */
 type ShortenOptions struct {
     RecordedTtl bound.Duration
+
+    /* StoredTtl is the ttl Shorten stores at session.SessionKeyStoredTtl in the same write; absent leaves it as it is. */
+    StoredTtl bound.Duration
+}
+
+/* TouchOptions.WrittenAt is the instant Touch stores at session.SessionKeyWrittenAt, beside its ttl at session.SessionKeyStoredTtl, in the write that moves the expiry; zero stores neither. */
+type TouchOptions struct {
+    WrittenAt time.Time
 }
 
 /* AdmitResult is what an admission removed; see .documentation/package/SESSION.md. */
@@ -48,10 +56,10 @@ type Storage interface {
     /* Delete drops the entry and its place in its account's index. */
     Delete(runtimeInstance containercontract.Runtime, sessionId string, options DeleteOptions) error
 
-    /* Touch moves the expiry of a live entry to now plus ttl when it is nearer than ttl minus interval, and answers whether it wrote; a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to move. */
-    Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error)
+    /* Touch moves the expiry of a live entry to now plus ttl when it is nearer than ttl minus interval, storing session.TouchedValues in the same write, and answers whether it wrote; a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to move. */
+    Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options TouchOptions) (bool, error)
 
-    /* Shorten moves a live entry's expiry nearer, never further, and stores options.RecordedTtl at session.SessionKeyTtl in the same write, answering whether it wrote; see .documentation/package/SESSION.md. */
+    /* Shorten moves a live entry's expiry nearer, never further, and stores session.ShortenedValues in the same write, answering whether it wrote; see .documentation/package/SESSION.md. */
     Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options ShortenOptions) (bool, error)
 
     /* Admit records the stored entry under the account and removes the account's oldest entries past options.Limit. */

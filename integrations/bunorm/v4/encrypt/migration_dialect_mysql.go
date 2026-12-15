@@ -152,8 +152,8 @@ func (instance mySqlMigrationDialect) judgeSession(ctx context.Context, migrator
     return false, migrator.judgeTheDecryptSession(ctx, specification)
 }
 
-func (instance mySqlMigrationDialect) judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (bool, error) {
-    return false, nil
+func (instance mySqlMigrationDialect) judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (capacityMeasurer, error) {
+    return instance, nil
 }
 
 /* the server converts a string argument from character_set_client to character_set_connection, so a text or binary cursor read back from the key would compare as another value */

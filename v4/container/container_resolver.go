@@ -682,3 +682,22 @@ func (instance *container) hasResolverPathLocked(
 
     return false
 }
+
+/* OwnsCreationOnCurrentGoroutine answers whether one of the container's providers runs on the calling goroutine, so a value recorded there is its application's; the stack is read before the lock */
+func (instance *container) OwnsCreationOnCurrentGoroutine() bool {
+    goroutine := currentGoroutineIdentifier()
+    if 0 == goroutine {
+        return false
+    }
+
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    for _, state := range instance.creatingByName {
+        if nil != state && goroutine == state.ownerGoroutine {
+            return true
+        }
+    }
+
+    return false
+}

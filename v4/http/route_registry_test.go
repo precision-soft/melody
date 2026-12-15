@@ -387,3 +387,45 @@ func TestRouteRegistry_TheCollisionRecorderIsInstalledThroughTheSeamOnly(t *test
         t.Fatalf("expected InstallBootCollisionRecorder to take the routeseam token first, got %s", installer.Type)
     }
 }
+
+func TestRouteRegistry_RefusesADuplicateThatDiffersOnlyInItsParameterNames(t *testing.T) {
+    for name, patterns := range map[string][2]string{
+        "parameter":           {"/users/:id", "/users/:name"},
+        "optional parameter":  {"/users/:id?", "/users/:name?"},
+        "catch-all":           {"/files/*path...", "/files/*rest..."},
+        "trailing wildcard":   {"/files/*path", "/files/*rest..."},
+        "wildcard in between": {"/files/*path/meta", "/files/*rest/meta"},
+    } {
+        router := NewRouter()
+        router.Handle(patterns[0], routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+        testhelper.AssertPanicsWithError(t, func() {
+            router.Handle(patterns[1], routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+        }, "route already registered")
+
+        _ = name
+    }
+
+    router := NewRouter()
+    router.Handle("/orders/:id", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"id": `\d+`}})
+
+    testhelper.AssertPanicsWithError(t, func() {
+        router.Handle("/orders/:number", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"number": `\d+`}})
+    }, "route already registered")
+}
+
+func TestRouteRegistry_AdmitsRoutesWhoseParametersDifferInRequirementOrOptionality(t *testing.T) {
+    router := NewRouter()
+
+    router.Handle("/users/:id", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"id": `\d+`}})
+    router.Handle("/users/:name", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"name": `[a-z]+`}})
+    router.Handle("/users/:name?", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodPost}})
+    router.Handle("/users/:id/:name", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"id": `\d+`}})
+    router.Handle("/users/:id/:name", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodPut}})
+    router.Handle("/users/:first/:second", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}, Requirements: map[string]string{"second": `\d+`}})
+    router.Handle("/items/:id", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/items/:id?", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/items/*rest", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/blobs/*key/meta", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/blobs/:key/meta", routeRegistryTestHandler(), RouteOptions{Methods: []string{nethttp.MethodGet}})
+}

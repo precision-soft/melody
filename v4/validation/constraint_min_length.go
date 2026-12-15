@@ -68,6 +68,10 @@ func (instance *MinLength) Min() int {
 }
 
 func (instance *MinLength) WithParameters(parameters map[string]string) (validationcontract.Constraint, error) {
+    if refusal := refuseUnreadParameters(ConstraintMinLength, parameters, []string{"value"}); nil != refusal {
+        return nil, refusal
+    }
+
     valueString, exists := parameters["value"]
     if false == exists {
         return nil, exception.NewError(

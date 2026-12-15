@@ -4,7 +4,6 @@ import (
     "context"
     "database/sql"
     "errors"
-    "fmt"
     "strconv"
     "strings"
 
@@ -129,48 +128,13 @@ func (instance pgSqlMigrationDialect) indexParts(ctx context.Context, queries sq
     return parts, nil
 }
 
-func (instance pgSqlMigrationDialect) columnWidthQuery() string {
-    return "SELECT data_type, character_maximum_length, character_octet_length FROM information_schema.columns WHERE (table_schema, table_name) = " + pgSqlRelationNames + " AND column_name = ?"
-}
-
-/* a bytea column has no declared width, so it bounds no seal */
-func (instance pgSqlMigrationDialect) characterWidth(dataType sql.NullString, width sql.NullInt64, octetWidth sql.NullInt64) (int, bool) {
-    if pgSqlByteaType != dataType.String {
-        return 0, false
-    }
-
-    return clampWidthToInt(int64(^uint(0) >> 1)), true
-}
-
 /* a bytea column holds bytes, under no character set */
 func (instance pgSqlMigrationDialect) columnCharsets(ctx context.Context, queries sqlSession, table string) (map[string]string, error) {
     return map[string]string{}, nil
 }
 
-func (instance pgSqlMigrationDialect) columnBytes(column string, charset string) string {
-    return instance.quoteIdentifier(column)
-}
-
 func (instance pgSqlMigrationDialect) binaryComparison(column string, charset string) string {
     return instance.quoteIdentifier(column)
-}
-
-func (instance pgSqlMigrationDialect) byteLength(expression string) string {
-    return "OCTET_LENGTH(" + expression + ")"
-}
-
-/* the key id runs from the first byte after the prefix to the first colon, or to the end when there is none */
-func (instance pgSqlMigrationDialect) sealedLengthWithoutKeyIdQuery(relation string, column string, charset string) string {
-    remainder := fmt.Sprintf("SUBSTRING(%s FROM CAST(? AS integer))", instance.binaryComparison(column, charset))
-
-    return fmt.Sprintf(
-        "SELECT MAX(OCTET_LENGTH(%s) - (SELECT CASE WHEN 0 = POSITION(CAST(':' AS bytea) IN remainder.value) THEN OCTET_LENGTH(remainder.value) ELSE POSITION(CAST(':' AS bytea) IN remainder.value) - 1 END FROM (SELECT %s AS value) remainder)) FROM %s WHERE %s LIKE ? OR %s LIKE ?",
-        instance.columnBytes(column, charset),
-        remainder,
-        relation,
-        instance.binaryComparison(column, charset),
-        instance.binaryComparison(column, charset),
-    )
 }
 
 /* the driver interpolates its arguments: it reads a dollar sign followed by a digit as a placeholder even inside a quoted identifier, an apostrophe as the start of a string, and drops a NUL */
@@ -243,13 +207,11 @@ func (instance pgSqlMigrationDialect) judgeSession(ctx context.Context, migrator
     return pgSqlByteaType == typeByColumn[specification.PrimaryKey], nil
 }
 
-/* a bytea column is unbounded, so after its type no capacity aggregate can refuse it */
-func (instance pgSqlMigrationDialect) judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (bool, error) {
-    if _, typesErr := instance.judgeByteaColumns(ctx, migrator, specification); nil != typesErr {
-        return false, typesErr
-    }
+/* bytea is unbounded: its type is the whole capacity judgement, so no measurer */
+func (instance pgSqlMigrationDialect) judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (capacityMeasurer, error) {
+    _, typesErr := instance.judgeByteaColumns(ctx, migrator, specification)
 
-    return true, nil
+    return nil, typesErr
 }
 
 func (instance pgSqlMigrationDialect) judgeByteaColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (map[string]string, error) {

@@ -1477,11 +1477,13 @@ func liftValidationFacetsOntoReference(schema *Schema) {
     schema.AllOf = append(schema.AllOf, facets)
 }
 
-/* patternReadsAlikeInEcmaScript admits a pattern only of constructs RE2 and ECMA-262 both read the same way: flag and named groups, \A \z \Q \E, \p classes, \x{...}, POSIX classes and any other letter escape are refused */
+/* patternReadsAlikeInEcmaScript admits a pattern only of constructs RE2 and ECMA-262 both read the same way */
 func patternReadsAlikeInEcmaScript(pattern string) bool {
     if true == strings.Contains(pattern, "[[:") || true == strings.Contains(pattern, "[^[:") {
         return false
     }
+
+    inClass := false
 
     for index := 0; index < len(pattern); index++ {
         switch pattern[index] {
@@ -1495,7 +1497,7 @@ func patternReadsAlikeInEcmaScript(pattern string) bool {
 
             if ('a' <= escaped && 'z' >= escaped) || ('A' <= escaped && 'Z' >= escaped) {
                 switch escaped {
-                case 'd', 'D', 'w', 'W', 's', 'S', 'b', 'B', 'n', 'r', 't', 'f', 'v':
+                case 'd', 'D', 'w', 'W', 'b', 'B', 'n', 'r', 't', 'f', 'v':
                 case 'x':
                     if index+1 < len(pattern) && '{' == pattern[index+1] {
                         return false
@@ -1504,8 +1506,25 @@ func patternReadsAlikeInEcmaScript(pattern string) bool {
                     return false
                 }
             }
+        case '[':
+            if true == inClass {
+                continue
+            }
+
+            inClass = true
+
+            first := index + 1
+            if first < len(pattern) && '^' == pattern[first] {
+                first++
+            }
+
+            if first < len(pattern) && ']' == pattern[first] {
+                return false
+            }
+        case ']':
+            inClass = false
         case '(':
-            if index+1 < len(pattern) && '?' == pattern[index+1] && (index+2 >= len(pattern) || ':' != pattern[index+2]) {
+            if false == inClass && index+1 < len(pattern) && '?' == pattern[index+1] && (index+2 >= len(pattern) || ':' != pattern[index+2]) {
                 return false
             }
         }

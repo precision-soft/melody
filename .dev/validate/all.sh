@@ -825,6 +825,7 @@ VALIDATION_CACHE_INFRASTRUCTURE_PATH_LIST=(
     ".dev/docker"
     ".dev/generate.sh"
     ".dev/run-batch.sh"
+    ".dev/test-exec.sh"
     ".dev/utility.sh"
     ".dev/validate/all.sh"
     ".dev/validate/named-test.sh"

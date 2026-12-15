@@ -199,20 +199,44 @@ func (instance jsonField) omitted(value reflect.Value) bool {
     }
 
     if true == instance.omitZero {
-        if true == value.CanInterface() {
-            if zeroer, isZeroer := value.Interface().(interface{ IsZero() bool }); true == isZeroer {
-                if (reflect.Pointer == value.Kind() || reflect.Interface == value.Kind()) && true == value.IsNil() {
-                    return true
-                }
-
-                return zeroer.IsZero()
-            }
-        }
-
-        return value.IsZero()
+        return isZeroAsEncodingJson(value)
     }
 
     return false
+}
+
+type zeroer interface {
+    IsZero() bool
+}
+
+var zeroerType = reflect.TypeFor[zeroer]()
+
+/* isZeroAsEncodingJson asks IsZero by the field's static type, as encoding/json does: an interface field without IsZero in its method set is zero only when nil, whatever it holds, and a pointer-receiver IsZero is reached through the address */
+func isZeroAsEncodingJson(value reflect.Value) bool {
+    if false == value.CanInterface() {
+        return value.IsZero()
+    }
+
+    fieldType := value.Type()
+
+    switch {
+    case reflect.Interface == fieldType.Kind() && true == fieldType.Implements(zeroerType):
+        return true == value.IsNil() || (reflect.Pointer == value.Elem().Kind() && true == value.Elem().IsNil()) || true == value.Interface().(zeroer).IsZero()
+    case reflect.Pointer == fieldType.Kind() && true == fieldType.Implements(zeroerType):
+        return true == value.IsNil() || true == value.Interface().(zeroer).IsZero()
+    case true == fieldType.Implements(zeroerType):
+        return value.Interface().(zeroer).IsZero()
+    case true == reflect.PointerTo(fieldType).Implements(zeroerType):
+        if false == value.CanAddr() {
+            boxed := reflect.New(fieldType).Elem()
+            boxed.Set(value)
+            value = boxed
+        }
+
+        return value.Addr().Interface().(zeroer).IsZero()
+    }
+
+    return value.IsZero()
 }
 
 func isEmptyValue(value reflect.Value) bool {

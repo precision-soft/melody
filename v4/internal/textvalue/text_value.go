@@ -1,22 +1,22 @@
-package logging
+package textvalue
 
 import (
     "fmt"
     "reflect"
 )
 
-/* textValueCycleMarker stands where a text rendering would enter a container that is its own ancestor; it is the marker the json logger writes for the same shape. */
-const textValueCycleMarker = normalizeJsonContextCycleMarker
+/* CycleMarker stands where a rendering would enter a container that is its own ancestor */
+const CycleMarker = "<cycle>"
 
-/* textVisitKey identifies a container on the current path of the walk: a map by its header, a slice by its backing pointer and length, each under its type, so two views of one array are two containers and a defined type over the same backing is its own */
+/* textVisitKey identifies a container on the current path of the walk: a map by its header, a slice by its backing pointer and length, each under its type */
 type textVisitKey struct {
     pointer     uintptr
     length      int
     elementType reflect.Type
 }
 
-/* renderTextValue renders a value as fmt's %v does, with a cycle rendered as the marker: fmt has no cycle detection, and a map that holds itself would overflow the goroutine stack. A value without a cycle is handed to fmt unchanged. */
-func renderTextValue(value any) string {
+/* Render renders a value as fmt's %v does, with a cycle rendered as the marker: fmt has no cycle detection, and a map that holds itself would overflow the goroutine stack */
+func Render(value any) string {
     if false == textValueHoldsACycle(reflect.ValueOf(value), 0, map[textVisitKey]struct{}{}) {
         return fmt.Sprintf("%v", value)
     }
@@ -24,7 +24,7 @@ func renderTextValue(value any) string {
     return fmt.Sprintf("%v", textSafeValue(reflect.ValueOf(value), 0, map[textVisitKey]struct{}{}))
 }
 
-/* textRendersThroughAMethod answers whether %v renders the value through its Formatter, error or Stringer method rather than its shape, so the walk does not descend where fmt does not. */
+/* textRendersThroughAMethod answers whether %v renders the value through its Formatter, error or Stringer method rather than its shape */
 func textRendersThroughAMethod(value reflect.Value) bool {
     if false == value.CanInterface() {
         return false
@@ -58,7 +58,7 @@ func textContainerKey(value reflect.Value) (textVisitKey, bool) {
     return textVisitKey{}, false
 }
 
-/* textValueHoldsACycle walks the value as fmt prints it: maps, slices, arrays, structs and interfaces at every depth, and a pointer only at the top. The path holds the current branch only, so a map two keys share is not a cycle. */
+/* textValueHoldsACycle walks the value as fmt prints it, a pointer only at the top; the path holds the current branch only, so a map two keys share is not a cycle */
 func textValueHoldsACycle(value reflect.Value, depth int, path map[textVisitKey]struct{}) bool {
     if false == value.IsValid() {
         return false
@@ -152,7 +152,7 @@ func textKindCanHoldACycle(kind reflect.Kind) bool {
     return false
 }
 
-/* textSafeValue rebuilds the part of a value that holds a cycle, a map as a map and a slice or array as a slice, with the closing container replaced by the marker. A struct holding one is rendered as the marker whole. */
+/* textSafeValue rebuilds the part of a value that holds a cycle with the closing container as the marker; a struct holding one is rendered as the marker whole */
 func textSafeValue(value reflect.Value, depth int, path map[textVisitKey]struct{}) any {
     if false == value.IsValid() {
         return nil
@@ -183,7 +183,7 @@ func textSafeValue(value reflect.Value, depth int, path map[textVisitKey]struct{
     case reflect.Map:
         key, _ := textContainerKey(value)
         if _, onPath := path[key]; true == onPath {
-            return textValueCycleMarker
+            return CycleMarker
         }
         path[key] = struct{}{}
         defer delete(path, key)
@@ -199,7 +199,7 @@ func textSafeValue(value reflect.Value, depth int, path map[textVisitKey]struct{
         if reflect.Slice == value.Kind() {
             key, _ := textContainerKey(value)
             if _, onPath := path[key]; true == onPath {
-                return textValueCycleMarker
+                return CycleMarker
             }
             path[key] = struct{}{}
             defer delete(path, key)
@@ -213,5 +213,5 @@ func textSafeValue(value reflect.Value, depth int, path map[textVisitKey]struct{
         return rebuilt
     }
 
-    return textValueCycleMarker
+    return CycleMarker
 }

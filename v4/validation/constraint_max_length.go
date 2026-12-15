@@ -68,6 +68,10 @@ func (instance *MaxLength) Max() int {
 }
 
 func (instance *MaxLength) WithParameters(parameters map[string]string) (validationcontract.Constraint, error) {
+    if refusal := refuseUnreadParameters(ConstraintMaxLength, parameters, []string{"value"}); nil != refusal {
+        return nil, refusal
+    }
+
     valueString, exists := parameters["value"]
     if false == exists {
         return nil, exception.NewError(

@@ -313,8 +313,8 @@ func requirePermission(t *testing.T, path string, expected os.FileMode) {
     }
 }
 
-func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *contextBlockingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *contextBlockingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -325,8 +325,8 @@ func (instance *contextBlockingStorage) Admit(runtimeInstance containercontract.
     return instance.inner.Admit(runtimeInstance, sessionId, account, options)
 }
 
-func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *contextRecordingStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *contextRecordingStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options sessioncontract.ShortenOptions) (bool, error) {
@@ -410,13 +410,13 @@ func TestStorage_Touch_AnEntryExactlyTheIntervalOldIsNotWritten(t *testing.T) {
         mustStore(t, storage, "read", time.Hour)
         frozenClock.Advance(30 * time.Minute)
 
-        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || true == touched {
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || true == touched {
             t.Fatalf("expected no write at the interval itself, got %t %v", touched, touchErr)
         }
 
         frozenClock.Advance(time.Nanosecond)
 
-        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute); nil != touchErr || false == touched {
+        if touched, touchErr := storage.Touch(sessionRuntime(), "read", bound.Of(time.Hour), 30*time.Minute, sessioncontract.TouchOptions{}); nil != touchErr || false == touched {
             t.Fatalf("expected a write once past the interval, got %t %v", touched, touchErr)
         }
     })

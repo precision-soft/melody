@@ -223,8 +223,29 @@ func TestRateLimiter_AKeyOfAnotherTypeIsLeftAsItIsAndAnsweredUnderTheFailureMode
         t.Fatalf("expected the foreign key answered as a store failure, denied, got %+v %v", decision, allowErr)
     }
 
+    if true == exception.IsInfrastructureFailure(allowErr) {
+        t.Fatalf("expected the store's WRONGTYPE reply, an answer, unmarked, got %v", allowErr)
+    }
+
     if value, getErr := client.Do(context.Background(), client.B().Get().Key(fullKey).Build()).ToString(); nil != getErr || "2" != value {
         t.Fatalf("expected the foreign key left as it was, got %q %v", value, getErr)
+    }
+}
+
+func TestRateLimiter_AReplyOfAnotherShapeIsAnAnswerNotAnOutage(t *testing.T) {
+    client := rateLimiterTestClient(t)
+    limiter := NewRateLimiter(newTestConnection(client), "shape", 3, time.Hour, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix})
+
+    for _, script := range []string{"return {1, 2}", "return {'many', 2, '1.1'}", "return {1, 'soon', '1.1'}", "return 7"} {
+        _, _, _, replyErr := readRateLimiterReply(client.Do(context.Background(), client.B().Eval().Script(script).Numkeys(0).Build()))
+        if nil == replyErr {
+            t.Fatalf("%s: expected the reply refused", script)
+        }
+
+        failure := limiter.failure(context.Background(), context.Background(), "key", replyErr, "cancelled", "deadline", "redis rate limiter store failure")
+        if nil == failure || true == exception.IsInfrastructureFailure(failure) {
+            t.Fatalf("%s: expected a reply the store gave unmarked, got %v", script, failure)
+        }
     }
 }
 

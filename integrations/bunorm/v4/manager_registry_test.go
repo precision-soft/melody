@@ -16,8 +16,6 @@ import (
     "unicode/utf8"
 
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
-    "github.com/uptrace/bun/dialect/feature"
     "github.com/uptrace/bun/schema"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -429,75 +427,6 @@ func TestManagerRegistry_ACallerFindingAnInFlightOpenWaitsInsteadOfDialing(t *te
     if 0 != provider.openCount {
         t.Fatalf("expected the waiter not to dial, got %d opens", provider.openCount)
     }
-}
-
-type closeRaceDialect struct {
-    schema.BaseDialect
-
-    tables *schema.Tables
-}
-
-func (instance *closeRaceDialect) Init(database *sql.DB) {
-}
-
-func (instance *closeRaceDialect) Name() dialect.Name {
-    return dialect.SQLite
-}
-
-func (instance *closeRaceDialect) Features() feature.Feature {
-    return 0
-}
-
-func (instance *closeRaceDialect) Tables() *schema.Tables {
-    return instance.tables
-}
-
-func (instance *closeRaceDialect) OnTable(table *schema.Table) {
-}
-
-func (instance *closeRaceDialect) IdentQuote() byte {
-    return '"'
-}
-
-func (instance *closeRaceDialect) AppendSequence(b []byte, table *schema.Table, field *schema.Field) []byte {
-    return b
-}
-
-func (instance *closeRaceDialect) DefaultVarcharLen() int {
-    return 0
-}
-
-func (instance *closeRaceDialect) DefaultSchema() string {
-    return "main"
-}
-
-type closeRaceConnector struct {
-    closeSignal chan struct{}
-    closeOnce   sync.Once
-}
-
-func (instance *closeRaceConnector) Connect(ctx context.Context) (driver.Conn, error) {
-    return nil, errors.New("connect is not supported by the close-race connector")
-}
-
-func (instance *closeRaceConnector) Driver() driver.Driver {
-    return &closeRaceDriver{}
-}
-
-func (instance *closeRaceConnector) Close() error {
-    instance.closeOnce.Do(
-        func() {
-            close(instance.closeSignal)
-        },
-    )
-
-    return nil
-}
-
-type closeRaceDriver struct{}
-
-func (instance *closeRaceDriver) Open(name string) (driver.Conn, error) {
-    return nil, errors.New("open by data source name is not supported by the close-race driver")
 }
 
 type closeRaceProvider struct {
@@ -952,22 +881,6 @@ func TestManagerRegistry_ClosesTheDatabaseAProviderReturnsBesideAnError(t *testi
     case <-time.After(2 * time.Second):
         t.Fatalf("expected the registry to close the database handed over beside the error")
     }
-}
-
-type failClosingConnector struct {
-    closeErr error
-}
-
-func (instance *failClosingConnector) Connect(ctx context.Context) (driver.Conn, error) {
-    return nil, errors.New("connect is not supported by the fail-closing connector")
-}
-
-func (instance *failClosingConnector) Driver() driver.Driver {
-    return &closeRaceDriver{}
-}
-
-func (instance *failClosingConnector) Close() error {
-    return instance.closeErr
 }
 
 var _ io.Closer = (*failClosingConnector)(nil)

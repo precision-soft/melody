@@ -5,6 +5,8 @@ import (
     "errors"
     "testing"
     "time"
+
+    "github.com/redis/rueidis"
 )
 
 func TestStoreCouldNotAnswer_TellsAnOutageFromTheCallersOwnEndAndAClosedConnection(t *testing.T) {
@@ -59,5 +61,28 @@ func TestStoreCouldNotAnswer_AReplyTheStoreGaveIsNoOutage(t *testing.T) {
     wrongTypeErr := client.Do(context.Background(), client.B().Incr().Key(key).Build()).Error()
     if nil == wrongTypeErr || true == storeCouldNotAnswer(context.Background(), connection, wrongTypeErr) {
         t.Fatalf("expected a refusal the store answered to be no outage, got %v", wrongTypeErr)
+    }
+}
+
+func TestStoreCouldNotAnswer_TheParseSentinelIsTheLibrarysAndACyclicChainReturns(t *testing.T) {
+    if nil == rueidisParseError || false == rueidis.IsParseErr(rueidisParseError) {
+        t.Fatalf("expected the library's parse sentinel, got %v", rueidisParseError)
+    }
+
+    first := &rateLimiterCyclicError{}
+    first.next = &rateLimiterCyclicError{next: first}
+
+    done := make(chan bool)
+    go func() {
+        done <- storeCouldNotAnswer(context.Background(), nil, first)
+    }()
+
+    select {
+    case outage := <-done:
+        if false == outage {
+            t.Fatalf("expected an unknown chain read as an outage")
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the classifier to return on an error chain that reaches itself")
     }
 }

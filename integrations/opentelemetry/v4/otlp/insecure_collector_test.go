@@ -143,7 +143,10 @@ func TestDiagnosticEndpoint_WritesTheUserInformationAsXxxxx(t *testing.T) {
         "user:token@collector:4318":                 "xxxxx@collector:4318",
         "https://user:p@ss@collector:4318/v1/traces": "https://xxxxx@collector:4318/v1/traces",
         "collector:4318":                            "collector:4318",
-        "collector:4318/path@x":                     "collector:4318/path@x",
+        "collector:4318/path@x":                     "xxxxx@x",
+        "user:to/ken@collector:4317":                "xxxxx@collector:4317",
+        "user:to?k#en@collector:4317":               "xxxxx@collector:4317",
+        "https://user:to/k?e#n@collector:4318/v1":   "https://xxxxx@collector:4318/v1",
     } {
         if diagnostic := diagnosticEndpoint(endpoint); expected != diagnostic {
             t.Fatalf("%s: expected %q, got %q", endpoint, expected, diagnostic)
@@ -157,5 +160,31 @@ func TestDiagnosticEndpoint_WritesTheUserInformationAsXxxxx(t *testing.T) {
     _, refusal := NewTracerProvider(runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope()), "https://user:token@collector:4318", Config{})
     if nil == refusal || true == strings.Contains(fmt.Sprint(exception.LogContext(refusal, exception.LogContextOptions{})), "token") {
         t.Fatalf("expected the refusal to name the endpoint without its token, got %v", refusal)
+    }
+}
+
+type kernellessConfiguration struct {
+    configcontract.Configuration
+}
+
+func (instance *kernellessConfiguration) Kernel() configcontract.KernelConfiguration {
+    return nil
+}
+
+func TestJournalBootWarning_AConfigurationNamingNoKernelStillJournalsTheWarning(t *testing.T) {
+    journal := &bytes.Buffer{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logging.NewJsonLogger(journal, logging.JsonLoggerConfig{}), nil
+    }, container.RegisterOptions{})
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return &kernellessConfiguration{}, nil
+    }, container.RegisterOptions{})
+
+    warning, _ := insecureCollectorWarningOf("collector.internal:4317", Config{Insecure: true})
+    journalBootWarning(runtime.NewRun(context.Background(), serviceContainer.NewScope()), warning)
+
+    if false == strings.Contains(journal.String(), InsecureCollectorBootWarningName) {
+        t.Fatalf("expected the warning journalled, got %q", journal.String())
     }
 }

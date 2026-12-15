@@ -26,6 +26,10 @@ import (
 
 type unreachableSplitProvider struct{}
 
+func (instance *unreachableSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
+
 func (instance *unreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return nil, exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("replica is down")))
 }
@@ -35,6 +39,10 @@ func (instance *unreachableSplitProvider) OpenForMigration(runtimeInstance conta
 }
 
 type refusingSplitProvider struct{}
+
+func (instance *refusingSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
 
 func (instance *refusingSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return nil, errors.New("pgsql database open refused: the user is empty")
@@ -185,6 +193,40 @@ func TestReadWriteSplitter_ReaderNamesBothFailuresWhenThePrimaryFailsToo(t *test
     }
 }
 
+type nonProbingSplitProvider struct{}
+
+func (instance *nonProbingSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return nil, errors.New("not opened")
+}
+
+func (instance *nonProbingSplitProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
+    return nil, errors.New("not opened")
+}
+
+func TestNewReadWriteSplitter_RefusesAReplicaWhoseProviderCannotProbe(t *testing.T) {
+    registry, registryErr := NewManagerRegistry(
+        []ProviderDefinition{
+            ProviderDefinition{Name: "primary", Provider: &nonProbingSplitProvider{}, Parameters: testConnectionParameters, IsDefault: true},
+            ProviderDefinition{Name: "replica", Provider: &nonProbingSplitProvider{}, Parameters: testConnectionParameters},
+        },
+        ManagerRegistryConfig{Logger: &fakeLogger{}},
+    )
+    if nil != registryErr {
+        t.Fatalf("registry: %v", registryErr)
+    }
+
+    NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"primary"}, HealthProbeDisabled: true})
+
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || false == errors.Is(recoveredErr, ErrReplicaProviderCannotProbe) || false == strings.Contains(fmt.Sprintf("%v", exception.FromError(recoveredErr).Context()), "replica") {
+            t.Fatalf("expected ErrReplicaProviderCannotProbe naming the replica at construction, got %v", recoveredErr)
+        }
+    }()
+
+    NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+}
+
 func TestNewReadWriteSplitter_RefusesAnEmptyReplicaName(t *testing.T) {
     registry, registryErr := NewManagerRegistry(
         []ProviderDefinition{
@@ -211,6 +253,10 @@ func TestNewReadWriteSplitter_RefusesAnEmptyReplicaName(t *testing.T) {
 }
 
 type noDatabaseSplitProvider struct{}
+
+func (instance *noDatabaseSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
 
 func (instance *noDatabaseSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return nil, nil
@@ -280,6 +326,10 @@ func TestReadWriteSplitter_ReaderRefusesAReplicaWhoseProviderRefused(t *testing.
 
 type journaledUnreachableSplitProvider struct{}
 
+func (instance *journaledUnreachableSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
+
 func (instance *journaledUnreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return nil, exception.MarkLogged(exception.NewError("database connection failed", nil, DatabaseUnreachable(errors.New("primary is down"))))
 }
@@ -320,6 +370,10 @@ func TestReadWriteSplitter_ADoubleFailureOverAJournaledPrimaryStaysMarkedLogged(
 type switchableSplitProvider struct {
     down      bool
     openCount int
+}
+
+func (instance *switchableSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
 }
 
 func (instance *switchableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -484,19 +538,11 @@ func TestNewReadWriteSplitter_RefusesAReplicaRetryIntervalOutsideItsRuleNamingTh
     }
 }
 
-type cyclicChainError struct {
-    next error
-}
-
-func (instance *cyclicChainError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *cyclicChainError) Unwrap() error {
-    return instance.next
-}
-
 type cyclicSplitProvider struct{}
+
+func (instance *cyclicSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
+}
 
 func (instance *cyclicSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
     return nil, newCyclicChainError()
@@ -533,6 +579,10 @@ type stallingSplitProvider struct {
     stall   chan struct{}
     entered chan struct{}
     opens   atomic.Int64
+}
+
+func (instance *stallingSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
 }
 
 func (instance *stallingSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -615,6 +665,10 @@ func TestReadWriteSplitter_OneReaderProbesALapsedReplicaWhileTheOthersKeepThePri
 type departingCallerReplicaProvider struct {
     opens   atomic.Int32
     entered chan struct{}
+}
+
+func (instance *departingCallerReplicaProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
 }
 
 func (instance *departingCallerReplicaProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -953,6 +1007,12 @@ func (instance *healthProvider) Open(runtimeInstance containercontract.Runtime, 
     }
 
     return bun.NewDB(sql.OpenDB(&healthConnector{state: instance.state}), newCloseRaceDialect()), nil
+}
+
+func (instance *healthProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    connection, _ := (&healthConnector{state: instance.state}).Connect(ctx)
+
+    return connection.(driver.Pinger).Ping(ctx)
 }
 
 func (instance *healthProvider) OpenForMigration(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -1554,7 +1614,7 @@ func TestManagerRegistry_AClosedRegistryAnswersNoOpenedDatabase(t *testing.T) {
     }
 }
 
-func TestReadWriteSplitter_APingThatWaitedOnASaturatedPoolMarksNothing(t *testing.T) {
+func TestReadWriteSplitter_AHealthyReplicaBehindASaturatedPoolIsNotMarked(t *testing.T) {
     state := &healthDriverState{}
     registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
     splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
@@ -1572,6 +1632,50 @@ func TestReadWriteSplitter_APingThatWaitedOnASaturatedPoolMarksNothing(t *testin
 
     if true == splitter.isRememberedUnreachable("replica") {
         t.Fatalf("expected a ping that met the pool's cap read as inconclusive")
+    }
+}
+
+func TestReadWriteSplitter_ADeadReplicaBehindASaturatedPoolIsMarkedUnreachable(t *testing.T) {
+    state := &healthDriverState{}
+    registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), ProbeTimeout: bound.Of(20 * time.Millisecond), HealthProbeDisabled: true})
+
+    replicaDatabase := mustReplicaOpen(t, splitter, registry)
+    replicaDatabase.SetMaxOpenConns(1)
+
+    held, heldErr := replicaDatabase.Conn(context.Background())
+    if nil != heldErr {
+        t.Fatalf("conn: %v", heldErr)
+    }
+    defer held.Close()
+
+    state.setPing(nil, true)
+
+    splitter.pingReplica("replica", replicaDatabase)
+
+    if false == splitter.isRememberedUnreachable("replica") {
+        t.Fatalf("expected a replica that answered no probe marked unreachable while its pool was saturated")
+    }
+}
+
+func TestReadWriteSplitter_AProbeTheServerRefusedAtItsConnectionCapMovesNoMark(t *testing.T) {
+    state := &healthDriverState{}
+    registry := newHealthRegistry(t, &healthProvider{state: state}, &fakeLogger{})
+    splitter := NewReadWriteSplitter(registry, "primary", SplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Hour), HealthProbeDisabled: true})
+
+    replicaDatabase := mustReplicaOpen(t, splitter, registry)
+
+    state.setPing(ProbeInconclusive(errors.New("Error 1040: Too many connections")), false)
+
+    splitter.pingReplica("replica", replicaDatabase)
+    if true == splitter.isRememberedUnreachable("replica") {
+        t.Fatalf("expected a serving replica whose server refused the probe at its connection cap left unmarked")
+    }
+
+    splitter.rememberUnreachable("replica", DatabaseUnreachable(errors.New("down")), false)
+    splitter.pingReplica("replica", replicaDatabase)
+    if false == splitter.isRememberedUnreachable("replica") {
+        t.Fatalf("expected an inconclusive probe to leave a marked replica marked")
     }
 }
 
@@ -1639,6 +1743,10 @@ type scopeResolvingSplitProvider struct {
     openStarted chan struct{}
     releaseOpen chan struct{}
     startedOnce sync.Once
+}
+
+func (instance *scopeResolvingSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
 }
 
 func (instance *scopeResolvingSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {
@@ -1763,6 +1871,10 @@ func TestReadWriteSplitter_TheReaderJudgingARefusedReplicaIsRefusedToo(t *testin
 
 type countingUnreachableSplitProvider struct {
     opens atomic.Int64
+}
+
+func (instance *countingUnreachableSplitProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    return database.PingContext(ctx)
 }
 
 func (instance *countingUnreachableSplitProvider) Open(runtimeInstance containercontract.Runtime, parameters ConnectionParameters, logger loggingcontract.Logger) (*bun.DB, error) {

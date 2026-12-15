@@ -52,6 +52,9 @@ type supervisedExample struct {
 
     catalogueTranslated bool
 
+    /* the generator leaves out a regex ECMA-262 reads otherwise than RE2 and names it in the description */
+    ecmaIncompatiblePatternOmitted bool
+
     accountsCarryAnEmail bool
 
     /* 0 for a major that writes none */
@@ -92,6 +95,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         formatVersion:    4,
         sessionsInRedis:  true,
         catalogueTranslated: true,
+        ecmaIncompatiblePatternOmitted: true,
         accountsCarryAnEmail: true,
         switchTarget:     "user-2",
         loadBalancerHost: "v4-example.melody.localhost.precision-soft.com",

@@ -161,3 +161,16 @@ func TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken(t *testing.
         }
     }
 }
+
+func TestBuildRedis_ReadsTheUserAndThePasswordARedisRequiringAuthNeeds(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{
+        environmentKeyRedisAddress:  "redis:6379",
+        environmentKeyRedisUser:     "melody",
+        environmentKeyRedisPassword: "a-redis-password",
+    })
+    moduleInstance.buildRedis()
+
+    if "redis:6379" != moduleInstance.redisParameters.Address || "melody" != moduleInstance.redisParameters.User || "a-redis-password" != moduleInstance.redisParameters.Password {
+        t.Fatalf("expected the address, the user and the password read, got %q %q (password set %t)", moduleInstance.redisParameters.Address, moduleInstance.redisParameters.User, "" != moduleInstance.redisParameters.Password)
+    }
+}

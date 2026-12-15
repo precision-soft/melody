@@ -20,24 +20,28 @@ const AmqpCheckCommandName = "example:amqp:check"
 
 const amqpCheckRedactedDsn = "(redacted)"
 
+const (
+    amqpCheckFlagTimeout = "timeout"
+
+    amqpCheckDefaultTimeout = 5 * time.Second
+    amqpCheckMinimumTimeout = 100 * time.Millisecond
+)
+
 type amqpBroker interface {
     Product() string
     Version() string
-    /* QueueDepth answers the queue's message count, false for a queue the broker does not hold */
-    QueueDepth(queue string) (int, bool, error)
+    QueueDepth(runtimeInstance melodycontainercontract.Runtime, queue string, timeout time.Duration) (int, bool, error)
     Close(runtimeInstance melodycontainercontract.Runtime) error
 }
 
 type amqpBrokerOpener func(runtimeInstance melodycontainercontract.Runtime) (amqpBroker, error)
 
-/* AmqpCheckCommand dials the broker the application publishes to, declares nothing, and reports the broker and the depth of each configured queue and its dead-letter queue. */
 type AmqpCheckCommand struct {
     dsn    string
     queues []string
     open   amqpBrokerOpener
 }
 
-/* NewAmqpCheckCommand checks the broker behind dsn through the provider; an empty dsn makes a command that says the application runs without a broker. */
 func NewAmqpCheckCommand(provider *amqp.Provider, dsn string, queues []string) *AmqpCheckCommand {
     return newAmqpCheckCommand(dsn, queues, func(runtimeInstance melodycontainercontract.Runtime) (amqpBroker, error) {
         connection, openErr := provider.Open(runtimeInstance, dsn)
@@ -79,7 +83,27 @@ func (instance *AmqpCheckCommand) Description() string {
 }
 
 func (instance *AmqpCheckCommand) Flags() []melodyclicontract.Flag {
-    return []melodyclicontract.Flag{}
+    return []melodyclicontract.Flag{
+        &melodyclicontract.DurationFlag{
+            Name:             amqpCheckFlagTimeout,
+            Usage:            "how long one queue inspection may wait for the broker, a go duration of at least 100ms",
+            Value:            amqpCheckDefaultTimeout,
+            Validator:        amqpCheckTimeout,
+            ValidateDefaults: true,
+        },
+    }
+}
+
+func amqpCheckTimeout(timeout time.Duration) error {
+    if amqpCheckMinimumTimeout > timeout {
+        return exception.NewError(
+            "amqp check: the timeout is shorter than the minimum",
+            exceptioncontract.Context{"flag": amqpCheckFlagTimeout, "value": timeout.String(), "minimum": amqpCheckMinimumTimeout.String()},
+            nil,
+        )
+    }
+
+    return nil
 }
 
 func (instance *AmqpCheckCommand) Run(runtimeInstance melodycontainercontract.Runtime, commandContext *melodyclicontract.CommandContext) error {
@@ -94,6 +118,12 @@ func (instance *AmqpCheckCommand) Run(runtimeInstance melodycontainercontract.Ru
     redactedDsn := redactAmqpDsn(instance.dsn)
     if _, writeErr := fmt.Fprintf(writer, "amqp check: dsn=%s\n", redactedDsn); nil != writeErr {
         return writeErr
+    }
+
+    /* a context built by hand rather than parsed carries no flag value, and reads the default */
+    timeout := commandContext.Duration(amqpCheckFlagTimeout)
+    if 0 >= timeout {
+        timeout = amqpCheckDefaultTimeout
     }
 
     startedAt := time.Now()
@@ -115,7 +145,7 @@ func (instance *AmqpCheckCommand) Run(runtimeInstance melodycontainercontract.Ru
 
     for _, queue := range instance.queues {
         for _, name := range []string{queue, queue + amqp.DefaultDeadLetterQueueSuffix} {
-            depth, exists, depthErr := broker.QueueDepth(name)
+            depth, exists, depthErr := broker.QueueDepth(runtimeInstance, name, timeout)
             if nil != depthErr {
                 return exception.NewError(
                     "amqp check: the queue could not be inspected",
@@ -138,7 +168,6 @@ func (instance *AmqpCheckCommand) Run(runtimeInstance melodycontainercontract.Ru
     return nil
 }
 
-/* redactAmqpDsn keeps the user and drops the password; a dsn that does not parse as a url with a host, or carries an "@" the parser did not read as user information, is not printed at all */
 func redactAmqpDsn(dsn string) string {
     parsed, parseErr := neturl.Parse(dsn)
     if nil != parseErr || "" == parsed.Scheme || "" == parsed.Host {
@@ -167,7 +196,6 @@ const (
     amqpCheckMessageUnreachable = "amqp check: the broker could not be reached"
 )
 
-/* amqpOpenFailureMessage names why the broker was not opened: the run's deadline or its cancellation, a dsn the client cannot parse, the broker's 403 on the vhost or on the credentials, or anything else as unreachable */
 func amqpOpenFailureMessage(runtimeInstance melodycontainercontract.Runtime, dsn string, openErr error) string {
     if true == errors.Is(runtimeInstance.Context().Err(), context.DeadlineExceeded) || true == errors.Is(openErr, context.DeadlineExceeded) {
         return amqpCheckMessageTimedOut
@@ -221,11 +249,38 @@ func (instance *amqpConnectionBroker) Version() string {
     return amqpServerProperty(instance.properties, "version")
 }
 
-/* QueueDepth declares passively on a channel of its own, since the broker closes the channel a passive declare of a missing queue ran on */
-func (instance *amqpConnectionBroker) QueueDepth(queue string) (int, bool, error) {
+type amqpQueueDepth struct {
+    depth  int
+    exists bool
+    err    error
+}
+
+/* a channel of its own, since the broker closes the one a missing queue's passive declare ran on */
+func (instance *amqpConnectionBroker) QueueDepth(runtimeInstance melodycontainercontract.Runtime, queue string, timeout time.Duration) (int, bool, error) {
+    ctx, cancel := context.WithTimeout(runtimeInstance.Context(), timeout)
+    defer cancel()
+
+    answered := make(chan amqpQueueDepth, 1)
+    go func() {
+        answered <- instance.declarePassive(queue)
+    }()
+
+    select {
+    case result := <-answered:
+        return result.depth, result.exists, result.err
+    case <-ctx.Done():
+        return 0, false, exception.NewError(
+            "amqp check: the broker did not answer the queue inspection in time",
+            exceptioncontract.Context{"queue": queue, "flag": amqpCheckFlagTimeout, "timeout": timeout.String()},
+            context.Cause(ctx),
+        )
+    }
+}
+
+func (instance *amqpConnectionBroker) declarePassive(queue string) amqpQueueDepth {
     channel, channelErr := instance.openChannel()
     if nil != channelErr {
-        return 0, false, channelErr
+        return amqpQueueDepth{err: channelErr}
     }
     defer func() {
         _ = channel.Close()
@@ -235,13 +290,13 @@ func (instance *amqpConnectionBroker) QueueDepth(queue string) (int, bool, error
     if nil != declareErr {
         var amqpErr *amqp091.Error
         if true == errors.As(declareErr, &amqpErr) && amqp091.NotFound == amqpErr.Code {
-            return 0, false, nil
+            return amqpQueueDepth{}
         }
 
-        return 0, false, declareErr
+        return amqpQueueDepth{err: declareErr}
     }
 
-    return declared.Messages, true, nil
+    return amqpQueueDepth{depth: declared.Messages, exists: true}
 }
 
 func (instance *amqpConnectionBroker) Close(runtimeInstance melodycontainercontract.Runtime) error {

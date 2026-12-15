@@ -4,6 +4,7 @@ package storage
 
 import (
     "bufio"
+    "context"
     "errors"
     "io"
     "os"
@@ -16,6 +17,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     storagecontract "github.com/precision-soft/melody/v4/storage/contract"
@@ -102,6 +104,74 @@ func TestLocalStorage_ConcurrentPutsOfOneKeyThroughTwoStoragesKeepTheObjectBesid
         objectInfo, statErr := storageBySize[1].Stat(runtimeInstance, "labels/awb-1.txt", storagecontract.StatOptions{})
         if nil != statErr || contentTypeBySize[objectInfo.Size] != objectInfo.ContentType {
             t.Fatalf("round %d: expected the content type of the stored %d bytes, got %q (%v)", round, objectInfo.Size, objectInfo.ContentType, statErr)
+        }
+    }
+}
+
+func TestLocalStorage_ACancelledRuntimeEndsTheWaitForAHeldKeyLock(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{LockWaitTimeout: bound.Of(time.Minute)})
+
+    if putErr := local.Put(testRuntime(), "labels/a.txt", strings.NewReader("old"), 3, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    held, holdErr := internal.TryExclusiveFileLock(filepath.Join(base, storageLockKey("labels/a.txt")), 0o600)
+    if nil != holdErr {
+        t.Fatalf("hold: %v", holdErr)
+    }
+    defer held.Close()
+
+    ctx, cancel := context.WithCancel(context.Background())
+    time.AfterFunc(50*time.Millisecond, cancel)
+    cancelledRuntime := runtime.WithContext(testRuntime(), ctx)
+
+    startedAt := time.Now()
+    putErr := local.Put(cancelledRuntime, "labels/a.txt", strings.NewReader("new!"), 4, storagecontract.PutOptions{})
+    if false == errors.Is(putErr, context.Canceled) || "LocalStorageConfig.LockWaitTimeout" != exception.FromError(putErr).Context()["field"] {
+        t.Fatalf("expected the put ended by the cancellation naming the field, got %v", putErr)
+    }
+
+    deleteErr := local.Delete(cancelledRuntime, "labels/a.txt", storagecontract.DeleteOptions{})
+    if false == errors.Is(deleteErr, context.Canceled) {
+        t.Fatalf("expected the delete ended by the cancellation, got %v", deleteErr)
+    }
+
+    if elapsed := time.Since(startedAt); 10*time.Second < elapsed {
+        t.Fatalf("expected the waits ended by the cancellation, they took %s", elapsed)
+    }
+
+    entries, readErr := os.ReadDir(filepath.Join(base, "labels"))
+    if nil != readErr || 2 != len(entries) {
+        t.Fatalf("expected the object and the held lock file alone, no temporary object left, got %v (%v)", entries, readErr)
+    }
+}
+
+func TestLocalStorage_AKeyLockWaitEndedByAContextOfItsOwnCauseAnswersThatCauseOnce(t *testing.T) {
+    base := t.TempDir()
+    local := NewLocalStorage(base, LocalStorageConfig{LockWaitTimeout: bound.Of(time.Minute)})
+
+    if putErr := local.Put(testRuntime(), "labels/a.txt", strings.NewReader("old"), 3, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("put: %v", putErr)
+    }
+
+    held, holdErr := internal.TryExclusiveFileLock(filepath.Join(base, storageLockKey("labels/a.txt")), 0o600)
+    if nil != holdErr {
+        t.Fatalf("hold: %v", holdErr)
+    }
+    defer held.Close()
+
+    finished := errors.New("the boot finished")
+    ctx, cancel := context.WithCancelCause(context.Background())
+    time.AfterFunc(50*time.Millisecond, func() { cancel(finished) })
+    endedRuntime := runtime.WithContext(testRuntime(), ctx)
+
+    putErr := local.Put(endedRuntime, "labels/a.txt", strings.NewReader("new!"), 4, storagecontract.PutOptions{})
+    deleteErr := local.Delete(endedRuntime, "labels/a.txt", storagecontract.DeleteOptions{})
+
+    for door, err := range map[string]error{"put": putErr, "delete": deleteErr} {
+        if false == errors.Is(err, finished) || "LocalStorageConfig.LockWaitTimeout" != exception.FromError(err).Context()["field"] {
+            t.Fatalf("%s: expected the context's own cause answered under the field, not wrapped again, got %v", door, err)
         }
     }
 }
@@ -324,7 +394,7 @@ func TestLocalStorage_APanicWhileTheKeyIsLockedReleasesIt(t *testing.T) {
             _ = recover()
         }()
 
-        _ = local.withKeyLock(root, "a.txt", "a.txt", false, func() {
+        _ = local.withKeyLock(context.Background(), root, "a.txt", "a.txt", false, func() {
             panic("inside the critical section")
         })
     }()

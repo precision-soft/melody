@@ -3,8 +3,8 @@ package openapi
 import (
     nethttp "net/http"
     "reflect"
-    "sort"
     "regexp"
+    "sort"
     "strconv"
     "strings"
 
@@ -38,9 +38,6 @@ func Generate(
     components := make(map[string]*Schema)
     componentNames := make(map[reflect.Type]string)
 
-    /* who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors; decided before any operation is built, so a displaced route leaves no schema in the components */
-    slotOwners := make(map[string]slotOwner)
-
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
         exception.Panic(refusal)
     }
@@ -49,25 +46,10 @@ func Generate(
         exception.Panic(refusal)
     }
 
-    for routeIndex, routeDefinition := range routeDefinitions {
-        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
-            path, _ := convertPattern(expansion.pattern)
+    slotOwners := slotOwnersOf(routeDefinitions)
 
-            for _, method := range routeMethods(routeDefinition) {
-                if false == pathItemCarriesMethod(method) {
-                    continue
-                }
-
-                /* two patterns converging on one path: the route the router would serve wins */
-                slotKey := path + " " + strings.ToUpper(method)
-                candidate := slotOwner{priority: routeDefinition.Priority(), routeIndex: routeIndex, expansionIndex: expansionIndex}
-                if holder, held := slotOwners[slotKey]; true == held && false == routeOutranks(candidate, holder) {
-                    continue
-                }
-
-                slotOwners[slotKey] = candidate
-            }
-        }
+    if refusal := refuseSharedOperationIds(routeDefinitions, slotOwners); nil != refusal {
+        exception.Panic(refusal)
     }
 
     for routeIndex, routeDefinition := range routeDefinitions {
@@ -103,13 +85,7 @@ func Generate(
                     continue
                 }
 
-                operationId := operationIdFor(routeDefinition.Name(), method, len(methods))
-                if true == expansion.omitsParameter && "" != operationId {
-                    operationId = operationId + ".without"
-                    if "" != expansion.omittedParameter {
-                        operationId = operationId + "." + expansion.omittedParameter
-                    }
-                }
+                operationId := expandedOperationIdFor(routeDefinition.Name(), method, len(methods), expansion)
 
                 operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, requestType, components, componentNames)
                 assignOperation(&pathItem, method, operation)
@@ -140,6 +116,10 @@ func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry
     }
 
     if refusal := refuseDivergingParameterNames(routeDefinitions); nil != refusal {
+        return refusal
+    }
+
+    if refusal := refuseSharedOperationIds(routeDefinitions, slotOwnersOf(routeDefinitions)); nil != refusal {
         return refusal
     }
 
@@ -306,6 +286,17 @@ func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor
         )
     }
 
+    if nil != descriptor.RequestBody && false == routeTakesABody(routeDefinition) {
+        return nil, exception.NewError(
+            "the openapi descriptor describes a request body on a route of no method that takes one",
+            map[string]any{
+                "routeName": routeDefinition.Name(),
+                "methods":   routeDefinition.Methods(),
+            },
+            nil,
+        )
+    }
+
     if nil == descriptor.RequestType {
         return routeRequestType, nil
     }
@@ -323,6 +314,75 @@ func resolveRequestType(routeDefinition httpcontract.RouteDefinition, descriptor
     }
 
     return descriptor.RequestType, nil
+}
+
+/* slotOwnersOf answers who holds each slot: the route the router would serve on that path, a mirror of an optional tail competing as the route it mirrors; decided before any operation is built, so a displaced route leaves no schema in the components */
+func slotOwnersOf(routeDefinitions []httpcontract.RouteDefinition) map[string]slotOwner {
+    slotOwners := make(map[string]slotOwner)
+
+    for routeIndex, routeDefinition := range routeDefinitions {
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
+            path, _ := convertPattern(expansion.pattern)
+
+            for _, method := range routeMethods(routeDefinition) {
+                if false == pathItemCarriesMethod(method) {
+                    continue
+                }
+
+                /* two patterns converging on one path: the route the router would serve wins */
+                slotKey := path + " " + strings.ToUpper(method)
+                candidate := slotOwner{priority: routeDefinition.Priority(), routeIndex: routeIndex, expansionIndex: expansionIndex}
+                if holder, held := slotOwners[slotKey]; true == held && false == routeOutranks(candidate, holder) {
+                    continue
+                }
+
+                slotOwners[slotKey] = candidate
+            }
+        }
+    }
+
+    return slotOwners
+}
+
+/* refuseSharedOperationIds refuses two published operations under one operationId, which a method suffix or an optional tail's mirror can spell as another route's name */
+func refuseSharedOperationIds(routeDefinitions []httpcontract.RouteDefinition, slotOwners map[string]slotOwner) *exception.Error {
+    routeNameByOperationId := make(map[string]string)
+
+    for routeIndex, routeDefinition := range routeDefinitions {
+        methods := routeMethods(routeDefinition)
+
+        for expansionIndex, expansion := range expandOptionalTailSegment(routeDefinition.Pattern(), routeDefinition.Requirements()) {
+            path, _ := convertPattern(expansion.pattern)
+
+            for _, method := range methods {
+                if false == pathItemCarriesMethod(method) {
+                    continue
+                }
+
+                owner := slotOwners[path+" "+strings.ToUpper(method)]
+                if routeIndex != owner.routeIndex || expansionIndex != owner.expansionIndex {
+                    continue
+                }
+
+                operationId := expandedOperationIdFor(routeDefinition.Name(), method, len(methods), expansion)
+                if "" == operationId {
+                    continue
+                }
+
+                if holder, held := routeNameByOperationId[operationId]; true == held {
+                    return exception.NewError(
+                        "two openapi operations share one operationId",
+                        map[string]any{"operationId": operationId, "routeName": routeDefinition.Name(), "otherRouteName": holder},
+                        nil,
+                    )
+                }
+
+                routeNameByOperationId[operationId] = routeDefinition.Name()
+            }
+        }
+    }
+
+    return nil
 }
 
 /* slotOwner is what the generator remembers of the operation holding a slot */
@@ -358,6 +418,31 @@ func operationIdFor(routeName string, method string, methodCount int) string {
     }
 
     return routeName + "." + strings.ToLower(method)
+}
+
+/* an optional tail's mirror is the route's operation without its last parameter */
+func expandedOperationIdFor(routeName string, method string, methodCount int, expansion patternExpansion) string {
+    operationId := operationIdFor(routeName, method, methodCount)
+    if false == expansion.omitsParameter || "" == operationId {
+        return operationId
+    }
+
+    operationId = operationId + ".without"
+    if "" != expansion.omittedParameter {
+        operationId = operationId + "." + expansion.omittedParameter
+    }
+
+    return operationId
+}
+
+func routeTakesABody(routeDefinition httpcontract.RouteDefinition) bool {
+    for _, method := range routeMethods(routeDefinition) {
+        if true == methodAcceptsRequestBody(method) {
+            return true
+        }
+    }
+
+    return false
 }
 
 func methodAcceptsRequestBody(method string) bool {
@@ -413,7 +498,7 @@ func buildOperation(
     }
 
     if true == hasDescriptor && nil != descriptor.RequestBody && true == methodAcceptsRequestBody(method) {
-        /* each operation gets its own content map, as its own tags */
+        /* each operation gets its own content map and schemas, as its own tags */
         operation.RequestBody = copyDescriptor(Descriptor{RequestBody: descriptor.RequestBody}).RequestBody
     }
 

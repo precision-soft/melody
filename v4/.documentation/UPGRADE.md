@@ -34,6 +34,102 @@ The fourth major starts from the third: the sections the third major shipped, in
 
 The fourth major takes the forms the third major kept compatible: a section that names a sibling interface, a deprecated door or a released signature on the third major describes here the form the fourth major carries instead, and this major's changelog marks each **Breaking**.
 
+### Bunorm: the read/write splitter probes a replica over a connection of its own
+
+**What changed.** [`NewReadWriteSplitter`](../../integrations/bunorm/v4/split.go) judges an open replica over one connection dialled outside its pool, over the connector the pool was opened with, pinged and closed under `ProbeTimeout`, where it pinged through the pool and read a ping that waited on a saturated pool as inconclusive. Each replica's provider implements [`bunorm.ConnectionProber`](../../integrations/bunorm/v4/provider.go); the `mysql` and `pgsql` providers do. [`bunorm.ProbeConnectors`](../../integrations/bunorm/v4/probe_connector.go) keeps the connector of each pool a provider opened.
+
+**Symptom.** A replica whose provider is the application's own panics at `NewReadWriteSplitter` with `ErrReplicaProviderCannotProbe`, naming the replica. A replica that dies while its pool is saturated is marked unreachable at the next probe and its reads go to the primary, where they kept failing for the whole outage.
+
+**Remedy.** A provider of your own keeps a `bunorm.ProbeConnectors`, calls `Remember(pool, connector)` when it opens a pool over `sql.OpenDB(connector)`, and answers `ProbeConnection(ctx, database)` with `Probe(ctx, database)`. The `mysql` and `pgsql` providers need nothing. A provider of your own whose server refuses the probe's connection at its cap (as MySQL's error 1040 or PostgreSQL's SQLSTATE 53300 do) can return that refusal wrapped in `bunorm.ProbeInconclusive(err)` from `ProbeConnection`; the splitter then moves no mark for it, as it does for the `mysql` and `pgsql` providers.
+
+### Bunorm encrypt: a key a provider of your own answers is 32 bytes
+
+**What changed.** The cipher refuses a key whose length is not 32 bytes with [`ErrEncryptionKeyLengthInvalid`](../../integrations/bunorm/v4/encrypt/errors.go), naming `KeyProvider.Key` and the key id, at the first seal or open that builds that key's material; `NewStaticKeyProvider` refuses with the same cause. A 16- or 24-byte key sealed under AES-128 or AES-192 without a word.
+
+**Symptom.** A seal or an open under a 16- or 24-byte key from a `KeyProvider` of your own answers `encryption key must be 32 bytes for aes-256`.
+
+**Remedy.** Answer 32-byte keys. The refusal covers the open too, so a value sealed under a shorter key is re-encrypted under a 32-byte key id before the upgrade, with `melody:encrypt:database:<context>` on the release the application runs, and the short key retired after it.
+
+### Bunorm encrypt: a context name has the migrate contexts' grammar
+
+**What changed.** [`CommandContextConfig.Name`](../../integrations/bunorm/v4/encrypt/module.go) must be a lower-case ascii letter followed by lower-case ascii letters, digits, `_` or `-`, the grammar of the migrate contexts, refused at registration naming the field and the index.
+
+**Symptom.** A context named with upper case, a space, a colon or a control character panics at registration with `encrypt module context name is not a lower-case ascii letter followed by ...`, where it passed into the command name `melody:encrypt:database:<Name>` and the cipher registry key.
+
+**Remedy.** Rename the context; its command and its registry key follow the name, so deploy scripts calling the old command name change with it.
+
+### Bunorm audit: an audit table that is the transaction table is refused
+
+**What changed.** A [`RegistryConfig.DefaultTable`](../../integrations/bunorm/v4/audit/config.go) or an `EntityOptions.Table` naming the transaction table, letter case aside, is refused at `NewRegistry` or `Register` naming the field.
+
+**Symptom.** The construction panics with `audit table is the transaction table`, where `EnsureSchema` failed on the index with an unnamed driver error and, under `IndexesUnmanaged`, the first audited write failed.
+
+**Remedy.** Give the audit entries a table of their own.
+
+### Openapi: two operations under one operationId are refused
+
+**What changed.** [`Generate`](../openapi/generator.go) and `VerifyDescriptors` refuse two published operations under one operationId, a route named like another route's `<name>.<method>` or like an optional tail's `<name>.without.<parameter>`, naming the operationId and both routes.
+
+**Symptom.** The boot, or the document's generation, fails with `two openapi operations share one operationId`, where the document carried the operationId twice and a generated client kept one of them.
+
+**Remedy.** Rename one of the two routes.
+
+### Openapi: a request body on a route of no method that takes one is refused
+
+**What changed.** A [`Descriptor.RequestBody`](../openapi/registry.go) on a route none of whose methods takes a body is refused by `Generate` and `VerifyDescriptors` naming the route; a route with no method list takes every verb and is admitted.
+
+**Symptom.** The boot fails with `the openapi descriptor describes a request body on a route of no method that takes one`, where the body was dropped from every operation without a word.
+
+**Remedy.** Drop the `RequestBody` from the descriptor, or add the method that reads it to the route.
+
+### Openapi: `Document.Security` is `[]SecurityRequirement`
+
+**What changed.** [`Document.Security`](../openapi/document.go) is `[]SecurityRequirement`, the type `Operation.Security` and the registry use, where it was `[]map[string][]string`.
+
+**Symptom.** Code that builds or reads `Document.Security` as `[]map[string][]string` no longer compiles.
+
+**Remedy.** Use `openapi.SecurityRequirement{...}` for each element; it is the same map underneath, so a conversion `openapi.SecurityRequirement(requirement)` carries an existing value.
+
+### Messagebus: a message type routed twice to different transports is refused
+
+**What changed.** [`RouteType[T]`](../messagebus/routing.go) refuses a `T` already routed under another name or to another transport; the same route repeated is admitted. `RegisterHandler` refuses a nil locator by name.
+
+**Symptom.** The boot panics with `messagebus route type is already routed to another transport`, naming the type and both transport names, where the second route replaced the first silently and the messages went to the transport registered last.
+
+**Remedy.** Keep one route per message type, the one the messages are meant to travel; a message meant for two transports is two types.
+
+### Translation: a plural keyword no number selects is refused
+
+**What changed.** [`ValidatePattern`](../translation/message_format.go), [`MapCatalog.Add`](../translation/catalog.go) and the [JSON loader](../translation/json_loader.go) refuse a `plural` keyword that is neither a CLDR category (`zero`, `one`, `two`, `few`, `many`, `other`) nor `=N` with `N` written as `#` renders that number, as they refuse a `plural` or `select` keyword with no block; a category the locale never reaches stays admitted.
+
+**Symptom.** A catalog holding `=1.0`, `=01`, `on` or `=x` as a plural keyword, whose block never rendered, booted; now `MapCatalog.Add` panics and the JSON loader fails the boot, naming the message and the offset, with the reason `a plural keyword is neither a plural category (zero, one, two, few, many, other) nor =N with N written as the number renders`.
+
+**Remedy.** Write the number as it renders, `=1` for `=1.0` or `=01`, or the category meant, `one` for `on`; remove a block no number was meant to select.
+
+### Session: a lowered ttl clamps every stored entry, and a touch records its ttl and instant
+
+**What changed.** Every save, and every touch that moves the expiry, stores the ttl it handed the storage under [`session.SessionKeyStoredTtl`](../session/manager.go) (`_storedTtl`) and its instant under `_writtenAt`. A load whose stored ttl is longer than the ttl the entry is held to now, the manager's `Ttl` or the session's own under `MaxSessionTtl`, ends the entry when its last save or touch is older than that ttl and otherwise shortens it to what is left. [`sessioncontract.Storage.Touch`](../session/contract/storage.go) takes a `TouchOptions` last and stores [`session.TouchedValues`](../session/manager.go) in the write that moves the expiry; `ShortenOptions.StoredTtl` is stored at `_storedTtl`, and `session.ShortenedValues(data, options)` takes the `ShortenOptions`.
+
+**Symptom.** A storage of the application's own no longer compiles against `sessioncontract.Storage`. After lowering `MELODY_HTTP_SESSION_TTL`, a session saved or last touched longer ago than the lowered ttl answers no session at its next read, where before it lived on until the expiry it was stored with; a sliding session touched within a lowered `MELODY_HTTP_SESSION_MAX_TTL` is no longer ended at its read because its last save is older.
+
+**Remedy.** A storage of the application's own adds the `options sessioncontract.TouchOptions` parameter to `Touch` and, in the write that moves the expiry, stores `session.TouchedValues(values, ttl, options)`; its `Shorten` stores `session.ShortenedValues(values, options)`; then it passes `storagetest.Run`. An application changes nothing else; an entry stored before the key counts as stored under the ttl it is held to.
+
+### Security: the second factor's failed-attempt counters are kept per authenticator
+
+**What changed.** [`TotpSecondFactorAuthenticatorConfig.Name`](../security/totp_second_factor_authenticator.go) is required: the realm the failed-attempt counters are kept under, the firewall's name by convention. The counter key is the sha-256 of the name and the account, where it was the account alone.
+
+**Symptom.** `NewTotpSecondFactorAuthenticator` panics with `totp second factor authenticator requires TotpSecondFactorAuthenticatorConfig.Name`. Before, two authenticators over one store, the default one over the application's cache included, shared the count of an identifier both realms hold: a sign-in accepted in one reset the other's count, so the lock was never reached, and guesses in one locked the other.
+
+**Remedy.** Set `Name`, the name of the firewall the authenticator signs in for. Counts held at the upgrade are not carried over; they lapse with their window.
+
+### Security: a firewall rule an inherited global rule always decides first is refused
+
+**What changed.** [`Compile`](../security/config/compile.go) refuses a firewall whose empty raw prefix fallback sits beside a global `"/"` prefix rule or `^/` regex rule, and, under `AccessControlMergeGlobalFirst`, a firewall regex rule behind a global `^/` regex rule. Neither firewall rule could ever decide, so the global rule served the firewall, public under a global `PUBLIC_ACCESS` catch-all.
+
+**Symptom.** The boot fails with `security firewall access rule never decides`, naming the firewall, both rules and the merge strategy.
+
+**Remedy.** Declare the firewall's catch-all as a prefix rule claiming the firewall's whole prefix, merge with `AccessControlMergeLocalFirst`, or set `FirewallOverride.GlobalAccessControlDisabled`.
+
 ### Storage: a local `Delete` of nothing writes no lock file, and a full disk still frees space
 
 **What changed.** [`LocalStorage.Delete`](../storage/local.go) of a key that names neither an object nor its metadata answers `nil` without creating a lock file. When the lock file cannot be created because the disk or quota is full (`ENOSPC`, `EDQUOT`), the `Delete` still removes the object, serialized only within the process, because removing it frees the space. A `Put` in that state is still refused.
@@ -52,7 +148,7 @@ The fourth major takes the forms the third major kept compatible: a section that
 
 ### Container: the teardown walk keeps reached pointers only until the end of the boot
 
-**What changed.** The application calls [`SealBootTeardownIdentities`](../container/teardown_reflection.go) at the end of its boot. From then on, the teardown walk keeps only what names a value already filed, so a singleton that swaps out a structure it holds no longer keeps the old one alive. A collaborator filed after the boot, captured by a holder, writes no teardown edge and raises the boot warning `container.teardownCollaboratorFiledAfterBoot`, which names the holder and the collaborator.
+**What changed.** The application calls [`SealBootTeardownIdentities`](../container/teardown_reflection.go) at the end of its boot. From then on, the teardown walk keeps only what names a value already filed, so a singleton that swaps out a structure it holds no longer keeps the old one alive. A collaborator filed after the boot, captured by a holder, writes no teardown edge and raises the boot warning `container.teardownCollaboratorFiledAfterBoot` for every service the teardown closes that is the holder or reaches it, naming that service (`serviceName`), the `holder` and the `collaborator`; declare the collaborator in that service's `TeardownDependencyNames`. A caller of the concrete container's `SealBootTeardownIdentities` hands a hook taking the closing service's name first.
 
 **Symptom.** The warning appears once for a service resolved lazily after the boot and captured by an earlier singleton. Without a declared dependency, the two may close in either order.
 
@@ -750,7 +846,7 @@ exempts a parameter and the declared key feeding it, whenever either is register
 
 - A name that holds no credential (`MAX_TOKENS`, `CORS_ALLOW_CREDENTIALS`, `sortKey` and `s3Key` are marked by the defaults): `app.MarkParameterPublic("<parameter>")` before `Boot`, a module's parameter included; a name some environments do not define: `app.MarkParameterPublicOptional("<parameter>")`.
 - An application that marks every credential itself: `SecretNamePatterns: []string{}`; or keep the defaults and drop the `Secret: true` of a key whose name they cover.
-- A credential whose name no default matches (`APP_ENCRYPT_KEYS`, an outbound url): keep it declared `Secret`, or add a pattern.
+- A credential whose name no default matches (a `*_SALT` or `*_SEED`, an outbound url carrying its userinfo): keep it declared `Secret`, or add a pattern; `APP_ENCRYPT_KEYS` is marked by `*_KEYS`.
 - A `configcontract.Configuration` of your own adds `MarkPublic(name string) bool`.
 
 ### Security: an anonymous 401 names its scheme in `WWW-Authenticate`

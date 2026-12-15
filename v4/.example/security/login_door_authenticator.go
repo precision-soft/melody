@@ -3,6 +3,7 @@ package security
 import (
     "encoding/json"
     "errors"
+    "io"
     "mime"
     nethttp "net/http"
     "strings"
@@ -11,20 +12,18 @@ import (
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyexception "github.com/precision-soft/melody/v4/exception"
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+    melodysecurity "github.com/precision-soft/melody/v4/security"
     melodysecuritycontract "github.com/precision-soft/melody/v4/security/contract"
 )
 
-/* LoginChain is what the sign-in door authenticates through: LoginAuthentication, the password and, where it is wired, the second factor in front of the session. */
 type LoginChain interface {
     Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error)
 }
 
-/* LoginDoorAuthenticator reads the sign-in's json body and authenticates it through the chain Bind hands over: the module declares the firewall before the kernel-built parts of the chain exist. */
 type LoginDoorAuthenticator struct {
     chain LoginChain
 }
 
-/* Bind hands over the chain; it runs at boot, before the first request. */
 func (instance *LoginDoorAuthenticator) Bind(chain LoginChain) {
     instance.chain = chain
 }
@@ -33,7 +32,7 @@ func (instance *LoginDoorAuthenticator) Supports(request melodyhttpcontract.Requ
     return true
 }
 
-/* Authenticate reads an application/json body alone and refuses any other with 415: a top-level cross-site form can post urlencoded, multipart or text/plain, never json. A malformed request and an outage are errors, which raise no security.login.failure; refused credentials are an unauthenticated token, which does. */
+/* json only: a cross-site form can post urlencoded, multipart or text/plain, never json */
 func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodycontainercontract.Runtime, request melodyhttpcontract.Request) (melodysecuritycontract.Token, error) {
     type loginBody struct {
         Username   string `json:"username"`
@@ -50,7 +49,18 @@ func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodyconta
 
     var body loginBody
 
-    if decoderErr := json.NewDecoder(httpRequest.Body).Decode(&body); nil != decoderErr {
+    decoder := json.NewDecoder(httpRequest.Body)
+    decoderErr := decoder.Decode(&body)
+    if nil == decoderErr {
+        if trailingErr := decoder.Decode(&struct{}{}); io.EOF != trailingErr {
+            decoderErr = trailingErr
+            if nil == decoderErr {
+                decoderErr = errors.New("the body carries data after its json value")
+            }
+        }
+    }
+
+    if nil != decoderErr {
         var maxBytesErr *nethttp.MaxBytesError
         if true == errors.As(decoderErr, &maxBytesErr) {
             return nil, melodyexception.NewHttpException(nethttp.StatusRequestEntityTooLarge, "payload too large")
@@ -66,7 +76,11 @@ func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodyconta
         return nil, melodyexception.NewHttpException(nethttp.StatusBadRequest, "invalid credentials input")
     }
 
-    /* the authenticators read the credentials parsed here, and the password leaves the request as soon as they have */
+    /* bcrypt reads only the first 72 bytes, so an over-long credential is refused as wrong before the lookup */
+    if PasswordMaximumBytes < len(password) || UsernameMaximumBytes < len(strings.ToLower(username)) {
+        return melodysecurity.NewAnonymousToken(), nil
+    }
+
     request.Attributes().Set(RequestAttributeLoginUsername, username)
     request.Attributes().Set(RequestAttributeLoginPassword, password)
     request.Attributes().Set(RequestAttributeLoginRememberMe, body.RememberMe)
@@ -89,16 +103,13 @@ func (instance *LoginDoorAuthenticator) Authenticate(runtimeInstance melodyconta
         return nil, chainRefusal(nethttp.StatusTooManyRequests, "too many attempts", authenticationErr, accountSpentErr.RetryAfter)
     }
 
-    /* an outage carries the framework's mark: the door answers it 503 with the firewall's Retry-After */
     if true == melodyexception.IsInfrastructureFailure(authenticationErr) {
         return nil, authenticationErr
     }
 
-    /* the cause names internals and this door is unauthenticated, so the public message says nothing of it */
     return nil, chainRefusal(nethttp.StatusInternalServerError, "authentication failed", authenticationErr, 0)
 }
 
-/* chainRefusal carries the chain's error as the cause; one the chain already filed, the limiter's outage, is not filed a second time under the refusal. */
 func chainRefusal(statusCode int, message string, causeErr error, retryAfter time.Duration) error {
     refusal := melodyexception.NewHttpError(statusCode, melodyexception.HttpErrorConfig{Message: message, Cause: causeErr, RetryAfter: retryAfter})
 

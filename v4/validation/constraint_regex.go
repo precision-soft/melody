@@ -90,6 +90,23 @@ func (instance *Regex) DeclarationError() error {
 }
 
 func (instance *Regex) WithParameters(parameters map[string]string) (validationcontract.Constraint, error) {
+    if refusal := refuseUnreadParameters(ConstraintRegex, parameters, []string{"pattern", "value"}); nil != refusal {
+        return nil, refusal
+    }
+
+    /* both spellings at once would leave one unread */
+    if _, hasPattern := parameters["pattern"]; true == hasPattern {
+        if _, hasValue := parameters["value"]; true == hasValue {
+            return nil, exception.NewError(
+                "regex constraint takes a pattern or a value parameter, not both",
+                exceptioncontract.Context{
+                    "parameters": parameters,
+                },
+                nil,
+            )
+        }
+    }
+
     patternString, exists := parameters["pattern"]
     if false == exists {
         patternString, exists = parameters["value"]

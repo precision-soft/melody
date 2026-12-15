@@ -8,6 +8,7 @@ import (
     "net"
     nethttp "net/http"
     "net/http/httptest"
+    "path/filepath"
     "reflect"
     goruntime "runtime"
     "strings"
@@ -885,6 +886,17 @@ func TestResolveStreamHandlerConfig_AnEmptyConfigTakesEveryDefault(t *testing.T)
 
     if 10*time.Second != resolved.writeTimeout || 32768 != resolved.readLimit || 30*time.Second != resolved.idleTimeout || time.Second != resolved.closeHandshakeGrace {
         t.Fatalf("expected 10s, 32 KiB, 30s and 1s, got %+v", resolved)
+    }
+}
+
+func TestResolveStreamHandlerConfig_AMalformedOriginPatternIsRefusedNamingIt(t *testing.T) {
+    _, resolveErr := resolveStreamHandlerConfig(StreamHandlerConfig{OriginPatterns: []string{"app.example.com", "[app.example.com"}})
+    if false == errors.Is(resolveErr, filepath.ErrBadPattern) || "StreamHandlerConfig.OriginPatterns[1]" != exception.LogContext(resolveErr, exception.LogContextOptions{})["field"] {
+        t.Fatalf("expected the malformed pattern refused naming its index, got %v", resolveErr)
+    }
+
+    if _, wellFormedErr := resolveStreamHandlerConfig(StreamHandlerConfig{OriginPatterns: []string{"*.example.com", "app.example.com:[89]443", "*"}}); nil != wellFormedErr {
+        t.Fatalf("expected well-formed patterns admitted, got %v", wellFormedErr)
     }
 }
 

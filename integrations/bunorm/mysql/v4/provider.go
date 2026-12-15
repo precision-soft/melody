@@ -47,6 +47,7 @@ func NewProvider(config ProviderConfig) *Provider {
         insecure:                   config.Insecure,
         tlsConfig:                  config.TlsConfig,
         tlsConfigSkipsVerification: sessionSkipsVerification(config.TlsConfig),
+        probeConnectors:            &bunorm.ProbeConnectors{},
     }
 }
 
@@ -58,6 +59,7 @@ type Provider struct {
     insecure                   bool
     tlsConfig                  *tls.Config
     tlsConfigSkipsVerification bool
+    probeConnectors            *bunorm.ProbeConnectors
 }
 
 /* Open opens under the runtime's context, a nil runtime or one carrying no context refused; a nil logger reads as the emergency logger and a typed nil is refused naming the argument. */
@@ -101,6 +103,16 @@ func (instance *Provider) OpenForMigration(runtimeInstance containercontract.Run
     }
 
     return instance.migrationProvider().Open(runtimeInstance, parameters, logger)
+}
+
+/* ProbeConnection dials one connection outside the pool over its connector; a refusal at the connection cap is bunorm.ErrProbeInconclusive. */
+func (instance *Provider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    probeErr := instance.probeConnectors.Probe(ctx, database)
+    if true == isConnectionCapRefusal(probeErr) {
+        return bunorm.ProbeInconclusive(probeErr)
+    }
+
+    return probeErr
 }
 
 /* the hook's re-wrap of the runtime panics on a nil scope */
@@ -355,6 +367,8 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     database := bun.NewDB(sqlDatabase, mysqldialect.New(mysqldialect.WithTimeLocation("UTC")))
 
     sqlDatabase.SetMaxIdleConns(instance.pool.idleConnectionCount())
+
+    instance.probeConnectors.Remember(sqlDatabase, connector)
 
     return database, nil
 }

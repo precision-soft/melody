@@ -350,7 +350,7 @@ func TestIssueHandler_DeletesTheTokenWhenTheLookupFails(t *testing.T) {
     }
 }
 
-func TestIssueHandler_DeletesTheTokenWhenTheLookupFindsNothing(t *testing.T) {
+func TestIssueHandler_DeletesTheTokenAndAnswers401WhenTheLookupFindsNothing(t *testing.T) {
     tokenStore := &lookupFailingTokenStore{InMemoryTokenStore: melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})}
 
     status := callAccessTokenDoor(t, accessTokenDoorCall{
@@ -360,12 +360,41 @@ func TestIssueHandler_DeletesTheTokenWhenTheLookupFindsNothing(t *testing.T) {
         userIdentifier: "user-2",
         tokenStore:     tokenStore,
     })
-    if nethttp.StatusInternalServerError != status {
-        t.Fatalf("expected a lookup that found nothing answered 500, got %d", status)
+    if nethttp.StatusUnauthorized != status {
+        t.Fatalf("expected a lookup that found nothing answered 401, got %d", status)
     }
 
     if 1 != tokenStore.deletedCount || 0 != heldTokens(t, tokenStore, "user-2") {
         t.Fatalf("expected the minted token deleted once, deleted %d", tokenStore.deletedCount)
+    }
+}
+
+type revokingAfterPutTokenStore struct {
+    *melodysecurity.InMemoryTokenStore
+}
+
+func (instance *revokingAfterPutTokenStore) Put(runtimeInstance melodycontainercontract.Runtime, tokenString string, claims melodysecuritycontract.Claims, lifetime melodybound.Duration) error {
+    if putErr := instance.InMemoryTokenStore.Put(runtimeInstance, tokenString, claims, lifetime); nil != putErr {
+        return putErr
+    }
+
+    _, revokeErr := instance.InMemoryTokenStore.RevokeAll(runtimeInstance, claims.UserIdentifier, melodysecuritycontract.RevocationOptions{})
+
+    return revokeErr
+}
+
+func TestIssueHandler_ARevocationBetweenThePutAndTheLookupAnswers401(t *testing.T) {
+    tokenStore := &revokingAfterPutTokenStore{InMemoryTokenStore: melodysecurity.NewInMemoryTokenStore(melodysecurity.InMemoryTokenStoreConfig{})}
+
+    status := callAccessTokenDoor(t, accessTokenDoorCall{
+        handler:        melodyhttp.JsonHandler(Issue(defaultTestDeviceIdentifierMaximumBytes), melodyhttp.JsonHandlerConfig{}),
+        path:           "/access-token/issue/",
+        body:           `{"deviceIdentifier":"phone"}`,
+        userIdentifier: "user-2",
+        tokenStore:     tokenStore,
+    })
+    if nethttp.StatusUnauthorized != status {
+        t.Fatalf("expected a token revoked before it was answered refused 401, got %d", status)
     }
 }
 
@@ -490,7 +519,6 @@ func TestRevokeUserHandler_RefusesAnIdentifierNamingNoAccountAndKeepsNoCounterFo
     }
 }
 
-/* as a PAD SPACE collation, which finds an account under a spelling with trailing spaces */
 type paddingUserRepository struct {
     repository.UserRepository
 }

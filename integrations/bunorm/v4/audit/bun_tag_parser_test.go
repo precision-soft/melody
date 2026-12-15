@@ -17,6 +17,9 @@ func TestParseBunTag_ReadsNamesOptionsAndQuotedValues(t *testing.T) {
         {text: `column:"comma,inside"`, name: "", options: map[string][]string{"column": {"comma,inside"}}},
         {text: `"escaped\"quote"`, name: `escaped"quote`, options: nil},
         {text: "default:coalesce(a,b),nullzero", name: "", options: map[string][]string{"default": {"coalesce(a,b)"}, "nullzero": {""}}},
+        {text: "type:numeric(10,2),default:now()", name: "", options: map[string][]string{"type": {"numeric(10,2)"}, "default": {"now()"}}},
+        {text: "default:coalesce(a,(b,c)),nullzero", name: "", options: map[string][]string{"default": {"coalesce(a,(b,c))"}, "nullzero": {""}}},
+        {text: `default:concat(")",b),notnull`, name: "", options: map[string][]string{"default": {`concat(")",b)`}, "notnull": {""}}},
         {text: "named,column:first,column:second", name: "named", options: map[string][]string{"column": {"first", "second"}}},
         {text: `back\slash`, name: `back\slash`, options: nil},
     } {

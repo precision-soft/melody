@@ -22,11 +22,6 @@ import (
     "github.com/uptrace/bun/dialect/mysqldialect"
 )
 
-func newLockRuntimeWithContext(ctx context.Context) containercontract.Runtime {
-    serviceContainer := container.NewContainer(container.ContainerConfig{})
-    return runtime.NewRun(ctx, serviceContainer.NewScope())
-}
-
 func awaitKilledSessionRelease(t *testing.T, sqldb *sql.DB, name string) {
     t.Helper()
 

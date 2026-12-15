@@ -28,6 +28,7 @@ import (
     "github.com/precision-soft/melody/v4/messagebus"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
     bun "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/mysqldialect"
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
@@ -147,7 +148,17 @@ func (instance *recordingConnection) Close() error {
 }
 
 func (instance *recordingConnection) Begin() (driver.Tx, error) {
-    return nil, driver.ErrSkip
+    return recordingTransaction{}, nil
+}
+
+type recordingTransaction struct{}
+
+func (instance recordingTransaction) Commit() error {
+    return nil
+}
+
+func (instance recordingTransaction) Rollback() error {
+    return nil
 }
 
 func (instance *recordingConnection) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
@@ -563,4 +574,76 @@ func (instance *stringCodec) Decode(_ string, payload []byte) (any, error) {
     }
 
     return string(payload), nil
+}
+
+type repoCall struct {
+    kind        string
+    id          int64
+    attempts    int
+    lastError   string
+    availableAt time.Time
+}
+
+type releaseCall struct {
+    ids             []int64
+    runtimeInstance containercontract.Runtime
+    contextErr      error
+    deadline        time.Time
+    hasDeadline     bool
+}
+
+type liveSchemaDialect struct {
+    name          string
+    database      func(t *testing.T) *bun.DB
+    columnsQuery  string
+    indexQuery    string
+    expectedIndex string
+    dropStatement string
+}
+
+func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
+    t.Helper()
+
+    if "" == config.TableName {
+        config.TableName = outboxTestTableName
+    }
+
+    dsn := os.Getenv("POSTGRES_DSN")
+    if "" == dsn {
+        t.Skip("POSTGRES_DSN not set; skipping outbox store integration test")
+    }
+
+    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
+    t.Cleanup(func() {
+        sqldb.Close()
+    })
+
+    database := bun.NewDB(sqldb, pgdialect.New())
+
+    store := NewStore(database, &stringCodec{}, config)
+
+    ctx := context.Background()
+
+    /* a table an earlier build of this suite left may lack this major's columns */
+    if _, dropErr := database.NewDropTable().ModelTableExpr(bareTableExpression, bun.Ident(store.TableName())).IfExists().Exec(ctx); nil != dropErr {
+        t.Fatalf("drop table: %v", dropErr)
+    }
+
+    if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
+        t.Fatalf("ensure schema: %v", schemaErr)
+    }
+
+    if _, deleteErr := database.NewDelete().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, bun.Ident(store.TableName())).Where("1 = 1").Exec(ctx); nil != deleteErr {
+        t.Fatalf("clear table: %v", deleteErr)
+    }
+
+    return store
+}
+
+type foreignDialect struct {
+    *pgdialect.Dialect
+}
+
+func (instance foreignDialect) Name() dialect.Name {
+    return dialect.SQLite
 }

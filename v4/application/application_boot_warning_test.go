@@ -903,14 +903,14 @@ func TestLateTeardownCollaborators_HoldsThePairsUntilArmedAndWritesNoneWhenIgnor
         collaborators := &lateTeardownCollaborators{}
         logger := &warningRecordingLogger{}
 
-        collaborators.record("app.holder", "app.collaborator")
+        collaborators.record("app.holder", "app.holder", "app.collaborator")
 
         if 0 != len(logger.warningsContaining(lateTeardownCollaboratorWarningFragment)) {
             t.Fatalf("expected nothing written before the boot warnings' logger is known")
         }
 
         collaborators.arm(logger, ignored)
-        collaborators.record("app.holder", "app.other")
+        collaborators.record("app.holder", "app.holder", "app.other")
 
         expected := 2
         if true == ignored {
@@ -946,9 +946,46 @@ func TestWriteBootWarnings_ArmsTheLateCollaboratorsWhenAWarningWritePanics(t *te
         applicationInstance.writeBootWarnings(logger)
     }()
 
-    applicationInstance.lateTeardownCollaborators.record("app.holder", "app.collaborator")
+    applicationInstance.lateTeardownCollaborators.record("app.holder", "app.holder", "app.collaborator")
 
     if warnings := logger.warningsContaining(lateTeardownCollaboratorWarningFragment); 1 != len(warnings) {
         t.Fatalf("expected the pair written once the panicking write left, got %v", warnings)
+    }
+}
+
+func TestWriteBootWarnings_AMailerLogTransportIsWarnedOfOnlyByTheApplicationWhoseProviderBuiltIt(t *testing.T) {
+    const logTransportWarningFragment = "a mailer log transport was built outside the development environment"
+
+    registerLogTransportProbe := func(serviceName string, builtAtBoot bool) func(applicationInstance *Application) {
+        return func(applicationInstance *Application) {
+            applicationInstance.RegisterService(serviceName, func(resolver containercontract.Resolver) (*logTransportBuiltAtBootProbe, error) {
+                internal.RecordLogTransportBuilt()
+                t.Cleanup(internal.ForgetLogTransportBuilt)
+
+                return &logTransportBuiltAtBootProbe{}, nil
+            }, containercontract.RegisterOptions{BuiltAtBoot: builtAtBoot})
+        }
+    }
+
+    first := bootServingTestApplication(t, config.EnvironmentProduction, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, registerLogTransportProbe("test.firstLogTransport", false))
+    t.Cleanup(func() { _ = first.CloseWithContext(context.Background()) })
+    second := bootServingTestApplication(t, config.EnvironmentProduction, ApplicationConfig{RuntimeFlags: NewRuntimeFlags(RuntimeFlagsConfig{Mode: config.ModeHttp})}, registerLogTransportProbe("test.secondLogTransport", true))
+    t.Cleanup(func() { _ = second.CloseWithContext(context.Background()) })
+
+    firstLogger := &warningRecordingLogger{}
+    first.writeBootWarnings(firstLogger)
+    secondLogger := &warningRecordingLogger{}
+    second.writeBootWarnings(secondLogger)
+
+    if 0 != len(firstLogger.warningsContaining(logTransportWarningFragment)) || 1 != len(secondLogger.warningsContaining(logTransportWarningFragment)) {
+        t.Fatalf("expected the boot warning written by the application that built the transport only, got %v and %v", firstLogger.warningsContaining(logTransportWarningFragment), secondLogger.warningsContaining(logTransportWarningFragment))
+    }
+
+    if _, getErr := first.kernel.ServiceContainer().Get(context.Background(), "test.firstLogTransport"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if 1 != len(firstLogger.warningsContaining(logTransportWarningFragment)) || 1 != len(secondLogger.warningsContaining(logTransportWarningFragment)) {
+        t.Fatalf("expected a transport built later announced through its own application's logger only, got %v and %v", firstLogger.warningsContaining(logTransportWarningFragment), secondLogger.warningsContaining(logTransportWarningFragment))
     }
 }

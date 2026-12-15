@@ -9,6 +9,7 @@ import (
     melodyconfig "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -57,8 +58,10 @@ func journalBootWarning(runtimeInstance containercontract.Runtime, warning appli
     }
 
     configuration, configurationErr := melodyconfig.ConfigFromRuntime(runtimeInstance)
-    if nil == configurationErr && nil != configuration && true == slices.Contains(configuration.Kernel().BootWarningsIgnored(), warning.Name) {
-        return
+    if nil == configurationErr && false == exception.IsNil(configuration) {
+        if kernelConfiguration := configuration.Kernel(); false == exception.IsNil(kernelConfiguration) && true == slices.Contains(kernelConfiguration.BootWarningsIgnored(), warning.Name) {
+            return
+        }
     }
 
     journalContext := loggingcontract.Context{applicationcontract.BootWarningContextKey: warning.Name}
@@ -69,19 +72,14 @@ func journalBootWarning(runtimeInstance containercontract.Runtime, warning appli
     logger.Warning(warning.Message, journalContext)
 }
 
-/* diagnosticEndpoint writes the user information of an endpoint, up to the last @ of its authority, as xxxxx, so a token given as user:token@collector never reaches a warning or a refusal */
+/* where a token's authority ends cannot be told (it may hold a raw / ? or #), so everything up to the last @ is redacted */
 func diagnosticEndpoint(endpoint string) string {
     authorityStart := 0
     if schemeEnd := strings.Index(endpoint, "://"); 0 <= schemeEnd {
         authorityStart = schemeEnd + len("://")
     }
 
-    authorityEnd := len(endpoint)
-    if pathStart := strings.IndexAny(endpoint[authorityStart:], "/?#"); 0 <= pathStart {
-        authorityEnd = authorityStart + pathStart
-    }
-
-    userInfoEnd := strings.LastIndex(endpoint[authorityStart:authorityEnd], "@")
+    userInfoEnd := strings.LastIndex(endpoint[authorityStart:], "@")
     if 0 > userInfoEnd {
         return endpoint
     }

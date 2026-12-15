@@ -44,8 +44,8 @@ func NewStaticKeyProvider(ring KeyRing) *StaticKeyProvider {
             exception.Panic(exception.NewError("key id must match "+keyIdPattern.String(), map[string]any{"field": "KeyRing.Keys", "keyId": keyId}, nil))
         }
 
-        if 32 != len(key) {
-            exception.Panic(exception.NewError("encryption key must be 32 bytes for aes-256", map[string]any{"field": "KeyRing.Keys", "keyId": keyId, "length": len(key)}, nil))
+        if aes256KeyLength != len(key) {
+            exception.Panic(exception.NewError(ErrEncryptionKeyLengthInvalid.Error(), map[string]any{"field": "KeyRing.Keys", "keyId": keyId, "length": len(key)}, ErrEncryptionKeyLengthInvalid))
         }
 
         if true == isAllZeroKey(key) {

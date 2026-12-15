@@ -6,6 +6,8 @@ import (
     "io"
     "os"
     "reflect"
+    "slices"
+    "strings"
     "syscall"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
@@ -664,7 +666,7 @@ func (instance *Application) sealContainerBootDeclarations() {
 
 func (instance *Application) sealContainerBootTeardownIdentities() {
     if sealer, seals := instance.kernel.ServiceContainer().(interface {
-        SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string))
+        SealBootTeardownIdentities(onLateCollaborator func(closingServiceName string, holderServiceName string, collaboratorServiceName string))
     }); true == seals {
         sealer.SealBootTeardownIdentities(instance.lateTeardownCollaborators.record)
     }
@@ -771,7 +773,8 @@ func (instance *Application) verifyRequestTypes(bootRuntime containercontract.Ru
     }
 
     verified := make(map[reflect.Type]error)
-    routes := make(map[string]string)
+    /* one label may carry several declarations, two unnamed routes of one pattern or a route and its descriptor, so every refused type is kept */
+    refusedTypesByRoute := make(map[string][]string)
     var refusals []error
 
     for _, declaration := range declared {
@@ -785,13 +788,19 @@ func (instance *Application) verifyRequestTypes(bootRuntime containercontract.Ru
             }
         }
 
-        if nil != verifyErr {
-            routes[declaration.route] = declaration.requestType.String()
+        if nil != verifyErr && false == slices.Contains(refusedTypesByRoute[declaration.route], declaration.requestType.String()) {
+            refusedTypesByRoute[declaration.route] = append(refusedTypesByRoute[declaration.route], declaration.requestType.String())
         }
     }
 
     if 0 == len(refusals) {
         return
+    }
+
+    routes := make(map[string]string, len(refusedTypesByRoute))
+    for route, refusedTypes := range refusedTypesByRoute {
+        slices.Sort(refusedTypes)
+        routes[route] = strings.Join(refusedTypes, ", ")
     }
 
     exception.Panic(

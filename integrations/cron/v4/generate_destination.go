@@ -69,7 +69,8 @@ func (instance *GenerateCommand) writeDestinations(
         return nil, nil, "", heartbeatDestinationsErr
     }
 
-    writes := make([]destinationWrite, 0, len(destinationPaths))
+    /* every destination renders before the first is written, so a refused render leaves the manifests as they were */
+    contents := make([]string, 0, len(destinationPaths))
     for _, destination := range destinationPaths {
         destinationEntries := entriesByDestination[destination]
 
@@ -87,7 +88,7 @@ func (instance *GenerateCommand) writeDestinations(
 
         content, renderErr := options.template.Render(destinationEntries, renderOptions)
         if nil != renderErr {
-            return writes, nil, "", exception.NewError(
+            return nil, nil, "", exception.NewError(
                 fmt.Sprintf("cron: could not render %s content for %s: %s", options.template.Name(), destination, renderErr.Error()),
                 exceptioncontract.Context{
                     "template":    options.template.Name(),
@@ -96,6 +97,14 @@ func (instance *GenerateCommand) writeDestinations(
                 renderErr,
             )
         }
+
+        contents = append(contents, content)
+    }
+
+    writes := make([]destinationWrite, 0, len(destinationPaths))
+    for position, destination := range destinationPaths {
+        destinationEntries := entriesByDestination[destination]
+        content := contents[position]
 
         if mkdirErr := os.MkdirAll(filepath.Dir(destination), options.directoryMode); nil != mkdirErr {
             return writes, nil, "", exception.NewError(

@@ -29,6 +29,12 @@ var serverSentEventBackplaneCallTimeoutRule = bound.Rule[time.Duration]{
     Minimum: bound.TimeoutMinimum,
 }
 
+var serverSentEventBackplaneDialTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "ServerSentEventBackplaneConfig.DialTimeout",
+    Default: 30 * time.Second,
+    Minimum: bound.TimeoutMinimum,
+}
+
 var serverSentEventBackplaneCloseTimeoutRule = bound.Rule[time.Duration]{
     Name:    "ServerSentEventBackplaneConfig.CloseTimeout",
     Default: closeJoinTimeout,
@@ -59,6 +65,7 @@ type ServerSentEventBackplane struct {
     supportedFormatVersions []serializercontract.FormatVersion
     reconnect               bound.ResolvedBackoff
     callTimeout             time.Duration
+    dialTimeout             time.Duration
 
     mutex          sync.Mutex
     publishChannel *amqp091.Channel
@@ -89,6 +96,8 @@ type ServerSentEventBackplaneConfig struct {
     Reconnect ReconnectConfig
     /* CallTimeout bounds the wait for a turn and the write of one Publish, 1s by default. */
     CallTimeout bound.Duration
+    /* DialTimeout bounds one dial of a FromDialer source and its handshake, 30s by default, at least 1ms, unlimited refused. */
+    DialTimeout bound.Duration
     /* CloseTimeout bounds each stretch of CloseWithContext that cannot observe its signal. */
     CloseTimeout bound.Duration
     /* SupportedFormatVersions is the application's Kernel().SupportedFormatVersions(), the versions read from other instances. */
@@ -122,6 +131,11 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
         exception.Panic(exception.FromError(callTimeoutErr))
     }
 
+    dialTimeout, dialTimeoutErr := bound.Resolve(config.DialTimeout, serverSentEventBackplaneDialTimeoutRule)
+    if nil != dialTimeoutErr {
+        exception.Panic(exception.FromError(dialTimeoutErr))
+    }
+
     closeTimeout, closeTimeoutErr := resolveInheritedDuration(config.CloseTimeout, parent.closeTimeout, serverSentEventBackplaneCloseTimeoutRule)
     if nil != closeTimeoutErr {
         exception.Panic(exception.FromError(closeTimeoutErr))
@@ -150,6 +164,7 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
         supportedFormatVersions: supportedFormatVersions,
         reconnect:     reconnect,
         callTimeout:   callTimeout.Value,
+        dialTimeout:   dialTimeout.Value,
         publishHalf:   publishHalf{joinBound: closeTimeout},
         ctx:           ctx,
         cancel:        cancel,
@@ -631,21 +646,56 @@ func (instance *ServerSentEventBackplane) declareExchange(channel *amqp091.Chann
     return nil
 }
 
+/* an application's dialer may honour only its context, so the dial timeout ends that context */
 func (instance *ServerSentEventBackplane) dialWithContext() (*amqp091.Connection, error) {
+    dialContext, cancelDial := context.WithTimeout(instance.ctx, instance.dialTimeout)
+    defer cancelDial()
+
     outcome := make(chan dialOutcome, 1)
     go func() {
-        outcome <- runDialer(instance.plaintextDial.dialContext(instance.ctx), instance.dialer, "amqp sse backplane dialer panicked", map[string]any{"exchange": instance.exchange})
+        outcome <- runDialer(instance.plaintextDial.dialContext(dialContext), instance.dialer, "amqp sse backplane dialer panicked", map[string]any{"exchange": instance.exchange})
     }()
 
-    select {
-    case result := <-outcome:
-        return result.connection, result.err
-    case <-instance.ctx.Done():
-        /* a late dial is closed by the drain goroutine under its own close timeout */
-        drainAbandonedDial(outcome, instance.joinBound)
+    return instance.awaitDial(dialContext, outcome)
+}
 
-        return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
+/* a select between two ready cases picks at random: a dial answered as its bound ends is still taken */
+func (instance *ServerSentEventBackplane) awaitDial(dialContext context.Context, outcome chan dialOutcome) (*amqp091.Connection, error) {
+    var result dialOutcome
+
+    select {
+    case result = <-outcome:
+    case <-dialContext.Done():
+        taken := false
+        if nil == instance.ctx.Err() {
+            select {
+            case result = <-outcome:
+                taken = true
+            default:
+            }
+        }
+
+        if false == taken {
+            /* a late dial is closed by the drain goroutine under its own close timeout */
+            drainAbandonedDial(outcome, instance.joinBound)
+
+            if nil == instance.ctx.Err() {
+                return nil, instance.dialBoundEnded(dialContext.Err())
+            }
+
+            return nil, exception.NewError("amqp sse backplane dial canceled", nil, instance.ctx.Err())
+        }
     }
+
+    if nil != result.err && nil == instance.ctx.Err() && nil != dialContext.Err() {
+        return nil, instance.dialBoundEnded(result.err)
+    }
+
+    return result.connection, result.err
+}
+
+func (instance *ServerSentEventBackplane) dialBoundEnded(cause error) error {
+    return exception.NewError("amqp sse backplane dial timed out", map[string]any{"bound": serverSentEventBackplaneDialTimeoutRule.Name, "exchange": instance.exchange}, cause)
 }
 
 func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Context) (*amqp091.Connection, error) {

@@ -885,3 +885,12 @@ func waitUntilParkedOnALock(t *testing.T, frame string) {
 
     t.Fatalf("expected a goroutine in %s parked on a lock", frame)
 }
+
+type panickingUnwrapError struct{}
+
+func (instance panickingUnwrapError) Error() string { return "the drain refused" }
+
+func (instance panickingUnwrapError) Unwrap() error { panic("unwrap of a half-built error") }
+
+type plainService struct {
+}

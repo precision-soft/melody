@@ -770,6 +770,10 @@ func describeConstructor(
         return nil, "the returned type is a scalar, not a service"
     }
 
+    if true == isPointerToScalarType(returnType) {
+        return nil, "the returned type is a pointer to a scalar, not a service"
+    }
+
     returnsError := false
     if 2 == returnCount {
         errorType := describeType(results.List[len(results.List)-1].Type, importPath, packageName, fileImports)
@@ -799,6 +803,11 @@ func describeConstructor(
 
             if "error" == argumentType.Expression || "any" == argumentType.Expression {
                 return nil, "a parameter is typed " + argumentType.Expression + ", which the container cannot resolve"
+            }
+
+            /* no bind admits it and by type it would resolve a service nobody files, so it is refused here rather than at the first resolution */
+            if true == isPointerToScalarType(argumentType) {
+                return nil, "a parameter is a pointer to a scalar (" + argumentType.Expression + "), which the container neither binds nor resolves"
             }
 
             for _, name := range parameter.Names {
@@ -895,6 +904,18 @@ func describeType(
     default:
         return nil
     }
+}
+
+func isPointerToScalarType(typeReference *TypeReference) bool {
+    if false == typeReference.IsPointer {
+        return false
+    }
+
+    return true == isScalarType(&TypeReference{
+        Expression: strings.TrimLeft(typeReference.Expression, "*"),
+        Qualifier:  typeReference.Qualifier,
+        ImportPath: typeReference.ImportPath,
+    })
 }
 
 func isScalarType(typeReference *TypeReference) bool {

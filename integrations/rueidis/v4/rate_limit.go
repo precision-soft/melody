@@ -234,14 +234,14 @@ func readRateLimiterReply(result rueidis.RedisResult) (int64, int64, string, err
     }
 
     if 3 != len(reply) {
-        return 0, 0, "", exception.NewError("redis rate limiter script answered an unexpected reply", map[string]any{"length": len(reply)}, nil)
+        return 0, 0, "", exception.NewError(errRateLimiterUnexpectedReply.Error(), map[string]any{"length": len(reply)}, errRateLimiterUnexpectedReply)
     }
 
     count, countErr := reply[0].AsInt64()
     ttl, ttlErr := reply[1].AsInt64()
     window, windowErr := reply[2].ToString()
     if joinedErr := errors.Join(countErr, ttlErr, windowErr); nil != joinedErr {
-        return 0, 0, "", exception.NewError("redis rate limiter script answered an unexpected reply", nil, joinedErr)
+        return 0, 0, "", exception.NewError(errRateLimiterUnexpectedReply.Error(), nil, errors.Join(errRateLimiterUnexpectedReply, joinedErr))
     }
 
     return count, ttl, window, nil
@@ -351,7 +351,15 @@ func (instance *RateLimiter) failure(
         errorContext["bound"] = rateLimiterCallTimeoutRule.Name
     }
 
+    /* any reply, one of another shape included, is an answer: only a store that could not answer is marked */
+    if true == exception.ChainIs(resultErr, errRateLimiterUnexpectedReply) || false == storeCouldNotAnswer(parentContext, instance.connection, resultErr) {
+        return exception.NewError(storeMessage, errorContext, resultErr)
+    }
+
     return exception.NewError(storeMessage, errorContext, exception.MarkInfrastructureFailure(resultErr))
 }
+
+/* errRateLimiterUnexpectedReply is a script reply this limiter cannot read: an answer, never an outage */
+var errRateLimiterUnexpectedReply = errors.New("redis rate limiter script answered an unexpected reply")
 
 var _ httpcontract.RateLimiter = (*RateLimiter)(nil)

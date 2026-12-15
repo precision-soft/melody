@@ -55,7 +55,14 @@ func (instance *Configuration) applyParameterOverrides(overrides map[string]stri
             return exception.NewError("a parameter override names a kernel parameter that does not exist", context, nil)
         }
 
-        instance.parameters[name] = newOverriddenParameter(existing.environmentKey, name, overrides[name])
+        overridden := newOverriddenParameter(existing.environmentKey, name, overrides[name])
+        instance.parameters[name] = overridden
+
+        /* the framework table's explicit mark says what the parameter carries, whatever source replaced it */
+        if true == instance.explicitSecretParameters[name] {
+            overridden.isSecret.Store(true)
+            instance.propagateSecretMarkLocked(name)
+        }
 
         /* the mark a pattern put on the replaced parameter follows its name */
         instance.markParameterSecretByNameLocked(name)

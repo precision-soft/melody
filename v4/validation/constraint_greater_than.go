@@ -121,6 +121,10 @@ func (instance *GreaterThan) Min() int {
 }
 
 func (instance *GreaterThan) WithParameters(parameters map[string]string) (validationcontract.Constraint, error) {
+    if refusal := refuseUnreadParameters(ConstraintGreaterThan, parameters, []string{"value"}); nil != refusal {
+        return nil, refusal
+    }
+
     valueString, exists := parameters["value"]
     if false == exists {
         return nil, exception.NewError(

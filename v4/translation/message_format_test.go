@@ -400,3 +400,47 @@ func TestEvaluatePlural_AStringOutsideTheDecimalGrammarSelectsOtherAndPrintsItsT
         }
     }
 }
+
+func TestEvaluatePlural_AJsonNumberReadsAsTheStringOfItsDigits(t *testing.T) {
+    pattern := "{count, plural, =1 {exactly one} one {# item} other {# items}}"
+
+    for _, text := range []string{"1.0", "1e3", "0x10", "2.50", "9007199254740993"} {
+        expected := formatMessage(pattern, map[string]any{"count": text}, "en")
+
+        if result := formatMessage(pattern, map[string]any{"count": json.Number(text)}, "en"); expected != result {
+            t.Fatalf("json.Number(%q): expected %q as the string door renders it, got %q", text, expected, result)
+        }
+    }
+}
+
+func TestValidatePattern_RefusesAPluralKeywordNoNumberCanSelect(t *testing.T) {
+    for _, testCase := range []struct {
+        pattern string
+        offset  int
+    }{
+        {"{n, plural, on {a} other {b}}", 12},
+        {"{n, plural, =x {a} other {b}}", 12},
+        {"{n, plural, one {a} =1.0 {b} other {c}}", 20},
+        {"{n, plural, other {{m, plural, =01 {a} other {b}}}}", 31},
+    } {
+        validateErr := ValidatePattern(testCase.pattern)
+        if nil == validateErr {
+            t.Fatalf("expected %q refused", testCase.pattern)
+        }
+
+        context := exception.FromError(validateErr).Context()
+        if testCase.offset != context["offset"] || patternDefectUnknownPluralKeyword != context["reason"] {
+            t.Fatalf("%q: expected offset %d reason %q, got %v", testCase.pattern, testCase.offset, patternDefectUnknownPluralKeyword, context)
+        }
+    }
+
+    for _, pattern := range []string{
+        "{n, plural, zero {a} one {b} two {c} few {d} many {e} other {f}}",
+        "{n, plural, =0 {a} =1 {b} =-1 {c} =2.5 {d} =9007199254740993 {e} other {f}}",
+        "{g, select, on {a} =x {b} other {c}}",
+    } {
+        if validateErr := ValidatePattern(pattern); nil != validateErr {
+            t.Fatalf("expected %q admitted, got %v", pattern, exception.FromError(validateErr).Context())
+        }
+    }
+}

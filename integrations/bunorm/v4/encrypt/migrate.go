@@ -699,7 +699,8 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
         return exception.NewError("migrate specification needs a table and at least one column", nil, nil)
     }
 
-    if unbounded, columnsErr := instance.migrationDialect().judgeCapacityColumns(ctx, instance, specification); nil != columnsErr || true == unbounded {
+    measurer, columnsErr := instance.migrationDialect().judgeCapacityColumns(ctx, instance, specification)
+    if nil != columnsErr || nil == measurer {
         return columnsErr
     }
 
@@ -709,7 +710,7 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
     }
 
     for _, column := range specification.Columns {
-        longest, hasUnsealed, longestErr := instance.longestUnsealedLength(ctx, specification.Table, column, charsetByColumn[column])
+        longest, hasUnsealed, longestErr := instance.longestUnsealedLength(ctx, measurer, specification.Table, column, charsetByColumn[column])
         if nil != longestErr {
             return longestErr
         }
@@ -726,7 +727,7 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
         }
 
         if "" != targetKeyId {
-            withoutKeyId, hasSealed, withoutKeyIdErr := instance.longestSealedLengthWithoutKeyId(ctx, specification.Table, column, charsetByColumn[column])
+            withoutKeyId, hasSealed, withoutKeyIdErr := instance.longestSealedLengthWithoutKeyId(ctx, measurer, specification.Table, column, charsetByColumn[column])
             if nil != withoutKeyIdErr {
                 return withoutKeyIdErr
             }
@@ -740,7 +741,7 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
             continue
         }
 
-        width, widthErr := instance.columnWidth(ctx, specification.Table, column)
+        width, widthErr := instance.columnWidth(ctx, measurer, specification.Table, column)
         if nil != widthErr {
             return widthErr
         }
@@ -772,13 +773,13 @@ func (instance *Migrator) ensureColumnCapacity(ctx context.Context, specificatio
     return nil
 }
 
-func (instance *Migrator) longestUnsealedLength(ctx context.Context, table string, column string, charset string) (int, bool, error) {
+func (instance *Migrator) longestUnsealedLength(ctx context.Context, measurer capacityMeasurer, table string, column string, charset string) (int, bool, error) {
     migrationDialect := instance.migrationDialect()
 
     /* the byte comparison keeps a case-insensitive collation from reading a marker look-alike as sealed */
     probeSql := fmt.Sprintf(
         "SELECT MAX(%s) FROM %s WHERE %s NOT LIKE ?",
-        migrationDialect.byteLength(migrationDialect.columnBytes(column, charset)),
+        measurer.byteLength(measurer.columnBytes(column, charset)),
         instance.relationOf(table),
         migrationDialect.binaryComparison(column, charset),
     )
@@ -801,9 +802,9 @@ func (instance *Migrator) longestUnsealedLength(ctx context.Context, table strin
     return int(longest.Int64), true, nil
 }
 
-func (instance *Migrator) longestSealedLengthWithoutKeyId(ctx context.Context, table string, column string, charset string) (int, bool, error) {
+func (instance *Migrator) longestSealedLengthWithoutKeyId(ctx context.Context, measurer capacityMeasurer, table string, column string, charset string) (int, bool, error) {
     migrationDialect := instance.migrationDialect()
-    probeSql := migrationDialect.sealedLengthWithoutKeyIdQuery(instance.relationOf(table), column, charset)
+    probeSql := measurer.sealedLengthWithoutKeyIdQuery(instance.relationOf(table), column, charset)
 
     var longest sql.NullInt64
 
@@ -823,7 +824,7 @@ func (instance *Migrator) longestSealedLengthWithoutKeyId(ctx context.Context, t
     return int(longest.Int64), true, nil
 }
 
-func (instance *Migrator) columnWidth(ctx context.Context, table string, column string) (int, error) {
+func (instance *Migrator) columnWidth(ctx context.Context, measurer capacityMeasurer, table string, column string) (int, error) {
     var dataType sql.NullString
     var width sql.NullInt64
     var octetWidth sql.NullInt64
@@ -833,7 +834,7 @@ func (instance *Migrator) columnWidth(ctx context.Context, table string, column 
     scanErr := scanRow(
         ctx,
         instance.queries(),
-        migrationDialect.columnWidthQuery(),
+        measurer.columnWidthQuery(),
         []any{migrationDialect.relationArgument(table, instance.relationOf(table)), column},
         &dataType,
         &width,
@@ -848,7 +849,7 @@ func (instance *Migrator) columnWidth(ctx context.Context, table string, column 
         return 0, exception.NewError("migrate column width lookup failed", map[string]any{"table": table, "column": column}, scanErr)
     }
 
-    characterWidth, isCharacterColumn := migrationDialect.characterWidth(dataType, width, octetWidth)
+    characterWidth, isCharacterColumn := measurer.characterWidth(dataType, width, octetWidth)
     if false == isCharacterColumn {
         return 0, exception.NewError("migrate target column is not a character column", map[string]any{"table": table, "column": column}, nil)
     }

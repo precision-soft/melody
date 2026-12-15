@@ -640,3 +640,45 @@ func TestTrustedProxyResolver_TheWaitForTheFirstLookupIsBounded(t *testing.T) {
         t.Fatalf("expected the waiter answered over no trusted proxy once the wait passed, got %q after %s", key, time.Since(startedAt))
     }
 }
+
+func TestTrustedProxyResolver_AFailedLookupKeepsTheLastGoodResolutionAndReportsTheFailure(t *testing.T) {
+    journal := &bytes.Buffer{}
+    previous := trustedProxyWarningLogger
+    trustedProxyWarningLogger = func() melodyloggingcontract.Logger {
+        return melodylogging.NewJsonLogger(journal, melodylogging.JsonLoggerConfig{MinLevel: melodyloggingcontract.LevelDebug})
+    }
+    t.Cleanup(func() {
+        trustedProxyWarningLogger = previous
+    })
+
+    table := map[string][]string{"load-balancer": {balancerAddress}}
+    lookups := lookupTable(t, table)
+
+    now := time.Date(2026, time.September, 13, 9, 0, 0, 0, time.UTC)
+    resolver := resolverOver(t, "load-balancer", func() time.Time { return now })
+
+    if key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7")); "203.0.113.7" != key {
+        t.Fatalf("expected the balancer trusted at the first request, got %q", key)
+    }
+
+    delete(table, "load-balancer")
+    now = now.Add(trustedProxyRefreshInterval)
+
+    if key := resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7")); "203.0.113.7" != key {
+        t.Fatalf("expected the balancer still trusted under its last good resolution while its lookup fails, got %q", key)
+    }
+    if 2 != *lookups {
+        t.Fatalf("expected the refresh to look the name up again, got %d lookups", *lookups)
+    }
+    if false == strings.Contains(journal.String(), "load-balancer") || false == strings.Contains(journal.String(), "last") {
+        t.Fatalf("expected the failed lookup reported naming the entry and the kept resolution, got %q", journal.String())
+    }
+
+    now = now.Add(trustedProxyFailedLookupRetryInterval)
+    resolver.Resolve(requestForwardedBy(t, balancerAddress, "203.0.113.7"))
+    resolver.retries.Wait()
+
+    if 3 != *lookups {
+        t.Fatalf("expected the failed lookup retried after five seconds, got %d lookups", *lookups)
+    }
+}

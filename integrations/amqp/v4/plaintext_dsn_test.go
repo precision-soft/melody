@@ -244,3 +244,26 @@ func TestModule_RegisterBootWarningsDeclaresThePlaintextDsnCode(t *testing.T) {
         t.Fatalf("expected the module to declare %s, got %v", PlaintextDsnBootWarningName, registrar.declared)
     }
 }
+
+type kernellessConfiguration struct {
+    configcontract.Configuration
+}
+
+func (instance *kernellessConfiguration) Kernel() configcontract.KernelConfiguration {
+    return nil
+}
+
+func TestPlaintextJournalOf_AConfigurationNamingNoKernelIgnoresNothing(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return &recordingLogger{}, nil
+    }, container.RegisterOptions{})
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return &kernellessConfiguration{}, nil
+    }, container.RegisterOptions{})
+
+    journal := plaintextJournalOf(runtime.NewRun(t.Context(), serviceContainer.NewScope()))
+    if nil == journal || true == journal.ignored {
+        t.Fatalf("expected a journal ignoring nothing, got %+v", journal)
+    }
+}

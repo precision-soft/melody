@@ -19,3 +19,9 @@ func TestHttpKernelConfig_CarriesTheNotFoundPageAndTheForwardedList(t *testing.T
         t.Fatalf("expected no middleware, which the application refuses in its kernel config")
     }
 }
+
+func TestHttpKernelConfig_LeavesTheUnavailableRetryAfterToTheDeploymentKey(t *testing.T) {
+    if false == HttpKernelConfig().UnavailableRetryAfter.IsAbsent() {
+        t.Fatalf("expected the kernel's unavailable Retry-After left to MELODY_HTTP_UNAVAILABLE_RETRY_AFTER and the default")
+    }
+}

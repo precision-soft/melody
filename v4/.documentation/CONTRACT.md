@@ -194,6 +194,7 @@ The module exports no interface.
 |---|---|---|
 | [`ConnectionFailureClassifier`](../../integrations/bunorm/v4/provider.go) | application | a provider implements it to name its driver's connection failures, so the read/write splitter marks a replica on them |
 | [`ConnectionParametersValidator`](../../integrations/bunorm/v4/provider.go) | application | a provider implements it to refuse at the registry's construction the parameters it can never open with |
+| [`ConnectionProber`](../../integrations/bunorm/v4/provider.go) | application | a provider implements it so the read/write splitter probes a replica over a connection of its own, outside the pool; `ProbeConnectors` is the door a custom provider builds it on |
 | [`Provider`](../../integrations/bunorm/v4/provider.go) | application | an application supplies the connection the module reads |
 | [`audit.Storage`](../../integrations/bunorm/v4/audit/storage.go) | application | the application stores its audit trail where it chooses |
 | [`audit.TransactionRider`](../../integrations/bunorm/v4/audit/storage.go) | application | the application rides its audit writes on its own transaction |

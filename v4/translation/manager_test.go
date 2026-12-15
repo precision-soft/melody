@@ -575,3 +575,22 @@ func TestManager_ALocaleLongerThanEveryCatalogsIsCutBeforeItsTruncationsAreAsked
         t.Fatalf("expected the long locale to reach its catalog")
     }
 }
+
+func TestManager_Translate_APatternTheMapCatalogValidatedAtAddIsNotJudgedAgain(t *testing.T) {
+    pattern := "{count, plural, one {# message waits in the queue} other {# messages wait in the queue}}"
+    parameters := map[string]any{"count": 2}
+
+    validated := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{NewMapCatalog("en").Add("", "queue", pattern)}, FallbackLocales: []string{"en"}})
+    unvalidated := NewManager(ManagerConfig{Catalogs: []translationcontract.Catalog{unvalidatedCatalog{locale: "en", message: pattern}}, FallbackLocales: []string{"en"}})
+
+    validatedAllocations := testing.AllocsPerRun(100, func() {
+        _, _ = validated.Translate("queue", translationcontract.TranslateOptions{Parameters: parameters, Locale: "en"})
+    })
+    unvalidatedAllocations := testing.AllocsPerRun(100, func() {
+        _, _ = unvalidated.Translate("queue", translationcontract.TranslateOptions{Parameters: parameters, Locale: "en"})
+    })
+
+    if validatedAllocations >= unvalidatedAllocations {
+        t.Fatalf("expected a pattern validated at Add rendered without the second judgement, got %v allocations against %v", validatedAllocations, unvalidatedAllocations)
+    }
+}

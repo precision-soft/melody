@@ -11,6 +11,7 @@ import (
 
     examplejournal "github.com/precision-soft/melody/v4/.example/journal"
     "github.com/precision-soft/melody/v4/.example/route"
+    melodybound "github.com/precision-soft/melody/v4/bound"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -25,7 +26,6 @@ import (
     melodyvalidation "github.com/precision-soft/melody/v4/validation"
 )
 
-/* ApiResponse is the envelope every api door answers */
 type ApiResponse[Payload any] struct {
     Success bool             `json:"success"`
     Payload Payload          `json:"payload"`
@@ -34,12 +34,10 @@ type ApiResponse[Payload any] struct {
     Trace   []map[string]any `json:"trace,omitempty"`
 }
 
-/* RefusalPayload is the payload of a refusal that tells the client what to present next; every other refusal answers a null payload. */
 type RefusalPayload struct {
     Factor string `json:"factor"`
 }
 
-/* DeletionPayload is the payload of every delete door. */
 type DeletionPayload struct {
     Deleted bool `json:"deleted"`
 }
@@ -88,7 +86,6 @@ func ApiError(
     )
 }
 
-/* ApiRefusalOfError renders an error the kernel raised */
 func ApiRefusalOfError(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -124,7 +121,6 @@ func ApiRefusalOfError(
     return response
 }
 
-/* ApiErrorWithPayload renders a refusal that tells the client how to go on: the payload names what the client must present next, beside the public message. */
 func ApiErrorWithPayload(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -145,7 +141,6 @@ func ApiErrorWithPayload(
     )
 }
 
-/* ApiErrorWithErr renders a refusal whose cause the handler holds */
 func ApiErrorWithErr(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -153,12 +148,17 @@ func ApiErrorWithErr(
     publicMessage string,
     causeErr error,
 ) melodyhttpcontract.Response {
+    unavailable := nethttp.StatusInternalServerError == statusCode && true == melodyexception.AnswersUnavailable(causeErr)
+    if true == unavailable {
+        statusCode = nethttp.StatusServiceUnavailable
+    }
+
     normalizedErrors := normalizeErrors([]string{publicMessage})
     debugEnabled := debugMode(runtimeInstance)
 
     journalServerError(runtimeInstance, request, statusCode, publicMessage, causeErr)
 
-    return buildApiResponse(
+    response := buildApiResponse(
         runtimeInstance,
         request,
         statusCode,
@@ -170,9 +170,30 @@ func ApiErrorWithErr(
             Trace:   buildErrorTrace(causeErr, debugEnabled),
         },
     )
+
+    if true == unavailable {
+        melodyhttp.SetRetryAfter(response, unavailableRetryAfter(runtimeInstance))
+    }
+
+    return response
 }
 
-/* journalServerError writes the one record a 500 answered as a Response leaves: the public message, the route and the cause */
+func unavailableRetryAfter(runtimeInstance melodycontainercontract.Runtime) time.Duration {
+    limit := melodybound.Duration{}
+    if nil != runtimeInstance {
+        if configuration, configurationErr := melodyconfig.ConfigFromRuntime(runtimeInstance); nil == configurationErr && nil != configuration {
+            limit = configuration.Http().UnavailableRetryAfter()
+        }
+    }
+
+    resolved, resolveErr := melodyconfig.ResolveUnavailableRetryAfter(limit, melodyconfig.UnavailableRetryAfterRule().Name)
+    if nil != resolveErr {
+        return melodyconfig.DefaultUnavailableRetryAfter
+    }
+
+    return resolved
+}
+
 func journalServerError(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -190,7 +211,6 @@ func journalServerError(
 
     logContext := refusalLogContext(request, statusCode, publicMessage, causeErr)
 
-    /* a client that left mid-request is not a server failure */
     if true == errors.Is(causeErr, context.Canceled) && true == requestContextIsDone(request) {
         examplejournal.LoggerOr(runtimeInstance, melodylogging.EmergencyLogger()).Warning("handler answered a server error to a client that left", logContext)
     } else {
@@ -200,7 +220,6 @@ func journalServerError(
     _ = melodyexception.MarkLogged(causeErr)
 }
 
-/* JournalRefusalCause writes the record a refusal below 500 leaves when a step of the server failed behind it */
 func JournalRefusalCause(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -239,7 +258,6 @@ func refusalLogContext(
     return logContext
 }
 
-/* requestContextIsDone answers whether the request's own context has ended, telling a client that left from a context.Canceled raised by something else. */
 func requestContextIsDone(request melodyhttpcontract.Request) bool {
     if nil == request || nil == request.HttpRequest() || nil == request.HttpRequest().Context() {
         return false
@@ -248,7 +266,6 @@ func requestContextIsDone(request melodyhttpcontract.Request) bool {
     return nil != request.HttpRequest().Context().Err()
 }
 
-/* ApiRefusalOfInvalidBody validates a body the door normalised after the binding validated it as sent, and answers the refusal ApiRefusal renders for it, or nil for a valid body: the value the door stores is then the value the rules were checked against, and a name of two runes padded with a space cannot be stored as one. */
 func ApiRefusalOfInvalidBody(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -262,7 +279,6 @@ func ApiRefusalOfInvalidBody(
     return ApiRefusal(runtimeInstance, request, nethttp.StatusBadRequest, "validation failed", validationErr)
 }
 
-/* ApiJsonErrorResponder is the ErrorResponder every json door of the example hands melodyhttp.JsonHandler */
 func ApiJsonErrorResponder(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -271,7 +287,6 @@ func ApiJsonErrorResponder(
     return ApiRefusal(runtimeInstance, request, refusal.Status, refusal.Message, refusal.Cause), nil
 }
 
-/* ApiRefusal renders a refusal a json-binding door made before the handler ran, the decoder's or the validator's */
 func ApiRefusal(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
@@ -287,7 +302,6 @@ func ApiRefusal(
     return ApiErrorWithErr(runtimeInstance, request, statusCode, publicMessage, causeErr)
 }
 
-/* validationErrorMessages answers one message per violation, and whether the refusal carried a collection at all, which keeps a refusal without one on the generic-message path */
 func validationErrorMessages(refusalErr error) ([]string, bool) {
     validationErrors, carriesValidation := validationErrorsOf(refusalErr)
     if false == carriesValidation {
@@ -341,7 +355,6 @@ func HtmlError(runtimeInstance melodycontainercontract.Runtime, request melodyht
     htmlString += "<div style=\"max-width:720px;margin:40px auto;font-family:system-ui\">"
     htmlString += "<h1>Request failed</h1>"
     htmlString += "<p>" + html.EscapeString(strings.TrimSpace(message)) + "</p>"
-    /* the reference is the identifier the kernel minted, the one the X-Request-Id response header and the journal carry, so a visitor quoting it names the records of this very request */
     if nil != request {
         if requestId := errorContextRequestId(request); "" != requestId {
             htmlString += "<p>Reference: <code>" + html.EscapeString(requestId) + "</code></p>"
@@ -380,6 +393,18 @@ func normalizeErrors(errors []string) []string {
 }
 
 func buildApiResponse(
+    runtimeInstance melodycontainercontract.Runtime,
+    request melodyhttpcontract.Request,
+    statusCode int,
+    payload ApiResponse[any],
+) melodyhttpcontract.Response {
+    response := negotiateApiResponse(runtimeInstance, request, statusCode, payload)
+    melodyhttp.AddVary(response, melodyhttp.HeaderAccept)
+
+    return response
+}
+
+func negotiateApiResponse(
     runtimeInstance melodycontainercontract.Runtime,
     request melodyhttpcontract.Request,
     statusCode int,
@@ -450,7 +475,6 @@ func fallbackJsonResponse(statusCode int, payload any) melodyhttpcontract.Respon
     return response
 }
 
-/* the debug decision is the kernel environment, as the framework exception listener reads it; when it cannot be determined the presenter emits no cause material */
 func debugMode(runtimeInstance melodycontainercontract.Runtime) bool {
     configuration, configurationErr := melodyruntime.FromRuntime[melodyconfigcontract.Configuration](runtimeInstance, melodyconfig.ServiceConfig)
     if nil != configurationErr || nil == configuration {
@@ -490,7 +514,6 @@ func buildErrorContext(
     return context
 }
 
-/* errorContextRequestId answers the identifier the kernel minted for the request, the one the X-Request-Id response header carries */
 func errorContextRequestId(request melodyhttpcontract.Request) string {
     requestContext := request.RequestContext()
     if nil == requestContext {

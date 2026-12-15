@@ -110,6 +110,16 @@ func HoldsReservedPlace(sessionInstance sessioncontract.Session) bool {
     return true == concreteSession.isMinted() && true == concreteSession.holdsReservedPlace()
 }
 
+/* StoresNothing answers whether the session is one the manager minted and never stored, holding no reserved place, so a clear of it has nothing to remove; false for every other session, a decorator included. */
+func StoresNothing(sessionInstance sessioncontract.Session) bool {
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return false
+    }
+
+    return true == concreteSession.isMinted() && false == concreteSession.holdsReservedPlace()
+}
+
 func (instance *Session) isMinted() bool {
     instance.mutex.RLock()
     defer instance.mutex.RUnlock()

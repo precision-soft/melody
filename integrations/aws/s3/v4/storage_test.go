@@ -2126,6 +2126,22 @@ func TestPutMultipart_TenThousandFullPartsCommitAndOneMoreIsRefused(t *testing.T
     }
 }
 
+func TestMultipartPartRefusal_ALongerBodyPastTheLastPartIsADeclaredSizeMismatch(t *testing.T) {
+    declared := int64(minioPartSize) * maximumMultipartParts
+
+    if refusal := multipartPartRefusal("k", maximumMultipartParts+1, declared+1, declared, minioPartSize); false == errors.Is(refusal, storagecontract.ErrDeclaredSizeMismatch) {
+        t.Fatalf("expected the look-ahead byte past the last part answered as a declared size mismatch, got %v", refusal)
+    }
+
+    if refusal := multipartPartRefusal("k", maximumMultipartParts+1, declared+1, -1, minioPartSize); nil == refusal || false == strings.Contains(refusal.Error(), "more than ten thousand parts") {
+        t.Fatalf("expected an unknown size past the last part refused for its part count, got %v", refusal)
+    }
+
+    if refusal := multipartPartRefusal("k", maximumMultipartParts, declared, declared, minioPartSize); nil != refusal {
+        t.Fatalf("expected the last part of a matching body admitted, got %v", refusal)
+    }
+}
+
 type failingReader struct {
     failure error
 }

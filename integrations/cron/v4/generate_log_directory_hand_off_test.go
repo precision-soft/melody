@@ -280,3 +280,78 @@ func TestRunWarnsOfALogDirectoryLeftRootsEvenWhenALaterEntryIsRefused(t *testing
         t.Fatalf("expected the warning naming the directory beside the refusal, got %q", stdout)
     }
 }
+
+func prepareAnotherUsersLogDirectory(t *testing.T) string {
+    t.Helper()
+
+    ownerUserId := os.Getuid()
+    withLogDirectoryOwnership(t, 0, func(name string) (*user.User, error) {
+        if "deploy" == name {
+            return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId), Gid: "5678"}, nil
+        }
+
+        return &user.User{Username: name, Uid: fmt.Sprint(ownerUserId + 1), Gid: "5678"}, nil
+    })
+
+    previousGroups := logDirectoryGroupIds
+    t.Cleanup(func() { logDirectoryGroupIds = previousGroups })
+    logDirectoryGroupIds = func(*user.User) ([]string, error) { return []string{}, nil }
+
+    logsDirectory := t.TempDir()
+    if _, firstRunErr := expandEntriesForCommand("reports:daily", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "deploy", LogFileName: "shared/daily.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != firstRunErr {
+        t.Fatalf("first run: %v", firstRunErr)
+    }
+
+    return logsDirectory
+}
+
+func TestExpandEntriesForCommand_AnExistingSubdirectoryCarryingAnAccessControlListIsNotJudged(t *testing.T) {
+    logsDirectory := prepareAnotherUsersLogDirectory(t)
+
+    previousAccessControlList := logDirectoryHasAccessControlList
+    t.Cleanup(func() { logDirectoryHasAccessControlList = previousAccessControlList })
+    logDirectoryHasAccessControlList = func(path string) bool { return filepath.Join(logsDirectory, "shared") == path }
+
+    if _, aclErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != aclErr {
+        t.Fatalf("expected a subdirectory whose access control list the mode bits do not show admitted, got %v", aclErr)
+    }
+}
+
+func TestExpandEntriesForCommand_TheLogsDirectoryCheckDoorSkipsTheSubdirectoryJudgement(t *testing.T) {
+    logsDirectory := prepareAnotherUsersLogDirectory(t)
+
+    if _, doorErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true, judgementDisabled: true}, 0o750); nil != doorErr {
+        t.Fatalf("expected LogsDirectoryCheckDisabled to skip the subdirectory judgement, got %v", doorErr)
+    }
+}
+
+func TestExpandEntriesForCommand_AUserWhoseGroupsCannotBeReadIsJudgedOnTheGroupAndOthersBits(t *testing.T) {
+    logsDirectory := prepareAnotherUsersLogDirectory(t)
+    logDirectoryGroupIds = func(*user.User) ([]string, error) { return nil, errors.New("groups unreadable") }
+
+    _, closedErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750)
+    if false == errors.Is(closedErr, ErrLogsDirectoryNotWritable) {
+        t.Fatalf("expected a directory neither its group nor others may write refused, got %v", closedErr)
+    }
+
+    if chmodErr := os.Chmod(filepath.Join(logsDirectory, "shared"), 0o770); nil != chmodErr {
+        t.Fatalf("chmod: %v", chmodErr)
+    }
+
+    if _, groupWritableErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750); nil != groupWritableErr {
+        t.Fatalf("expected a group-writable directory admitted when the groups cannot be read, got %v", groupWritableErr)
+    }
+}
+
+func TestExpandEntriesForCommand_ASubdirectoryWhoseOwnerCannotBeReadIsRefused(t *testing.T) {
+    logsDirectory := prepareAnotherUsersLogDirectory(t)
+
+    previousStatus := logDirectoryStatus
+    t.Cleanup(func() { logDirectoryStatus = previousStatus })
+    logDirectoryStatus = func(descriptor int) (int, int, uint32, error) { return 0, 0, 0, errors.New("fstat refused") }
+
+    _, statusErr := expandEntriesForCommand("mail:digest", &EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "3"}, User: "www-data", LogFileName: "shared/digest.log"}, "/usr/local/bin/app", "root", logsDirectory, true, &logDirectoryOwnership{rendersUserColumn: true}, 0o750)
+    if nil == statusErr || false == strings.Contains(statusErr.Error(), "could not read the owner of the log directory") {
+        t.Fatalf("expected the unreadable owner refused naming it, got %v", statusErr)
+    }
+}

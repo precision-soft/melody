@@ -1,11 +1,13 @@
 package outbox
 
 import (
+    "context"
     "fmt"
     "hash/fnv"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    bun "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
 )
 
@@ -90,4 +92,37 @@ func claimIndexName(tableName string) string {
     hashSuffix := fmt.Sprintf("_%08x", hash.Sum32())
 
     return tableName[:maximumIndexNameLength-len(ClaimIndexSuffix)-len(hashSuffix)] + hashSuffix + ClaimIndexSuffix
+}
+
+/* IF NOT EXISTS races on PostgreSQL, so the statements run in one transaction under an advisory lock named after the table */
+func (instance *Store) ensurePgsqlSchema(ctx context.Context, statements []string, indexName string) error {
+    schemaErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, transaction bun.Tx) error {
+        if _, lockErr := transaction.ExecContext(ctx, "SELECT pg_advisory_xact_lock(?)", schemaAdvisoryLockKey(instance.tableName)); nil != lockErr {
+            return lockErr
+        }
+
+        for _, statement := range statements {
+            if _, execErr := transaction.ExecContext(ctx, statement); nil != execErr {
+                return execErr
+            }
+        }
+
+        return nil
+    })
+
+    /* a creation that took no lock, a migration of another tool, may still win the race: its index is read back and accepted */
+    if nil != schemaErr {
+        if columns, _ := instance.claimIndexColumns(ctx, indexName); "" != columns {
+            return nil
+        }
+    }
+
+    return schemaErr
+}
+
+func schemaAdvisoryLockKey(tableName string) int64 {
+    hash := fnv.New64a()
+    _, _ = hash.Write([]byte("melody:outbox:schema:" + tableName))
+
+    return int64(hash.Sum64())
 }

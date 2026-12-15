@@ -52,7 +52,7 @@ func expandEntriesForCommand(
             return nil, refusalErr
         }
 
-        logPath, unownedDirectory, handed, logPathErr := resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode)
+        logPath, unownedDirectory, handed, logPathErr := resolveEntryLogPathHandingOver(commandName, config, logsDirectory, instances, index, requiresLogPath, logDirectoryOwner, directoryMode, nil != ownership && true == ownership.judgementDisabled)
         if nil != logPathErr {
             return nil, logPathErr
         }
@@ -116,6 +116,7 @@ func resolveEntryLogPathHandingOver(
     requiresLogPath bool,
     logDirectoryOwner string,
     directoryMode os.FileMode,
+    judgementDisabled bool,
 ) (logPath string, unownedDirectory string, handed []string, err error) {
     joined, joinErr := entryLogPath(commandName, config, logsDirectory, instances, index, requiresLogPath)
     if nil != joinErr || "" == joined {
@@ -125,7 +126,7 @@ func resolveEntryLogPathHandingOver(
     cleanedLogsDirectory := filepath.Clean(logsDirectory)
 
     /* under system cron the shell aborts the command when >> cannot create its file */
-    handOff := &logDirectoryHandOff{commandName: commandName, owner: logDirectoryOwner}
+    handOff := &logDirectoryHandOff{commandName: commandName, owner: logDirectoryOwner, judgementDisabled: judgementDisabled}
 
     if mkdirErr := makeDirectoriesBelow(cleanedLogsDirectory, filepath.Dir(joined), directoryMode, handOff.hand, handOff.judge); nil != mkdirErr {
         /* a refusal of the hand-off names the entry's user already */

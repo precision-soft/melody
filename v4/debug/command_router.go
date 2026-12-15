@@ -122,19 +122,7 @@ func (instance *RouterCommand) Run(
     output.ApplySortOrder(items, option.Order)
 
     total := len(items)
-    windowed, windowItemsErr := output.WindowItems(items, option.Limit, option.Offset)
-    if nil != windowItemsErr {
-        envelope.SetError(
-            "debug.optionRefused",
-            "the list window cannot be applied",
-            output.ErrorConfig{
-                Cause: output.NewErrorCause(windowItemsErr.Error(), nil),
-            },
-        )
-        envelope.Meta.DurationMilliseconds = commandClock.Now().Sub(startedAt).Milliseconds()
-
-        return output.Render(commandContext.Writer, envelope, option)
-    }
+    windowed := windowOf(items, option)
 
     items = windowed
 

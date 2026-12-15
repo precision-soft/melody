@@ -399,15 +399,11 @@ func (instance *TablePrinter) wrapCellValue(value string, width int) []string {
     if "" == value {
         return []string{""}
     }
-    normalized := strings.ReplaceAll(value, "\r\n", "\n")
-    normalized = strings.ReplaceAll(normalized, "\r", "\n")
 
-    split := strings.Split(normalized, "\n")
+    /* a carriage return reaches here escaped as text by sanitizeTableBlock, so only a newline breaks a line */
+    split := strings.Split(value, "\n")
     if 1 >= width {
         return split
-    }
-    if 0 == len(split) {
-        return []string{""}
     }
 
     lines := make([]string, 0, len(split))

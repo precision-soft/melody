@@ -107,7 +107,7 @@ func TestEncryptedStringFor_RotationInsideTheCompartmentKeepsDecrypting(t *testi
     oldKey := newKey(31)
 
     provider := NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": oldKey}})
-    installCipher(t, "test:crm", NewCipher(provider))
+    installCipher(t, "test-crm", NewCipher(provider))
 
     original := EncryptedStringFor[crmCipherReference]("long lived row")
 
@@ -123,7 +123,7 @@ func TestEncryptedStringFor_RotationInsideTheCompartmentKeepsDecrypting(t *testi
             "crm-v2": newKey(37),
         },
     })
-    storeCipher("test:crm", NewCipher(rotatedProvider))
+    storeCipher("test-crm", NewCipher(rotatedProvider))
 
     var loaded EncryptedStringFor[crmCipherReference]
     if scanErr := loaded.Scan(stored.([]byte)); nil != scanErr {
@@ -401,7 +401,7 @@ func TestBoundColumn_RefusesAnUnknownSealFormat(t *testing.T) {
 type pointerReceiverBinding struct{}
 
 func (instance pointerReceiverBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance *pointerReceiverBinding) SealBinding() string {

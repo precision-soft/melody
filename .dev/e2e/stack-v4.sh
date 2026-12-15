@@ -698,6 +698,8 @@ check_section_start "V4 STATIC RANGE" "${TAG_VALIDATE}" "e2e"
 read -r -d '' V4_STATIC_RANGE_SCRIPT <<'SNIPPET' || true
     RANGE_WORK=$(mktemp -d)
     PROBE_PATH="public/assets/e2e-range-probe.txt"
+    # a probe a killed run left is removed before this one writes its own
+    rm -f "${PROBE_PATH}" "${PROBE_PATH}.gz"
     trap 'rm -rf "${RANGE_WORK}"; rm -f "${PROBE_PATH}" "${PROBE_PATH}.gz"' EXIT
     RANGE_HOST_PORT="${EXAMPLE_V4_BASE_URL#http://}"
     # raw_exchange sends one HTTP/1.0 request for $1 with the extra header lines $2 and splits the reply into
@@ -806,7 +808,7 @@ check_section_start "V4 BOOT CONFIGURATION" "${TAG_VALIDATE}" "e2e"
 # so every arm below states its configuration in files it writes itself and removes before the next arm. The
 # catalogue title is the vehicle for the file precedence and the percent grammar because app:info prints it
 # (catalog_report), so the value read back is the one the booted application resolved, not a listing of the
-# parameter table. The http arm runs on 18095 (18080 is the signal section's, 18084 the teardown section's).
+# parameter table. The http arm runs on 18095 (18089 is the signal section's, 18092 the teardown budget section's).
 # --mode=http is driven over MELODY_DEFAULT_MODE=cli, where the bare binary prints its usage and exits: only
 # the flag, not the configured default, can explain a process that then serves /health.
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-v4-boot-e2e
@@ -1297,13 +1299,105 @@ EXAMPLE_ENV_LOCAL_MARKER_STRING="# written by the e2e process-role check"
 
 EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER=3
 
+# the dev-v4 supervisor's reflex watches the example's .env files, so every write and every restore of .env.local
+# restarts the example under test: each site waits for the rebuild it triggered and for /health answered by the
+# process that rebuild started, bounded, before the next check reads the served example. A host whose bind mount
+# delivers no inotify into the container never triggers one, which the trigger window settles
+V4_SUPERVISED_SERVICE_NAME_STRING="dev-v4"
+EXAMPLE_RELOAD_TRIGGER_WINDOW_SECONDS_INTEGER=8
+EXAMPLE_RELOAD_TIMEOUT_SECONDS_INTEGER=240
+
+example_rebuild_trigger_count() {
+    docker_compose_no_log logs --no-log-prefix --since "${1:?}" "${V4_SUPERVISED_SERVICE_NAME_STRING}" 2>/dev/null | grep -c '\[melody-dev\] rebuild triggered' || true
+}
+
+example_health_answers() {
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" wget -q -O /dev/null "${EXAMPLE_V4_BASE_URL}/health" </dev/null >/dev/null 2>&1
+}
+
+# wait_for_example_reload <what changed> <unix second before the change>
+wait_for_example_reload() {
+    local LABEL_STRING="${1:?}"
+    local SINCE_STRING="${2:?}"
+    local STARTED_AT_INTEGER
+    STARTED_AT_INTEGER="$(date +%s)"
+    local TRIGGER_COUNT_INTEGER=0
+
+    # the empty mode has no /health to wait on; the checks after the change fail naming the key
+    if [[ -z "${EXAMPLE_V4_BASE_URL}" ]]; then
+        info "after ${LABEL_STRING} no reload is waited for: EXAMPLE_V4_BASE_URL is empty"
+        return 0
+    fi
+
+    while [[ "$(($(date +%s) - STARTED_AT_INTEGER))" -lt "${EXAMPLE_RELOAD_TRIGGER_WINDOW_SECONDS_INTEGER}" ]]; do
+        TRIGGER_COUNT_INTEGER="$(example_rebuild_trigger_count "${SINCE_STRING}")"
+        [[ "0" != "${TRIGGER_COUNT_INTEGER}" ]] && break
+        sleep 1
+    done
+
+    # the newest trigger's process answers /health, and no later trigger came while it did
+    while [[ "$(($(date +%s) - STARTED_AT_INTEGER))" -lt "${EXAMPLE_RELOAD_TIMEOUT_SECONDS_INTEGER}" ]]; do
+        if example_health_answers; then
+            sleep 1
+            if [[ "${TRIGGER_COUNT_INTEGER}" == "$(example_rebuild_trigger_count "${SINCE_STRING}")" ]] && example_health_answers; then
+                return 0
+            fi
+        fi
+
+        TRIGGER_COUNT_INTEGER="$(example_rebuild_trigger_count "${SINCE_STRING}")"
+        sleep 2
+    done
+
+    fail "after ${LABEL_STRING} the supervised example did not answer /health from a finished rebuild within ${EXAMPLE_RELOAD_TIMEOUT_SECONDS_INTEGER}s (${TRIGGER_COUNT_INTEGER} rebuilds triggered); read docker compose logs ${V4_SUPERVISED_SERVICE_NAME_STRING}"
+}
+
+# write_example_env_local <the lines after the marker, a printf format>
+write_example_env_local() {
+    local SINCE_STRING
+    SINCE_STRING="$(date +%s)"
+
+    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
+        bash -c "printf '%s\n${1:?}' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+
+    wait_for_example_reload "writing the example's .env.local" "${SINCE_STRING}"
+}
+
 backup_example_env_local() {
+    local SINCE_STRING
+    SINCE_STRING="$(date +%s)"
+    local MOVED_STRING
+
     # a backup beside a .env.local the restore kept is an earlier killed run's beside the developer's newer file: neither is overwritten
-    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then exit ${EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER}; fi; mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
+    MOVED_STRING="$(docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then exit ${EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER}; fi; mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' && echo moved; fi" </dev/null)" || return $?
+
+    if [[ "moved" == "${MOVED_STRING}" ]]; then
+        wait_for_example_reload "moving the developer's .env.local aside" "${SINCE_STRING}"
+    fi
 }
 
 restore_example_env_local() {
-    docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi; if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi" </dev/null || true
+    local SINCE_STRING
+    SINCE_STRING="$(date +%s)"
+    local CHANGED_STRING
+
+    CHANGED_STRING="$(docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' && echo changed; fi; if [ -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}' && echo changed; fi" </dev/null || true)"
+
+    if [[ -n "${CHANGED_STRING}" ]]; then
+        wait_for_example_reload "restoring the example's .env.local" "${SINCE_STRING}"
+    fi
+}
+
+# the restore's reload wait can fail, and a fail inside the trap would end it before the rotation hold is released:
+# the restore runs in a subshell, the hold is released, and a failed restore still fails the run
+restore_example_env_local_and_release_rotation() {
+    local RESTORE_STATUS_INTEGER=0
+    (restore_example_env_local) || RESTORE_STATUS_INTEGER=$?
+
+    e2e_release_v4_journal_rotation
+
+    if [[ "0" != "${RESTORE_STATUS_INTEGER}" ]]; then
+        exit "${RESTORE_STATUS_INTEGER}"
+    fi
 }
 
 # every section that writes .env.local calls this first, and again after a restore it writes past
@@ -1319,7 +1413,7 @@ move_example_env_local_aside() {
     fi
 }
 
-trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
+trap restore_example_env_local_and_release_rotation EXIT
 
 # a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
 # swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
@@ -1344,8 +1438,7 @@ fi
 
 # melody resolves config from .env files, never from the process environment, so the env value under test
 # has to land in .env.local (which overrides .env and is git-ignored)
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nMELODY_PROCESS_ROLE=web\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "MELODY_PROCESS_ROLE=web\n"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
 ENV_ROLE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2350,7 +2443,7 @@ check_section_end "V4 OPENAPI GENERATE" "${TAG_VALIDATE}" "e2e"
 
 check_section_start "V4 OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
-trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
+trap restore_example_env_local_and_release_rotation EXIT
 move_example_env_local_aside
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
@@ -2370,8 +2463,7 @@ fi
 # not defend, and which the first deployment to set the key would have broken. Blanking it here states it:
 # what is under test is that %env(default::KEY)% answers "" for a key with no value, and the parameter is
 # only the vehicle.
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "APP_REPORTING_EXPORT_ENDPOINT=\n"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
 OPTIONAL_BLANKED_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -2389,8 +2481,7 @@ move_example_env_local_aside
 
 # melody resolves config from .env files, never the process environment, so the override lands in
 # .env.local (git-ignored, restored by the trap)
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nAPP_REPORTING_REFRESH_INTERVAL=90s\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "APP_REPORTING_REFRESH_INTERVAL=90s\n"
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
 OPTIONAL_OVERRIDE_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
@@ -2844,7 +2935,7 @@ check_section_start "V4 PLATFORM CHECK" "${TAG_VALIDATE}" "e2e"
 # where an object the harness put there itself reads 200 through the same request
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     platform_status() {
-        wget -q -S -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/platform/check\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1
+        wget -q -S -O /dev/null --post-data='' --header=\"\${SESSION_COOKIE_HEADER}\" --header=\"\${CSRF_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_V4_BASE_URL}/platform/check\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1
     }
 ${RAW_STATUS_SNIPPET}
     redis_command() {
@@ -3067,11 +3158,10 @@ fi
 # land their base in .env.local, which overrides .env and is git-ignored. The trap and the pre-clear are the
 # same hygiene the process-role section uses: a run killed before its EXIT trap would otherwise leave a base
 # behind that poisons every later section.
-trap 'restore_example_env_local; e2e_release_v4_journal_rotation' EXIT
+trap restore_example_env_local_and_release_rotation EXIT
 move_example_env_local_aside
 
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nRATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "RATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n"
 
 # the exit code is the property, not the message: this command runs unattended on a schedule, and a provider
 # it could not read has to reach an operator somehow. A zero here would leave the catalogue quoting stale
@@ -3095,8 +3185,7 @@ fi
 # an absent base is how this application spells "this door is unwired", the same switch every optional
 # integration carries. It is a no-op that says so and exits zero, so a deployment without a rate provider
 # runs the schedule without failing it.
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nRATES_BASE_URL=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "RATES_BASE_URL=\n"
 
 # pipefail is set explicitly because the container runs this string through a fresh `bash -c`, which does
 # NOT inherit it from this script: without it the status of a pipeline is sed's, and sed always exits zero,
@@ -3115,8 +3204,7 @@ fi
 # real sink, so a client that followed would still deliver and report success. The refusal is read on both sides —
 # the command reports the export as not done and fails, and the balancer's own log, read out of band, holds the one
 # POST it answered 307 and no request at all to the sink it redirected to
-docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
-    bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=http://rates.melody.localhost.precision-soft.com/v1/moved-sink\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${V4_EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
+write_example_env_local "APP_REPORTING_EXPORT_ENDPOINT=http://rates.melody.localhost.precision-soft.com/v1/moved-sink\n"
 V4_REDIRECT_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep '|'"
 V4_REDIRECT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"

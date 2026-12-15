@@ -986,3 +986,78 @@ func TestCompile_AMergedControlWithARegexBesideTheGlobalRootPrefixIsAnErrorNamin
         t.Fatalf("expected an error naming firewall api, got %v", compileErr)
     }
 }
+
+func compileShadowedFirewall(globalRules []security.AccessControlRule, localRules []security.AccessControlRule, mergeStrategy AccessControlMergeStrategy) error {
+    configuration := Configuration{
+        global: GlobalConfig{AccessControl: security.NewAccessControl(globalRules), AccessDecisionManager: roleDecisionManager()},
+        firewalls: []firewallDeclaration{
+            {
+                name:        "admin",
+                matcher:     security.NewSegmentPrefixMatcher("/admin"),
+                tokenSource: &anonymousTokenSource{},
+                config: FirewallConfig{
+                    Override: FirewallOverride{
+                        MergeStrategy: mergeStrategy,
+                        AccessControl: security.NewAccessControl(localRules),
+                    },
+                },
+            },
+        },
+    }
+
+    _, compileErr := Compile(configuration)
+
+    return compileErr
+}
+
+func TestCompile_AFirewallFallbackBesideAGlobalRuleClaimingEveryPathIsRefusedNamingTheFirewallAndBothRules(t *testing.T) {
+    localFallback := accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})
+
+    for name, globalCatchAll := range map[string]security.AccessControlRule{
+        "segment prefix": accesscontrol.NewSegmentPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        "raw prefix":     accesscontrol.NewRawPrefixRule("/", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
+        "regex":          accesscontrol.NewRegexRule("^/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+    } {
+        for _, mergeStrategy := range []AccessControlMergeStrategy{AccessControlMergeLocalFirst, AccessControlMergeGlobalFirst} {
+            compileErr := compileShadowedFirewall([]security.AccessControlRule{globalCatchAll}, []security.AccessControlRule{localFallback}, mergeStrategy)
+
+            context := exception.LogContext(compileErr, exception.LogContextOptions{})
+            if nil == compileErr || "admin" != context["firewallName"] || 0 != context["ruleIndex"] || 0 != context["globalRuleIndex"] {
+                t.Fatalf("%s %s: expected a refusal naming firewall admin and both rules, got %v %v", name, mergeStrategy, compileErr, context)
+            }
+        }
+    }
+}
+
+func TestCompile_AGlobalCatchAllRegexAheadOfTheFirewallsRegexRulesIsRefusedUnderGlobalFirst(t *testing.T) {
+    globalRules := []security.AccessControlRule{
+        accesscontrol.NewRegexRule("^/", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+    }
+    localRules := []security.AccessControlRule{
+        accesscontrol.NewRegexRule("^/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+    }
+
+    compileErr := compileShadowedFirewall(globalRules, localRules, AccessControlMergeGlobalFirst)
+    context := exception.LogContext(compileErr, exception.LogContextOptions{})
+    if nil == compileErr || "admin" != context["firewallName"] || "^/admin" != context["pattern"] {
+        t.Fatalf("expected a refusal naming firewall admin and its regex, got %v %v", compileErr, context)
+    }
+
+    if localFirstErr := compileShadowedFirewall(globalRules, localRules, AccessControlMergeLocalFirst); nil != localFirstErr {
+        t.Fatalf("expected the firewall's regex ahead of the global one admitted, got %v", localFirstErr)
+    }
+}
+
+func TestCompile_AFirewallFallbackBesideGlobalRulesThatLeaveSomePathsIsAdmitted(t *testing.T) {
+    globalRules := []security.AccessControlRule{
+        accesscontrol.NewSegmentPrefixRule("/public", accesscontrol.RuleConfig{Attributes: []string{securitycontract.AttributePublicAccess}}),
+        accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_USER"}}),
+    }
+    localRules := []security.AccessControlRule{
+        accesscontrol.NewRawPrefixRule("", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}}),
+    }
+
+    if compileErr := compileShadowedFirewall(globalRules, localRules, AccessControlMergeLocalFirst); nil != compileErr {
+        t.Fatalf("expected the firewall's fallback ahead of the global fallback admitted, got %v", compileErr)
+    }
+}

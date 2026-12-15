@@ -115,15 +115,6 @@ func readSchemaColumns(t *testing.T, sqldb *sql.DB, query string, tableName stri
     return columns
 }
 
-type liveSchemaDialect struct {
-    name          string
-    database      func(t *testing.T) *bun.DB
-    columnsQuery  string
-    indexQuery    string
-    expectedIndex string
-    dropStatement string
-}
-
 func TestStore_SchemaStatements_BuildTheTableTheModelDescribes(t *testing.T) {
     for _, live := range liveSchemaDialects() {
         t.Run(live.name, func(t *testing.T) {
@@ -313,6 +304,53 @@ func TestStore_EnsureSchema_ConcurrentCallsOnATableLackingTheClaimIndexAllSuccee
                 for schemaErr := range failures {
                     if nil != schemaErr {
                         t.Fatalf("round %d: expected every concurrent call to succeed, got %v", round, schemaErr)
+                    }
+                }
+            }
+        })
+    }
+}
+
+func TestStore_EnsureSchema_ConcurrentCallsOnAFreshDatabaseAllSucceedOnEitherDialect(t *testing.T) {
+    for _, live := range liveSchemaDialects() {
+        t.Run(live.name, func(t *testing.T) {
+            database := live.database(t)
+            ctx := context.Background()
+
+            const tableName = "melody_outbox_schema_fresh"
+
+            dropTable := func() {
+                if _, dropErr := database.DB.ExecContext(ctx, strings.Replace(live.dropStatement, "%s", tableName, 1)); nil != dropErr {
+                    t.Fatalf("drop %s: %v", tableName, dropErr)
+                }
+            }
+
+            t.Cleanup(dropTable)
+
+            for round := 1; round <= 5; round++ {
+                dropTable()
+
+                store := NewStore(database, &stringCodec{}, StoreConfig{TableName: tableName})
+                start := make(chan struct{})
+                failures := make(chan error, 8)
+
+                var waitGroup sync.WaitGroup
+                for range 8 {
+                    waitGroup.Add(1)
+                    go func() {
+                        defer waitGroup.Done()
+                        <-start
+                        failures <- store.EnsureSchema(outboxTestRuntime(ctx))
+                    }()
+                }
+
+                close(start)
+                waitGroup.Wait()
+                close(failures)
+
+                for schemaErr := range failures {
+                    if nil != schemaErr {
+                        t.Fatalf("round %d: expected every concurrent creation of the table to succeed, got %v", round, schemaErr)
                     }
                 }
             }

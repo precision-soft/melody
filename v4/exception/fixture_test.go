@@ -64,3 +64,15 @@ func (instance *nilProviderWrapper) Unwrap() error {
 type panickingAsError struct{}
 
 type panickingUnwrapError struct{}
+
+type cyclicChainError struct {
+    next error
+}
+
+func (instance *cyclicChainError) Error() string {
+    return "cyclic link"
+}
+
+func (instance *cyclicChainError) Unwrap() error {
+    return instance.next
+}

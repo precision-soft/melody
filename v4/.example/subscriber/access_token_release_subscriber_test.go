@@ -58,34 +58,6 @@ func TestAccessTokenReleaseSubscriber_DeletesTheDeviceTokensOfTheDeletedAccountO
     }
 }
 
-func releaseTestRuntime() melodycontainercontract.Runtime {
-    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
-
-    return melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
-}
-
-/* revokeFailures is how many RevokeAll calls fail before the store answers; a negative count fails every one */
-type revocationFailingTokenStore struct {
-    *melodysecurity.InMemoryTokenStore
-    revokeErr      error
-    deleteErr      error
-    revokeFailures int
-    revokeCalls    int
-}
-
-func (instance *revocationFailingTokenStore) RevokeAll(runtimeInstance melodycontainercontract.Runtime, userIdentifier string, options melodysecuritycontract.RevocationOptions) (melodysecuritycontract.RevocationGeneration, error) {
-    instance.revokeCalls += 1
-    if 0 > instance.revokeFailures || instance.revokeCalls <= instance.revokeFailures {
-        return melodysecuritycontract.RevocationGeneration{}, instance.revokeErr
-    }
-
-    return instance.InMemoryTokenStore.RevokeAll(runtimeInstance, userIdentifier, options)
-}
-
-func (instance *revocationFailingTokenStore) DeleteByUser(_ melodycontainercontract.Runtime, _ string) (int, error) {
-    return 0, instance.deleteErr
-}
-
 func TestAccessTokenReleaseSubscriber_AFailedRevocationIsReturned(t *testing.T) {
     revokeErr := errors.New("the revocation could not be published")
     deleteErr := errors.New("the tokens could not be released")

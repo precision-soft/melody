@@ -11,6 +11,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -269,7 +270,7 @@ func serverSentEventHubFullError(topic string, field string, limit int) error {
     return exception.NewError(
         "server sent event hub refuses the subscription at its cap",
         exceptioncontract.Context{
-            "topic": topic,
+            "topic": internal.BoundDiagnosticText(topic),
             "field": field,
             "limit": limit,
         },
@@ -517,7 +518,7 @@ func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentE
                 logger,
                 "server sent event subscriber buffer is full; the subscriber is disconnected",
                 loggingcontract.Context{
-                    "topic": subscriber.topic,
+                    "topic": internal.BoundDiagnosticText(subscriber.topic),
                 },
             )
         }
@@ -528,7 +529,7 @@ func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentE
             logger,
             "server sent event subscriber buffer is full; events are being dropped",
             loggingcontract.Context{
-                "topic": subscriber.topic,
+                "topic": internal.BoundDiagnosticText(subscriber.topic),
             },
         )
     }
@@ -731,7 +732,7 @@ func (instance *ServerSentEventHub) replicate(runtimeInstance containercontract.
         "server sent event backplane publish failed",
         publishErr,
         exceptioncontract.Context{
-            "topic": topic,
+            "topic": internal.BoundDiagnosticText(topic),
         },
     )
 }

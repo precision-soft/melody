@@ -28,7 +28,7 @@ var logDirectoryChown = func(directory string, descriptor int, userId int, group
     return unix.Fchown(descriptor, userId, groupId)
 }
 
-func logDirectoryStatus(descriptor int) (int, int, uint32, error) {
+var logDirectoryStatus = func(descriptor int) (int, int, uint32, error) {
     var status unix.Stat_t
     if statusErr := unix.Fstat(descriptor, &status); nil != statusErr {
         return 0, 0, 0, statusErr

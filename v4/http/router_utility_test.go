@@ -2304,7 +2304,7 @@ func TestWriteResponse_AnEarlyHintLeavesTheReturnedResponseToBeWritten(t *testin
     }
 }
 
-func TestWriteResponse_AClearedSessionTheRequestDoesNotNameIsNotDeleted(t *testing.T) {
+func TestWriteResponse_AClearedSessionTheRequestDoesNotNameIsHandedToTheManagersSave(t *testing.T) {
     netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
     netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "fedcba9876543210fedcba9876543210"})
 
@@ -2326,13 +2326,90 @@ func TestWriteResponse_AClearedSessionTheRequestDoesNotNameIsNotDeleted(t *testi
         nil,
     )
 
-    if 0 != sessionManager.deleteCalled {
-        t.Fatalf("expected no delete for a session the request does not name, got %d", sessionManager.deleteCalled)
+    if 0 != sessionManager.deleteCalled || 1 != sessionManager.saveCalled {
+        t.Fatalf("expected the manager's save to decide the removal, got %d deletes and %d saves", sessionManager.deleteCalled, sessionManager.saveCalled)
     }
 
     cookies := writer.Result().Cookies()
     if 1 != len(cookies) || -1 != cookies[0].MaxAge {
         t.Fatalf("expected the session cookie expired all the same, got %v", cookies)
+    }
+}
+
+func TestWriteResponse_AClearedSessionTheManagerMintedAndNeverStoredOpensNoPersistence(t *testing.T) {
+    mintingManager := session.NewManager(session.NewInMemoryStorage(session.InMemoryStorageConfig{}), session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
+    mintedSession, newErr := mintingManager.NewSession(sessionRuntime())
+    if nil != newErr {
+        t.Fatalf("new session: %v", newErr)
+    }
+
+    mintedSession.Clear()
+
+    sessionManager := &stubSessionManager{}
+    sessionRequest := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil), nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, mintedSession)
+
+    writeResponse(
+        sessionRuntime(),
+        sessionRequest,
+        httptest.NewRecorder(),
+        EmptyResponse(nethttp.StatusOK),
+        sessionManager,
+        httpcontract.ForwardedHeadersPolicy{},
+        httpcontract.SessionCookiePolicy{Path: "/"},
+        0,
+        nil,
+    )
+
+    if 0 != sessionManager.saveCalled || 0 != sessionManager.deleteCalled || 0 != sessionManager.timeoutAsked {
+        t.Fatalf("expected no storage call and no persistence bound for a session never stored, got %d saves, %d deletes and %d bound reads", sessionManager.saveCalled, sessionManager.deleteCalled, sessionManager.timeoutAsked)
+    }
+}
+
+func TestWriteResponse_AFailedRemovalOfAClearedSessionTheRequestDoesNotNameAnswersTheFailure(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        saveErr error
+        status  int
+    }{
+        "failure": {saveErr: errors.New("delete refused"), status: nethttp.StatusInternalServerError},
+        "outage":  {saveErr: exception.MarkInfrastructureFailure(errors.New("connection refused")), status: nethttp.StatusServiceUnavailable},
+    } {
+        netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil)
+        netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: "fedcba9876543210fedcba9876543210"})
+
+        sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
+        sessionRequest.Attributes().Set(requestAttributeSession, &stubSession{id: "0123456789abcdef0123456789abcdef", isCleared: true})
+
+        var persistErr error
+        if registerErr := OnSessionPersisted(sessionRequest, func(err error) error {
+            persistErr = err
+
+            return nil
+        }); nil != registerErr {
+            t.Fatalf("%s: register: %v", name, registerErr)
+        }
+
+        writer := httptest.NewRecorder()
+        writeResponse(
+            sessionRuntime(),
+            sessionRequest,
+            writer,
+            EmptyResponse(nethttp.StatusOK),
+            &stubSessionManager{saveErr: testCase.saveErr},
+            httpcontract.ForwardedHeadersPolicy{},
+            httpcontract.SessionCookiePolicy{Path: "/"},
+            0,
+            nil,
+        )
+
+        if testCase.status != writer.Code || false == errors.Is(persistErr, testCase.saveErr) {
+            t.Fatalf("%s: expected %d and the removal's failure handed to the callback, got %d and %v", name, testCase.status, writer.Code, persistErr)
+        }
+
+        cookies := writer.Result().Cookies()
+        if 1 != len(cookies) || -1 != cookies[0].MaxAge {
+            t.Fatalf("%s: expected the session cookie expired all the same, got %v", name, cookies)
+        }
     }
 }
 
@@ -3201,8 +3278,8 @@ func TestWriteResponse_ARefusedStorageTimeoutIsNotNamedTheBoundUnderAnExpiredReq
     }
 }
 
-func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
-    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval)
+func (instance *deleteCountingSessionStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options contract.TouchOptions) (bool, error) {
+    return instance.inner.Touch(runtimeInstance, sessionId, ttl, interval, options)
 }
 
 func (instance *deleteCountingSessionStorage) Shorten(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, options contract.ShortenOptions) (bool, error) {
@@ -3664,5 +3741,97 @@ func TestWriteResponse_ABodySourceFailingAfterTheHeaderAbortsTheConnection(t *te
     body, readErr := io.ReadAll(response.Body)
     if nil == readErr {
         t.Fatalf("expected the cut body to end in a read error, got a clean %q", string(body))
+    }
+}
+
+func TestWriteResponse_AClearedSessionTheRequestMintedAndStoredIsDeleted(t *testing.T) {
+    storage := session.NewInMemoryStorage(session.InMemoryStorageConfig{})
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
+    runtimeInstance := sessionRuntime()
+
+    previousSession, newErr := sessionManager.NewSession(runtimeInstance)
+    if nil != newErr {
+        t.Fatalf("new session: %v", newErr)
+    }
+
+    previousSession.Set("cart", "1")
+    if saveErr := sessionManager.SaveSession(runtimeInstance, previousSession); nil != saveErr {
+        t.Fatalf("save session: %v", saveErr)
+    }
+
+    rotatedSession, rotateErr := sessionManager.RegenerateSession(runtimeInstance, previousSession)
+    if nil != rotateErr {
+        t.Fatalf("regenerate session: %v", rotateErr)
+    }
+
+    if admitErr := sessionManager.AdmitSession(runtimeInstance, rotatedSession, "account-1"); nil != admitErr {
+        t.Fatalf("admit session: %v", admitErr)
+    }
+
+    if _, stored, _ := storage.Load(runtimeInstance, rotatedSession.Id()); false == stored {
+        t.Fatalf("expected the admitted session stored before the clear")
+    }
+
+    rotatedSession.Clear()
+
+    netRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/login", nil)
+    netRequest.AddCookie(&nethttp.Cookie{Name: session.DefaultSessionCookieName, Value: previousSession.Id()})
+
+    sessionRequest := NewRequest(netRequest, nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, rotatedSession)
+
+    writer := httptest.NewRecorder()
+    writeResponse(
+        runtimeInstance,
+        sessionRequest,
+        writer,
+        EmptyResponse(nethttp.StatusUnauthorized),
+        sessionManager,
+        httpcontract.ForwardedHeadersPolicy{},
+        httpcontract.SessionCookiePolicy{Path: "/"},
+        0,
+        nil,
+    )
+
+    if _, stored, _ := storage.Load(runtimeInstance, rotatedSession.Id()); true == stored {
+        t.Fatalf("expected the cleared session this request stored removed from the storage")
+    }
+
+    cookies := writer.Result().Cookies()
+    if 1 != len(cookies) || -1 != cookies[0].MaxAge {
+        t.Fatalf("expected the session cookie expired, got %v", cookies)
+    }
+}
+
+func TestWriteResponse_AClearedSessionTheRequestMintedAndNeverStoredTouchesNoStorage(t *testing.T) {
+    storage := &deleteCountingSessionStorage{inner: session.NewInMemoryStorage(session.InMemoryStorageConfig{})}
+    sessionManager := session.NewManager(storage, session.ManagerConfig{Ttl: bound.Of(30 * time.Minute)})
+    runtimeInstance := sessionRuntime()
+
+    mintedSession, newErr := sessionManager.NewSession(runtimeInstance)
+    if nil != newErr {
+        t.Fatalf("new session: %v", newErr)
+    }
+
+    mintedSession.Set("cart", "1")
+    mintedSession.Clear()
+
+    sessionRequest := NewRequest(httptest.NewRequest(nethttp.MethodPost, "http://example.com/logout", nil), nil, RequestConfig{})
+    sessionRequest.Attributes().Set(requestAttributeSession, mintedSession)
+
+    writeResponse(
+        runtimeInstance,
+        sessionRequest,
+        httptest.NewRecorder(),
+        EmptyResponse(nethttp.StatusOK),
+        sessionManager,
+        httpcontract.ForwardedHeadersPolicy{},
+        httpcontract.SessionCookiePolicy{Path: "/"},
+        0,
+        nil,
+    )
+
+    if 0 != storage.deletes {
+        t.Fatalf("expected no delete for a session never stored, got %d", storage.deletes)
     }
 }

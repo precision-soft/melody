@@ -8,6 +8,7 @@ import (
     "regexp"
     "slices"
     "sort"
+    "strings"
     "sync"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -22,6 +23,17 @@ var auditTableNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 func validateAuditTableName(table string, field string) {
     if false == auditTableNamePattern.MatchString(table) {
         exception.Panic(exception.NewError("audit table name is not a valid identifier", map[string]any{"table": table, "field": field}, nil))
+    }
+}
+
+/* case-insensitive: an unquoted name folds on PostgreSQL and on MySQL with lower_case_table_names */
+func refuseTheTransactionTable(table string, transactionTable string, field string) {
+    if true == strings.EqualFold(table, transactionTable) {
+        exception.Panic(exception.NewError(
+            "audit table is the transaction table",
+            map[string]any{"table": table, "transactionTable": transactionTable, "field": field},
+            nil,
+        ))
     }
 }
 
@@ -72,6 +84,7 @@ func NewRegistry(config RegistryConfig) *Registry {
     }
 
     validateAuditTableName(transactionTable, "RegistryConfig.TransactionTable")
+    refuseTheTransactionTable(defaultTable, transactionTable, "RegistryConfig.DefaultTable")
 
     return &Registry{
         defaultTable:     defaultTable,
@@ -88,6 +101,7 @@ func NewRegistry(config RegistryConfig) *Registry {
 func (instance *Registry) Register(entity string, options EntityOptions) *Registry {
     if "" != options.Table {
         validateAuditTableName(options.Table, "EntityOptions.Table")
+        refuseTheTransactionTable(options.Table, instance.transactionTable, "EntityOptions.Table")
     }
 
     /* copied rather than aliased, as NewRegistry copies the global list: a caller appending to its own slice after Register would otherwise change what request goroutines read under the read lock */

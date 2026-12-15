@@ -268,6 +268,16 @@ func TestAnsibleCronRenderPrefersTheHeartbeatCommandOverThePath(t *testing.T) {
     }
 }
 
+func TestAnsibleCronRenderRefusesAHeartbeatCommandNamingNoProgram(t *testing.T) {
+    _, err := ansibleSampleTemplate().Render(
+        []melodycron.Entry{ansibleSampleEntry(nil)},
+        melodycron.RenderOptions{HeartbeatUser: "www-data", HeartbeatCommand: []string{"  ", "--ping"}},
+    )
+    if false == errors.Is(err, melodycron.ErrHeartbeatCommandEmpty) {
+        t.Fatalf("expected a heartbeat command naming no program refused, got %v", err)
+    }
+}
+
 func TestAnsibleCronRenderRejectsPercentInTheHeartbeatPath(t *testing.T) {
     _, err := ansibleSampleTemplate().Render(
         []melodycron.Entry{ansibleSampleEntry(nil)},

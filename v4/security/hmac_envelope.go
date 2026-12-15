@@ -92,8 +92,10 @@ func decodeHmacHeaderValue(
     supportedFormatVersions := config.SupportedFormatVersionsFromRuntime(runtimeInstance)
     logger := logging.LoggerFromRuntime(runtimeInstance)
 
+    /* the header is read before any key vouches for it, so its legacy warning waits for the signature: a caller holding no key cannot keep the signal firing */
     var header hmacEnvelopeHeader
-    if unmarshalErr := legacyv3.Decode(legacyv3.PayloadKindHmacEnvelopeHeader, headerBytes, &header, supportedFormatVersions, logger); nil != unmarshalErr {
+    warnHeaderRead, unmarshalErr := legacyv3.DecodeDeferringWarning(legacyv3.PayloadKindHmacEnvelopeHeader, headerBytes, &header, supportedFormatVersions)
+    if nil != unmarshalErr {
         return hmacEnvelope{}, "", exception.NewError("internal-auth header is not valid json", nil, unmarshalErr)
     }
 
@@ -149,6 +151,8 @@ func decodeHmacHeaderValue(
     if false == hmac.Equal(signature, expectedSignature) {
         return hmacEnvelope{}, "", exception.NewError("internal-auth signature mismatch", nil, nil)
     }
+
+    warnHeaderRead(logger)
 
     payloadBytes, payloadErr := base64.RawURLEncoding.DecodeString(parts[1])
     if nil != payloadErr {

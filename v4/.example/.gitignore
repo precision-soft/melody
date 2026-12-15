@@ -9,6 +9,10 @@
 /melody_melody_static_embedded
 /melody-example-e2e
 
+# the static range probe .dev/e2e/stack-v4.sh writes and removes; a run killed inside the section leaves it
+/public/assets/e2e-range-probe.txt
+/public/assets/e2e-range-probe.txt.gz
+
 # everything below is PRODUCED by `cd assets && npm ci && npm run build`, which is the one step a
 # fresh clone needs before the application works in a browser. <root>/.assets is the single source of
 # the icons and they live nowhere else in the tree; assets/sync-icons.mjs copies them here, and the

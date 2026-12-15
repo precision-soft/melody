@@ -4,8 +4,8 @@ import (
     "context"
     "database/sql"
     "errors"
+    "fmt"
     "math"
-    "os"
     "reflect"
     "strings"
     "testing"
@@ -15,52 +15,12 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/messagebus"
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
 )
 
 /* a table of this suite's own, so the third major's suite, which owns DefaultTableName in the same database, can run beside it */
 const outboxTestTableName = "melody_outbox_v4_test"
-
-func outboxTestStoreWith(t *testing.T, config StoreConfig) *Store {
-    t.Helper()
-
-    if "" == config.TableName {
-        config.TableName = outboxTestTableName
-    }
-
-    dsn := os.Getenv("POSTGRES_DSN")
-    if "" == dsn {
-        t.Skip("POSTGRES_DSN not set; skipping outbox store integration test")
-    }
-
-    sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
-    t.Cleanup(func() {
-        sqldb.Close()
-    })
-
-    database := bun.NewDB(sqldb, pgdialect.New())
-
-    store := NewStore(database, &stringCodec{}, config)
-
-    ctx := context.Background()
-
-    /* a table an earlier build of this suite left may lack this major's columns */
-    if _, dropErr := database.NewDropTable().ModelTableExpr(bareTableExpression, bun.Ident(store.TableName())).IfExists().Exec(ctx); nil != dropErr {
-        t.Fatalf("drop table: %v", dropErr)
-    }
-
-    if schemaErr := store.EnsureSchema(outboxTestRuntime(ctx)); nil != schemaErr {
-        t.Fatalf("ensure schema: %v", schemaErr)
-    }
-
-    if _, deleteErr := database.NewDelete().Model((*Message)(nil)).ModelTableExpr(aliasedTableExpression, bun.Ident(store.TableName())).Where("1 = 1").Exec(ctx); nil != deleteErr {
-        t.Fatalf("clear table: %v", deleteErr)
-    }
-
-    return store
-}
 
 func TestStore_ClaimMarksInFlightAndHidesFromNextClaim(t *testing.T) {
     store := outboxTestStore(t)
@@ -1234,14 +1194,6 @@ func TestStore_EnsureSchemaLeavesAnExistingTableAsItIs(t *testing.T) {
     }
 }
 
-type foreignDialect struct {
-    *pgdialect.Dialect
-}
-
-func (instance foreignDialect) Name() dialect.Name {
-    return dialect.SQLite
-}
-
 func TestNewStore_RefusesADialectOtherThanMysqlAndPostgresqlNamingIt(t *testing.T) {
     sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN("postgres://nobody:nothing@127.0.0.1:1/nowhere?sslmode=disable")))
     t.Cleanup(func() {
@@ -1273,6 +1225,10 @@ func TestStore_EnsureSchema_ExecutesExactlyTheSchemaStatements(t *testing.T) {
         }
 
         statements, _ := store.SchemaStatements()
+        if "pgsql" == dialectName {
+            statements = append([]string{fmt.Sprintf("SELECT pg_advisory_xact_lock(%d)", schemaAdvisoryLockKey("melody_outbox"))}, statements...)
+        }
+
         if executed := connector.executed(); false == reflect.DeepEqual(statements, executed) {
             t.Fatalf("%s: expected exactly the schema statements executed\n%v\ngot\n%v", dialectName, statements, executed)
         }

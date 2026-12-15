@@ -158,6 +158,7 @@ func TestExampleKeys_CredentialsAndOutboundUrlsAreSecret(t *testing.T) {
     secretParameterList := []string{
         parameterMysqlPassword,
         parameterPgsqlPassword,
+        parameterRedisPassword,
         parameterS3SecretKey,
         parameterAmqpDsn,
         parameterMetricsToken,

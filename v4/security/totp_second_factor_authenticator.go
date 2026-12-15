@@ -1,6 +1,7 @@
 package security
 
 import (
+    "strings"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -24,6 +25,9 @@ const DefaultTotpRecoveryHeaderName = "X-2FA-Recovery-Code"
 
 /* TotpSecondFactorAuthenticatorConfig tunes the primary authenticator composed with a TOTP second factor; see .documentation/package/SECURITY.md. */
 type TotpSecondFactorAuthenticatorConfig struct {
+    /* Name is the realm the failed-attempt counters are kept under, the firewall's name by convention, so two authenticators over one store never count, reset or lock each other's users; required. */
+    Name string
+
     /* CodeHeaderName overrides the header the TOTP code is read from; defaults to DefaultTotpCodeHeaderName. */
     CodeHeaderName string
 
@@ -99,6 +103,17 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
         exception.Panic(exception.FromError(clockErr))
     }
 
+    name := strings.TrimSpace(config.Name)
+    if "" == name || true == strings.Contains(name, "\x00") {
+        exception.Panic(
+            exception.NewError(
+                "totp second factor authenticator requires TotpSecondFactorAuthenticatorConfig.Name, the realm its failed-attempt counters are kept under, without a NUL byte; name it after its firewall",
+                exceptioncontract.Context{"field": "TotpSecondFactorAuthenticatorConfig.Name"},
+                nil,
+            ),
+        )
+    }
+
     totpOptions := config.Totp
     totpOptions.Clock = clockInstance
 
@@ -146,6 +161,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
     }
 
     return &TotpSecondFactorAuthenticator{
+        name:               name,
         primary:            primary,
         enrollments:        enrollments,
         codeHeaderName:     codeHeaderName,
@@ -160,6 +176,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
 }
 
 type TotpSecondFactorAuthenticator struct {
+    name               string
     primary            securitycontract.Authenticator
     enrollments        securitycontract.TwoFactorEnrollmentStore
     codeHeaderName     string
@@ -239,7 +256,7 @@ func (instance *TotpSecondFactorAuthenticator) ResetFailedAttempts(runtimeInstan
         return nil
     }
 
-    return instance.failedAttemptStore.Reset(runtimeInstance, failedAttemptKey(userIdentifier))
+    return instance.failedAttemptStore.Reset(runtimeInstance, failedAttemptKey(instance.name, userIdentifier))
 }
 
 func (instance *TotpSecondFactorAuthenticator) verifyPresentedFactor(
@@ -289,7 +306,7 @@ func (instance *TotpSecondFactorAuthenticator) countPresentedFactor(
 
     count, incrementErr := instance.failedAttemptStore.Increment(
         runtimeInstance,
-        failedAttemptKey(token.UserIdentifier()),
+        failedAttemptKey(instance.name, token.UserIdentifier()),
         bound.Of(instance.lockoutWindow),
     )
     if nil != incrementErr {
@@ -309,7 +326,7 @@ func (instance *TotpSecondFactorAuthenticator) forgetFailedAttempts(runtimeInsta
         return
     }
 
-    resetErr := instance.failedAttemptStore.Reset(runtimeInstance, failedAttemptKey(userIdentifier))
+    resetErr := instance.failedAttemptStore.Reset(runtimeInstance, failedAttemptKey(instance.name, userIdentifier))
     if nil == resetErr {
         return
     }
@@ -322,8 +339,8 @@ func (instance *TotpSecondFactorAuthenticator) forgetFailedAttempts(runtimeInsta
     }
 }
 
-func failedAttemptKey(userIdentifier string) string {
-    return "2fa:" + userIdentifier
+func failedAttemptKey(name string, userIdentifier string) string {
+    return "2fa:" + name + "\x00" + userIdentifier
 }
 
 /* lockoutRetryAfter rounds the remainder up to a whole second, and answers the whole window when the store could not say */

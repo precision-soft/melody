@@ -12,20 +12,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-func pgSqlTableResponses(sealed string, standardConformingStrings string, notesType string) []scriptedSqlResponse {
-    return []scriptedSqlResponse{
-        {fragment: "pg_inherits", columns: []string{"nspname", "relkind", "exists"}, rows: [][]driver.Value{{"public", "r", false}}},
-        {fragment: "is_nullable", columns: []string{"column_name", "is_nullable"}, rows: [][]driver.Value{{"id", "NO"}, {"notes", "YES"}, {"email", "YES"}}},
-        {fragment: "pg_index", columns: []string{"relname", "attname", "unique", "indisprimary"}, rows: [][]driver.Value{{"accounts_pkey", "id", true, true}}},
-        {fragment: "standard_conforming_strings", columns: []string{"current_setting"}, rows: [][]driver.Value{{standardConformingStrings}}},
-        {fragment: "column_name, data_type", columns: []string{"column_name", "data_type"}, rows: [][]driver.Value{{"id", "bigint"}, {"notes", notesType}, {"email", "bytea"}}},
-        {fragment: "character_maximum_length", columns: []string{"data_type", "character_maximum_length", "character_octet_length"}, rows: [][]driver.Value{{"bytea", nil, nil}}},
-        {fragment: "MAX(OCTET_LENGTH(", columns: []string{"longest"}, rows: [][]driver.Value{{int64(5)}}},
-        {fragment: " > ", columns: []string{"id", "notes", "email"}},
-        {fragment: "ORDER BY", columns: []string{"id", "notes", "email"}, rows: [][]driver.Value{{int64(1), "alpha", "alpha@example.com"}, {int64(2), sealed, nil}}},
-    }
-}
-
 const pgSqlIndexPartsStatement = `SELECT index_class.relname, attribute.attname, index_entry.indisunique AND index_entry.indpred IS NULL AND index_entry.indisvalid, index_entry.indisprimary FROM pg_catalog.pg_index index_entry JOIN pg_catalog.pg_class index_class ON index_class.oid = index_entry.indexrelid CROSS JOIN LATERAL unnest(index_entry.indkey::int2[]) WITH ORDINALITY AS index_key(attribute_number, position) LEFT JOIN pg_catalog.pg_attribute attribute ON attribute.attrelid = index_entry.indrelid AND attribute.attnum = index_key.attribute_number AND 0 < index_key.attribute_number WHERE index_entry.indrelid = to_regclass($1) AND index_key.position <= index_entry.indnkeyatts ORDER BY index_class.relname, index_key.position ["public"."accounts"]`
 
 var pgSqlGoldenStatements = map[string][]string{
@@ -364,22 +350,6 @@ func (instance *stateServerError) SQLState() string {
 
 func (instance *stateServerError) Error() string {
     return instance.message
-}
-
-func TestPgSqlMigrationDialect_ReadsAByteaColumnAsUnboundedAndAnyOtherAsNotACharacterColumn(t *testing.T) {
-    migrator, stub := newScriptedMigrator(t, nil)
-    onPgSql(migrator)
-    stub.responses = pgSqlGoldenResponses("")
-
-    width, widthErr := migrator.columnWidth(context.Background(), "accounts", "notes")
-    if nil != widthErr || width < 1<<30 {
-        t.Fatalf("expected bytea unbounded, got %d %v", width, widthErr)
-    }
-
-    stub.responses = []scriptedSqlResponse{{fragment: "character_maximum_length", columns: []string{"data_type", "character_maximum_length", "character_octet_length"}, rows: [][]driver.Value{{"character varying", int64(255), int64(1020)}}}}
-    if _, widthErr := migrator.columnWidth(context.Background(), "accounts", "notes"); nil == widthErr || false == strings.Contains(widthErr.Error(), "not a character column") {
-        t.Fatalf("expected a character varying column refused, got %v", widthErr)
-    }
 }
 
 func TestPgSqlSession_RefusesAQueryUnderAnEndedContext(t *testing.T) {

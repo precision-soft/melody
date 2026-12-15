@@ -11,6 +11,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
@@ -132,7 +133,7 @@ func describeRecoveredValue(value any) (text string) {
         text = fmt.Sprintf("a value of type %T whose rendering panicked", value)
     }()
 
-    return renderTextValue(value)
+    return textvalue.Render(value)
 }
 
 /* newRecoveredPanicError wraps a panic payload that carries no usable error with the stack of the panic still in flight, the one moment the origin of a runtime panic can be captured. */

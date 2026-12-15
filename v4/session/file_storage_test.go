@@ -1279,7 +1279,7 @@ func TestFileStorage_TouchShortenAndAdmit_KeepTheirWriteWhenTheFlushFailsAfterTh
 
     requirePersisted("seeding save", storage.Save(sessionRuntime(), "touched", map[string]any{"v": "kept"}, bound.Of(time.Minute)))
 
-    wrote, touchErr := storage.Touch(sessionRuntime(), "touched", bound.Of(time.Hour), 0)
+    wrote, touchErr := storage.Touch(sessionRuntime(), "touched", bound.Of(time.Hour), 0, sessioncontract.TouchOptions{})
     requirePersisted("touch", touchErr)
 
     if false == wrote || storage.sessionById["touched"].ExpiresAt < time.Now().Add(30*time.Minute).UnixNano() {
@@ -2414,7 +2414,7 @@ func TestFileStorage_Touch_RestoresTheExpiryWhenTheFlushFails(t *testing.T) {
     frozenClock.Advance(40 * time.Minute)
     previousExpiresAt := storage.sessionById["first"].ExpiresAt
 
-    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute); nil == touchErr || true == touched {
+    if touched, touchErr := storage.Touch(sessionRuntime(), "first", bound.Of(time.Hour), 10*time.Minute, sessioncontract.TouchOptions{}); nil == touchErr || true == touched {
         t.Fatalf("expected the failed flush reported, got %t %v", touched, touchErr)
     }
 

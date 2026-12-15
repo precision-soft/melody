@@ -338,3 +338,13 @@ func TestEscapeControlCharacters_KeepsTheBidirectionalAndZeroWidthRunes(t *testi
         }
     }
 }
+
+func TestEscapeJsonDiagnosticText_EscapesTheInvisibleRunesOfARecordHoldingAnInvalidByte(t *testing.T) {
+    document := []byte("{\"raw\":\"\xff\",\"message\":\"a​b‮c⁦d\"}")
+
+    escaped := string(EscapeJsonDiagnosticText(document))
+
+    if "{\"raw\":\"\xff\",\"message\":\"a\\u200bb\\u202ec\\u2066d\"}" != escaped {
+        t.Fatalf("expected every invisible rune escaped and the invalid byte left in place, got %q", escaped)
+    }
+}

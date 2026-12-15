@@ -112,5 +112,5 @@ type bootDeclarationsSealer interface {
 }
 
 type bootTeardownIdentitiesSealer interface {
-    SealBootTeardownIdentities(onLateCollaborator func(holderServiceName string, collaboratorServiceName string))
+    SealBootTeardownIdentities(onLateCollaborator func(closingServiceName string, holderServiceName string, collaboratorServiceName string))
 }

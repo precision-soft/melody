@@ -2341,3 +2341,20 @@ func TestLoginDoor_TheLimiterKeysTheClientTheKernelsTrustedProxyAttests(t *testi
         })
     }
 }
+
+func TestAnswerFirewallDoor_BothAnswersVaryOnAccept(t *testing.T) {
+    for name, accept := range map[string]string{"html": "text/html", "api": "application/json"} {
+        httpRequest := httptest.NewRequest(nethttp.MethodPost, "http://example.com/login", nil)
+        httpRequest.Header.Set("Accept", accept)
+        request := http.NewRequest(httpRequest, nil, http.RequestConfig{})
+        requestEvent := http.NewKernelRequestEvent(testRuntime(), request)
+
+        answerFirewallDoor(requestEvent, nil, "/", func() (httpcontract.Response, error) {
+            return http.EmptyResponse(nethttp.StatusNoContent), nil
+        })
+
+        if nil == requestEvent.Response() || "Accept" != requestEvent.Response().Headers().Get("Vary") {
+            t.Fatalf("%s: expected the door's answer to carry Vary: Accept, got %v", name, requestEvent.Response())
+        }
+    }
+}

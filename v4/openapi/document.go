@@ -6,7 +6,7 @@ type Document struct {
     Servers               []Server               `json:"servers,omitempty"`
     Paths                 map[string]PathItem    `json:"paths"`
     Components            *Components            `json:"components,omitempty"`
-    Security              []map[string][]string  `json:"security,omitempty"`
+    Security              []SecurityRequirement  `json:"security,omitempty"`
     Tags                  []Tag                  `json:"tags,omitempty"`
     ExternalDocumentation *ExternalDocumentation `json:"externalDocs,omitempty"`
 }

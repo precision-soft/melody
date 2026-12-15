@@ -66,7 +66,7 @@ func TestPlatformCheck_ReleasesAfterACancelledRequest(t *testing.T) {
     runtimeInstance, cancelRequest := newPlatformCheckRuntime(t, locker)
     locker.cancelRequest = cancelRequest
 
-    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/platform/check", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("platform-check-test", time.Now())})
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodPost, "/platform/check", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("platform-check-test", time.Now())})
     _, _ = PlatformCheckHandler()(runtimeInstance, httptest.NewRecorder(), request)
 
     if nil == runtimeInstance.Context().Err() {
@@ -114,7 +114,7 @@ func newPlatformCheckRuntime(t *testing.T, locker melodylockcontract.Locker) (me
 func servePlatformCheck(t *testing.T, runtimeInstance melodycontainercontract.Runtime) *melodyhttp.Response {
     t.Helper()
 
-    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/platform/check", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("platform-check-test", time.Now())})
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodPost, "/platform/check", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("platform-check-test", time.Now())})
 
     response, handlerErr := PlatformCheckHandler()(runtimeInstance, httptest.NewRecorder(), request)
     if nil != handlerErr {

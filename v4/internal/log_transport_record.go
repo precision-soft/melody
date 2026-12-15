@@ -12,12 +12,12 @@ func ForgetLogTransportBuilt() {
     logTransportRecord.forget()
 }
 
-/* LogTransportsBuilt answers how many mailer log transports this process built: one count for the process, not per application, so a transport another application or a dropped probe built counts too */
+/* LogTransportsBuilt answers how many mailer log transports this process built: one count for the process; an application reads its own share through its claim */
 func LogTransportsBuilt() int64 {
     return logTransportRecord.count()
 }
 
-/* ArmLogTransportBuiltAfterBoot installs the hook a transport built after the boot calls, replacing the one armed before; the answer disarms it, unless another was armed since */
-func ArmLogTransportBuiltAfterBoot(hook func()) func() {
-    return logTransportRecord.armAfterBoot(hook)
+/* ClaimLogTransportsBuilt registers an application's share of the kind; owns answers whether the recording goroutine runs one of its container's providers */
+func ClaimLogTransportsBuilt(owns func() bool) *BuiltValueClaim {
+    return logTransportRecord.claim(owns)
 }

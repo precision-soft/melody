@@ -57,6 +57,48 @@ func TestHttpClientBuildsUrlAndAddsQuery(t *testing.T) {
     }
 }
 
+func TestHttpClient_ANilPositionalBodySendsNoBodyAndNoContentType(t *testing.T) {
+    type received struct {
+        contentType   string
+        contentLength int64
+        body          string
+    }
+    receivedRequests := make(chan received, 8)
+
+    server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        body, _ := io.ReadAll(request.Body)
+        receivedRequests <- received{contentType: request.Header.Get("Content-Type"), contentLength: request.ContentLength, body: string(body)}
+        writer.WriteHeader(204)
+    }))
+    defer server.Close()
+
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL})
+
+    for door, send := range map[string]func() error{
+        "Post":  func() error { _, err := client.Post(testRuntime(), "/", nil, RequestOptions{}); return err },
+        "Put":   func() error { _, err := client.Put(testRuntime(), "/", nil, RequestOptions{}); return err },
+        "Patch": func() error { _, err := client.Patch(testRuntime(), "/", nil, RequestOptions{}); return err },
+    } {
+        if sendErr := send(); nil != sendErr {
+            t.Fatalf("%s: %v", door, sendErr)
+        }
+
+        request := <-receivedRequests
+        if "" != request.contentType || 0 != request.contentLength || "" != request.body {
+            t.Fatalf("%s: expected no body and no content type, got %+v", door, request)
+        }
+    }
+
+    var typedNil []string
+    if _, postErr := client.Post(testRuntime(), "/", typedNil, RequestOptions{}); nil != postErr {
+        t.Fatalf("post typed nil: %v", postErr)
+    }
+
+    if request := <-receivedRequests; "application/json" != request.contentType || "null" != request.body {
+        t.Fatalf("expected a typed nil sent as json null, got %+v", request)
+    }
+}
+
 func TestHttpClientAddsBearerAuthorization(t *testing.T) {
     server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
         if "Bearer token" != request.Header.Get("Authorization") {

@@ -51,3 +51,37 @@ func TestHealthHandler_ReportsTheVersionItWasBuiltWith(t *testing.T) {
         t.Fatalf("expected status ok and the stamped version, got %s", bodyBytes)
     }
 }
+
+func TestHealthHandler_AnswersTheTimeInUtcWhateverTheClocksZone(t *testing.T) {
+    bucharest := time.FixedZone("EET", 2*60*60)
+
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    t.Cleanup(func() { _ = containerInstance.CloseWithContext(context.Background()) })
+    melodycontainer.MustRegister(containerInstance, melodyclock.ServiceClock, func(resolver melodycontainercontract.Resolver) (melodyclockcontract.Clock, error) {
+        return melodyclock.NewFrozenClock(time.Date(2026, time.December, 14, 18, 30, 0, 0, bucharest)), nil
+    }, melodycontainer.RegisterOptions{})
+    runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
+
+    request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/health", nil), runtimeInstance, melodyhttp.RequestConfig{RequestContext: melodyhttp.NewRequestContext("health-utc-test", time.Now())})
+
+    response, handlerErr := HealthHandler("test")(runtimeInstance, httptest.NewRecorder(), request)
+    if nil != handlerErr {
+        t.Fatalf("health: %v", handlerErr)
+    }
+
+    bodyBytes, readErr := io.ReadAll(response.BodyReader())
+    if nil != readErr {
+        t.Fatalf("read the body: %v", readErr)
+    }
+
+    document := struct {
+        Payload HealthPayload `json:"payload"`
+    }{}
+    if decodeErr := json.Unmarshal(bodyBytes, &document); nil != decodeErr {
+        t.Fatalf("the body is not json (%v): %s", decodeErr, bodyBytes)
+    }
+
+    if "2026-12-14T16:30:00Z" != document.Payload.Time {
+        t.Fatalf("expected the time in UTC as every other response formats it, got %q", document.Payload.Time)
+    }
+}

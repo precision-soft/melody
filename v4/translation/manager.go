@@ -99,7 +99,7 @@ type Manager struct {
 }
 
 func (instance *Manager) Translate(messageId string, options translationcontract.TranslateOptions) (string, error) {
-    pattern, resolvedLocale, found := instance.lookup(messageId, options.Domain, options.Locale)
+    pattern, resolvedLocale, validated, found := instance.lookup(messageId, options.Domain, options.Locale)
     if false == found {
         return messageId, exception.NewError(
             "translation message not found",
@@ -108,8 +108,8 @@ func (instance *Manager) Translate(messageId string, options translationcontract
         )
     }
 
-    /* a catalog of the application's own may hold a pattern the renderer cannot render whole, so it is judged before it is rendered */
-    if true == strings.ContainsRune(pattern, '{') {
+    /* a catalog of the application's own may hold a pattern the renderer cannot render whole, so it is judged before it is rendered; a MapCatalog judged it at Add */
+    if false == validated && true == strings.ContainsRune(pattern, '{') {
         if defect := findPatternDefect([]rune(pattern), 0); nil != defect {
             return "", exception.NewError(
                 "translation message pattern is malformed",
@@ -123,11 +123,12 @@ func (instance *Manager) Translate(messageId string, options translationcontract
 }
 
 func (instance *Manager) HasMessage(messageId string, options translationcontract.TranslateOptions) bool {
-    _, _, found := instance.lookup(messageId, options.Domain, options.Locale)
+    _, _, _, found := instance.lookup(messageId, options.Domain, options.Locale)
     return found
 }
 
-func (instance *Manager) lookup(messageId string, domain string, locale string) (string, string, bool) {
+/* lookup also answers whether the answering catalog is a MapCatalog, whose Add refused every malformed pattern */
+func (instance *Manager) lookup(messageId string, domain string, locale string) (string, string, bool, bool) {
     /* the empty domain resolves here, the door every catalog is asked through, since the contract does not oblige an application's catalog to coerce it */
     domain = domainOrDefault(domain)
 
@@ -135,12 +136,14 @@ func (instance *Manager) lookup(messageId string, domain string, locale string) 
         for _, catalog := range instance.catalogsByLocale[candidate] {
             message, found := catalog.Get(messageId, domain)
             if true == found {
-                return message, candidate, true
+                _, validated := catalog.(*MapCatalog)
+
+                return message, candidate, validated, true
             }
         }
     }
 
-    return "", "", false
+    return "", "", false, false
 }
 
 func (instance *Manager) localeChain(locale string) []string {

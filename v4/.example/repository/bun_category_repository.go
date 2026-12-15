@@ -63,7 +63,9 @@ func (instance *bunCategoryRepository) seedIfEmpty(runtimeInstance melodycontain
     })
 }
 
-func (instance *bunCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Category, error) {
+func (instance *bunCategoryRepository) All(runtimeInstance melodycontainercontract.Runtime) (_ []*entity.Category, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.All"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -90,7 +92,9 @@ func (instance *bunCategoryRepository) All(runtimeInstance melodycontainercontra
     return categories, nil
 }
 
-func (instance *bunCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Category, bool, error) {
+func (instance *bunCategoryRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (_ *entity.Category, _ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.FindById"); nil != refuseErr {
         return nil, false, refuseErr
     }
@@ -130,7 +134,9 @@ func (instance *bunCategoryRepository) findRowById(runtimeInstance melodycontain
     return row, true, nil
 }
 
-func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) error {
+func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.Create"); nil != refuseErr {
         return refuseErr
     }
@@ -180,7 +186,9 @@ func (instance *bunCategoryRepository) Create(runtimeInstance melodycontainercon
     )
 }
 
-func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (bool, error) {
+func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercontract.Runtime, category *entity.Category) (_ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
@@ -228,7 +236,9 @@ func (instance *bunCategoryRepository) Update(runtimeInstance melodycontainercon
     return found, nil
 }
 
-func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (bool, error) {
+func (instance *bunCategoryRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (_ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunCategoryRepository.DeleteById"); nil != refuseErr {
         return false, refuseErr
     }

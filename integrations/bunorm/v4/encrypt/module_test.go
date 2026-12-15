@@ -2,7 +2,6 @@ package encrypt
 
 import (
     "context"
-    "database/sql/driver"
     "errors"
     "fmt"
     "reflect"
@@ -20,31 +19,7 @@ import (
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/uptrace/bun"
-    "github.com/uptrace/bun/dialect"
-    "github.com/uptrace/bun/schema"
 )
-
-type fakeConnector struct{}
-
-func (instance fakeConnector) Connect(context.Context) (driver.Conn, error) {
-    return nil, errors.New("fake connector never connects")
-}
-
-func (instance fakeConnector) Driver() driver.Driver {
-    return fakeDriver{}
-}
-
-type moduleRegistrar struct {
-    containercontract.Container
-}
-
-func (instance moduleRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options containercontract.RegisterOptions) {
-    instance.MustRegister(serviceName, provider, options)
-}
 
 func TestModule_RefusesAConfigWithNoCipherAndNoContexts(t *testing.T) {
     preserveRegistries(t)
@@ -78,14 +53,6 @@ func TestModule_RefusesADatabaseWithoutACipher(t *testing.T) {
             NewModule(config).RegisterCliCommands(newFakeKernel())
         })
     }
-}
-
-type foreignDialect struct {
-    schema.Dialect
-}
-
-func (instance foreignDialect) Name() dialect.Name {
-    return dialect.SQLite
 }
 
 func TestModule_StillRefusesADialectThatIsNeither(t *testing.T) {
@@ -168,6 +135,28 @@ func TestModule_RefusesARepeatedContextName(t *testing.T) {
             },
         }).RegisterServices(newModuleRegistrar())
     })
+}
+
+func TestModule_RefusesAContextNameOutsideTheCommandNameGrammar(t *testing.T) {
+    for _, name := range []string{"pay ment", "pay:ment", "Payment", "1payment", "pay\x1bment", "-payment"} {
+        t.Run(name, func(t *testing.T) {
+            preserveRegistries(t)
+
+            defer func() {
+                recoveredErr, isError := recover().(error)
+                if false == isError || false == strings.Contains(recoveredErr.Error(), "encrypt module context name is not a lower-case ascii letter") {
+                    t.Fatalf("expected the context name %q refused, got %v", name, recoveredErr)
+                }
+
+                context := exception.FromError(recoveredErr).Context()
+                if "CommandContextConfig.Name" != context["field"] || 0 != context["index"] {
+                    t.Fatalf("expected the refusal to name the field and the index, got %v", context)
+                }
+            }()
+
+            NewModule(ModuleConfig{Contexts: []CommandContextConfig{{Name: name, Cipher: NewFakeCipher()}}}).RegisterServices(newModuleRegistrar())
+        })
+    }
 }
 
 func TestModule_ACipherWithoutADatabaseInstallsTheCipherAndRegistersNoCommand(t *testing.T) {
@@ -255,13 +244,13 @@ func TestModule_ASecondRegistrationReplacesTheWholeCipherAndBindingTables(t *tes
     first := NewFakeCipher()
     NewModule(ModuleConfig{
         Cipher:       first,
-        Contexts:     []CommandContextConfig{{Name: "test:crm", Cipher: NewFakeCipher()}},
+        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: NewFakeCipher()}},
         SealBindings: []SealBindingConfig{{Reference: crmIbanBinding{}}, {Reference: defaultSecretBinding{}}},
     }).RegisterServices(newModuleRegistrar())
 
     crmCipher := NewFakeCipher()
     NewModule(ModuleConfig{
-        Contexts:     []CommandContextConfig{{Name: "test:crm", Cipher: crmCipher}},
+        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: crmCipher}},
         SealBindings: []SealBindingConfig{{Reference: crmEmailBinding{}}},
     }).RegisterServices(newModuleRegistrar())
 
@@ -269,7 +258,7 @@ func TestModule_ASecondRegistrationReplacesTheWholeCipherAndBindingTables(t *tes
         t.Fatalf("expected the earlier registration's default cipher gone")
     }
 
-    if resolved, resolveErr := cipherByName("test:crm"); nil != resolveErr || crmCipher != resolved {
+    if resolved, resolveErr := cipherByName("test-crm"); nil != resolveErr || crmCipher != resolved {
         t.Fatalf("expected the later registration's compartment: %v %v", resolved, resolveErr)
     }
 
@@ -650,7 +639,7 @@ type labelBinding struct {
 }
 
 func (instance labelBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance labelBinding) SealBinding() string {
@@ -680,7 +669,7 @@ func (instance emptyNameBinding) SealBinding() string {
 type badLabelBinding struct{}
 
 func (instance badLabelBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance badLabelBinding) SealBinding() string {
@@ -690,7 +679,7 @@ func (instance badLabelBinding) SealBinding() string {
 type secondCompartmentIbanBinding struct{}
 
 func (instance secondCompartmentIbanBinding) CipherName() string {
-    return "test:crm2"
+    return "test-crm2"
 }
 
 func (instance secondCompartmentIbanBinding) SealBinding() string {
@@ -700,7 +689,7 @@ func (instance secondCompartmentIbanBinding) SealBinding() string {
 type sameLabelBinding struct{}
 
 func (instance sameLabelBinding) CipherName() string {
-    return "test:crm"
+    return "test-crm"
 }
 
 func (instance sameLabelBinding) SealBinding() string {
@@ -715,7 +704,7 @@ func withDefaultCipher(config ModuleConfig) ModuleConfig {
 
 func newBindingModuleConfig(bindings ...SealBindingConfig) ModuleConfig {
     return ModuleConfig{
-        Contexts:     []CommandContextConfig{{Name: "test:crm", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}))}},
+        Contexts:     []CommandContextConfig{{Name: "test-crm", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm-v1", Keys: map[string][]byte{"crm-v1": newKey(11)}}))}},
         SealBindings: bindings,
     }
 }
@@ -739,7 +728,7 @@ func TestModule_RefusesASealBindingItCannotHold(t *testing.T) {
     }
 
     oneCipherTwoNames := newBindingModuleConfig(valid, SealBindingConfig{Reference: secondCompartmentIbanBinding{}})
-    oneCipherTwoNames.Contexts = append(oneCipherTwoNames.Contexts, CommandContextConfig{Name: "test:crm2", Cipher: oneCipherTwoNames.Contexts[0].Cipher})
+    oneCipherTwoNames.Contexts = append(oneCipherTwoNames.Contexts, CommandContextConfig{Name: "test-crm2", Cipher: oneCipherTwoNames.Contexts[0].Cipher})
     cases["the label twice over one cipher under two names"] = oneCipherTwoNames
 
     wrapped := newBindingModuleConfig(valid)
@@ -789,13 +778,13 @@ func TestModule_RefusesASealBindingItCannotHold(t *testing.T) {
 func TestModule_InstallsNothingWhenASealBindingIsRefused(t *testing.T) {
     preserveRegistries(t)
     previous := NewFakeCipher()
-    installCipher(t, "test:crm", previous)
+    installCipher(t, "test-crm", previous)
 
     recoverRefusalContext(t, func() {
         NewModule(newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}}, SealBindingConfig{Reference: badLabelBinding{}})).RegisterServices(newModuleRegistrar())
     })
 
-    if resolved, _ := cipherByName("test:crm"); previous != resolved {
+    if resolved, _ := cipherByName("test-crm"); previous != resolved {
         t.Fatalf("expected the cipher table left as it was")
     }
 
@@ -806,7 +795,7 @@ func TestModule_InstallsNothingWhenASealBindingIsRefused(t *testing.T) {
 
 func TestModule_ALaterRegistrationReplacesABinding(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, "test:crm", NewFakeCipher())
+    installCipher(t, "test-crm", NewFakeCipher())
     installSealBinding(t, crmIbanBinding{}, false)
 
     NewModule(newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}})).RegisterServices(newModuleRegistrar())
@@ -818,7 +807,7 @@ func TestModule_ALaterRegistrationReplacesABinding(t *testing.T) {
 
 func TestSealBindingConfig_UnboundAdmittedIsTheDoorOfTheRefusal(t *testing.T) {
     preserveRegistries(t)
-    installCipher(t, "test:crm", NewFakeCipher())
+    installCipher(t, "test-crm", NewFakeCipher())
 
     NewModule(newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}, UnboundAdmitted: true})).RegisterServices(newModuleRegistrar())
 
@@ -844,10 +833,10 @@ func TestSealBindingLabelPattern_AdmitsOneSpellingPerColumn(t *testing.T) {
 func TestModule_AdmitsOneLabelUnderTwoCiphers(t *testing.T) {
     preserveRegistries(t)
     config := newBindingModuleConfig(SealBindingConfig{Reference: crmIbanBinding{}}, SealBindingConfig{Reference: secondCompartmentIbanBinding{}})
-    config.Contexts = append(config.Contexts, CommandContextConfig{Name: "test:crm2", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm2-v1", Keys: map[string][]byte{"crm2-v1": newKey(13)}}))})
+    config.Contexts = append(config.Contexts, CommandContextConfig{Name: "test-crm2", Cipher: NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "crm2-v1", Keys: map[string][]byte{"crm2-v1": newKey(13)}}))})
 
-    installCipher(t, "test:crm", NewFakeCipher())
-    installCipher(t, "test:crm2", NewFakeCipher())
+    installCipher(t, "test-crm", NewFakeCipher())
+    installCipher(t, "test-crm2", NewFakeCipher())
     installSealBinding(t, crmIbanBinding{}, false)
     installSealBinding(t, secondCompartmentIbanBinding{}, false)
 
@@ -861,7 +850,7 @@ func TestModule_HandsEachCommandTheBindingsOfItsCompartment(t *testing.T) {
         Database: database,
         Cipher:   NewFakeCipher(),
         Contexts: []CommandContextConfig{
-            {Name: "test:crm", Database: database, Cipher: NewFakeCipher()},
+            {Name: "test-crm", Database: database, Cipher: NewFakeCipher()},
         },
         SealBindings: []SealBindingConfig{
             {Reference: defaultSecretBinding{}},
@@ -885,11 +874,11 @@ func TestModule_HandsEachCommandTheBindingsOfItsCompartment(t *testing.T) {
         t.Fatalf("expected the default command handed the default cipher's binding alone, got %v", labelsByCommand)
     }
 
-    if "[customer.email customer.iban]" != fmt.Sprint(labelsByCommand["melody:encrypt:database:test:crm"]) {
+    if "[customer.email customer.iban]" != fmt.Sprint(labelsByCommand["melody:encrypt:database:test-crm"]) {
         t.Fatalf("expected the crm command handed its own bindings, got %v", labelsByCommand)
     }
 
-    if false != labelsByCommandUnboundAdmitted(module, "melody:encrypt:database:test:crm", "customer.iban") || true != labelsByCommandUnboundAdmitted(module, "melody:encrypt:database:test:crm", "customer.email") {
+    if false != labelsByCommandUnboundAdmitted(module, "melody:encrypt:database:test-crm", "customer.iban") || true != labelsByCommandUnboundAdmitted(module, "melody:encrypt:database:test-crm", "customer.email") {
         t.Fatal("expected the crm command to carry each declaration's door as declared")
     }
 }

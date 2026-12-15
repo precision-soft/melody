@@ -107,15 +107,23 @@ func (instance *ParameterBag) All() map[string]any {
     return copied
 }
 
-/* copyStoredParameterValue is the copy depth Get and All share. */
+/* a typed-nil slice or map stays nil, so the accessors read it as absent */
 func copyStoredParameterValue(value any) any {
     switch typedValue := value.(type) {
     case []string:
+        if nil == typedValue {
+            return typedValue
+        }
+
         copiedSlice := make([]string, len(typedValue))
         copy(copiedSlice, typedValue)
 
         return copiedSlice
     case map[string]string:
+        if nil == typedValue {
+            return typedValue
+        }
+
         copiedMap := make(map[string]string, len(typedValue))
         for mapKey, mapValue := range typedValue {
             copiedMap[mapKey] = mapValue

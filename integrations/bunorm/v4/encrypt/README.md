@@ -89,7 +89,7 @@ provider.ActiveKeyIds()          // ["v2", "v1"] — current first
 cipher.Encrypt(value, encrypt.EncryptOptions{KeyId: "v2"})
 ```
 
-Bulk re-encrypt a table after rotating keys with the `melody:encrypt:database` command (see below). A `KeyProvider` of your own carries two more obligations the compiler cannot see: every id `CurrentKeyId` or `ActiveKeyIds` answers stays resolvable through `Key` for as long as it is answered, since the cipher reads the id and then the key, so an id retired between the two fails a write that should have succeeded; and every id matches the key id grammar `^[A-Za-z0-9_.-]{1,32}$`, since the id is written into the stored value in front of a `:` separator and a seal refuses one that would corrupt the wire format.
+Bulk re-encrypt a table after rotating keys with the `melody:encrypt:database` command (see below). A `KeyProvider` of your own carries two more obligations the compiler cannot see: every id `CurrentKeyId` or `ActiveKeyIds` answers stays resolvable through `Key` for as long as it is answered, since the cipher reads the id and then the key, so an id retired between the two fails a write that should have succeeded; and every id matches the key id grammar `^[A-Za-z0-9_.-]{1,32}$`, since the id is written into the stored value in front of a `:` separator and a seal refuses one that would corrupt the wire format. Every key `Key` answers is 32 bytes, the cipher being AES-256-GCM: a key of another length is refused at the seal or the open that asks for it, with `ErrEncryptionKeyLengthInvalid` naming `KeyProvider.Key` and the key id, never sealed under AES-128 or AES-192.
 
 ## Multiple key compartments (multi-context binaries)
 
@@ -274,7 +274,7 @@ A config the module cannot wire **panics** at registration, naming the field ([`
 - a `Database` (or `DatabaseFactory`) with no `Cipher` — `encrypt module database needs a cipher`, judged first;
 - both `Database` and `DatabaseFactory` set — `encrypt module received both a database and a database factory - set exactly one`;
 - a prebuilt `Database`, the module's or a context's, of neither the MySQL nor the PostgreSQL dialect — `encrypt module database requires a mysql or pgsql dialect`; a factory's database is judged at the first command run;
-- a context with an empty or repeated `Name`, with no `Cipher`, or with both a `Database` and a `DatabaseFactory`, each naming the context's index.
+- a context with an empty or repeated `Name`, a `Name` that is not a lower-case ASCII letter followed by lower-case ASCII letters, digits, `_` or `-` (the grammar of the migrate contexts, since it ends the command name `melody:encrypt:database:<Name>`), with no `Cipher`, or with both a `Database` and a `DatabaseFactory`, each naming the context's index.
 - a cipher whose `Unwrap` chain cycles or runs past eight links — `encrypt cipher chain unwraps back to a cipher already in the chain` / `encrypt cipher chain unwraps past the maximum depth` (see "Decorating a cipher").
 
 ## Decorating a cipher

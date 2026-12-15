@@ -10,9 +10,6 @@ import (
 
 var errFailingProvider = errors.New("the provider failed")
 
-type plainService struct {
-}
-
 func TestAllImplementing_CollectsOnlyTheServicesSatisfyingTheInterface(t *testing.T) {
     serviceContainer := newCollectionContainer(t)
 

@@ -19,7 +19,7 @@ var logDirectoryChown = func(directory string, descriptor int, userId int, group
     return errors.New("cron: handing a directory to a user needs unix ownership")
 }
 
-func logDirectoryStatus(descriptor int) (int, int, uint32, error) {
+var logDirectoryStatus = func(descriptor int) (int, int, uint32, error) {
     return 0, 0, 0, errors.New("cron: reading a directory's owner needs unix ownership")
 }
 

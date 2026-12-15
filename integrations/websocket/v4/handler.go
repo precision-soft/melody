@@ -9,6 +9,7 @@ import (
     "net/url"
     "path/filepath"
     "runtime/debug"
+    "strconv"
     "strings"
     "sync/atomic"
     "time"
@@ -141,6 +142,17 @@ func resolveStreamHandlerConfig(config StreamHandlerConfig) (resolvedStreamHandl
     closeHandshakeGrace, closeHandshakeGraceErr := bound.Resolve(config.CloseHandshakeGrace, closeHandshakeGraceRule)
     if nil != closeHandshakeGraceErr {
         return resolvedStreamHandlerConfig{}, closeHandshakeGraceErr
+    }
+
+    /* a malformed glob would let every cross-origin handshake through the library's Accept */
+    for index, pattern := range config.OriginPatterns {
+        if _, matchErr := filepath.Match(strings.ToLower(pattern), ""); nil != matchErr {
+            return resolvedStreamHandlerConfig{}, exception.NewError(
+                "the websocket origin pattern is malformed",
+                exceptioncontract.Context{"field": "StreamHandlerConfig.OriginPatterns[" + strconv.Itoa(index) + "]", "pattern": pattern},
+                matchErr,
+            )
+        }
     }
 
     resolvedReadLimit := int64(readLimit.Value)

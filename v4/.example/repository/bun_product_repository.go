@@ -35,7 +35,7 @@ type productRow struct {
     UpdatedAt   time.Time `bun:"updated_at,notnull,type:datetime(6)"`
 }
 
-/* productDetailRow is the product's row without its picture key: an update of the details writes every column of its model, so the picture a concurrent ReplacePicture stored is left to ReplacePicture */
+/* without the picture key, so a details update leaves the picture a concurrent ReplacePicture stored */
 type productDetailRow struct {
     bun.BaseModel `bun:"table:melody_example_v4_product,alias:product"`
 
@@ -145,7 +145,9 @@ func (instance *bunProductRepository) seedIfEmpty(runtimeInstance melodycontaine
     })
 }
 
-func (instance *bunProductRepository) All(runtimeInstance melodycontainercontract.Runtime) ([]*entity.Product, error) {
+func (instance *bunProductRepository) All(runtimeInstance melodycontainercontract.Runtime) (_ []*entity.Product, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.All"); nil != refuseErr {
         return nil, refuseErr
     }
@@ -172,7 +174,9 @@ func (instance *bunProductRepository) All(runtimeInstance melodycontainercontrac
     return products, nil
 }
 
-func (instance *bunProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (int, error) {
+func (instance *bunProductRepository) Count(runtimeInstance melodycontainercontract.Runtime) (_ int, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Count"); nil != refuseErr {
         return 0, refuseErr
     }
@@ -183,7 +187,9 @@ func (instance *bunProductRepository) Count(runtimeInstance melodycontainercontr
     return executor.NewSelect().Model((*productRow)(nil)).Count(ctx)
 }
 
-func (instance *bunProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (*entity.Product, bool, error) {
+func (instance *bunProductRepository) FindById(runtimeInstance melodycontainercontract.Runtime, id string) (_ *entity.Product, _ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.FindById"); nil != refuseErr {
         return nil, false, refuseErr
     }
@@ -223,7 +229,9 @@ func (instance *bunProductRepository) findRowById(runtimeInstance melodycontaine
     return row, true, nil
 }
 
-func (instance *bunProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) error {
+func (instance *bunProductRepository) Create(runtimeInstance melodycontainercontract.Runtime, product *entity.Product) (resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Create"); nil != refuseErr {
         return refuseErr
     }
@@ -284,7 +292,9 @@ func (instance *bunProductRepository) Create(runtimeInstance melodycontainercont
     )
 }
 
-func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (bool, error) {
+func (instance *bunProductRepository) Update(runtimeInstance melodycontainercontract.Runtime, product *entity.Product, expectedVersion int64) (_ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.Update"); nil != refuseErr {
         return false, refuseErr
     }
@@ -301,7 +311,6 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
 
     found := false
 
-    /* the version is read under the row's lock and written in the same transaction, so of two saves naming one version the second is refused */
     txErr := melodybunorm.RunInTransaction(auditRuntime(runtimeInstance), instance.database, melodybunorm.TransactionOptions{}, func(transactionRuntime melodycontainercontract.Runtime) error {
         ctx := transactionRuntime.Context()
         tx := melodybunorm.Executor(transactionRuntime, instance.database)
@@ -322,7 +331,6 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
             return ErrProductVersionConflict
         }
 
-        /* the picture is ReplacePicture's to write; the row's key, read under the lock, is answered with the update, as the in-memory repository answers it */
         picture := &productRow{Id: id}
         if pictureErr := tx.NewSelect().Model(picture).Column("picture_key").WherePK().Scan(ctx); nil != pictureErr {
             return pictureErr
@@ -361,7 +369,9 @@ func (instance *bunProductRepository) Update(runtimeInstance melodycontainercont
     return found, nil
 }
 
-func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (string, bool, error) {
+func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainercontract.Runtime, id string) (_ string, _ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.DeleteById"); nil != refuseErr {
         return "", false, refuseErr
     }
@@ -428,7 +438,9 @@ func (instance *bunProductRepository) DeleteById(runtimeInstance melodycontainer
     return pictureKey, deleted, nil
 }
 
-func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (PictureReplacement, bool, error) {
+func (instance *bunProductRepository) ReplacePicture(runtimeInstance melodycontainercontract.Runtime, id string, createdAt time.Time, pictureKey string) (_ PictureReplacement, _ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.ReplacePicture"); nil != refuseErr {
         return PictureReplacement{}, false, errors.Join(ErrPictureKeyNotRecorded, refuseErr)
     }
@@ -504,7 +516,9 @@ func pictureRecordPrecededTheCommit(unitEntered bool, unitFailed bool, txErr err
     return true == errors.Is(txErr, sql.ErrTxDone) || true == errors.Is(txErr, context.Canceled) || true == errors.Is(txErr, context.DeadlineExceeded)
 }
 
-func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (bool, error) {
+func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainercontract.Runtime, currencyId string) (_ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.PricedIn"); nil != refuseErr {
         return false, refuseErr
     }
@@ -519,7 +533,9 @@ func (instance *bunProductRepository) PricedIn(runtimeInstance melodycontainerco
         Exists(ctx)
 }
 
-func (instance *bunProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (bool, error) {
+func (instance *bunProductRepository) CategorizedIn(runtimeInstance melodycontainercontract.Runtime, categoryId string) (_ bool, resultErr error) {
+    defer markCatalogOutageOf(&resultErr)
+
     if refuseErr := melodycontainercontract.RefuseNilRuntime(runtimeInstance, "repository.bunProductRepository.CategorizedIn"); nil != refuseErr {
         return false, refuseErr
     }
@@ -534,7 +550,6 @@ func (instance *bunProductRepository) CategorizedIn(runtimeInstance melodycontai
         Exists(ctx)
 }
 
-/* the product table's foreign keys hold the references against a concurrent write */
 func (instance *bunProductRepository) HoldingReferences(action func() error) error {
     return action()
 }

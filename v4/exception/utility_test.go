@@ -4,6 +4,7 @@ import (
     "errors"
     "fmt"
     "math"
+    "runtime/debug"
     "strings"
     "testing"
     "time"
@@ -1561,18 +1562,6 @@ func TestChainIs_AnswersWhatErrorsIsAnswers(t *testing.T) {
     }
 }
 
-type cyclicChainError struct {
-    next error
-}
-
-func (instance *cyclicChainError) Error() string {
-    return "cyclic link"
-}
-
-func (instance *cyclicChainError) Unwrap() error {
-    return instance.next
-}
-
 type cyclicContextChainError struct {
     cyclicChainError
 }
@@ -1646,5 +1635,21 @@ func (instance renderDoublyPanickingError) Error() string {
 func TestRenderErrorText_AnErrorWhosePanicValueAlsoPanicsIsNamedByItsType(t *testing.T) {
     if text := renderErrorText(renderDoublyPanickingError{}); false == strings.Contains(text, "whose rendering panicked") {
         t.Fatalf("expected the panic value named by its type, got %q", text)
+    }
+}
+
+func TestDescribeRecoveredValue_RendersASliceThatHoldsItselfWithTheCycleMarker(t *testing.T) {
+    previous := debug.SetMaxStack(64 << 20)
+    defer debug.SetMaxStack(previous)
+
+    cyclic := []any{"first", nil}
+    cyclic[1] = cyclic
+
+    if text := describeRecoveredValue(cyclic); "[first <cycle>]" != text {
+        t.Fatalf("expected the cycle rendered as the marker, got %q", text)
+    }
+
+    if text := (&unwrapPanicked{recoveredValue: cyclic}).Error(); false == strings.HasSuffix(text, "[first <cycle>]") {
+        t.Fatalf("expected the panicked unwrap's value rendered with the marker, got %q", text)
     }
 }

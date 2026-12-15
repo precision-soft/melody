@@ -53,11 +53,9 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewExactRule(metricsPath, melodyaccesscontrol.RuleConfig{
             Attributes: []string{instance.metricsAccessAttribute()},
         }),
-        /* the document lists every path, the internal and admin ones among them */
         melodyaccesscontrol.NewExactRule(route.OpenApiPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleAdmin},
         }),
-        /* not public: each call holds the distributed lock and spends the bucket's request budget */
         melodyaccesscontrol.NewSegmentPrefixRule(route.PlatformCheckPattern, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
@@ -108,7 +106,6 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         melodyaccesscontrol.NewSegmentPrefixRule(route.CurrenciesPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleUser},
         }),
-        /* each reading carries the product count, which the catalogue shows from the editor up */
         melodyaccesscontrol.NewSegmentPrefixRule(route.ReportsPrefix, melodyaccesscontrol.RuleConfig{
             Attributes: []string{entity.RoleEditor},
         }),
@@ -201,7 +198,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
     instance.registerMetricsFirewall(builder)
 
     builder.AddFirewall(
-        "main",
+        mainFirewallName,
         melodysecurity.NewPathPrefixMatcher("/"),
         melodysecurity.NewResolverTokenSource(security.SessionTokenResolver(sessionUserLookup), melodysecurity.ResolverTokenSourceConfig{}),
         melodysecurityconfig.FirewallConfig{
@@ -231,6 +228,8 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
         },
     )
 }
+
+const mainFirewallName = "main"
 
 var _ melodyapplication.SecurityModule = (*Module)(nil)
 

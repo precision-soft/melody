@@ -129,6 +129,10 @@ func (instance *LessThan) Max() int {
 }
 
 func (instance *LessThan) WithParameters(parameters map[string]string) (validationcontract.Constraint, error) {
+    if refusal := refuseUnreadParameters(ConstraintLessThan, parameters, []string{"value"}); nil != refusal {
+        return nil, refusal
+    }
+
     valueString, exists := parameters["value"]
     if false == exists {
         return nil, exception.NewError(

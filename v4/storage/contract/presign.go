@@ -1,7 +1,7 @@
 package contract
 
 import (
-    "net/http"
+    nethttp "net/http"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -33,8 +33,8 @@ func ResolvePresignExpiry(expiry bound.Duration) (time.Duration, error) {
 func ResolvePresignMethod(method string) (string, error) {
     switch method {
     case "":
-        return http.MethodGet, nil
-    case http.MethodGet, http.MethodPut:
+        return nethttp.MethodGet, nil
+    case nethttp.MethodGet, nethttp.MethodPut:
         return method, nil
     }
 

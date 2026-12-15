@@ -64,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `relay.go`: a first row the transport could not take, whose probe the transport refused on a verdict, is charged as its message's failure even when the probe's own `Reschedule` or `MarkDead` write failed, where it was handed back uncharged as an outage, counting an outage pass and writing the `transportUnavailable` record of an outage the probe had already disproved.
+- `store_schema.go`, `store.go`: `EnsureSchema` on PostgreSQL runs the schema statements in one transaction holding an advisory lock named after the table, so replicas booting together on a database without the table all succeed, where `CREATE TABLE IF NOT EXISTS` raced on `pg_type` and the losers failed (or warned under `StoreBootFailure`); a creation that took no lock and won is read back from `pg_indexes` and accepted, as before.
 - `relay.go`: an outage resolution whose write meets `ErrClaimLost`, the row re-claimed by another relay, is no failure of the run and the batch goes on, where `RunOnce` dereferenced the nil failure it answered and panicked.
 - `relay.go`: an outage resolution whose first row's write meets `ErrClaimLost` behind a probe the transport refused on a verdict holds the rows past the probe on the probe's own failure, where it went on to send them ahead of the failed probe row.
 - `relay.go`: an outage resolution hands the probe row back uncharged even when the first row's hand-back write failed, where the probe was neither written nor released and stayed in flight for the whole `VisibilityTimeout` with its delivery attempt kept.

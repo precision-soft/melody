@@ -575,15 +575,15 @@ func (instance *Relay) resolveUnavailable(runtimeInstance containercontract.Runt
             return charged, 1, true, errors.Join(probeErr, chargeErr)
         }
 
-        if nil == probeErr && nil != probeResult && nil == probeResult.unavailable && false == probeResult.noVerdict {
-            /* a probe refused on a verdict means the transport answers: the first failure is its message's too */
+        /* a probe refused on a verdict means the transport answers, its own write failing or not: the first failure is its message's too */
+        if nil != probeResult && nil == probeResult.unavailable && false == probeResult.noVerdict {
             _, charged, chargeErr := instance.chargeFailedSend(runtimeInstance, unavailable.pending, unavailable.sendErr, unavailable.storedError, false)
             if nil == charged {
                 /* the first row went to another relay, and the probe's own refusal still holds the rows behind it */
                 charged = probeResult
             }
 
-            return charged, 1, false, chargeErr
+            return charged, 1, false, errors.Join(probeErr, chargeErr)
         }
 
         if nil != probeErr {

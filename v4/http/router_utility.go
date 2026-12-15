@@ -432,7 +432,6 @@ func writeResponse(
         _, sessionModified, sessionCleared := session.Snapshot(sessionInstance)
 
         if true == sessionCleared {
-            /* a session the cookie did not name has no entry to remove and no copy to bury */
             deleteAnsweredUnavailable := false
 
             if true == requestNamesSession(request, sessionCookiePolicy, sessionInstance.Id()) {
@@ -462,8 +461,33 @@ func writeResponse(
                         }
                     }
                 }
-            } else if true == session.HoldsReservedPlace(sessionInstance) {
-                releaseReservedPlace()
+            } else if false == session.StoresNothing(sessionInstance) {
+                /* the manager decides: an id this request stored or reserved a place for is removed, one never stored is left alone */
+                persistenceRuntime, err := openPersistenceRuntime()
+                if nil == err {
+                    err = sessionManager.SaveSession(persistenceRuntime, sessionInstance)
+                }
+
+                if nil != err {
+                    sessionPersistFailed = true
+
+                    var unavailable bool
+                    err, unavailable = classifySessionPersistenceFailure(persistenceRuntime, err)
+                    persistErr = err
+
+                    logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelError, "could not remove a cleared session the request did not name", err, sessionInstance.Id(), request)
+
+                    /* the client's cookie names another id, so the expired cookie goes out with the failure answer */
+                    if false == responseIsDiscarded {
+                        closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+
+                        if true == unavailable {
+                            response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
+                        } else {
+                            response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
+                        }
+                    }
+                }
             }
 
             if false == deleteAnsweredUnavailable {

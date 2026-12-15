@@ -15,14 +15,6 @@ import (
     "github.com/precision-soft/melody/v4/exception"
 )
 
-type stubEnvironmentSource struct {
-    values map[string]string
-}
-
-func (instance *stubEnvironmentSource) Load(ctx context.Context) (map[string]string, error) {
-    return instance.values, nil
-}
-
 func newDeclaringConfiguration(t *testing.T, values map[string]string, defaults KeyDefaults) *melodyconfig.Configuration {
     t.Helper()
 
@@ -223,7 +215,6 @@ func TestEnvironmentKeys_TheGeneratorRunsOverTheDeclaredKeys(t *testing.T) {
         }
     }
 }
-
 
 func TestEnvironmentKeys_NoKeyRetiresASpelling(t *testing.T) {
     for _, key := range environmentKeys(KeyDefaults{}) {

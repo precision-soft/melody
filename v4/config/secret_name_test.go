@@ -626,3 +626,28 @@ func TestConfiguration_ARuntimeSecretRefusedAfterBootLeavesNoMarkOnTheNameRegist
         t.Fatalf("expected the name registered again in clear")
     }
 }
+
+func TestConfiguration_AParameterReadingTheFrameworkSecretIsMarkedWithThePatternsOff(t *testing.T) {
+    for _, patterns := range [][]string{{}, {"*_UNRELATED"}} {
+        configuration := newSecretNameConfiguration(t, map[string]string{"MELODY_SECRET": strings.Repeat("s", 32)}, nil, patterns)
+        configuration.RegisterRuntime("app.signature_seed", "seed %env(MELODY_SECRET)%")
+        mustResolve(t, configuration)
+
+        if false == configuration.MustGet("app.signature_seed").IsSecret() {
+            t.Fatalf("patterns %v: expected a parameter reading the framework secret marked by the key's own flag", patterns)
+        }
+    }
+}
+
+func TestConfiguration_AnOverriddenFrameworkSecretStaysMarkedWithThePatternsOff(t *testing.T) {
+    configuration := newSecretNameConfigurationFrom(t, map[string]string{"MELODY_SECRET": strings.Repeat("s", 32)}, ConfigurationConfig{
+        SecretNamePatterns: []string{},
+        ParameterOverrides: map[string]string{KernelSecret: strings.Repeat("o", 32)},
+    })
+    configuration.RegisterRuntime("app.secret_reader", "%kernel.secret%")
+    mustResolve(t, configuration)
+
+    if false == configuration.MustGet(KernelSecret).IsSecret() || false == configuration.MustGet("app.secret_reader").IsSecret() {
+        t.Fatalf("expected an overridden kernel.secret and its reader marked by the framework table's flag")
+    }
+}

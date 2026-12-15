@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `server_sent_event_backplane.go`: `ServerSentEventBackplaneConfig.DialTimeout` bounds one dial of a `FromDialer` source and its handshake, 30s when left out, at least 1ms, unlimited refused, by ending the context handed to the dialer: a dial past it is answered `amqp sse backplane dial timed out` naming the field under `bound`, a failure the dialer answers as it ends too, a connection answered as it ends is taken, and one answered later is closed off the caller under `CloseTimeout`; a dialer of the application's own honouring only its context, facing a broker that accepts the connection and never answers the handshake, held the pending dial until the backplane closed, every publish refused after its call timeout.
 - `transport.go`, `channel_open_gate.go`: `ErrChannelOpenPending`, in the chain of a channel open of the transport or the server-sent event backplane refused at once while an earlier open on the same connection is still unanswered.
 - `transport.go`: `TransportConfig.DialTimeout`, 30s when left out, at least 1ms, bounds a dial the transport runs on its own goroutine.
 - `dead_letter_replay.go`, `dead_letter_replay_command.go`, `module.go`: `Transport.ReplayDeadLetters(runtime, ReplayDeadLettersOptions{Limit, HoldLimit, MessageTypes, DryRun})` republishes the dead letters of `<queue>.dlq` to the transport's own queue through the default exchange and the confirmed publish path, the counters reset, the death headers, the user id and the expiration removed, each acknowledged after its confirm, a republish once begun finishing through a cancellation, the run bounded by the depth read at its start, `Limit` counting the replayed and `HoldLimit` (1000) the dead letters held unreplayed, each channel call bounded by `CallTimeout`, answering `ReplayDeadLettersResult{Replayed, Skipped, Remaining}`; a transport with `DeadLetterDisabled` is refused. The module registers `melody:amqp:dead-letter:replay <transport>` (`--limit`, `--hold-limit`, `--message-type`, `--dry-run`), its first command, the argument a service name or a name of
@@ -74,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `plaintext_dsn.go`: a dial under a configuration naming no kernel judges its dsn, where reading the ignored codes panicked.
 - `transport.go`: a subscribe whose context ends while `basic.consume` is unanswered is told by a marker on the call's answer, where it compared the answer with `context.Cause`, which panicked for a cause of a type that is not comparable, a slice-based error list for one.
 - `dead_letter_replay.go`: the dead-letter replay drops the `CC` and `BCC` headers, rabbitmq's sender-selected distribution, so a republish through the default exchange reaches this transport's queue alone, where a dead-lettered message carrying `CC` was also copied to every queue it named.
 - `transport.go`, `server_sent_event_backplane.go`, `connection_owner.go`: `CloseWithContext(nil)` closes as under a context without a deadline, where it panicked.

@@ -17,7 +17,7 @@ func InMemoryTotpReplayGuardsBuilt() int64 {
     return inMemoryTotpReplayGuardRecord.count()
 }
 
-/* ArmInMemoryTotpReplayGuardBuiltAfterBoot is ArmLogTransportBuiltAfterBoot for the TOTP replay guard */
-func ArmInMemoryTotpReplayGuardBuiltAfterBoot(hook func()) func() {
-    return inMemoryTotpReplayGuardRecord.armAfterBoot(hook)
+/* ClaimInMemoryTotpReplayGuardsBuilt registers an application's share of the kind; owns answers whether the recording goroutine runs one of its container's providers */
+func ClaimInMemoryTotpReplayGuardsBuilt(owns func() bool) *BuiltValueClaim {
+    return inMemoryTotpReplayGuardRecord.claim(owns)
 }

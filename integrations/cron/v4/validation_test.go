@@ -246,7 +246,7 @@ func TestValidateScheduleFields_TheRefusalCauseNamesTheFieldAndTheDialect(t *tes
 }
 
 func TestValidateApplicationNameRefusesAControlCharacter(t *testing.T) {
-    for _, applicationName := range []string{"app\n* * * * * root /usr/bin/touch /tmp/unexpected", "app\r", "app\tname", "app\x1b[31m", "app\u0085"} {
+    for _, applicationName := range []string{"app\n* * * * * root /usr/bin/touch /tmp/unexpected", "app\r", "app\tname", "app\x1b[31m", "app\u0085", "app\u2028# kind: Pod", "app\u2029"} {
         if validationErr := ValidateApplicationName(applicationName); false == errors.Is(validationErr, ErrInvalidApplicationName) {
             t.Fatalf("expected %q refused with ErrInvalidApplicationName, got %v", applicationName, validationErr)
         }

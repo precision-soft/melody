@@ -687,3 +687,30 @@ func TestRenderErrorResponse_TheEnvelopeIsStampedByTheKernelClock(t *testing.T) 
         t.Fatalf("expected the envelope stamped by the kernel clock, got %s", body)
     }
 }
+
+func TestRenderErrorResponse_EveryRepresentationVariesOnAccept(t *testing.T) {
+    runtimeInstance := newErrorRendererTestRuntime(
+        logging.NewNopLogger(),
+        map[string]serializercontract.Serializer{
+            "application/xml": &xmlTestSerializer{},
+        },
+    )
+
+    for name, testCase := range map[string]struct {
+        runtimeInstance containercontract.Runtime
+        accept          string
+    }{
+        "html":                  {runtimeInstance: runtimeInstance, accept: "text/html"},
+        "negotiated":            {runtimeInstance: runtimeInstance, accept: "application/xml"},
+        "json without manager":  {runtimeInstance: nil, accept: "application/json"},
+        "refusing every format": {runtimeInstance: runtimeInstance, accept: "application/xml;q=0"},
+    } {
+        request := testhelper.NewHttpTestRequestWithAccept(nethttp.MethodGet, "http://example.com/fail", testCase.accept)
+
+        response := renderErrorResponse(testCase.runtimeInstance, request, nethttp.StatusNotFound, "not found", nil)
+
+        if "Accept" != response.Headers().Get("Vary") {
+            t.Fatalf("%s: expected Vary: Accept, got %q", name, response.Headers().Values("Vary"))
+        }
+    }
+}

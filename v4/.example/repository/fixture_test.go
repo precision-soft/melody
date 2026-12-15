@@ -291,7 +291,6 @@ const poolOfOneDeadline = 3 * time.Second
 const poolOfOneActor = "probe-actor"
 
 func actorRuntimeWithDeadline(t *testing.T) melodycontainercontract.Runtime {
-    /* hashed before the deadline starts, so it measures the pool and not bcrypt under the race detector */
     seedPasswordHashList()
 
     ctx, cancel := context.WithTimeout(persistence.WithActor(context.Background(), poolOfOneActor), poolOfOneDeadline)
@@ -324,7 +323,6 @@ func assertAuditInsertsNameTheActor(t *testing.T, recorder *queryRecorder, expec
     }
 }
 
-/* insertHandleRecorder records, per INSERT, the bun handle it ran on: a statement on the pinned connection and one on its transaction reach the same driver session, so only the handle tells them apart */
 type insertHandleRecorder struct {
     mutex      sync.Mutex
     handleList []string
@@ -359,7 +357,6 @@ func (instance *insertHandleRecorder) handleOf(matcher func(query string) bool) 
     return ""
 }
 
-/* queryHandleType reads the handle bun keeps unexported on the query; a bun that renames the field answers "unreadable", which fails the pin rather than passing it */
 func queryHandleType(query bun.Query) string {
     if nil == query {
         return "unreadable"
@@ -448,7 +445,6 @@ func openLiveCatalogDatabase(t *testing.T) *bun.DB {
     return database
 }
 
-/* openLiveCappedDatabase opens a second handle on MYSQL_DSN capped at poolCap connections, beside the one holding the catalogue live test lock */
 func openLiveCappedDatabase(t *testing.T, poolCap int) *bun.DB {
     t.Helper()
 
@@ -462,7 +458,6 @@ func openLiveCappedDatabase(t *testing.T, poolCap int) *bun.DB {
     return bun.NewDB(sqlDatabase, mysqldialect.New())
 }
 
-/* catalogueLiveTestLockName is taken, under the same name, by the config package's test that empties the catalogue: go test runs the two packages as parallel processes on one database */
 const catalogueLiveTestLockName = "melody_example_v4.catalogue_live_test"
 
 func holdCatalogueLiveTestLock(t *testing.T, database *bun.DB) {
@@ -520,4 +515,35 @@ func assertAuditEntryRecords(t *testing.T, recorder *queryRecorder, fragmentList
     }
 
     t.Fatalf("expected an audit entry, got %q", recorder.recordedQueries())
+}
+
+func indexOfFirstQuery(queries []string, matcher func(query string) bool) int {
+    for index, query := range queries {
+        if true == matcher(query) {
+            return index
+        }
+    }
+
+    return -1
+}
+
+func countEqual(queries []string, statement string) int {
+    count := 0
+    for _, query := range queries {
+        if statement == query {
+            count++
+        }
+    }
+
+    return count
+}
+
+func indexOfEqual(queries []string, statement string) int {
+    for index, query := range queries {
+        if statement == query {
+            return index
+        }
+    }
+
+    return -1
 }

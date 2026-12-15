@@ -12,3 +12,5 @@ var ErrSealBound = errors.New("encrypted value is bound to a column and cannot b
 
 /* ErrUnboundValueRefused is the cause of a refusal of a seal without a binding, or a value without the marker, read by a column whose binding refuses unbound values. */
 var ErrUnboundValueRefused = errors.New("stored value is not bound to this column, which refuses unbound values")
+
+var ErrEncryptionKeyLengthInvalid = errors.New("encryption key must be 32 bytes for aes-256")

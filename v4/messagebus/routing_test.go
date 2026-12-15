@@ -83,3 +83,25 @@ func TestRouteType_RefusesANilRoutingByNameAndAdmitsAZeroOne(t *testing.T) {
         t.Fatalf("expected the zero routing to take the route, got %v", routing.build())
     }
 }
+
+func TestRouteType_RefusesASecondRouteOfOneTypeToAnotherTransport(t *testing.T) {
+    first := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
+    second := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)})
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[taskCreated](RouteType[taskCreated](NewRouting(), "async", first), "audit", second)
+    }, "messagebus route type is already routed to another transport")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[taskCreated](RouteType[taskCreated](NewRouting(), "async", first), "async", second)
+    }, "messagebus route type is already routed to another transport")
+
+    testhelper.AssertPanicsWithError(t, func() {
+        RouteType[taskCreated](RouteType[taskCreated](NewRouting(), "async", first), "audit", first)
+    }, "messagebus route type is already routed to another transport")
+
+    routing := RouteType[taskCreated](RouteType[taskCreated](NewRouting(), "async", first), "async", first)
+    if 1 != len(routing.build()) {
+        t.Fatalf("expected the same route repeated to stay one route, got %v", routing.build())
+    }
+}

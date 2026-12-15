@@ -254,14 +254,20 @@ func TestUpSchemaRefusesASealedVolumeMissingATableOrSealedUnderAnotherSchema(t *
     database, recorder := newFakeBunDatabase()
     recorder.queryHook = interruptedVolumeAnswering(catalogueSchemaFingerprint, schemaSetBuilt, schemaTableNameList[:len(schemaTableNameList)-1]...)
 
-    if upErr := upSchema(context.Background(), database); nil == upErr || false == strings.Contains(upErr.Error(), schemaResetCommand) {
+    missingTable := schemaTableNameList[len(schemaTableNameList)-1]
+    upErr := upSchema(context.Background(), database)
+    if nil == upErr || false == strings.Contains(upErr.Error(), schemaResetCommand) {
         t.Fatalf("expected a sealed volume missing a table refused with the reset, got %v", upErr)
+    }
+
+    if false == strings.Contains(upErr.Error(), "missing "+missingTable) || true == strings.Contains(upErr.Error(), "is not recorded") {
+        t.Fatalf("expected the refusal to say the set is recorded as built and to name the missing table %s, got %v", missingTable, upErr)
     }
 
     database, recorder = newFakeBunDatabase()
     recorder.queryHook = interruptedVolumeAnswering("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", schemaSetBuilt, schemaTableNameList...)
 
-    if upErr := upSchema(context.Background(), database); nil == upErr || false == strings.Contains(upErr.Error(), schemaResetCommand) {
+    if upErr = upSchema(context.Background(), database); nil == upErr || false == strings.Contains(upErr.Error(), schemaResetCommand) {
         t.Fatalf("expected a volume sealed under another schema refused with the reset, got %v", upErr)
     }
 

@@ -44,7 +44,7 @@ func NewCatalogReadingRepository(storage *persistence.ArchiveStorage) (CatalogRe
 
     migrateErr := migration.EnsureArchiveMigrated(storage.Context(), storage.Database())
     if nil != migrateErr {
-        return nil, migrateErr
+        return nil, MarkArchiveOutage(migrateErr)
     }
 
     return newBunCatalogReadingRepository(storage.Database()), nil

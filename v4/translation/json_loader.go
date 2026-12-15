@@ -144,7 +144,7 @@ func (instance *JsonDirectoryLoader) Load(ctx context.Context) ([]translationcon
         }
 
         for messageId, message := range messages {
-            catalog.Add(domain, messageId, message)
+            catalog.addValidated(domainOrDefault(domain), messageId, message)
         }
     }
 

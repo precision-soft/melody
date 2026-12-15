@@ -2,6 +2,8 @@ package http
 
 const (
     HeaderRequestId = "X-Request-Id"
+
+    HeaderAccept = "Accept"
 )
 
 /* the security headers the framework sends, in their canonical spelling */

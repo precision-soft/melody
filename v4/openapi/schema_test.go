@@ -3324,6 +3324,14 @@ var lockstepTags = []string{
     ",",
     "min(5)",
     "notEmpty(foo)",
+    "alpha(x=1)",
+    "numeric(x=1)",
+    "alphanumeric(x=1)",
+    "notEmpty(x=1)",
+    "alpha=x",
+    "numeric=1",
+    "alphanumeric=x",
+    "notEmpty=1",
     "nosuchrule",
 }
 
@@ -3898,7 +3906,7 @@ func TestBuildSchema_ATypeWithItsOwnCodecIsDescribedByTheCodecNotItsKind(t *test
 }
 
 func TestApplyValidation_ARegexOnlyRe2ReadsIsNamedNotEmitted(t *testing.T) {
-    for _, pattern := range []string{`(?i)^a$`, `^a\z`, `^[[:alpha:]]+$`, `^(?P<name>a)$`, `^\pL+$`, `^\x{41}$`, `\Aa`} {
+    for _, pattern := range []string{`(?i)^a$`, `^a\z`, `^[[:alpha:]]+$`, `^(?P<name>a)$`, `^\pL+$`, `^\x{41}$`, `\Aa`, `^a\sb$`, `^\S+$`, `^[^]a]$`, `^[]a]$`, `^[\s,]$`} {
         schema := &Schema{Type: "string"}
         applyValidation(schema, "regex(pattern="+pattern+")", nil)
 
@@ -3907,7 +3915,7 @@ func TestApplyValidation_ARegexOnlyRe2ReadsIsNamedNotEmitted(t *testing.T) {
         }
     }
 
-    for _, pattern := range []string{`^[a-z]+$`, `^(?:ab)+\d{2}\.\x41$`, `^\w\s\b$`} {
+    for _, pattern := range []string{`^[a-z]+$`, `^(?:ab)+\d{2}\.\x41$`, `^\w\b$`, `^[a[]$`, `^[a\]]$`, `^[^a\]]$`, `^[(?]a$`} {
         schema := &Schema{Type: "string"}
         applyValidation(schema, "regex(pattern="+pattern+")", nil)
 
@@ -3926,4 +3934,110 @@ func TestApplyValidation_ARuleTheMirrorDoesNotModelIsNamedOnAReference(t *testin
     if false == strings.Contains(schema.Description, "`customConstraint`") || 1 != len(schema.AllOf) || "#/components/schemas/Address" != schema.AllOf[0].Reference || "" != schema.Reference {
         t.Fatalf("expected the rule named beside the reference wrapped in allOf, got %+v", schema)
     }
+}
+
+var quotedLockstepFieldTypes = []reflect.Type{
+    reflect.TypeOf(false),
+    reflect.TypeOf((*bool)(nil)),
+    reflect.TypeOf(0),
+    reflect.TypeOf((*int)(nil)),
+    reflect.TypeOf(uint(0)),
+    reflect.TypeOf((*uint)(nil)),
+    reflect.TypeOf(float64(0)),
+    reflect.TypeOf((*float64)(nil)),
+}
+
+var quotedLockstepTags = []string{"", "greaterThan=0", "greaterThan=-1", "greaterThan=5", "lessThan=0", "lessThan=1", "lessThan=-5", "greaterThan=0,lessThan=1", "min=1"}
+
+var quotedLockstepTexts = []string{"null", "true", "false", "0", "1", "-1", "0.5", "5", "abc"}
+
+func quotedTextAccepted(validatorInstance *validation.Validator, structType reflect.Type, text string) bool {
+    encoded, _ := json.Marshal(map[string]string{"value": text})
+    decoded := reflect.New(structType)
+    if decodeErr := json.Unmarshal(encoded, decoded.Interface()); nil != decodeErr {
+        return false
+    }
+
+    return nil == validatorInstance.Validate(testValidationRuntime(), decoded.Elem().Interface(), validation.ValidateOptions{})
+}
+
+func TestLockstepQuotedScalarAdvertisesTheNullTokenAndTheEmptyValueSpaceAsTheValidatorReadsThem(t *testing.T) {
+    validatorInstance := validation.NewValidator(validation.ValidatorConfig{})
+
+    for _, tag := range quotedLockstepTags {
+        for _, fieldType := range quotedLockstepFieldTypes {
+            structTag := `json:"value,string"`
+            if "" != tag {
+                structTag = structTag + ` validate:"` + tag + `"`
+            }
+            structType := reflect.StructOf([]reflect.StructField{{Name: "Value", Type: fieldType, Tag: reflect.StructTag(structTag)}})
+
+            components := map[string]*Schema{}
+            schema := schemaFromType(structType, components, map[reflect.Type]string{})
+            property := schema.Properties["value"]
+            if nil == property {
+                t.Fatalf("tag %q on %v: no property for the field", tag, fieldType)
+            }
+
+            advertisesNull := schemaAccepts(property, components, reflect.ValueOf("null"))
+            if acceptsNull := quotedTextAccepted(validatorInstance, structType, "null"); advertisesNull != acceptsNull {
+                t.Errorf("tag %q on %v: the spec advertises the null token %v, the validator accepts it %v", tag, fieldType, advertisesNull, acceptsNull)
+            }
+
+            anyAccepted := false
+            anyAdvertised := false
+            for _, text := range quotedLockstepTexts {
+                accepted := quotedTextAccepted(validatorInstance, structType, text)
+                advertised := schemaAccepts(property, components, reflect.ValueOf(text))
+                anyAccepted = anyAccepted || accepted
+                anyAdvertised = anyAdvertised || advertised
+
+                floatKind := reflect.Float64 == fieldType.Kind() || (reflect.Ptr == fieldType.Kind() && reflect.Float64 == fieldType.Elem().Kind())
+                if true == accepted && false == advertised {
+                    t.Errorf("tag %q on %v: the validator accepts %q, the spec does not advertise it", tag, fieldType, text)
+                }
+
+                /* ParseFloat reads more than a pattern could carry, so a float's text is left to the decoder */
+                encoded, _ := json.Marshal(map[string]string{"value": text})
+                if true == advertised && false == floatKind && nil != json.Unmarshal(encoded, reflect.New(structType).Interface()) {
+                    t.Errorf("tag %q on %v: the spec advertises %q, the decoder refuses it", tag, fieldType, text)
+                }
+            }
+
+            if true == quotedWindowIsEmpty(tag, fieldType) && true == anyAdvertised && false == (advertisesNull && "null" == onlyAdvertised(property, components)) {
+                t.Errorf("tag %q on %v: the window holds no value, the spec advertises some (anyAccepted %v)", tag, fieldType, anyAccepted)
+            }
+        }
+    }
+}
+
+/* quotedWindowIsEmpty names the windows no integer of the kind falls in: none between 0 and 1 exclusive, no unsigned below a ceiling at or under zero */
+func quotedWindowIsEmpty(tag string, fieldType reflect.Type) bool {
+    kind := fieldType.Kind()
+    if reflect.Ptr == kind {
+        kind = fieldType.Elem().Kind()
+    }
+
+    switch kind {
+    case reflect.Int:
+        return "greaterThan=0,lessThan=1" == tag
+    case reflect.Uint:
+        return "greaterThan=0,lessThan=1" == tag || "lessThan=0" == tag || "lessThan=-5" == tag
+    }
+
+    return false
+}
+
+func onlyAdvertised(property *Schema, components map[string]*Schema) string {
+    advertised := ""
+    for _, text := range quotedLockstepTexts {
+        if true == schemaAccepts(property, components, reflect.ValueOf(text)) {
+            if "" != advertised {
+                return ""
+            }
+            advertised = text
+        }
+    }
+
+    return advertised
 }

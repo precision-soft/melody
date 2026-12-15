@@ -29,6 +29,10 @@ func TestDefaultAccessDeniedHandlerAnswersABrowserWithAnHtmlForbidden(t *testing
         t.Fatalf("expected an html body for a browser, got %q", response.Headers().Get("Content-Type"))
     }
 
+    if false == strings.Contains(response.Headers().Get("Vary"), "Accept") {
+        t.Fatalf("expected Vary: Accept, got %q", response.Headers().Get("Vary"))
+    }
+
     body, readErr := io.ReadAll(response.BodyReader())
     if nil != readErr {
         t.Fatalf("the body could not be read: %v", readErr)
@@ -78,5 +82,9 @@ func TestDefaultAccessDeniedHandlerAnswersAnApiClientWithAJsonForbidden(t *testi
 
     if "application/json; charset=utf-8" != response.Headers().Get("Content-Type") {
         t.Fatalf("expected a json body for an api client, got %q", response.Headers().Get("Content-Type"))
+    }
+
+    if false == strings.Contains(response.Headers().Get("Vary"), "Accept") {
+        t.Fatalf("expected Vary: Accept, got %q", response.Headers().Get("Vary"))
     }
 }

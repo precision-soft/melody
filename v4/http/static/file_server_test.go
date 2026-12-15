@@ -2947,8 +2947,8 @@ func TestFileServer_ServeReader_AMountWithoutATrailingSlashDoesNotMatchALongerSe
         t.Fatalf("expected a longer segment not to be absorbed by the mount")
     }
 
-    if false == recordedContains(logger.warningMessages, "static serve non canonical path") {
-        t.Fatalf("expected the mismatch to be recorded as non canonical, got %v", logger.warningMessages)
+    if 0 != len(logger.warningMessages) || false == recordedContains(logger.debugMessages, "static serve strip prefix mismatch") {
+        t.Fatalf("expected the longer segment recorded as a strip prefix mismatch at debug, got %v and %v", logger.debugMessages, logger.warningMessages)
     }
 }
 
@@ -4373,4 +4373,61 @@ func TestFileServer_AWholeBodyOverASourceThatMakesNoProgressAnswersErrNoProgress
     }
 
     _ = body.Close()
+}
+
+func TestFileServer_AStripPrefixClaimsOnlyWholeSegments(t *testing.T) {
+    logger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
+
+    server := &FileServer{
+        config: resolveFileServerConfig(newTestConfig(
+            ModeFilesystem,
+            "/does-not-matter",
+            "index.html",
+            "/static",
+            false,
+            0,
+            false,
+        )),
+        fileSystem: &refusingFileSystem{openErr: fs.ErrNotExist},
+    }
+
+    _, _, _, _, served := server.serveForStreaming(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/staticfiles/app.js"),
+        logger,
+    )
+
+    if true == served {
+        t.Fatal("expected a path merely sharing the prefix's bytes not to be served")
+    }
+
+    if 0 != len(logger.warningMessages) || 1 != len(logger.debugMessages) || "static serve strip prefix mismatch" != logger.debugMessages[0] {
+        t.Fatalf("expected the strip prefix mismatch at debug and no warning, got %v and %v", logger.debugMessages, logger.warningMessages)
+    }
+}
+
+type debugContextRecordingLogger struct {
+    loggingcontract.Logger
+    debugContexts []exceptioncontract.Context
+}
+
+func (instance *debugContextRecordingLogger) Debug(message string, context exceptioncontract.Context) {
+    instance.debugContexts = append(instance.debugContexts, context)
+}
+
+func TestFileServer_ANonRetrievalMethodIsRecordedBounded(t *testing.T) {
+    logger := &debugContextRecordingLogger{Logger: logging.NewNopLogger()}
+    method := strings.Repeat("M", 100000)
+
+    request := testhelper.NewHttpTestRequest(http.MethodPost, "http://example.com/app.css")
+    request.HttpRequest().Method = method
+
+    newRefusingFileServer(fs.ErrNotExist).serveForStreaming(request, logger)
+
+    if 1 != len(logger.debugContexts) {
+        t.Fatalf("expected one debug record, got %d", len(logger.debugContexts))
+    }
+
+    if recorded, _ := logger.debugContexts[0]["method"].(string); internal.BoundDiagnosticText(method) != recorded {
+        t.Fatalf("expected the method cut at %d bytes with its count, got %d bytes", internal.DiagnosticTextMaxLength, len(recorded))
+    }
 }

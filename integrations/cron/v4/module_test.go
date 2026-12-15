@@ -312,6 +312,15 @@ func TestModule_ANilTemplateIsRefusedNamingItsIndex(t *testing.T) {
     })
 }
 
+func TestModule_ATypedNilTemplateIsRefusedNamingItsIndex(t *testing.T) {
+    expectCronPanicNaming(t, "ModuleConfig.Templates[1]", func() {
+        NewModule(ModuleConfig{
+            Configuration: staticConfiguration(NewConfiguration()),
+            Templates:     []Template{&fakeTemplate{name: "json-cron"}, (*fakeTemplate)(nil)},
+        }).RegisterCliCommands(nil)
+    })
+}
+
 func TestModule_TemplatesWithoutAConfigurationAreRefused(t *testing.T) {
     expectCronPanicNaming(t, "ModuleConfig.Templates", func() {
         NewModule(ModuleConfig{Templates: []Template{&fakeTemplate{name: "json-cron"}}}).RegisterCliCommands(nil)

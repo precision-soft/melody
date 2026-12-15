@@ -32,16 +32,16 @@ var ignoredEnvironmentKeys = []string{
 func ignoredEnvironmentWarningOf() (applicationcontract.BootWarning, bool) {
     present := make([]string, 0)
     for _, key := range ignoredEnvironmentKeys {
-        if _, set := os.LookupEnv(key); true == set {
+        if true == environmentKeySet(key) {
             present = append(present, key)
         }
     }
 
-    if _, set := os.LookupEnv("OTEL_SERVICE_NAME"); true == set {
+    if true == environmentKeySet("OTEL_SERVICE_NAME") {
         present = append(present, "OTEL_SERVICE_NAME")
     }
 
-    if resourceAttributes, set := os.LookupEnv("OTEL_RESOURCE_ATTRIBUTES"); true == set && true == resourceAttributesNameTheService(resourceAttributes) {
+    if resourceAttributes := os.Getenv("OTEL_RESOURCE_ATTRIBUTES"); true == resourceAttributesNameTheService(resourceAttributes) {
         present = append(present, "OTEL_RESOURCE_ATTRIBUTES")
     }
 
@@ -54,6 +54,11 @@ func ignoredEnvironmentWarningOf() (applicationcontract.BootWarning, bool) {
         Message: ignoredEnvironmentWarningMessage,
         Context: loggingcontract.Context{"keys": present},
     }, true
+}
+
+/* environmentKeySet reads a key set empty or to spaces as unset, as the sdk does */
+func environmentKeySet(key string) bool {
+    return "" != strings.TrimSpace(os.Getenv(key))
 }
 
 /* resourceAttributesNameTheService answers whether an OTEL_RESOURCE_ATTRIBUTES list sets service.name or service.version, the two attributes the provider writes from Config over the environment's; its other attributes are kept */

@@ -85,9 +85,9 @@ func (instance *importAliasTable) alias(importPath string) string {
 
     candidate := sanitizeAlias(path.Base(importPath))
 
-    /* a directory may be named after a Go keyword, which the import clause cannot carry as an alias, so it takes the suffixed form */
+    /* a directory may be named after a Go keyword, or init, which the import clause cannot carry as an alias, so it takes the suffixed form */
     alias := candidate
-    for suffix := 2; true == instance.takenAlias[alias] || true == token.IsKeyword(alias); suffix = suffix + 1 {
+    for suffix := 2; true == instance.takenAlias[alias] || true == token.IsKeyword(alias) || "init" == alias; suffix = suffix + 1 {
         alias = candidate + strconv.Itoa(suffix)
     }
 

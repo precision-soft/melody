@@ -290,3 +290,16 @@ func TestStringAt_AValueOfAnotherTypeIsRefusedAsSuchNotAsAnIndexOutOfRange(t *te
         t.Fatalf("expected the type refused, got %v", readErr)
     }
 }
+
+func TestStringSlice_ATypedNilSliceReportsUnset(t *testing.T) {
+    parameterBag := NewParameterBag()
+    parameterBag.Set("tags", []string(nil))
+
+    if values, exists := StringSlice(parameterBag, "tags"); true == exists || nil != values {
+        t.Fatalf("expected a typed-nil slice reported unset, got %v, %v", values, exists)
+    }
+
+    if _, exists, _ := StringAt(parameterBag, "tags", 0); true == exists {
+        t.Fatalf("expected StringAt to report a typed-nil slice as unset")
+    }
+}

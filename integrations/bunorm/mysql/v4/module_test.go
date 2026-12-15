@@ -2,7 +2,6 @@ package mysql
 
 import (
     "reflect"
-    "context"
     "database/sql/driver"
     "errors"
     "testing"
@@ -15,16 +14,6 @@ import (
     melodylock "github.com/precision-soft/melody/v4/lock"
     "github.com/uptrace/bun"
 )
-
-type fakeConnector struct{}
-
-func (instance fakeConnector) Connect(context.Context) (driver.Conn, error) {
-    return nil, errors.New("fake connector never connects")
-}
-
-func (instance fakeConnector) Driver() driver.Driver {
-    return fakeDriver{}
-}
 
 type fakeDriver struct{}
 

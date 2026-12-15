@@ -25,7 +25,6 @@ import (
     melodysession "github.com/precision-soft/melody/v4/session"
 )
 
-/* openApiDocumentInfo is read at registration, after Configure stamped the build's version on the module */
 func (instance *Module) openApiDocumentInfo() melodyopenapi.Info {
     return melodyopenapi.Info{
         Title:   "Melody Example API",
@@ -54,14 +53,12 @@ const (
     OpenApiSecurityMetrics  = "metricsBearer"
 )
 
-/* MetricsRouteName names the exposition route the opentelemetry module registers for the example */
 const MetricsRouteName = "example.metrics"
 
 func openApiSuccess[Payload any](status int) melodyopenapi.ResponseDescription {
     return melodyopenapi.Response[presenter.ApiResponse[Payload]](status)
 }
 
-/* openApiRefusals describes each status under the refusal envelope, whose payload is null except where it names the factor to present next */
 func openApiRefusals(statuses ...int) []melodyopenapi.ResponseDescription {
     responses := make([]melodyopenapi.ResponseDescription, 0, len(statuses))
     for _, status := range statuses {
@@ -79,7 +76,6 @@ func openApiSessionRead() []melodyopenapi.SecurityRequirement {
     return []melodyopenapi.SecurityRequirement{{OpenApiSecuritySession: {}}}
 }
 
-/* a write on the main firewall presents the session and the csrf token together */
 func openApiSessionWrite() []melodyopenapi.SecurityRequirement {
     return []melodyopenapi.SecurityRequirement{{OpenApiSecuritySession: {}, OpenApiSecurityCsrf: {}}}
 }
@@ -139,7 +135,6 @@ func (instance *Module) describeOpenApiSecuritySchemes() {
     })
 }
 
-/* the descriptors bind the handler types themselves, so the document cannot drift from validation; every response is the envelope the presenter writes, except the token doors, which answer their body bare */
 func (instance *Module) buildOpenApi() {
     instance.openApiRegistry = melodyopenapi.NewRegistry()
 
@@ -175,7 +170,6 @@ func (instance *Module) describeOpenApiPlatform() {
         Responses:   openApiRefusals(openApiStatusUnauthorized, openApiStatusForbidden),
     })
 
-    /* public only while no scraper token is configured, which the boot names as a warning */
     var metricsSecurity []melodyopenapi.SecurityRequirement
     metricsRefusals := []melodyopenapi.ResponseDescription{}
     if "" != instance.metricsToken {
@@ -210,13 +204,13 @@ func (instance *Module) describeOpenApiPlatform() {
         Summary:     "Check the distributed lock and the object storage",
         Description: "Answers its body bare, 409 while another check holds the lock.",
         Tags:        []string{OpenApiTagPlatform},
-        Security:    openApiSessionRead(),
+        Security:    openApiSessionWrite(),
         Responses: append(
             []melodyopenapi.ResponseDescription{
                 melodyopenapi.Response[handlerpackage.PlatformCheckResponse](nethttp.StatusOK),
                 melodyopenapi.Response[handlerpackage.PlatformCheckBusyResponse](openApiStatusConflict),
             },
-            openApiRefusals(openApiStatusTooManyRequests)...,
+            openApiRefusals(openApiStatusForbidden, openApiStatusTooManyRequests)...,
         ),
     })
 
@@ -283,7 +277,6 @@ func (instance *Module) describeOpenApiProducts() {
         Responses: openApiResponses(openApiSuccess[presenter.DeletionPayload](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusTooManyRequests),
     })
 
-    /* a multipart body, which no json schema derives from a type */
     instance.openApiRegistry.Describe(route.ProductsApiPictureUploadName, melodyopenapi.Descriptor{
         Summary:     "Replace a product's picture",
         Description: "The multipart part named " + handlerproduct.PictureFormField + ", a gif, jpeg, png or webp image as its bytes read, at most " + strconv.Itoa(service.ProductPictureMaximumBytes) + " bytes: a larger picture or a body past the route's cap is answered 413, any other type 415, a body without the part 400, an unknown product 404.",
@@ -302,7 +295,6 @@ func (instance *Module) describeOpenApiProducts() {
         Responses: openApiResponses(openApiSuccess[handlerproduct.ProductResponse](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden, openApiStatusNotFound, openApiStatusTooLarge, openApiStatusUnsupportedMedia, openApiStatusTooManyRequests),
     })
 
-    /* the picture's own bytes, which no json schema describes */
     instance.openApiRegistry.Describe(route.ProductsApiPictureReadName, melodyopenapi.Descriptor{
         Summary:     "Read a product's picture",
         Description: "The stored image under its own content type; a product without a picture answers 404.",
@@ -431,7 +423,6 @@ func (instance *Module) describeOpenApiReports() {
         Responses:   openApiResponses(openApiSuccess[handlerreport.HistoryResponse](nethttp.StatusOK), openApiStatusBadRequest, openApiStatusUnauthorized, openApiStatusForbidden),
     })
 
-    /* a csv attachment, which no json schema describes */
     instance.openApiRegistry.Describe(route.ReportsApiExportName, melodyopenapi.Descriptor{
         Summary:     "Export the reading archive",
         Description: "The readings of the history door, newest first under the same limit, as a text/csv attachment named catalog-readings-<date>.csv.",
@@ -535,7 +526,6 @@ func (instance *Module) describeOpenApiOutbox() {
     })
 }
 
-/* the pages answer html, which the document names in the description alone */
 func (instance *Module) describeOpenApiPages() {
     pageList := []struct {
         routeName string

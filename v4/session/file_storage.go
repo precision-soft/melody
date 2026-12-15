@@ -773,8 +773,8 @@ func (instance *FileStorage) Delete(runtimeInstance containercontract.Runtime, s
     return nil
 }
 
-/* Touch appends one touch record over a path with the journal on, otherwise it writes the snapshot. */
-func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration) (bool, error) {
+/* Touch appends one save record over a path with the journal on, or one touch record when it rewrites no value, otherwise it writes the snapshot. */
+func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, sessionId string, ttl bound.Duration, interval time.Duration, options sessioncontract.TouchOptions) (bool, error) {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "session.FileStorage.Touch"); nil != nilErr {
         return false, nilErr
     }
@@ -816,7 +816,9 @@ func (instance *FileStorage) Touch(runtimeInstance containercontract.Runtime, se
         return false, nil
     }
 
-    return instance.moveExpiryLocked(sessionId, entry, saturatedExpiry(now, expiry), nil, false)
+    touchedData, rewritten := TouchedValues(entry.Data, ttl, options)
+
+    return instance.moveExpiryLocked(sessionId, entry, saturatedExpiry(now, expiry), touchedData, rewritten)
 }
 
 /* Shorten appends one touch record over a path with the journal on, or one save record when it rewrites the stored ttl, otherwise it writes the snapshot. */
@@ -854,7 +856,7 @@ func (instance *FileStorage) Shorten(runtimeInstance containercontract.Runtime, 
         return false, nil
     }
 
-    shortenedData, recorded := ShortenedValues(entry.Data, options.RecordedTtl)
+    shortenedData, recorded := ShortenedValues(entry.Data, options)
 
     expiresAt := saturatedExpiry(now, expiry)
     if 0 == expiry || (0 != entry.ExpiresAt && expiresAt >= entry.ExpiresAt) {

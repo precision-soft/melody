@@ -31,6 +31,8 @@ const (
 
 const defaultHttpTracesPath = "/v1/traces"
 
+var errEndpointReasonWithheld = errors.New("the reason is withheld: it would quote the endpoint's user information")
+
 var batchTimeoutRule = bound.Rule[time.Duration]{
     Name:    "Config.BatchTimeout",
     Default: 5 * time.Second,
@@ -101,6 +103,11 @@ func newTracerProvider(runtimeInstance containercontract.Runtime, endpoint strin
         var urlErr *url.Error
         if true == errors.As(parseErr, &urlErr) {
             parseErr = urlErr.Err
+        }
+
+        /* the reason quotes a piece of the authority, a token's first bytes when its user information holds a / */
+        if endpoint != diagnosticEndpoint(endpoint) {
+            parseErr = errEndpointReasonWithheld
         }
 
         return nil, exception.NewError("otlp tracer provider endpoint does not parse as a url authority", exceptioncontract.Context{"argument": "endpoint", "endpoint": diagnosticEndpoint(endpoint)}, parseErr)

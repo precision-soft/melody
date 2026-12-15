@@ -44,6 +44,15 @@ func TestRefuseShellScriptArguments_ReadsTheShellAndItsScriptFlag(t *testing.T) 
         {name: "nohup ionice -c 3 nice -n 5 sh -c", command: []string{"nohup", "ionice", "-c", "3", "nice", "-n", "5", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
         {name: "stdbuf -oL chrt -b 0 setsid bash -c", command: []string{"stdbuf", "-oL", "chrt", "-b", "0", "setsid", "bash", "-c", "app"}, arguments: []string{"a"}, refused: true},
         {name: "flock running the application", command: []string{"flock", "-n", "/var/lock/job", "/usr/local/bin/app"}, arguments: []string{"a"}, refused: false},
+        {name: "env -- with an assignment sh -c", command: []string{"env", "--", "A=b", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
+        {name: "env -- running the application", command: []string{"env", "--", "A=b", "/usr/local/bin/app"}, arguments: []string{"a"}, refused: false},
+        {name: "flock -- file sh -c", command: []string{"flock", "--", "/var/lock/job", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
+        {name: "flock -- ending the words", command: []string{"flock", "--"}, arguments: []string{"a"}, refused: false},
+        {name: "flock --command", command: []string{"flock", "/var/lock/job", "--command", "app"}, arguments: []string{"a"}, refused: true},
+        {name: "flock --command=", command: []string{"flock", "--command=app", "/var/lock/job"}, arguments: []string{"a"}, refused: true},
+        {name: "timeout --signal TERM 60 sh -c", command: []string{"timeout", "--signal", "TERM", "60", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
+        {name: "env --chdir=/tmp sh -c", command: []string{"env", "--chdir=/tmp", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
+        {name: "nice --adjustment 5 sh -c", command: []string{"nice", "--adjustment", "5", "sh", "-c", "app"}, arguments: []string{"a"}, refused: true},
     } {
         refuseErr := refuseShellScriptArguments("reports:daily", &EntryConfig{Command: testCase.command, Arguments: testCase.arguments})
         if testCase.refused != (nil != refuseErr) {

@@ -449,7 +449,18 @@ func (instance *aes256Cipher) sealUnder(plaintext string, keyId string, determin
     return prefix + keyId + ":" + base64.RawStdEncoding.EncodeToString(ciphertext), nil
 }
 
+const aes256KeyLength = 32
+
 func gcmForKey(key []byte, keyId string) (cipher.AEAD, error) {
+    /* aes.NewCipher also takes 16 and 24 bytes, which would seal under AES-128 or AES-192 */
+    if aes256KeyLength != len(key) {
+        return nil, exception.NewError(
+            ErrEncryptionKeyLengthInvalid.Error(),
+            map[string]any{"field": "KeyProvider.Key", "keyId": keyId, "length": len(key)},
+            ErrEncryptionKeyLengthInvalid,
+        )
+    }
+
     block, blockErr := aes.NewCipher(key)
     if nil != blockErr {
         return nil, exception.NewError("invalid encryption key", map[string]any{"keyId": keyId}, blockErr)

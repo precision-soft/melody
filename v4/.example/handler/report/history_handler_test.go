@@ -2,6 +2,7 @@ package report
 
 import (
     "context"
+    "database/sql"
     "encoding/json"
     "io"
     nethttp "net/http"
@@ -26,6 +27,9 @@ import (
     melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+    "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/pgdialect"
+    "github.com/uptrace/bun/driver/pgdriver"
 )
 
 func historyRequest(t *testing.T, target string) melodyhttpcontract.Request {
@@ -149,6 +153,29 @@ func TestApiHistoryHandler_RendersAnArchiveFailureThroughThePresenter(t *testing
 func historyDoorOver(t *testing.T, cacheInstance melodycachecontract.Cache) map[string]any {
     t.Helper()
 
+    response := historyDoorResponse(t, cacheInstance, persistence.NewArchiveStorage(nil))
+    if nethttp.StatusOK != response.StatusCode() {
+        t.Fatalf("expected the history answered, got %v", response)
+    }
+
+    body, _ := io.ReadAll(response.BodyReader())
+    envelope := map[string]any{}
+    if decodeErr := json.Unmarshal(body, &envelope); nil != decodeErr {
+        t.Fatalf("decode %s: %v", body, decodeErr)
+    }
+
+    data, _ := envelope["payload"].(map[string]any)
+    current, _ := data["current"].(map[string]any)
+    if nil == current {
+        t.Fatalf("expected the current reading beside the archive, got %s", body)
+    }
+
+    return current
+}
+
+func historyDoorResponse(t *testing.T, cacheInstance melodycachecontract.Cache, archiveStorage *persistence.ArchiveStorage) melodyhttpcontract.Response {
+    t.Helper()
+
     clockInstance := melodyclock.NewFrozenClock(time.Date(2026, time.October, 6, 10, 30, 0, 0, time.UTC))
     catalogStorage := persistence.NewCatalogStorage(nil)
 
@@ -182,30 +209,31 @@ func historyDoorOver(t *testing.T, cacheInstance melodycachecontract.Cache) map[
         return reportService, nil
     }, melodycontainer.RegisterOptions{})
     melodycontainer.MustRegister(containerInstance, repository.ServiceCatalogReadingRepository, func(resolver melodycontainercontract.Resolver) (repository.CatalogReadingRepository, error) {
-        return repository.NewCatalogReadingRepository(persistence.NewArchiveStorage(nil))
+        return repository.NewCatalogReadingRepository(archiveStorage)
     }, melodycontainer.RegisterOptions{})
     runtimeInstance := melodyruntime.NewRequest(context.Background(), containerInstance.NewScope())
 
     request := melodyhttp.NewRequest(httptest.NewRequest(nethttp.MethodGet, "/reports/api/history/", nil), runtimeInstance, melodyhttp.RequestConfig{RouteParameters: map[string]string{}, RequestContext: melodyhttp.NewRequestContext("history-current-test", time.Unix(0, 0).UTC())})
 
     response, handlerErr := ApiHistoryHandler()(runtimeInstance, httptest.NewRecorder(), request)
-    if nil != handlerErr || nethttp.StatusOK != response.StatusCode() {
-        t.Fatalf("expected the history answered, got %v (%v)", response, handlerErr)
+    if nil != handlerErr || nil == response {
+        t.Fatalf("expected the door to answer, got %v (%v)", response, handlerErr)
     }
 
-    body, _ := io.ReadAll(response.BodyReader())
-    envelope := map[string]any{}
-    if decodeErr := json.Unmarshal(body, &envelope); nil != decodeErr {
-        t.Fatalf("decode %s: %v", body, decodeErr)
-    }
+    return response
+}
 
-    data, _ := envelope["payload"].(map[string]any)
-    current, _ := data["current"].(map[string]any)
-    if nil == current {
-        t.Fatalf("expected the current reading beside the archive, got %s", body)
-    }
+func TestApiHistoryHandler_AnswersAnArchiveThatDoesNotAnswer503WithRetryAfter(t *testing.T) {
+    cacheInstance := melodycache.NewManager(melodycache.NewInMemoryBackend(melodycache.InMemoryBackendConfig{MaxItems: melodybound.Of(16), CleanupInterval: melodybound.Of(time.Minute), Clock: melodyclock.NewSystemClock()}), examplecache.NewGobSerializer(), melodycache.ManagerConfig{OwnsBackend: true})
+    t.Cleanup(func() { _ = cacheInstance.CloseWithContext(context.Background()) })
 
-    return current
+    archiveDatabase := bun.NewDB(sql.OpenDB(pgdriver.NewConnector(pgdriver.WithAddr("127.0.0.1:1"), pgdriver.WithInsecure(true), pgdriver.WithUser("example"), pgdriver.WithDatabase("archive"))), pgdialect.New())
+    t.Cleanup(func() { _ = archiveDatabase.Close() })
+
+    response := historyDoorResponse(t, cacheInstance, persistence.NewArchiveStorage(archiveDatabase))
+    if nethttp.StatusServiceUnavailable != response.StatusCode() || "" == response.Headers().Get("Retry-After") {
+        t.Fatalf("expected 503 with Retry-After for an archive that refuses the dial, got %d %q", response.StatusCode(), response.Headers().Get("Retry-After"))
+    }
 }
 
 func TestApiHistoryHandler_ServesTheCachedReadingAsTheCurrentOne(t *testing.T) {

@@ -2875,24 +2875,6 @@ func TestEventDispatcher_ASubscribersConfigReachesItsListener(t *testing.T) {
     }
 }
 
-type tagsTestRecorder struct {
-    ran           []string
-    priorFailures map[string]error
-}
-
-func (instance *tagsTestRecorder) listener(name string, answer error) eventcontract.EventListener {
-    return func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-        instance.ran = append(instance.ran, name)
-        instance.priorFailures[name] = PriorFailureOf(runtimeInstance)
-
-        return answer
-    }
-}
-
-func (instance *tagsTestRecorder) ranList() string {
-    return strings.Join(instance.ran, ",")
-}
-
 func TestEventDispatcher_ATaggedListenerBehindTheFailureRunsWhenTheEventDeclaresItsTag(t *testing.T) {
     dispatcher, clockInstance := testNewEventDispatcher()
     recorder := newTagsTestRecorder()

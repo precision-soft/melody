@@ -1,6 +1,7 @@
 package storage
 
 import (
+    "context"
     "crypto/rand"
     "crypto/sha256"
     "encoding/hex"
@@ -215,17 +216,36 @@ const (
     storageKeyLockMaxReleasedRetries = 16
 )
 
+/* storageKeyLockContextEnded marks the wait the runtime's context ended, whatever cause the context carries, so the doors answer it as it is */
+type storageKeyLockContextEnded struct {
+    err error
+}
+
+func (instance storageKeyLockContextEnded) Error() string {
+    return instance.err.Error()
+}
+
+func (instance storageKeyLockContextEnded) Unwrap() error {
+    return instance.err
+}
+
+func storageKeyLockWaitEnded(lockErr error) bool {
+    var contextEnded storageKeyLockContextEnded
+
+    return true == errors.Is(lockErr, ErrLocalStorageKeyLocked) || true == errors.As(lockErr, &contextEnded)
+}
+
 /* storageSpaceExhausted reports a write refused for want of space or of quota */
 func storageSpaceExhausted(err error) bool {
     return true == errors.Is(err, syscall.ENOSPC) || true == errors.Is(err, syscall.EDQUOT)
 }
 
 /* a refused open of the lock file is answered as it is, so a caller reads an absent directory; a removal whose lock file cannot be created for want of space or quota runs under the process's own lock, since it is what frees the space */
-func (instance *LocalStorage) withKeyLock(root *os.Root, relativeKey string, key string, removal bool, critical func()) error {
+func (instance *LocalStorage) withKeyLock(ctx context.Context, root *os.Root, relativeKey string, key string, removal bool, critical func()) error {
     unlockKey := instance.lockKey(relativeKey)
     defer unlockKey()
 
-    lockFile, lockErr := instance.lockKeyFile(root, relativeKey, key)
+    lockFile, lockErr := instance.lockKeyFile(ctx, root, relativeKey, key)
     if nil != lockErr {
         if false == removal || false == storageSpaceExhausted(lockErr) {
             return lockErr
@@ -240,8 +260,8 @@ func (instance *LocalStorage) withKeyLock(root *os.Root, relativeKey string, key
     return nil
 }
 
-/* a lock taken on a file another holder removed meanwhile is dropped and taken again */
-func (instance *LocalStorage) lockKeyFile(root *os.Root, relativeKey string, key string) (*os.File, error) {
+/* a lock taken on a file another holder removed meanwhile is dropped and taken again; the wait for a held one ends with the runtime's context */
+func (instance *LocalStorage) lockKeyFile(ctx context.Context, root *os.Root, relativeKey string, key string) (*os.File, error) {
     if false == internal.ExclusiveFileLockSupported {
         return nil, nil
     }
@@ -294,7 +314,19 @@ func (instance *LocalStorage) lockKeyFile(root *os.Root, relativeKey string, key
             )
         }
 
-        time.Sleep(min(retry, remaining))
+        wait := time.NewTimer(min(retry, remaining))
+        select {
+        case <-ctx.Done():
+            wait.Stop()
+
+            return nil, storageKeyLockContextEnded{err: exception.NewError(
+                "the wait for the storage key lock ended with the runtime's context",
+                exceptioncontract.Context{"key": diagnosticStorageKey(key), "field": "LocalStorageConfig.LockWaitTimeout"},
+                context.Cause(ctx),
+            )}
+        case <-wait.C:
+        }
+
         retry = min(2*retry, storageKeyLockMaxRetry)
     }
 }
@@ -444,7 +476,7 @@ func (instance *LocalStorage) Put(
 
     var renameErr error
     var metadataErr error
-    lockErr := instance.withKeyLock(root, relativeKey, key, false, func() {
+    lockErr := instance.withKeyLock(runtimeInstance.Context(), root, relativeKey, key, false, func() {
         if renameErr = root.Rename(temporaryKey, relativeKey); nil != renameErr {
             return
         }
@@ -459,7 +491,7 @@ func (instance *LocalStorage) Put(
     if nil != lockErr {
         removeStorageTemporaryObject(root, temporaryKey)
 
-        if true == errors.Is(lockErr, ErrLocalStorageKeyLocked) {
+        if true == storageKeyLockWaitEnded(lockErr) {
             return lockErr
         }
 
@@ -1023,7 +1055,7 @@ func (instance *LocalStorage) Delete(
     }
 
     var removeErr error
-    lockErr := instance.withKeyLock(root, relativeKey, key, true, func() {
+    lockErr := instance.withKeyLock(runtimeInstance.Context(), root, relativeKey, key, true, func() {
         removeErr = root.Remove(relativeKey)
         if nil != removeErr && false == storageObjectAbsent(removeErr) {
             return
@@ -1038,7 +1070,7 @@ func (instance *LocalStorage) Delete(
             return nil
         }
 
-        if true == errors.Is(lockErr, ErrLocalStorageKeyLocked) {
+        if true == storageKeyLockWaitEnded(lockErr) {
             return lockErr
         }
 

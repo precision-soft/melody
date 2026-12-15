@@ -161,3 +161,28 @@ func TestModule_RegisterBootWarningsDeclaresThePlaintextAddressAndTheSessionTtlC
         t.Fatalf("expected the module to declare %s and %s, got %v", PlaintextAddressBootWarningName, SessionUnboundedTtlBootWarningName, registrar.declared)
     }
 }
+
+type kernellessConfiguration struct {
+    configcontract.Configuration
+}
+
+func (instance *kernellessConfiguration) Kernel() configcontract.KernelConfiguration {
+    return nil
+}
+
+func TestPlaintextAddressJudge_AConfigurationNamingNoKernelStillWarns(t *testing.T) {
+    logger := &capturingLogger{}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](serviceContainer, logging.ServiceLogger, func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{})
+    container.MustRegister[configcontract.Configuration](serviceContainer, melodyconfig.ServiceConfig, func(resolver containercontract.Resolver) (configcontract.Configuration, error) {
+        return &kernellessConfiguration{}, nil
+    }, container.RegisterOptions{})
+
+    (&plaintextAddressJudge{}).judge(runtime.NewRun(t.Context(), serviceContainer.NewScope()), []string{"redis.example.com:6379"})
+
+    if 1 != len(plaintextAddressWarnings(logger)) {
+        t.Fatalf("expected one warning, got %+v", plaintextAddressWarnings(logger))
+    }
+}

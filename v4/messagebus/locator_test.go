@@ -86,6 +86,17 @@ func TestRegisterHandler_RefusesANilHandlerFunction(t *testing.T) {
     RegisterHandler[consumeTestMessage](NewHandlerLocator(), nil)
 }
 
+func TestRegisterHandler_RefusesANilLocatorByName(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "message handler locator is nil; build it with NewHandlerLocator" != recoveredErr.Error() {
+            t.Fatalf("expected the nil locator refused at registration, got %v", recoveredErr)
+        }
+    }()
+
+    RegisterHandler[consumeTestMessage](nil, func(containercontract.Runtime, consumeTestMessage, messagebuscontract.Envelope) error { return nil })
+}
+
 func TestRegisterHandler_HandsTheEnvelopeOfTheDeliveryToTheHandler(t *testing.T) {
     locator := NewHandlerLocator()
 

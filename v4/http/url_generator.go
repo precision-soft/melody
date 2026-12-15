@@ -388,8 +388,9 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
         return "", exception.NewError(
             "generated path is not one the router serves",
             exceptioncontract.Context{
-                "routeName": routeName,
-                "path":      generatedPath,
+                "routeName":  routeName,
+                "pattern":    internal.BoundDiagnosticText(routeDefinition.Pattern()),
+                "parameters": diagnosticParameterNames(parameters),
             },
             nil,
         )
