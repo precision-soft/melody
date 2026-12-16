@@ -587,9 +587,10 @@ func TestSmtpTransport_SendsLargePayloadToSlowButSteadyReader(t *testing.T) {
     transport := NewSmtpTransport(listener.Addr().String(), SmtpConfig{
         AllowPlaintext: true,
         Host:           "127.0.0.1",
-        Timeout:        bound.Of(500 * time.Millisecond),
+        Timeout:        bound.Of(2 * time.Second),
     })
 
+    /* the reader sleeps longer in total than the 2s step timeout, so a deadline armed once for the whole payload fails, while one chunk waits milliseconds */
     finished := make(chan error, 1)
     go func() {
         finished <- sendErrorOf(transport.Send(testRuntime(), mailercontract.Message{
@@ -749,7 +750,7 @@ func serveSlowSteadyDataSmtp(listener net.Listener) {
                 }
 
                 if drained < 5*1024*1024 {
-                    time.Sleep(2 * time.Millisecond)
+                    time.Sleep(8 * time.Millisecond)
                 }
             }
 
