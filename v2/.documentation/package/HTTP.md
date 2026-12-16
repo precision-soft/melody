@@ -161,7 +161,7 @@ A wildcard named `*_locale` (single-segment or catch-all) binds it too. A route 
 
 A requirement declared on a parameter is validated against the value that is actually emitted, catch-all remainders included, so generation and matching agree.
 
-A refusal's context names the supplied parameters under `availableParameters` without their values, which may carry a secret such as a reset token, and the refused `value` is cut at 512 bytes.
+A refusal's context names the supplied parameters under `availableParameters` without their values, which may carry a secret such as a reset token, and the refused `value` is kept to 512 bytes and marked as truncated.
 
 ## HTTP method semantics
 
@@ -186,6 +186,8 @@ That static middleware is contributed as a default definition ([`defaultDefiniti
 ## Controller return contract
 
 Controller functions wired through [`wrapControllerWithContainer`](../../http/router_utility.go) must return a first result that implements [`httpcontract.Response`](../../http/contract/response.go). The first result is not restricted to the concrete [`Response`](../../http/response.go) type; any implementation of the response contract is accepted.
+
+A controller result the serializer manager negotiated, its `406` included, carries `Vary: Accept`, as does every response the error renderer answers, so a shared cache does not serve one client's representation to another.
 
 ## Usage
 

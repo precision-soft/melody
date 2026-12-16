@@ -502,3 +502,20 @@ func TestRenderErrorResponse_APanickingStringerFallsBackToTheJsonEnvelope(t *tes
         t.Fatalf("expected the json envelope under the error status, got %d %q", response.StatusCode(), response.Headers().Get("Content-Type"))
     }
 }
+
+func TestRenderErrorResponse_EveryBodyVariesOnAccept(t *testing.T) {
+    runtimeInstance := newNegotiationTestRuntime(t)
+
+    for _, accept := range []string{"text/html", "application/json", "", "application/json;q=0"} {
+        response := renderErrorResponse(runtimeInstance, newNegotiationTestRequest(runtimeInstance, accept), nethttp.StatusForbidden, "forbidden", nil)
+
+        if "Accept" != response.Headers().Get("Vary") {
+            t.Fatalf("accept %q: expected Vary: Accept, got %q", accept, response.Headers().Values("Vary"))
+        }
+    }
+
+    response := renderErrorResponse(nil, nil, nethttp.StatusInternalServerError, "failed", nil)
+    if "Accept" != response.Headers().Get("Vary") {
+        t.Fatalf("expected Vary: Accept without a runtime, got %q", response.Headers().Values("Vary"))
+    }
+}

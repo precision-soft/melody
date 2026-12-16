@@ -3,6 +3,7 @@ package static
 import (
     "bytes"
     "errors"
+    "fmt"
     "io"
     "io/fs"
     "net/http"
@@ -16,6 +17,7 @@ import (
 
     exceptioncontract "github.com/precision-soft/melody/exception/contract"
     httpcontract "github.com/precision-soft/melody/http/contract"
+    "github.com/precision-soft/melody/internal"
     "github.com/precision-soft/melody/internal/testhelper"
     "github.com/precision-soft/melody/logging"
     loggingcontract "github.com/precision-soft/melody/logging/contract"
@@ -3444,4 +3446,245 @@ func TestFileServer_ReturnsOnACyclicChainFromTheFileSystem(t *testing.T) {
             logging.NewNopLogger(),
         )
     })
+}
+
+func newStripPrefixFileServer() *FileServer {
+    return &FileServer{
+        config: NewFileServerConfig(
+            ModeFilesystem,
+            "/does-not-matter",
+            "index.html",
+            "/static",
+            false,
+            0,
+            false,
+        ),
+        fileSystem: &refusingFileSystem{openErr: fs.ErrNotExist},
+    }
+}
+
+func TestFileServer_AStripPrefixClaimsOnlyWholeSegments(t *testing.T) {
+    streamingLogger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
+
+    _, _, _, _, streamed := newStripPrefixFileServer().serveForStreaming(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/staticfiles/app.js"),
+        streamingLogger,
+    )
+
+    if true == streamed || 0 != len(streamingLogger.warningMessages) || 1 != len(streamingLogger.debugMessages) || "static serve strip prefix mismatch" != streamingLogger.debugMessages[0] {
+        t.Fatalf("expected the streaming path to record a strip prefix mismatch at debug and no warning, got %v and %v", streamingLogger.debugMessages, streamingLogger.warningMessages)
+    }
+
+    servingLogger := &levelRecordingLogger{Logger: logging.NewNopLogger()}
+
+    _, _, _, served := newStripPrefixFileServer().Serve(
+        testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/staticfiles/app.js"),
+        servingLogger,
+    )
+
+    if true == served || 0 != len(servingLogger.warningMessages) || 1 != len(servingLogger.debugMessages) || "static serve strip prefix mismatch" != servingLogger.debugMessages[0] {
+        t.Fatalf("expected Serve to record a strip prefix mismatch at debug and no warning, got %v and %v", servingLogger.debugMessages, servingLogger.warningMessages)
+    }
+}
+
+type contextRecordingLogger struct {
+    loggingcontract.Logger
+    messages      []string
+    debugContexts []exceptioncontract.Context
+    contexts      []exceptioncontract.Context
+}
+
+func (instance *contextRecordingLogger) Debug(message string, context exceptioncontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.debugContexts = append(instance.debugContexts, context)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func (instance *contextRecordingLogger) Warning(message string, context exceptioncontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func (instance *contextRecordingLogger) Info(message string, context exceptioncontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func (instance *contextRecordingLogger) Error(message string, context exceptioncontract.Context) {
+    instance.messages = append(instance.messages, message)
+    instance.contexts = append(instance.contexts, context)
+}
+
+func TestFileServer_ANonRetrievalMethodIsRecordedBounded(t *testing.T) {
+    method := strings.Repeat("M", 100000)
+
+    newRequest := func() *http.Request {
+        request := testhelper.NewHttpTestRequest(http.MethodPost, "http://example.com/app.css").HttpRequest()
+        request.Method = method
+
+        return request
+    }
+
+    streamingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+    newRefusingFileServer(fs.ErrNotExist).serveForStreaming(testhelper.NewHttpTestRequestFromHttpRequest(newRequest()), streamingLogger)
+
+    servingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+    newRefusingFileServer(fs.ErrNotExist).Serve(testhelper.NewHttpTestRequestFromHttpRequest(newRequest()), servingLogger)
+
+    for _, logger := range []*contextRecordingLogger{streamingLogger, servingLogger} {
+        if 1 != len(logger.debugContexts) {
+            t.Fatalf("expected one debug record, got %d", len(logger.debugContexts))
+        }
+
+        if recorded, _ := logger.debugContexts[0]["method"].(string); internal.BoundDiagnosticText(method) != recorded {
+            t.Fatalf("expected the method bounded, got %d bytes", len(recorded))
+        }
+    }
+}
+
+type pathNamingFileSystem struct{}
+
+func (instance *pathNamingFileSystem) Open(name string) (fs.File, error) {
+    return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+}
+
+func TestFileServer_ARequestPathIsRecordedBounded(t *testing.T) {
+    longSegment := strings.Repeat("a", 100000)
+    boundedLength := len(internal.BoundDiagnosticText(strings.Repeat("a", 1000000)))
+
+    newServer := func(stripPrefix string) *FileServer {
+        config := NewFileServerConfig(ModeFilesystem, "/does-not-matter", "index.html", stripPrefix, false, 0, false)
+        config.SetExcludedPathList([]string{"/excluded"})
+
+        return &FileServer{config: config, fileSystem: &pathNamingFileSystem{}}
+    }
+
+    cases := []struct {
+        stripPrefix     string
+        requestPath     string
+        expectedMessage string
+    }{
+        {"/static", "/excluded/" + longSegment, "static serve excluded path"},
+        {"/static", "/static/" + longSegment + ".css", "static serve strip prefix match"},
+        {"/static", "/static/" + longSegment + ".css", "static serve path resolved"},
+        {"/static", "/static/" + longSegment + ".css", "static serve open failed"},
+        {"/static", "/other/" + longSegment, "static serve strip prefix mismatch"},
+        {"/static", "/static/" + longSegment + "//app.css", "static serve non canonical path"},
+        {"/static", "/static/" + longSegment + "/..", "static serve non canonical path"},
+        {"/static", "/static/." + longSegment, "static serve dot prefixed path element"},
+        {"", "/" + longSegment + ".css", "static serve without strip prefix"},
+    }
+
+    for _, testCase := range cases {
+        streamingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+        newServer(testCase.stripPrefix).serveForStreaming(testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com"+testCase.requestPath), streamingLogger)
+
+        servingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+        newServer(testCase.stripPrefix).Serve(testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com"+testCase.requestPath), servingLogger)
+
+        for _, logger := range []*contextRecordingLogger{streamingLogger, servingLogger} {
+            if false == containsMessage(logger.messages, testCase.expectedMessage) {
+                t.Fatalf("expected the record %q, got %v", testCase.expectedMessage, logger.messages)
+            }
+
+            for _, context := range logger.contexts {
+                for key, value := range context {
+                    if renderedLength := len(fmt.Sprint(value)); boundedLength < renderedLength {
+                        t.Fatalf("expected %q bounded in %v, got %d bytes", key, logger.messages, renderedLength)
+                    }
+                }
+            }
+        }
+    }
+}
+
+func containsMessage(values []string, expected string) bool {
+    for _, value := range values {
+        if expected == value {
+            return true
+        }
+    }
+
+    return false
+}
+
+func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
+    longName := strings.Repeat("a", 100000) + ".css"
+    boundedLength := len(internal.BoundDiagnosticText(strings.Repeat("a", 1000000)))
+    modifiedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+    mapFileSystem := fstest.MapFS{
+        longName:                         &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
+        "directory" + longName + "/a.css": &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
+        "device" + longName:              &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt, Mode: fs.ModeDevice},
+    }
+
+    fileInfo, statErr := fs.Stat(mapFileSystem, longName)
+    if nil != statErr {
+        t.Fatalf("stat error: %v", statErr)
+    }
+
+    cases := []struct {
+        fileSystem       fs.FS
+        method           string
+        name             string
+        header           string
+        headerValue      string
+        expectedMessages []string
+    }{
+        {&statFailingFileSystem{statErr: errors.New("stat failed")}, http.MethodGet, longName, "", "", []string{"static serve stat failed"}},
+        {&readFailingFileSystem{readErr: errors.New("read failed")}, http.MethodGet, longName, "", "", []string{"static serve read failed"}},
+        {mapFileSystem, http.MethodGet, longName, "", "", []string{"static serve success"}},
+        {mapFileSystem, http.MethodHead, longName, "", "", []string{"static serve head success"}},
+        {mapFileSystem, http.MethodGet, "directory" + longName, "", "", []string{"static serve target is directory"}},
+        {mapFileSystem, http.MethodGet, "device" + longName, "", "", []string{"static serve target is not a regular file", "static serve success"}},
+        {mapFileSystem, http.MethodGet, longName, "If-None-Match", GenerateEtag(fileInfo, false), []string{"static serve 304 by etag"}},
+        {mapFileSystem, http.MethodGet, longName, "If-Modified-Since", modifiedAt.Add(time.Hour).Format(http.TimeFormat), []string{"static serve 304 by last-modified"}},
+    }
+
+    for _, testCase := range cases {
+        newRequest := func() httpcontract.Request {
+            request := testhelper.NewHttpTestRequest(testCase.method, "http://example.com/"+testCase.name).HttpRequest()
+            if "" != testCase.header {
+                request.Header.Set(testCase.header, testCase.headerValue)
+            }
+
+            return testhelper.NewHttpTestRequestFromHttpRequest(request)
+        }
+
+        newServer := func() *FileServer {
+            return &FileServer{
+                config:     NewFileServerConfig(ModeFilesystem, "/does-not-matter", "index.html", "", true, 0, false),
+                fileSystem: testCase.fileSystem,
+            }
+        }
+
+        streamingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+        newServer().serveForStreaming(newRequest(), streamingLogger)
+
+        servingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+        newServer().Serve(newRequest(), servingLogger)
+
+        /* the streaming path hands the file over unread, so the read failure is recorded by Serve only */
+        recorded := false
+        for _, expectedMessage := range testCase.expectedMessages {
+            if true == containsMessage(servingLogger.messages, expectedMessage) {
+                recorded = true
+            }
+        }
+
+        if false == recorded {
+            t.Fatalf("expected one of the records %v, got %v", testCase.expectedMessages, servingLogger.messages)
+        }
+
+        for _, logger := range []*contextRecordingLogger{streamingLogger, servingLogger} {
+            for _, context := range logger.contexts {
+                for key, value := range context {
+                    if renderedLength := len(fmt.Sprint(value)); boundedLength < renderedLength {
+                        t.Fatalf("expected %q bounded in %v, got %d bytes", key, logger.messages, renderedLength)
+                    }
+                }
+            }
+        }
+    }
 }

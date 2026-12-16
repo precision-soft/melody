@@ -10,21 +10,24 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v1.19.6] - 2026-12-16 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
+
 ### Changed
 
-- `.documentation/package/HTTP.md`: the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values.
+- `.documentation/package/HTTP.md`: a negotiated controller result and the error renderer carry `Vary: Accept`, the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values and keeps the refused value to 512 bytes, marked as truncated.
+- `.documentation/package/SERIALIZER.md`: the error renderer and a negotiated controller result carry `Vary: Accept`.
 
 ### Fixed
 
-- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: the kernel's error responses, html, negotiated or the json default, and a controller result the serializer manager negotiated, its `406` and the default it fell back to included; before, a shared cache could serve an error or a `200` negotiated for one client to a client with another `Accept`.
-- http/static: a `StripPrefix` without a trailing slash claims a path only at a segment boundary, so `/static` no longer cuts `/staticfiles/app.js` to `files/app.js` and records a `static serve non canonical path` warning per request; such a path passes on with the debug `static serve strip prefix mismatch` record, as every path outside the mount does.
+- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: every response of the error renderer and a controller result the serializer manager negotiated, its `406` included.
+- http/static: a `StripPrefix` without a trailing slash claims a path only at a segment boundary: `/staticfiles/app.js` under `/static` passes on with the debug `static serve strip prefix mismatch` record, where it was cut and declined with a `static serve non canonical path` warning per request.
 
 ### Security
 
 - tooling: the dev toolchain is go1.26.12, the release that fixes [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) in `net/http` and `net/http/httputil`, which govulncheck reports as reachable from every module built on an earlier go1.26 release: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.12`.
 - tooling: the e2e harness declares `go 1.26.0` and requires `golang.org/x/net` v0.64.0, past GO-2026-7051 and GO-2026-7052, with `golang.org/x/crypto` v0.60.0, `golang.org/x/mod` v0.42.0, `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
-- http: the static server's `static serve method not eligible` record writes the method cut at 512 bytes, so a long request method cannot flood the journal.
-- http: a url generation refusal names the supplied parameters under `availableParameters` without their values and cuts the refused `value` at 512 bytes, where `route parameter missing` and `wildcard parameter missing` carried every parameter value, a reset token included, and the slash and requirement refusals an unbounded value.
+- http/static: the file server's records keep the request method and every request path they carry, `path`, `canonicalPath`, `cleanedPath`, `relativePath` and the text of an open error, to 512 bytes and mark them as truncated, so a long request line cannot flood the journal.
+- http: **Behavioural change**: a url generation refusal's `availableParameters` is a sorted list of the supplied parameter names, not the map of names to values, so `route parameter missing` and `wildcard parameter missing` carry no parameter value, a reset token included; the refused `value` is kept to 512 bytes and marked as truncated.
 
 ## [v1.19.5] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
 
@@ -1429,7 +1432,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.5...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.6...HEAD
+
+[v1.19.6]: https://github.com/precision-soft/melody/compare/v1.19.5...v1.19.6
 
 [v1.19.5]: https://github.com/precision-soft/melody/compare/v1.19.4...v1.19.5
 

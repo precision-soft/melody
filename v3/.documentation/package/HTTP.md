@@ -186,7 +186,7 @@ The route table is a tree of plain maps that every request goroutine reads, so w
 
 A requirement declared on a parameter is validated against the value that is actually emitted, catch-all remainders included, so generation and matching agree. A catch-all remainder keeps an encoded separator inside the segment the client put it in: the request path is split on the separators actually sent and each segment unescaped on its own, so `/files/a%2Fb/c` binds `a%2Fb/c` and stays distinguishable from `/files/a/b/c`, which binds `a/b/c`. A handler that reassembles a storage key or a proxy target from the remainder replaces the re-escaped separator (`strings.ReplaceAll(value, "%2F", "/")`) when it wants the literal slash — not `url.PathUnescape`, which would decode a second time every other escape the segment already had decoded.
 
-A refusal's context names the supplied parameters under `availableParameters` without their values, which may carry a secret such as a reset token, and the refused `value` is cut at 512 bytes.
+A refusal's context names the supplied parameters under `availableParameters` without their values, which may carry a secret such as a reset token, and the refused `value` is kept to 512 bytes and marked as truncated.
 
 ## HTTP method semantics
 

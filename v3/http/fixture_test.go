@@ -7,6 +7,7 @@ import (
     "io"
     "net"
     nethttp "net/http"
+    "net/http/httptest"
     "sync"
     "testing"
     "time"
@@ -24,6 +25,8 @@ import (
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     "github.com/precision-soft/melody/v3/runtime"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
+    "github.com/precision-soft/melody/v3/serializer"
+    serializercontract "github.com/precision-soft/melody/v3/serializer/contract"
     "github.com/precision-soft/melody/v3/session"
     sessioncontract "github.com/precision-soft/melody/v3/session/contract"
 )
@@ -460,4 +463,34 @@ type cyclicBodyReader struct{}
 
 func (instance *cyclicBodyReader) Read(buffer []byte) (int, error) {
     return 0, newCyclicChainError()
+}
+
+func newNegotiationTestRuntime(t *testing.T) runtimecontract.Runtime {
+    serviceContainer := container.NewContainer()
+
+    registerErr := container.Register[*serializer.SerializerManager](
+        serviceContainer,
+        serializer.ServiceSerializerManager,
+        func(resolver containercontract.Resolver) (*serializer.SerializerManager, error) {
+            return serializer.NewSerializerManager(
+                map[string]serializercontract.Serializer{
+                    serializer.MimeApplicationJson: serializer.NewJsonSerializer(),
+                },
+            )
+        },
+    )
+    if nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    return runtime.New(context.Background(), serviceContainer.NewScope(), serviceContainer)
+}
+
+func newNegotiationTestRequest(runtimeInstance runtimecontract.Runtime, accept string) *Request {
+    httpRequest := httptest.NewRequest(nethttp.MethodGet, "/value", nil)
+    if "" != accept {
+        httpRequest.Header.Set("Accept", accept)
+    }
+
+    return NewRequest(httpRequest, nil, runtimeInstance, NewRequestContext("test", time.Now()))
 }

@@ -22,6 +22,14 @@ From the move on, that document plays this file's role: it records, per v3 relea
 
 ## Unreleased
 
+### Http: a url generation refusal names its parameters without their values
+
+**What changed.** The refusals of [`UrlGenerator.GeneratePath`](../http/url_generator.go) for a missing route or wildcard parameter (`route parameter missing`, `wildcard parameter missing`) carry `availableParameters` as the sorted list of the supplied parameter names, where it was the map of names to values, so a parameter value, a reset token for one, no longer reaches the error's context and the log that records it. A refused `value` is kept to 512 bytes and marked as truncated. Shipped in `v1.19.6`.
+
+**Symptom.** An error handler or a log processor that reads `availableParameters` from the refusal's context as a `map[string]string` finds a `[]string` and its type assertion fails; a reader of the log sees the names without the values.
+
+**Remedy.** Read `availableParameters` as a list of names. A caller that needs a value reads it from the parameter map it passed to `GeneratePath`, never from the refusal.
+
 ### Httpclient: a hop back to the origin after a redirect chain left it carries no credential
 
 **What changed.** The client's [redirect policy](../httpclient/http_client.go) strips the credentials it attaches from every hop once the chain has left the original origin, a hop that comes back to the origin included: the configured headers, the request's headers, the bearer or basic `Authorization`, `Cookie` and `Proxy-Authorization`. It compared each hop with the first request alone, and net/http builds every hop from the first request's headers, so a foreign host that redirected back to the origin had them sent again to a path it chose. Measured on Go 1.26.11: when the other origin was the origin's hostname on another port, every one of them came back, the configured headers, the request's headers, `Authorization`, `Cookie` and `Proxy-Authorization`; when it was another hostname, only the configured headers and the request's headers came back, because net/http withheld `Authorization`, `Cookie` and `Proxy-Authorization` itself. What net/http withholds on its own depends on the Go
