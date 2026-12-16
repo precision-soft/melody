@@ -1,89 +1,5 @@
 #!/usr/bin/env bash
 
-# Builds every integration module against the framework version its own go.mod PINS, rather than against
-# the local tree, and gates on the result.
-#
-#   .dev/validate/compatibility.sh [--report]
-#   .dev/validate/compatibility.sh --module DIR [--module DIR ...]
-#   .dev/validate/compatibility.sh --list
-#
-# The band exists because no other lane asks the question, and the reason is structural: this repository
-# carries a go.work, and every other Go lane in the gate builds with the workspace ACTIVE. A workspace
-# substitutes the LOCAL module for the dependency a go.mod declares, so `go vet ./...` inside an
-# integration compiles it against the framework as it is in this worktree — never against the version the
-# module publishes itself as needing. That is not what a consumer gets: `go get` reads the go.mod. So a
-# change to a major that breaks the modules this repository itself publishes is green in every lane here,
-# and stays green until someone installs the integration from a tag.
-#
-# Green under the workspace is a DEVELOPMENT check. This lane is the PUBLISHING one, and the two are
-# deliberately separate sections.
-#
-# What the band reports is split in two, because counting the failures and reading them are different
-# things and only the second is actionable:
-#
-#   ahead     every diagnostic is an ABSENCE — the integration names something the pinned version does
-#             not have. That is the normal, expected state of an unreleased branch: the framework grew a
-#             symbol, the integration started using it, and the pin still names an older tag. The
-#             dependency policy pins the OLDEST version that compiles, so the release train raises the
-#             pin and the row dies. It is not a defect and nothing here has to be repaired.
-#
-#   contract  at least one diagnostic is a SHAPE mismatch — the name EXISTS at the pinned version and the
-#             integration no longer satisfies it. That is a backwards-incompatible change on the
-#             framework's published surface, and no pin bump makes it go away for a third party who
-#             implements the same interface. Every such row needs a decision, so they print under their
-#             own heading rather than in the same list as the routine ones.
-#
-# The two absence forms the type checker emits are both counted as absence, because both mean the name is
-# not there: `undefined: pkg.Name` for a package-level identifier, and
-# `x.Sel undefined (type T has no field or method Sel)` for a member. Everything else — `wrong type for
-# method`, `missing method`, an argument-count or assignability error — is a shape mismatch. An error form
-# this reader does not recognise is classified as `contract`, never as `ahead`: an unknown diagnostic has
-# to be looked at, and defaulting it to the routine class is exactly how a band stops asking its question.
-#
-# A symbol reads as the compiler named it, which for an absent package-level identifier is the alias the
-# importing FILE chose — `securitycontract.EpochRevocableTokenStore` where the framework calls the package
-# `security/contract`. Rewriting it to a canonical path would mean resolving an alias against a version
-# that does not have the symbol, so the row keeps what was measured and the two spellings can sit in the
-# same row.
-#
-# The build runs with `-gcflags=all=-e`, which removes the compiler's ten-error limit. Without it the
-# diagnostic list is truncated with `too many errors`, and the truncation is not hypothetical: measured on
-# this tree, integrations/bunorm/migrate/v3 hid two of its five distinct symbols behind the cut. A
-# contract mismatch sitting behind ten absences would be classified as `ahead` by a reader that never saw
-# it, which is the single failure this band exists to prevent.
-#
-# `go build`, not `go vet` or `go test`: the question is the consumer's. A `go get` of an integration
-# compiles its packages, never its test files, so a break confined to a _test.go is not a compatibility
-# fact about the published module and filing a baseline row for it would be filing noise.
-#
-# A module whose go.mod carries a `replace` for a melody module is skipped, with its reason printed and
-# counted — a replace answers the dependency locally, so there is no pinned version left to ask about.
-# The skips are counted rather than dropped because built + skipped has to equal discovered: a module
-# that quietly vanished from the run is not a module that passed.
-#
-# A module that pins a melody module whose major no tag has released yet is skipped the same way, printed
-# and counted: a major under construction, such as the fourth before its first tag, pins a version the proxy
-# cannot serve, so there is no published contract to ask about and a failed download would read as the
-# toolchain failing. The released majors are read from the repository's tags on the host, where git runs,
-# and handed to the container: a tag `vX.Y.Z` releases the framework's major X, a tag `integrations/<p>/vX.Y.Z`
-# that integration's, and a major of 0 or 1 carries no suffix in its module path. The question is asked of
-# the MAJOR, not of the version, so a released major pinned at a version that does not exist still fails.
-#
-# The v1 and v2 integrations pin RELEASED versions of frozen majors and are expected to build. They are
-# the band's positive control, not filler: a run in which they fail is a finding about the freeze.
-#
-# Like its neighbours the band needs the development container, because the Go toolchain lives there, and
-# it needs the network on a cold module cache — it downloads the pinned version of each dependency, which
-# is the whole point of asking the question outside the workspace.
-#
-# `--report` prints the current failures as baseline-shaped rows, with the reason left for the reader to
-# write at the site, for regenerating the file after the release train raises the pins.
-#
-# `--module DIR` builds only the named modules, each one an integration module the band discovers, and
-# compares only the baseline rows of those modules; every row is still parsed, and a row naming no
-# discovered module is still stale. `--list` prints the discovered modules and needs no container: all.sh
-# reads it to key the band per module.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -125,11 +41,6 @@ SERVICE_NAME_STRING="dev"
 CONTAINER_ROOT_PATH="/app"
 BASELINE_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/compatibility.baseline"
 
-# the baseline rows: module ~ class ~ symbols ~ reason, all four mandatory, no wildcards. The symbols are
-# the exact set the run measures, not a prefix of it: a row that named a subset would grow silently to
-# cover the next symbol the branch starts using, which is the failure a wildcard would cause spelled
-# differently. The declared pin is deliberately NOT a field — the run reads it from the go.mod and prints
-# it, so the file cannot carry a version that has gone stale against the module it describes.
 BASELINE_MODULE_LIST=()
 BASELINE_CLASS_LIST=()
 BASELINE_SYMBOL_LIST=()
@@ -162,10 +73,6 @@ if [[ -f "${BASELINE_FILE_PATH}" ]]; then
     done < "${BASELINE_FILE_PATH}"
 fi
 
-# every integration module of every major, discovered rather than listed, so a module added later joins
-# this lane without anyone remembering to register it. The example applications are deliberately out of
-# scope: they are consumers of the integrations rather than published modules themselves, and the pins
-# they would report are the integration pins, not the framework contract this band is about.
 get_integration_module_relative_path_list() {
     {
         local INTEGRATION_ROOT_STRING
@@ -222,22 +129,14 @@ fi
 ensure_service_running "${SERVICE_NAME_STRING}"
 
 
-# the module path of every major a tag has released, one per line, read on the host because git runs here
 RELEASED_MODULE_PATH_LIST_STRING="$(released_melody_module_path_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")"
 if [[ "" = "${RELEASED_MODULE_PATH_LIST_STRING}" ]]; then
     fail "no released melody major was read from the tags — without them every pin would read as unreleased and the band would skip everything"
 fi
 
-# one container invocation for the whole run: the loop runs inside, and every line of the protocol names
-# the module it is about, so a module that produced no terminal line at all is detected on the host rather
-# than silently counted as clean. A failure with no compiler diagnostic in it is the toolchain or the
-# network failing, never a compatibility finding, and is reported as an error of the band itself.
 BUILD_OUTPUT_STRING="$(
     docker_compose_no_log exec -T -e "MELODY_RELEASED_MODULE_PATH_LIST=${RELEASED_MODULE_PATH_LIST_STRING}" "${SERVICE_NAME_STRING}" sh -s -- "${MODULE_RELATIVE_PATH_LIST[@]}" <<'CONTAINER_SCRIPT'
 set -u
-# go build stops at the first failing package of an import chain and checks none of its importers, so a module
-# that fails is type-checked again, whole, by .dev/validate/typecheck: the type checker checks an importer against
-# the partial package it imports, and a break confined to an importer is read like any other diagnostic
 TYPECHECK_BINARY="/tmp/melody-compatibility-typecheck"
 TYPECHECK_BUILD_OUTPUT="$(cd /app/.dev/validate/typecheck && GOWORK=off go build -o "${TYPECHECK_BINARY}" . 2>&1)"
 if [ 0 -ne $? ]; then
@@ -247,11 +146,6 @@ fi
 for MODULE_PATH in "$@"; do
     [ -n "${MODULE_PATH}" ] || continue
 
-    # the module's own declaration, read through the toolchain rather than out of the file's text. A go.mod
-    # states one requirement on a single `require` line and several inside a block, and a `replace` can be
-    # named in a comment — so a reader that greps the file answers a question about spelling. `go mod edit
-    # -json` is the same parser the toolchain uses, needs no network, and names the replaced module rather
-    # than merely noticing the word.
     DECLARATION="$(cd "/app/${MODULE_PATH}" && GOWORK=off go mod edit -json 2>&1)"
     if [ 0 -ne $? ]; then
         printf '%s\tUNREADABLE\t%s\n' "${MODULE_PATH}" "$(printf '%s' "${DECLARATION}" | tr '\t\n' '  ')"
@@ -350,23 +244,16 @@ SKIPPED_LINE_LIST_STRING="$(printf '%s\n' "${BUILD_OUTPUT_STRING}" | grep $'\tSK
 SKIPPED_COUNT_NUMBER="$(printf '%s\n' "${SKIPPED_LINE_LIST_STRING}" | grep -c . || true)"
 FAILED_MODULE_LIST_STRING="$(printf '%s\n' "${BUILD_OUTPUT_STRING}" | grep $'\tFAILED\t' | cut -f1 | sort -u || true)"
 
-# a module that failed without a single compiler diagnostic did not fail on compatibility: the download
-# could not resolve, the toolchain could not start, the module cache is unwritable. Reporting that as a
-# finding would file a baseline row for an outage.
 while IFS= read -r FAILED_MODULE_STRING; do
     if [[ "" = "${FAILED_MODULE_STRING}" ]]; then
         continue
     fi
-    # grep without -q reads its whole input: an early exit would hand the printf a SIGPIPE, which pipefail reads as no diagnostic
     if ! printf '%s\n' "${BUILD_OUTPUT_STRING}" | grep -F "${FAILED_MODULE_STRING}"$'\tDIAGNOSTIC\t' | grep -E '\.go:[0-9]+:[0-9]+: ' >/dev/null; then
         printf '%s\n' "${BUILD_OUTPUT_STRING}" | grep -F "${FAILED_MODULE_STRING}"$'\tDIAGNOSTIC\t' | cut -f3- | sed 's/^/    /' || true
         fail "the build of ${FAILED_MODULE_STRING} failed with no compiler diagnostic in it — that is the toolchain or the network failing, not a compatibility finding; the band cannot answer its question and reporting success here would mean it silently contributed nothing"
     fi
 done <<<"${FAILED_MODULE_LIST_STRING}"
 
-# the classifier. One line per (module, class, symbol), from the diagnostics alone: the `have`/`want`
-# continuation lines the compiler prints under a method mismatch carry no site of their own and are detail
-# for the reader, not facts to key on.
 MEASURED_FACT_LIST_STRING="$(
     printf '%s\n' "${BUILD_OUTPUT_STRING}" |
         { grep $'\tDIAGNOSTIC\t' || true; } |
@@ -426,8 +313,6 @@ MEASURED_FACT_LIST_STRING="$(
 
 CLASSIFIED_MODULE_COUNT_NUMBER="$(printf '%s\n' "${MEASURED_FACT_LIST_STRING}" | awk -F'\t' 'NF >= 3 { print $1 }' | sort -u | grep -c . || true)"
 
-# a module's class is the strongest class among its diagnostics: one shape mismatch in a list of absences
-# is still a shape mismatch, and it is the one that needs a decision.
 get_module_class() {
     local MODULE_PATH_STRING="${1:?}"
 
@@ -507,8 +392,6 @@ while IFS= read -r FAILED_MODULE_STRING; do
     MEASURED_CLASS_STRING="$(get_module_class "${FAILED_MODULE_STRING}")"
     MEASURED_SYMBOL_STRING="$(get_module_symbol_list "${FAILED_MODULE_STRING}")"
 
-    # every package of a failed module has to have been type-checked: a package the checker did not reach is a
-    # package an ahead row would vouch for unread
     MODULE_PACKAGE_COUNT_NUMBER="$(awk -F'\t' -v module="${FAILED_MODULE_STRING}" '$1 == module && $2 == "PACKAGES" { print $3; exit }' <<<"${BUILD_OUTPUT_STRING}")"
     MODULE_CHECKED_COUNT_NUMBER="$(printf '%s\n' "${BUILD_OUTPUT_STRING}" | awk -F'\t' -v module="${FAILED_MODULE_STRING}" '$1 == module && $2 == "CHECKED"' | grep -c . || true)"
     if [[ "" = "${MODULE_PACKAGE_COUNT_NUMBER}" || "${MODULE_CHECKED_COUNT_NUMBER}" -ne "${MODULE_PACKAGE_COUNT_NUMBER}" ]]; then
@@ -561,7 +444,6 @@ for INDEX_NUMBER in "${!BASELINE_MODULE_LIST[@]}"; do
         continue
     fi
 
-    # a row of a discovered module this run did not build is neither unfiled nor stale here
     if ! grep -Fxq -- "${BASELINE_MODULE_LIST[${INDEX_NUMBER}]}" <<<"${SELECTED_MODULE_LIST_STRING}"; then
         continue
     fi
@@ -574,10 +456,6 @@ if [[ "true" = "${FAILED_BOOLEAN}" ]]; then
     fail "the modules that do not build against their declared pin and the baseline disagree — repair the break or file it with its class and a reason, and delete every stale row"
 fi
 
-# the two classes print apart, and this is the whole point of the band rather than a presentation choice:
-# a run that lists nine failures together says 'nine integrations are broken' and sends the release train
-# hunting phantoms, while the same nine read by cause say 'one needs a decision, the rest are a release
-# step'.
 if [[ "" != "${CONTRACT_ROW_LIST_STRING}" ]]; then
     println ""
     println "NON-BACKWARDS-COMPATIBLE SURFACE — the pinned version has these names and the integration no longer satisfies them."

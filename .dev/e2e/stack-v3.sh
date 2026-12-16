@@ -1,91 +1,5 @@
 #!/usr/bin/env bash
 
-# Stack-level e2e checks of the third major: the behaviours that only appear when SEPARATE PROCESSES run against
-# the same backends, so the in-process harness (.dev/e2e, run with run.sh) cannot reach them. Each major has its own
-# script (stack-v1.sh … stack-v4.sh), its own cached unit in all.sh and its own declared check count.
-#
-#   ./dc up:all            # bring the backends up first
-#   .dev/e2e/stack-v3.sh   # every check
-#
-# Checks:
-#   - EXCLUSIVE COMMAND  two concurrent instances of example:exclusive:tick run the body exactly once;
-#                        the loser exits zero so a cron fleet stays green
-#   - PROCESS ROLE       the default role, --role, the .env value, --role winning over it, and the panic
-#                        an unsupported role must raise
-#   - CRON NO-USER       melody:cron:generate --template crontab-no-user emits entries with no user column
-#   - CRON RUNNER        melody:cron:run boots from the same Configuration, evaluates the schedule and
-#                        exits cleanly on --once
-#   - COMMAND ROLE FLAG  a command's own --role after the command name reaches the command instead of
-#                        being consumed as the runtime process role
-#   - LAZY SERVICE       example:grant:role resolves its user service through the container.Lazy handle at
-#                        first run — the lazy-resolution marker and the grant line print from one invocation
-#   - OUTBOX FACTORIES   /outbox/enqueue on the dev-supervised example, signed in as the seeded editor, writes
-#                        through the lazily-resolved store, melody:outbox:relay publishes it from a separate
-#                        process and /outbox/status shows the sent count grow; anonymous, the doors answer 401
-#   - MESSAGE BUS        POST /messagebus/dispatch on the dev-supervised example, signed in, hands the message to
-#                        the async transport instead of handling it inline, and melody:messagebus:consume handles
-#                        it from a separate process — exactly one message, on a queue drained first; anonymous 401
-#   - ENCRYPT FACTORY    melody:encrypt:database resolves its database through the module factory at the
-#                        first run and bulk-encrypts the two-factor columns
-#   - CRON RUNNER FLAG   product:list reads its declared --limit default when the flag is not passed and
-#                        the explicit value when it is
-#   - SIGNAL SHUTDOWN    a built example serving http exits zero on a single SIGINT (the graceful path
-#                        through NewSignalContext)
-#   - WIRING GENERATE    melody:wiring:generate --strict runs inside the real application (the project
-#                        directory the running configuration reports) and reproduces byte for byte the
-#                        generated/wiring_gen.go .dev/generate.sh wrote through the example's own generator
-#   - OPENAPI GENERATE   melody:openapi:generate builds a document from the application's real routes and
-#                        request types, carrying their operations and component schemas
-#   - PARAMETER SECRETS  debug:parameters redacts the marked credentials and the dsn assembled from one,
-#                        while an ordinary parameter still prints in clear
-#   - OPTIONAL ENV KEY   the default processor falls back when the key is unset, an .env.local override
-#                        wins over the fallback, and the empty-string fallback resolves to ""
-#   - V3 BOOT CONFIG     a built binary under --mode=cli, --mode=bogus and --mode=http over a cli default, an empty .env
-#                        refusing both modes, .env.dev and .env.dev.local precedence, an empty MELODY_ENV, %% and a
-#                        malformed %env( placeholder, and a process variable logged as ignored while .env keeps its value
-#   - V3 LOGIN FAILURE   a refused password on the supervised example writes the security login failure line, read out
-#                        of band from its journal and tied to the 401 by its request id
-#   - V3 DEBUG           the dev-registered family, the armed teardown plan in waves (the hub before the logger), the
-#                        middleware order and the route manifest filtered by zone
-#   - V3 MIGRATIONS      the db:* family over the v3 example's own one-migration schema — the catalogue, the
-#                        journal and the two-factor enrollment table — with the machine document asserted
-#                        from a live application and the rollback read straight out of mysql
-#   - V3 ROLE GRANT      example:grant:role writes the widened role set through the repository's atomic door, read out of band; a second grant is answered as held
-#   - V3 DATABASE RESET  example:db:reset refuses without --force, and with it drops the schema, applies it
-#                        again, empties the audit trail the module's table keeps and reseeds all four
-#                        nomenclatures, the audited ones as one audit transaction of the run — the one state this
-#                        application has, restored from the database side
-#   - V3 SCHEMA DRIFT    a column dropped out of band makes product:list refuse the volume by table and column,
-#                        naming example:db:reset --force, and the command runs again after the reset
-#   - V3 CACHE CLEAR     example:cache:clear empties the shared cache namespace on its own, the databases
-#                        untouched, with the entry a listing cached read out of redis before and after
-#   - V3 TWO-FACTOR RELEASE  the schema the reset just applied ties an enrollment to its account with a
-#                        cascading foreign key, read out of information_schema — the half of the release
-#                        that holds when no listener runs
-#   - V3 EXCHANGE RATES  the seeded quote, the refresh that replaces it with the provider's, the quote and the
-#                        provider's own stamp read back out of band, the provider's clock measured at no offset,
-#                        the report export, and the two configurations that gate the door:
-#                        a provider that refuses exits non-zero and moves nothing, an absent one is a no-op
-#   - V3 READING ARCHIVE the example's SECOND database, on postgres: its own command family pinned to its own
-#                        manager, the reading a refresh appends read back out of band, the archived instant
-#                        agreeing with the payload that carries it, two concurrent refreshes recording one
-#                        reading between them, and the listing refused to an anonymous caller
-#
-# Everything runs inside the dev container against the compose stack, through the helpers in common.sh.
-# The example's .env.local is written and restored by the process-role check; it is git-ignored.
-#
-# Every section drives the v3 example and says so in the banner it prints at the start. The v3 pin is not an
-# oversight to be generalized later. Some of those checks exercise a module that exists only in v3: wiring
-# generate, openapi generate, the outbox relay, the encrypt bulk command. The rest reach a framework primitive
-# that v1 and v2 do carry, but through something only the v3 EXAMPLE APPLICATION declares — example:exclusive:tick
-# and example:grant:role, the command-owned --role flag, the process_role line its app:info prints, the
-# product:list --limit flag, the cron configuration the templates render, and the parameter the optional-env-key
-# check reads. Generalizing those would mean changing the v1 and v2 example applications, not this script.
-#
-# The coverage that DOES generalize across the majors — boot, a public route, the login/session flow,
-# path-traversal containment, a 404, the command line and a single-SIGINT shutdown — lives in the run.sh harness,
-# one section per major.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -97,36 +11,20 @@ acquire_validation_lock
 
 e2e_require_dev_service
 
-# the number of checks a COMPLETE run executes, asserted by finish_checks at the end. No assertion can notice its
-# own absence, so deleting or commenting out a check block would otherwise still end in a passing banner, with the
-# run simply doing less. Adding or removing a check means changing this number in the same edit — the mismatch
-# message prints both numbers, so the count to move to is in the failure itself. A run that took one of the
-# degraded early-exit branches legitimately executes fewer checks; it is already red from the check_fail that
-# branch raised
 EXPECTED_CHECK_COUNT_INTEGER=195
 readonly EXPECTED_CHECK_COUNT_INTEGER
 
-# state the scope in the output, so a reader never has to infer which major these checks covered
 info "stack checks drive the v3 example application: ${EXAMPLE_DIRECTORY_STRING}"
 info "v3-only module: wiring generate, openapi generate, outbox relay, encrypt bulk"
 info "v3-only through the example app: exclusive/grant demo commands, command-owned --role, app:info process_role, product:list --limit, cron configuration, optional-env-key parameter"
 info "the v3 example registers the bunorm/migrate family over its own one-migration schema (V3 DATABASE MIGRATIONS)"
 info "per-major coverage (boot, login/session, traversal, 404, cli, SIGINT) runs in .dev/e2e/run.sh for majors: ${MELODY_E2E_MAJORS:-<none>}"
 
-# ---------------------------------------------------------------------------------------------------
-# EXCLUSIVE COMMAND — two instances, one run
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2e"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/exclusive-first.log /tmp/exclusive-second.log
     go run . example:exclusive:tick --hold 4s > /tmp/exclusive-first.log 2>&1 &
     FIRST_PID=\$!
-    # wait for the holder to be demonstrably inside the command body: a fixed sleep races the go build cache, and a
-    # contender that starts after the holder already released proves nothing about mutual exclusion. On a COLD build
-    # cache the first 'go run .' compiles the whole framework, so the budget has to cover that; if the marker still
-    # never appears we must say so distinctly and NOT launch the contender — otherwise a build delay is misreported
-    # as a mutual-exclusion violation the lock never committed
     HOLDER_MARKER_SEEN=0
     for _ in \$(seq 1 900); do
         if grep -q 'exclusive tick: started' /tmp/exclusive-first.log 2>/dev/null; then
@@ -159,9 +57,6 @@ EXCLUSIVE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
 printf '%s\n' "${EXCLUSIVE_OUTPUT_STRING}"
 
-# the holder never printed the start marker within the wait budget (a cold go build cache still compiling): the
-# contender was NOT launched, so nothing about mutual exclusion was exercised. Fail with a distinct diagnostic
-# instead of letting the empty output trip the exclusivity assertions below and blame the lock primitive
 if grep -q 'holder_marker_timeout=1' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
     check_fail "the holder never printed the start marker within the wait budget (cold build cache still compiling?) — mutual exclusion was not exercised, this is not a lock failure"
     check_section_end "EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2e"
@@ -181,8 +76,6 @@ else
     check_fail "the instance that lost the lock did not exit zero"
 fi
 
-# without these the section goes green when the HOLDER never ran: the contender alone would account for the single
-# "started" line, and mutual exclusion would never have been exercised at all
 if grep -q 'first_status=0' <<<"${EXCLUSIVE_OUTPUT_STRING}"; then
     check_pass "the instance that held the lock exited zero"
 else
@@ -205,21 +98,13 @@ check_section_end "EXCLUSIVE COMMAND ACROSS TWO INSTANCES" "${TAG_VALIDATE}" "e2
 
 fi
 
-# ---------------------------------------------------------------------------------------------------
-# PROCESS ROLE — default, flag, .env, precedence, validation
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "PROCESS ROLE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
-# the example's .env.local belongs to the developer: the check moves it aside under a backup name and puts it
-# back, and removes only a file that carries the harness's own marker line; a run killed before its trap leaves
-# the marked file and the backup, which the next run's restore settles the same way
 EXAMPLE_ENV_LOCAL_MARKER_STRING="# written by the e2e process-role check"
 
 EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER=3
 
 backup_example_env_local() {
-    # a backup beside a .env.local the restore kept is an earlier killed run's beside the developer's newer file: neither is overwritten
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ]; then exit ${EXAMPLE_ENV_LOCAL_STALE_BACKUP_STATUS_INTEGER}; fi; mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}' '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup'; fi" </dev/null
 }
 
@@ -227,7 +112,6 @@ restore_example_env_local() {
     docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" bash -c "if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ] && [ '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' = \"\$(head -n 1 '${EXAMPLE_ENV_LOCAL_PATH_STRING}')\" ]; then rm -f '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi; if [ -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' ] && [ ! -e '${EXAMPLE_ENV_LOCAL_PATH_STRING}' ]; then mv '${EXAMPLE_ENV_LOCAL_PATH_STRING}.e2e-backup' '${EXAMPLE_ENV_LOCAL_PATH_STRING}'; fi" </dev/null || true
 }
 
-# every section that writes .env.local calls this first, and again after a restore it writes past
 move_example_env_local_aside() {
     restore_example_env_local
 
@@ -242,9 +126,6 @@ move_example_env_local_aside() {
 
 trap restore_example_env_local EXIT
 
-# a prior run killed before its EXIT trap ran (SIGKILL, host/terminal death, or a docker failure the trap
-# swallows with || true) can leave MELODY_PROCESS_ROLE=web behind in .env.local on the repo bind mount, which
-# would poison the default-role check below. Settle it first, then move the developer's own file aside
 move_example_env_local_aside
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . app:info 2>/dev/null | grep '^process_role:'"
@@ -263,8 +144,6 @@ else
     check_fail "--role worker produced ${FLAG_ROLE_STRING:-<empty>}, wanted 'worker'"
 fi
 
-# melody resolves config from .env files, never from the process environment, so the env value under test
-# has to land in .env.local (which overrides .env and is git-ignored)
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nMELODY_PROCESS_ROLE=web\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
@@ -287,11 +166,6 @@ fi
 restore_example_env_local
 trap - EXIT
 
-# this check exists to prove the runtime FAILS CLOSED on an unsupported role, so BOTH halves are asserted:
-# the process must exit non-zero (a fail-open that merely logged the diagnostic and booted with the widest
-# role would satisfy the text alone), and the diagnostic must be the role validation's (any unrelated
-# non-zero exit — a compile error, a missing .env — would satisfy the status alone). The exit status is
-# carried out of the container explicitly: `go run` sits in a pipeline, whose status is the last command's
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . --role nonsense app:info >/tmp/role-reject.log 2>&1; echo \"role_exit_status=\$?\"; grep -c 'invalid role' /tmp/role-reject.log 2>/dev/null | sed 's/^/role_diagnostic_count=/' || true"
 UNSUPPORTED_ROLE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 UNSUPPORTED_ROLE_STATUS_STRING="$(printf '%s' "${UNSUPPORTED_ROLE_OUTPUT_STRING}" | grep -o 'role_exit_status=[0-9]*' | head -1 | cut -d= -f2 || true)"
@@ -307,10 +181,6 @@ fi
 
 check_section_end "PROCESS ROLE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# CRON — the user-less crontab template (busybox crond / per-user crontabs)
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "CRON CRONTAB-NO-USER TEMPLATE" "${TAG_VALIDATE}" "e2e"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/crontab-with-user; go run . melody:cron:generate --out /tmp/crontab-with-user >/dev/null 2>&1; cat /tmp/crontab-with-user 2>/dev/null"
@@ -324,8 +194,6 @@ if [[ "" = "${CRONTAB_NO_USER_STRING}" ]]; then
 else
     printf '%s\n' "${CRONTAB_NO_USER_STRING}"
 
-    # an entry line starts with five schedule fields; in the user-column mode the sixth field is the user,
-    # in the no-user mode it is already the command (an absolute path or an env assignment)
     WITH_USER_SIXTH_FIELD_STRING="$(awk '!/^#/ && NF >= 6 {print $6; exit}' <<<"${CRONTAB_WITH_USER_STRING}")"
     NO_USER_SIXTH_FIELD_STRING="$(awk '!/^#/ && NF >= 6 {print $6; exit}' <<<"${CRONTAB_NO_USER_STRING}")"
 
@@ -341,15 +209,12 @@ else
         check_fail "the default crontab template lost its user column (got '${WITH_USER_SIXTH_FIELD_STRING}')"
     fi
 
-    # the ownership marker is what --prune reads to prove a file is the generator's own; asserted on the
-    # file the run just wrote, not on the command's word
     if grep -qF '# owned by melody:cron:generate' <<<"${CRONTAB_WITH_USER_STRING}"; then
         check_pass "the generated crontab carries the ownership marker"
     else
         check_fail "the generated crontab does not carry the ownership marker"
     fi
 
-    # EntryConfig.Arguments reach the generated line: the example schedules product:list with --limit=2
     if grep -q 'product:list --limit=2' <<<"${CRONTAB_WITH_USER_STRING}"; then
         check_pass "EntryConfig.Arguments reach the generated crontab line (product:list --limit=2)"
     else
@@ -357,9 +222,6 @@ else
     fi
 fi
 
-# --prune reconciles dir(--out): a stale file the marker proves ours is emptied down to its header, and
-# the operator's own file beside it is untouched — both read back from the directory afterwards, which is
-# what proves the sweep, not the command's report of it
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -rf /tmp/cron-prune-band && mkdir -p /tmp/cron-prune-band; go run . melody:cron:generate --out /tmp/cron-prune-band/stale.crontab >/dev/null 2>&1; printf '# written by the operator\n*/5 * * * * root /usr/local/bin/backup\n' > /tmp/cron-prune-band/operator.crontab; go run . melody:cron:generate --out /tmp/cron-prune-band/crontab --prune >/dev/null 2>&1; cat /tmp/cron-prune-band/stale.crontab 2>/dev/null"
 PRUNED_STALE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -378,21 +240,12 @@ else
     check_fail "--prune touched a file it cannot prove it wrote"
 fi
 
-# the ownership line names the APPLICATION, not just the command: the line is read back off the file the run
-# wrote, as the exact line the sweep asks for, under the cli name the example declares in its .env
 if grep -qxF '# owned by melody:cron:generate for melody-example' <<<"${CRONTAB_WITH_USER_STRING}"; then
     check_pass "the generated crontab's ownership line names the application (melody-example)"
 else
     check_fail "the generated crontab's ownership line does not name the application"
 fi
 
-# two applications sharing one output directory: a NEIGHBOUR is a second binary of the example, built into its
-# own directory and declaring another cli name in its .env.local (the process environment is ignored by
-# design; the same shape as the teardown-budget section). It writes its crontab beside the example's, a
-# LEGACY file written before the line named the application is planted with the bare marker, and then the
-# example sweeps: its own stale destination is emptied, the neighbour's and the legacy file are left byte
-# for byte — the very files the bare, application-blind marker used to empty on every deploy. Both
-# survivors are read back from the directory afterwards, not from the sweep's report of itself.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-neighbour-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -444,8 +297,6 @@ else
     check_fail "--prune no longer sweeps the example's own stale destination: ${NEIGHBOUR_SWEEP_STRING}"
 fi
 
-# the k8s manifests open with the same marker as a leading YAML comment, which is what makes a k8s output
-# directory reconcilable by the same sweep
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/cron-band-k8s.yaml; go run . melody:cron:generate --template k8s --image registry.example/app:1 --out /tmp/cron-band-k8s.yaml >/dev/null 2>&1; cat /tmp/cron-band-k8s.yaml 2>/dev/null"
 K8S_MANIFEST_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -457,17 +308,8 @@ fi
 
 check_section_end "CRON CRONTAB-NO-USER TEMPLATE" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 CRON GENERATE — the destination, the binary and the heartbeat a bare generate resolves on its own
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 CRON GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# a built binary in a directory of its own, beside a copy of the example's .env, so the project directory is the
-# workspace: a generate with no --out writes where the destination parameter points under it, every entry names the
-# binary that ran the generate, since neither --binary nor its parameter is set, and the heartbeat the example's
-# environment opts into is one more entry touching a file under the logs directory. The k8s arm refuses a namespace
-# that is not an RFC 1123 label before any manifest is written, naming it
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-cron-generate-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -525,18 +367,8 @@ fi
 
 check_section_end "V3 CRON GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# CRON IN-PROCESS RUNNER — the same Configuration drives melody:cron:run, which ticks in-process
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "CRON IN-PROCESS RUNNER" "${TAG_VALIDATE}" "e2e"
 
-# a clean exit alone would also pass with a runner that never parsed the Configuration; the example
-# schedules product:list with a system user, which the in-process runner reports with a warning at Run
-# (written to the example's MELODY_LOG_PATH file, var/log/dev.log), so that marker proves the runner
-# resolved the entries from the one shared Configuration. The marker count is read before and after —
-# the log file persists across runs, so an old marker would be a vacuous pass. Whether an entry actually
-# fires depends on the wall minute, so firing itself is asserted by the unit tests
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "BEFORE_COUNT=\$(grep -c 'cron runner ignores EntryConfig.User' var/log/dev.log 2>/dev/null || true); go run . melody:cron:run --once >/dev/null 2>&1; echo status=\$?; AFTER_COUNT=\$(grep -c 'cron runner ignores EntryConfig.User' var/log/dev.log 2>/dev/null || true); echo \"user_warning_before=\${BEFORE_COUNT:-0}\"; echo \"user_warning_after=\${AFTER_COUNT:-0}\""
 RUNNER_ONCE_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -555,11 +387,6 @@ else
     check_fail "the runner did not report the user-carrying entry (${RUNNER_WARNING_BEFORE_INTEGER:-0} -> ${RUNNER_WARNING_AFTER_INTEGER:-0}), so nothing proves it parsed the Configuration"
 fi
 
-# the entry count in the envelope is deterministic whatever the wall minute: configured counts entries, not
-# dispatches. v3 schedules FOUR commands where v1 and v2 schedule three — the fourth is the exchange-rate
-# refresh, which exists only on this major because only this example calls an outbound provider — so the
-# number is asserted per major rather than shared, and it moves in the same edit that adds or removes an
-# entry from the Configuration.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:cron:run --once --format=json 2>/dev/null"
 RUNNER_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 
@@ -569,10 +396,6 @@ else
     check_fail "the v3 runner's json envelope does not count the four configured entries: ${RUNNER_JSON_STRING:-<empty>}"
 fi
 
-# the information command is the worker's minute heartbeat, so the once-run dispatches it whatever the wall minute
-# (on the hour and the half hour the rates and the reading join it): the envelope names its run under the schedule
-# every minute matches, the journal holds the run's output record under the same run id, and the evaluated minute is
-# stamped in Bucharest, the zone the configuration declares (+02:00 or +03:00 with daylight saving)
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:cron:run --once --format=json 2>/dev/null | tail -1 >/tmp/cron-once.json
     tr -d ' \n\t' </tmp/cron-once.json | grep -o '\"at\":\"[^\"]*\"' | head -1 | sed 's/^/at=/'
     RUN_ID=\$(tr -d ' \n\t' </tmp/cron-once.json | grep -o '{\"command\":\"app:info\",\"schedule\":\"\*\*\*\*\*\",\"arguments\":\[\],\"runId\":\"[0-9a-f-]*\",\"durationMilliseconds\":[0-9]*,\"failed\":false' | grep -o '\"runId\":\"[0-9a-f-]*\"' | cut -d'\"' -f4)
@@ -590,16 +413,8 @@ fi
 
 check_section_end "CRON IN-PROCESS RUNNER" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# COMMAND-OWNED ROLE FLAG — a command's own --role after the command name is not the runtime process role
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "COMMAND-OWNED ROLE FLAG" "${TAG_VALIDATE}" "e2e"
 
-# the value is one the command REFUSES, and the refusal quotes it back: that is what shows the flag reached
-# this command rather than the runtime's process-role parser, and it leaves the directory untouched. The
-# command grants for real now, so an assertion built on a successful grant would have to give the role back,
-# and there is no door that revokes one.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role --role 'ROLE_X,ADMIN' ada 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 GRANT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -609,9 +424,6 @@ else
     check_fail "the command-owned --role flag did not reach the command (${GRANT_OUTPUT_STRING:-<empty>})"
 fi
 
-# a spelling outside the application's vocabulary is refused by name, before the directory is read: the
-# voter compares a role's spelling exactly, so a misspelt role used to be stored, announced as granted and
-# grant nothing
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role --role ROLE_ADMIM ada 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 MISSPELT_GRANT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -623,14 +435,8 @@ fi
 
 check_section_end "COMMAND-OWNED ROLE FLAG" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# LAZY SERVICE RESOLUTION — the container.Lazy handle resolves the user service at first run, not at boot
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "LAZY SERVICE RESOLUTION" "${TAG_VALIDATE}" "e2e"
 
-# one invocation on purpose: the lazy-resolution marker and the grant line must come from the SAME run,
-# proving the handle resolved inside the command body and the command still completed its work afterwards
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role --role ROLE_ADMIN ada 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 LAZY_GRANT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
@@ -640,9 +446,6 @@ else
     check_fail "the lazy-resolution marker did not print (${LAZY_GRANT_OUTPUT_STRING:-<empty>})"
 fi
 
-# the command used to announce the grant here too, for an account it had just reported unknown. It refuses
-# now, and the refusal is the second half of the same proof: the lookup that answered known=false is the one
-# the lazily resolved service performed.
 if grep -q 'user "ada" does not exist' <<<"${LAZY_GRANT_OUTPUT_STRING}"; then
     check_pass "the same invocation refused the unknown account the lazy resolve had just reported"
 else
@@ -650,15 +453,6 @@ else
 fi
 
 check_section_end "LAZY SERVICE RESOLUTION" "${TAG_VALIDATE}" "e2e"
-
-# ---------------------------------------------------------------------------------------------------
-# a session on the dev-supervised example for the sections whose routes carry a role — the outbox and
-# message bus doors write into a backend, so they sit behind ROLE_EDITOR like the catalogue writes. The
-# http client the dev image ships is busybox wget, which has no cookie jar: the sign-in captures the
-# Set-Cookie header the login door answers (-S prints the server headers on stderr) and every call of the
-# section presents it back through --header. The snippets are container-side bash, spliced verbatim into
-# the run_in_dev_capture scripts below, hence the quoted here-documents: nothing in them expands here.
-# ---------------------------------------------------------------------------------------------------
 
 read -r -d '' EXAMPLE_SIGN_IN_SNIPPET <<'SNIPPET' || true
     SESSION_COOKIE_VALUE=$(wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data='{"username":"editor","password":"editor"}' --header='Accept: application/json' "${EXAMPLE_BASE_URL}/login/" 2>&1 | sed -n 's/^ *Set-Cookie: *\([^;]*\).*/\1/p' | head -1)
@@ -674,10 +468,6 @@ read -r -d '' EXAMPLE_SIGN_OUT_SNIPPET <<'SNIPPET' || true
     wget -q -O /dev/null --header="${SESSION_COOKIE_HEADER}" "${EXAMPLE_BASE_URL}/logout/" 2>/dev/null || true
 SNIPPET
 
-# raw_status writes a hand-built request (printf format, then its arguments) to host:port and answers the status code
-# of the reply. busybox wget has no method flag and busybox nc closes the connection when its stdin ends, so the
-# request goes through bash's /dev/tcp: the connection stays open until the status line is read, for up to five
-# seconds, rather than for a fixed delay a slow backend could outrun
 read -r -d '' RAW_STATUS_SNIPPET <<'SNIPPET' || true
     raw_status() {
         RAW_STATUS_HOST_PORT="$1"
@@ -692,22 +482,8 @@ read -r -d '' RAW_STATUS_SNIPPET <<'SNIPPET' || true
     }
 SNIPPET
 
-# ---------------------------------------------------------------------------------------------------
-# OUTBOX FACTORIES END-TO-END — http enqueue on the supervised app, relay from a separate cli process
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "OUTBOX FACTORIES END-TO-END" "${TAG_VALIDATE}" "e2e"
 
-# the http half runs against the example the dev container already supervises on EXAMPLE_BASE_URL (the
-# same loopback address run.sh uses); wget is the http client the dev image ships (no curl). The relay
-# half is a separate cli process, so store and relay factories are exercised across process boundaries.
-# The sent count is read before and after: /outbox/status going green on rows sent by EARLIER runs would
-# be a vacuous pass, so the assertion is that the count GREW, not that it exists
-# the relay publishes onto the broker's outbox_notice queue, which nothing in the development stack consumes, so the
-# queue is emptied out of band before the run: every message it holds afterwards is this run's, and the broker is not
-# left one message fuller by every run
-# a broker that answers without the queue holds no message there: on a fresh broker the relay declares it on its first
-# publish, so the depth before is 0, not unknown; a broker that does not answer leaves the depth empty
 outbox_queue_depth() {
     local QUEUE_LIST_STRING
     QUEUE_LIST_STRING="$(docker_compose_no_log exec -T rabbitmq rabbitmqctl list_queues -q name messages </dev/null 2>/dev/null)" || return 0
@@ -717,9 +493,6 @@ outbox_queue_depth() {
 docker_compose_no_log exec -T rabbitmq rabbitmqctl purge_queue -q outbox_notice </dev/null >/dev/null 2>&1 || true
 OUTBOX_QUEUE_BEFORE_STRING="$(outbox_queue_depth)"
 
-# each relay below takes the OLDEST pending row, so a row an earlier run left pending would be the one published and
-# this run's would read as unsent; a leftover is a finding of its own, named, never purged in silence. The reference
-# is this run's, so the message read back is told from any other run's by it
 OUTBOX_PENDING_BEFORE_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT CONCAT(COUNT(*), ':', COALESCE(GROUP_CONCAT(id ORDER BY id), '')) FROM melody_outbox WHERE status = 'pending'")"
 if [[ "0:" == "${OUTBOX_PENDING_BEFORE_STRING}" ]]; then
     check_pass "the outbox holds no pending row before the section runs, so each relay below takes this run's row"
@@ -740,7 +513,6 @@ ${EXAMPLE_SIGN_IN_SNIPPET}
     echo \"before_sent=\${BEFORE_SENT:-0}\"
     wget -q -O- --post-data='' --header=\"\${SESSION_COOKIE_HEADER}\" \"\${EXAMPLE_BASE_URL}/outbox/enqueue?reference=${OUTBOX_RELAY_REFERENCE_STRING}\" 2>/dev/null || true
     echo ''
-    # the outbox available_at has second precision, so the relay claims the row only once it is a full second old
     sleep 2
     go run . melody:outbox:relay --limit 1 >/tmp/outbox-relay.log 2>&1
     echo \"relay_status=\$?\"
@@ -753,17 +525,11 @@ OUTBOX_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
 printf '%s\n' "${OUTBOX_OUTPUT_STRING}"
 
-# the supervised app is the other half of this check: when it is down (or serving a binary too old to have
-# the outbox routes) nothing about the factories is exercised, so say that distinctly instead of letting
-# the empty responses trip the assertions below. Reflex restarts the supervised app on any .go/.env change;
-# `./dc restart dev` forces a resync when in doubt
 if ! grep -q 'outbox_reachable=1' <<<"${OUTBOX_OUTPUT_STRING}"; then
     check_fail "the dev-supervised example on EXAMPLE_BASE_URL is unreachable or lacks the outbox routes (stale supervised binary? reflex restarts it on .go/.env changes; ./dc restart dev forces a resync) — the outbox factories were not exercised"
     check_section_end "OUTBOX FACTORIES END-TO-END" "${TAG_VALIDATE}" "e2e"
 else
 
-# the doors carry ROLE_EDITOR: the anonymous read is the arm that keeps them off the public rule table, and the
-# session is what the rest of the section drives them through — without it every number below is a 401 body
 if grep -q 'anonymous_status=401' <<<"${OUTBOX_OUTPUT_STRING}"; then
     check_pass "GET /outbox/status refuses an anonymous client with 401"
 else
@@ -798,9 +564,6 @@ else
     check_fail "the sent count did not grow (${OUTBOX_BEFORE_SENT_INTEGER:-0} -> ${OUTBOX_AFTER_SENT_INTEGER:-0}) — the relay published nothing"
 fi
 
-# the message the relay handed the broker, read out of band: the queue holds exactly the one this run published, its
-# message id is the outbox row's own — the key a consumer deduplicates redeliveries on — and the row is the one the
-# store marked sent. It is taken with an acknowledgement, so the queue is left empty
 OUTBOX_QUEUE_AFTER_STRING="$(outbox_queue_depth)"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "AUTHORIZATION=\"Authorization: Basic \$(printf 'guest:guest' | base64)\"
     wget -q -O - --header=\"\${AUTHORIZATION}\" --header='Content-Type: application/json' --post-data='{\"count\":1,\"ackmode\":\"ack_requeue_false\",\"encoding\":\"auto\"}' 'http://rabbitmq:15672/api/queues/%2F/outbox_notice/get' 2>/dev/null"
@@ -817,10 +580,6 @@ else
     check_fail "the relayed notice was not the one message on the broker under its row's id (queue ${OUTBOX_QUEUE_BEFORE_STRING:-?} -> ${OUTBOX_QUEUE_AFTER_STRING:-?} -> ${OUTBOX_QUEUE_LEFT_STRING:-?}, message id ${OUTBOX_MESSAGE_ID_STRING:-<none>}, this run's row ${OUTBOX_REFERENCE_ROW_ID_STRING:-<none>}, status ${OUTBOX_ROW_STATUS_STRING:-<none>})"
 fi
 
-# the relay drains under the application's shared locker, so a replica holding the lease keeps every other one idle:
-# with the lease planted out of band in redis under the relay's lock name, a relay run publishes nothing and the row a
-# fresh enqueue wrote stays pending; with the lease removed, the next run publishes it. The broker queue is emptied
-# afterwards, as the section found it
 OUTBOX_LEASE_REFERENCE_STRING="stack-e2e-lease-$(date +%s)"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "redis_command() {
         ARGUMENTS=\"*\$#\r\n\"
@@ -859,39 +618,13 @@ check_section_end "OUTBOX FACTORIES END-TO-END" "${TAG_VALIDATE}" "e2e"
 
 fi
 
-# ---------------------------------------------------------------------------------------------------
-# MESSAGE BUS ASYNC TRANSPORT — http dispatch hands the message to the broker, a separate consumer handles it
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
 
-# The property is that a dispatch does NOT handle its message inline: the example routes WelcomeEmail to the
-# "async" transport (config/messagebus.go), so POST /messagebus/dispatch on the supervised app must hand the message
-# to rabbitmq and return, and the handler must run only when melody:messagebus:consume pulls it from a SEPARATE
-# process. That is why this check lives here and not in the run.sh harness: the consumer is a second process with
-# its own lifecycle, started, bounded, killed and read for its exit status while the supervised app keeps serving.
-#
-# The handler's own marker ("welcome email sent", written by messagehandler.HandleWelcomeEmail to the example's
-# MELODY_LOG_PATH file, var/log/dev.log) is counted at three points, and the MIDDLE one carries the check: after
-# the http dispatch it must NOT have grown. A marker that grew there means the message was handled inline and the
-# async transport was never involved — and the http response is a 202 either way, so nothing else reveals it.
-#
-# The queue is DRAINED first, and that is load-bearing rather than hygiene: a message left in rabbitmq by an
-# earlier run (or by an interrupted consume) would be picked up by this run's consumer and stand in for this run's
-# message, so the +1 assertion would pass without the dispatch having contributed anything.
-#
-# Neither consumer is bounded with `timeout`, even though the dev image ships it: `timeout go run .` signals
-# `go run`, which dies and ORPHANS the compiled binary it started — the consumer then keeps running and keeps
-# eating messages out of the queue for the rest of the session (measured: four orphans stealing this check's own
-# messages). Each consumer is therefore started as a background job in its OWN process group (`set -m`) and the
-# whole group is signalled, which reaches the compiled child. This is the background-PID-and-kill pattern the
-# exclusive-command check uses, with the process group added because of the `go run` indirection.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "STATUS_BODY=\$(wget -q -O- \"\${EXAMPLE_BASE_URL}/health\" 2>/dev/null || true)
     case \"\${STATUS_BODY}\" in
         *'\"success\":true'*) echo messagebus_reachable=1 ;;
         *) echo messagebus_reachable=0; exit 0 ;;
     esac
-    # drain: consume with no limit until the queue is empty, then stop the consumer by signalling its process group
     set -m
     go run . melody:messagebus:consume --transport async --limit 0 >/tmp/messagebus-drain.log 2>&1 &
     DRAIN_PID=\$!
@@ -953,8 +686,6 @@ MESSAGE_BUS_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
 printf '%s\n' "${MESSAGE_BUS_OUTPUT_STRING}"
 
-# the supervised app is one half of this check; when it is down nothing about the transport was exercised, so say
-# that distinctly instead of letting the empty responses trip the assertions below
 if ! grep -q 'messagebus_reachable=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
     check_fail "the dev-supervised example on EXAMPLE_BASE_URL is unreachable (reflex restarts it on .go/.env changes; ./dc restart dev forces a resync) — nothing was exercised: no message was dispatched and no consumer ran, this is not a message bus failure"
     check_section_end "MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
@@ -966,8 +697,6 @@ elif grep -q 'consume_timeout=1' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
     check_section_end "MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
 else
 
-# the dispatch door sends a mail per call, so it carries ROLE_EDITOR: the anonymous arm keeps it off the public rule
-# table, and the session is what the dispatch below goes through
 if grep -q 'anonymous_status=401' <<<"${MESSAGE_BUS_OUTPUT_STRING}"; then
     check_pass "POST /messagebus/dispatch refuses an anonymous client with 401"
 else
@@ -990,7 +719,6 @@ MESSAGE_BUS_BEFORE_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep 
 MESSAGE_BUS_INLINE_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'inline_handled=[0-9]*' | head -1 | cut -d= -f2 || true)"
 MESSAGE_BUS_AFTER_INTEGER="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o 'after_handled=[0-9]*' | head -1 | cut -d= -f2 || true)"
 
-# the assertion that carries the section: an inline handler would already have logged the marker here
 if [[ "${MESSAGE_BUS_INLINE_INTEGER:-0}" -eq "${MESSAGE_BUS_BEFORE_INTEGER:-0}" ]]; then
     check_pass "the handler had NOT run after the http dispatch (${MESSAGE_BUS_BEFORE_INTEGER:-0} -> ${MESSAGE_BUS_INLINE_INTEGER:-0}) — the message went to the async transport instead of being handled inline"
 else
@@ -1003,17 +731,12 @@ else
     check_fail "melody:messagebus:consume --transport async --limit 1 did not exit zero"
 fi
 
-# exactly one, not "grew": more than one would mean the drain left a message behind and this run's assertion was
-# standing on somebody else's message
 if [[ "$((${MESSAGE_BUS_AFTER_INTEGER:-0} - ${MESSAGE_BUS_INLINE_INTEGER:-0}))" -eq 1 ]]; then
     check_pass "the separate consumer handled exactly one message (${MESSAGE_BUS_INLINE_INTEGER:-0} -> ${MESSAGE_BUS_AFTER_INTEGER:-0})"
 else
     check_fail "the marker moved by $((${MESSAGE_BUS_AFTER_INTEGER:-0} - ${MESSAGE_BUS_INLINE_INTEGER:-0})) after the consume (${MESSAGE_BUS_INLINE_INTEGER:-0} -> ${MESSAGE_BUS_AFTER_INTEGER:-0}), wanted exactly 1"
 fi
 
-# the record the consumer wrote, as the file journal writes every record: one json object per line whose message and
-# level come first, a UTC stamp at full nanosecond width (so the stamps sort as text) and the context carrying the id
-# of the consumer's process, which is what ties a line to the process that handled the message
 MESSAGE_BUS_WELCOME_RECORD_STRING="$(printf '%s' "${MESSAGE_BUS_OUTPUT_STRING}" | grep -o '^welcome_record=.*' | head -1 | cut -d= -f2- || true)"
 if grep -qE '^\{"message":"welcome email sent","level":"info","time":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9}Z","context":\{.*"processId":"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"' <<<"${MESSAGE_BUS_WELCOME_RECORD_STRING}"; then
     check_pass "the consumer's record is one json line: message, level, a full-width UTC stamp and the consumer's process id"
@@ -1025,21 +748,8 @@ check_section_end "MESSAGE BUS ASYNC TRANSPORT" "${TAG_VALIDATE}" "e2e"
 
 fi
 
-# ---------------------------------------------------------------------------------------------------
-# ENCRYPT FACTORY COMMAND — the bulk command resolves its database through the module factory at first run
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "ENCRYPT FACTORY COMMAND" "${TAG_VALIDATE}" "e2e"
 
-# the completion log line is asserted alongside the exit code: a zero exit alone would also pass with a
-# command that failed to wire the migration at all, while the "migration finished" marker (written to the
-# example's MELODY_LOG_PATH file, var/log/dev.log) proves the bulk path ran end to end over the
-# factory-resolved database. The marker count is read before and after — the log file persists across
-# runs, so an old marker would be a vacuous pass. The processed row count in that line is legitimately
-# zero when the table holds no plaintext rows, so it is not asserted
-# one row the migration has something to do on: planted out of band with both columns in plaintext, for a user with
-# no enrollment of its own so no real secret is touched, read back after the run and deleted. The finish record then
-# counts exactly the one row, and the columns carry the encryption marker instead of the text that went in
 ENCRYPT_PLANT_USER_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT id FROM melody_example_v3_user WHERE id NOT IN (SELECT user_identifier FROM melody_example_v3_two_factor) ORDER BY id LIMIT 1")"
 e2e_mysql_scalar "melody_example_v3" "INSERT INTO melody_example_v3_two_factor (user_identifier, secret, recovery_codes, created_at) VALUES ('${ENCRYPT_PLANT_USER_STRING:-none}', 'PLAINTEXT-SECRET-E2E', 'plaintext-recovery-e2e', NOW())" >/dev/null
 
@@ -1064,10 +774,6 @@ fi
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "grep 'encrypt database migration finished' var/log/dev.log 2>/dev/null | tail -1 | grep -o '\"rows\":[0-9]*' | sed 's/^/finished_/'"
 ENCRYPT_ROWS_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 ENCRYPT_PLANTED_STATE_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT CONCAT(LEFT(secret, 11) = CONCAT('<ENC>', CHAR(0), 'gcm1', CHAR(0)), LEFT(recovery_codes, 11) = CONCAT('<ENC>', CHAR(0), 'gcm1', CHAR(0)), secret = 'PLAINTEXT-SECRET-E2E') FROM melody_example_v3_two_factor WHERE user_identifier = '${ENCRYPT_PLANT_USER_STRING:-none}'")"
-# the key rotation: the example lists two keys and encrypts under example-2026, so --mode reencrypt --target-key
-# example-2027 moves every encrypted column onto the next key, read out of band on the planted row as the key id the
-# envelope carries after its marker. A target the example does not list is refused before a row is written, the
-# journal naming the key id; both keys stay listed, so every row still decrypts
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:encrypt:database --table melody_example_v3_two_factor --primary-key user_identifier --column secret --column recovery_codes --mode reencrypt --target-key example-2027 >/tmp/encrypt-rotate.log 2>&1; echo rotate_status=\$?
     FAILED_BEFORE=\$(grep -c '\"message\":\"encrypt database migration failed\"' var/log/dev.log 2>/dev/null || true)
     go run . melody:encrypt:database --table melody_example_v3_two_factor --primary-key user_identifier --column secret --column recovery_codes --mode reencrypt --target-key no-such-key >/tmp/encrypt-rotate.log 2>&1; echo unknown_status=\$?
@@ -1092,10 +798,6 @@ fi
 
 check_section_end "ENCRYPT FACTORY COMMAND" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# CRON RUNNER FLAG DEFAULT — an unset flag reads back its declared default; an explicit value still wins
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "CRON RUNNER FLAG DEFAULT" "${TAG_VALIDATE}" "e2e"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . product:list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
@@ -1118,17 +820,8 @@ fi
 
 check_section_end "CRON RUNNER FLAG DEFAULT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# GRACEFUL SIGNAL SHUTDOWN — one SIGINT while serving http exits zero through NewSignalContext
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "GRACEFUL SIGNAL SHUTDOWN" "${TAG_VALIDATE}" "e2e"
 
-# melody derives the project directory from the executable location, so the binary is built into its own
-# directory beside a copy of the example's .env; a .env.local there overrides the http address to a port
-# the dev-supervised app does not hold (it owns 8080). Building outside the bind mount also keeps reflex
-# from restarting the supervised app mid-check. Only the FIRST signal is exercised: the second-signal
-# force-exit needs a hung shutdown, which the unit tests cover
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-signal-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -1189,15 +882,11 @@ SIGNAL_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 
 printf '%s\n' "${SIGNAL_OUTPUT_STRING}"
 
-# each precondition fails distinctly: a build error or an app that never served /health means the signal
-# path was never exercised, and blaming the graceful shutdown for either would point at the wrong layer
 if grep -q 'build_failed=1' <<<"${SIGNAL_OUTPUT_STRING}"; then
     check_fail "the example did not build, so the signal path was not exercised"
 elif ! grep -q 'ready=1' <<<"${SIGNAL_OUTPUT_STRING}"; then
     check_fail "the built example never answered /health within the readiness budget, so the signal path was not exercised"
 else
-    # a zero exit proves nothing if the app had already left on its own before the SIGINT was sent, so the
-    # liveness probe taken right before the kill is asserted first
     if grep -q 'alive_before_signal=1' <<<"${SIGNAL_OUTPUT_STRING}"; then
         check_pass "the example was still serving when the SIGINT was sent (the exit below is attributable to the signal)"
     else
@@ -1219,18 +908,8 @@ fi
 
 check_section_end "GRACEFUL SIGNAL SHUTDOWN" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 DATABASE HANDLES ON EXIT — a graceful stop closes the connections the bunorm registry opened
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 DATABASE HANDLES ON EXIT" "${TAG_VALIDATE}" "e2e"
 
-# the mysql driver names its process in every connection's attributes, so the connections one process holds are
-# counted out of band by its pid, apart from every other process on the same user and host. The process is started
-# detached, so the count can be read from the harness while it serves, and stopped by one SIGINT in a second call.
-# The count alone cannot tell a close from a death, since the kernel closes a dead process's sockets as well; the
-# server's Aborted_clients can, because it counts the clients that left without saying goodbye, and a killed process
-# moves it by one where a registry that closed its pool leaves it where it was
 V3_HANDLES_ABORTED_STATEMENT_STRING="SELECT VARIABLE_VALUE FROM performance_schema.global_status WHERE VARIABLE_NAME='Aborted_clients'"
 V3_HANDLES_ABORTED_BEFORE_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_HANDLES_ABORTED_STATEMENT_STRING}")"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-handles-e2e
@@ -1258,8 +937,6 @@ run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-ha
 V3_HANDLES_START_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V3_HANDLES_PID_STRING="$(printf '%s' "${V3_HANDLES_START_STRING}" | grep -o '^handles_pid=[0-9]*' | cut -d= -f2 || true)"
 V3_HANDLES_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM performance_schema.session_connect_attrs WHERE ATTR_NAME='_pid' AND ATTR_VALUE='${V3_HANDLES_PID_STRING:-none}'"
-# the catalogue is opened at its first use, so a process that answered only /health holds no connection; a sign-in
-# reads the directory, which opens it, and the count is read again while it serves
 V3_HANDLES_IDLE_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_HANDLES_COUNT_STATEMENT_STRING}")"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "wget -q -O /dev/null --header='Content-Type: application/json' --post-data='{\"username\":\"handles-probe\",\"password\":\"wrong\"}' http://127.0.0.1:18086/login/ 2>/dev/null || true"
 V3_HANDLES_SERVING_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_HANDLES_COUNT_STATEMENT_STRING}")"
@@ -1293,17 +970,8 @@ fi
 
 check_section_end "V3 DATABASE HANDLES ON EXIT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 TRACE EXPORT — spans reach the collector over OTLP, and the ones still batched are flushed on the way out
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 TRACE EXPORT" "${TAG_VALIDATE}" "e2e"
 
-# the development collector prints every span it receives, so its own log is the out-of-band read. A request carrying
-# a trace context of the harness's own is found there under that trace id and the example's service name. The flush
-# is read on a process of its own: its last request is answered well inside the exporter's batch interval and the
-# process is stopped at once, so the span can only reach the collector if the teardown flushes the batch; the same
-# arm stopped by SIGKILL, which runs no teardown, is the control, and its span never arrives
 new_trace_id() {
     od -An -tx1 -N16 /dev/urandom | tr -d ' \n'
 }
@@ -1370,29 +1038,8 @@ fi
 
 check_section_end "V3 TRACE EXPORT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# TEARDOWN BUDGET — MELODY_TEARDOWN_TIMEOUT declared in .env reaches the clean shutdown's shield
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "TEARDOWN BUDGET" "${TAG_VALIDATE}" "e2e"
 
-# the key has no consumer in the example's own .env, so only the default was ever exercised end to end and a
-# change that ignored a declared value would leave every band green: this section declares the value itself,
-# in the .env.local of a binary built into its own directory (the same shape as the signal section above).
-# Two arms separate the declared value from the default. A budget of 1ms cannot hold the teardown, so the
-# process exits 1 — the proof of the round trip, since the 10s default exits zero on a teardown that takes a
-# millisecond, as the 0s arm shows. The figure itself is read back off whichever of two records the race
-# between the shield's two clocks leaves: the step is handed a cooperative deadline of half the budget, and
-# when the container close returns on it first the emergency record of that close carries the sub-millisecond
-# budget it was cut by, while when the shield's own hard timer fires first the abandon line names the 1ms —
-# measured 5 of 8 and 3 of 8 rounds on one host, and 24 of 24 abandon lines with 2 close records BESIDE them on
-# another: the two faces are not exclusive, either or both may appear, and pinning one alone was a check red one
-# run in three. The budget the close record carries is the cooperative deadline's remainder, which is cut to 0s
-# when it has already passed and rendered in ns below a microsecond, so the record is read in all three spellings. A budget of
-# 0s is the documented "no deadline": a healthy teardown exits zero under it, where a reader folding zero into
-# the default would exit zero as well, which is why the 0s arm only pins that zero is admitted at boot and on
-# the exit path. The port is 18084: 18081–18083 and 18094 are the Go harness's examples and 18080 the signal
-# section's, and the two scripts run in sequence today, not by contract.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-teardown-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -1474,19 +1121,8 @@ fi
 
 check_section_end "TEARDOWN BUDGET" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# HTTP SHUTDOWN TIMEOUT — MELODY_HTTP_SHUTDOWN_TIMEOUT declared in .env.local reaches the http configuration
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "HTTP SHUTDOWN TIMEOUT" "${TAG_VALIDATE}" "e2e"
 
-# the key has no consumer in the example's own .env and nothing in the example outlives a shutdown — the hub closes
-# its streams when the server begins to stop — so the cut it bounds has no producer to drive: a declared 1ms with a
-# connected stream exited non-zero in 1 of 8 measured rounds, a race and not a check. What is driven instead is the
-# round trip of the declared value, in the .env.local of a binary built into its own directory (the shape of the
-# teardown section above): zero is refused at boot by the http configuration's own message, which only a value read
-# from the file can produce, and a positive value is admitted and a healthy shutdown exits zero under it. The port is
-# 18088, the next one free after the sections above.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-shutdown-timeout-e2e
     rm -rf \"\${WORK_DIRECTORY}\"
     mkdir -p \"\${WORK_DIRECTORY}\"
@@ -1556,15 +1192,8 @@ fi
 
 check_section_end "HTTP SHUTDOWN TIMEOUT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# WIRING GENERATE — the generator runs in the real application and reproduces the committed file
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "WIRING GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# the unit test compares against the same project directory the application runs with, but only this
-# invocation proves the command works from inside the app: a drift between the bind-set directories and
-# the runtime project directory is exactly what the test alone once missed
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/wiring_gen_check.go
     go run . melody:wiring:generate --package generated --function RegisterGeneratedServices --strict --out /tmp/wiring_gen_check.go >/tmp/wiring-generate.log 2>&1
     echo \"wiring_exit_status=\$?\"
@@ -1591,9 +1220,6 @@ else
     check_fail "the regenerated wiring drifted from the file .dev/generate.sh wrote (${WIRING_OUTPUT_STRING})"
 fi
 
-# the documented stdout mode is a redirection into a Go file: the stream has to begin with the generated source, not
-# with the report lines the command journals in that mode and not with the run banner — the first byte is the comment
-# slash of the "Code generated" header
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:wiring:generate --package generated --function RegisterGeneratedServices 2>/dev/null | head -c 1 | od -An -c | tr -d ' '"
 if [[ "$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d '[:space:]')" == "/" ]]; then
     check_pass "melody:wiring:generate on stdout begins with the generated source, not with the report"
@@ -1603,14 +1229,8 @@ fi
 
 check_section_end "WIRING GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# OPENAPI GENERATE — the generator runs in the real application and emits a well-formed document
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "OPENAPI GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# the unit tests exercise the schema mirror on synthetic types; only this invocation proves the command
-# builds a document from the application's real routes and request types
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "rm -f /tmp/openapi_check.json
     go run . melody:openapi:generate --out /tmp/openapi_check.json >/tmp/openapi-generate.log 2>&1
     echo \"openapi_exit_status=\$?\"
@@ -1634,8 +1254,6 @@ else
     check_fail "the generated document is missing operations or schemas (${OPENAPI_OUTPUT_STRING})"
 fi
 
-# the documented stdout mode is a redirection into a file a parser reads: the first byte of the stream has to be the
-# document's, not the run banner's escape sequence — the command declares --quiet defaulting to true for exactly this
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:openapi:generate 2>/dev/null | head -c 1 | od -An -c | tr -d ' '"
 if [[ "$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d '[:space:]')" == "{" ]]; then
     check_pass "melody:openapi:generate on stdout begins with the document, not with the run banner"
@@ -1645,14 +1263,9 @@ fi
 
 check_section_end "OPENAPI GENERATE" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# PARAMETER SECRETS — the marked credentials and the dsn assembled from one are redacted
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "PARAMETER SECRETS" "${TAG_VALIDATE}" "e2e"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:parameters --format json 2>/dev/null"
-# whitespace is stripped so each json object greps as one line whatever the printer's indentation
 SECRETS_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 
 MYSQL_PASSWORD_ENTRY_STRING="$(printf '%s' "${SECRETS_JSON_STRING}" | grep -o '"name":"MYSQL_PASSWORD"[^}]*' | head -1 || true)"
@@ -1662,8 +1275,6 @@ else
     check_fail "MYSQL_PASSWORD is not redacted: ${MYSQL_PASSWORD_ENTRY_STRING:-<entry missing>}"
 fi
 
-# a negative over an ABSENT entry proves nothing: a renamed parameter, a crashed debug:parameters or a dead
-# docker exec all leave an empty string, which carries no credential and would pass. The entry has to exist first
 if [[ "" = "${MYSQL_PASSWORD_ENTRY_STRING}" ]]; then
     check_fail "the MYSQL_PASSWORD entry is missing from debug:parameters, so nothing was inspected for a raw credential"
 elif grep -q 'melody' <<<"${MYSQL_PASSWORD_ENTRY_STRING}"; then
@@ -1679,9 +1290,6 @@ else
     check_fail "S3_SECRET_KEY is not redacted: ${S3_SECRET_ENTRY_STRING:-<entry missing>}"
 fi
 
-# the dsn assembled out of the MYSQL_* keys is gone: it had no consumer, and its template failed the boot the
-# moment a MYSQL_* line was removed from .env — the unwiring the readme prescribes. The dump above is known
-# non-empty (the password entry was found in it), so an absent dsn entry is a measurement, not a tautology
 DSN_ENTRY_STRING="$(printf '%s' "${SECRETS_JSON_STRING}" | grep -o '"name":"app.database.dsn"[^}]*' | head -1 || true)"
 if [[ "" = "${DSN_ENTRY_STRING}" ]]; then
     check_pass "no app.database.dsn parameter is registered any more (the dead template that failed the unwired boot)"
@@ -1689,8 +1297,6 @@ else
     check_fail "the app.database.dsn parameter is back: ${DSN_ENTRY_STRING}"
 fi
 
-# and no parameter assembles a connection string out of the integration keys readable: the shape the dead dsn
-# had, tcp(host:port)/database, must not appear in any value of the dump
 if grep -q 'tcp(' <<<"${SECRETS_JSON_STRING}"; then
     check_fail "a parameter assembles a readable connection string: $(printf '%s' "${SECRETS_JSON_STRING}" | grep -o '"name":"[^"]*"[^}]*tcp([^}]*' | head -1)"
 else
@@ -1705,10 +1311,6 @@ else
 fi
 
 check_section_end "PARAMETER SECRETS" "${TAG_VALIDATE}" "e2e"
-
-# ---------------------------------------------------------------------------------------------------
-# OPTIONAL ENV KEY — the default processor's fallback, an .env.local override, the empty fallback
-# ---------------------------------------------------------------------------------------------------
 
 check_section_start "OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
@@ -1725,12 +1327,6 @@ else
     check_fail "the fallback did not resolve to 5m: ${REFRESH_DEFAULT_ENTRY_STRING:-<entry missing>}"
 fi
 
-# the empty-string fallback is asserted on a key this run BLANKS rather than on one that happened to be
-# absent from the committed .env. It used to read app.reporting.export_endpoint straight, which passed only
-# because nothing had ever configured an export endpoint — a precondition the check did not state and could
-# not defend, and which the first deployment to set the key would have broken. Blanking it here states it:
-# what is under test is that %env(default::KEY)% answers "" for a key with no value, and the parameter is
-# only the vehicle.
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
@@ -1746,8 +1342,6 @@ fi
 
 move_example_env_local_aside
 
-# melody resolves config from .env files, never the process environment, so the override lands in
-# .env.local (git-ignored, restored by the trap)
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nAPP_REPORTING_REFRESH_INTERVAL=90s\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
@@ -1766,19 +1360,8 @@ trap - EXIT
 
 check_section_end "OPTIONAL ENV KEY" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 BOOT CONFIGURATION — the runtime mode flag, the .env artifacts and their grammar, read from a built binary
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 BOOT CONFIGURATION" "${TAG_VALIDATE}" "e2e"
 
-# one binary built into its own directory beside a copy of the example's .env (the shape of the signal section),
-# so every arm below states its configuration in files it writes itself and removes before the next arm. The
-# catalogue title is the vehicle for the file precedence and the percent grammar because app:info prints it
-# (catalog_report), so the value read back is the one the booted application resolved, not a listing of the
-# parameter table. The http arm runs on 18085 (18080 is the signal section's, 18084 the teardown section's).
-# --mode=http is driven over MELODY_DEFAULT_MODE=cli, where the bare binary prints its usage and exits: only
-# the flag, not the configured default, can explain a process that then serves /health.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example-boot-e2e
     EMPTY_DIRECTORY=/tmp/example-boot-empty-e2e
     rm -rf \"\${WORK_DIRECTORY}\" \"\${EMPTY_DIRECTORY}\"
@@ -1992,17 +1575,12 @@ else
         check_fail "--mode=bogus was not refused with the runtime flag's diagnostic ($(boot_output_value mode_bogus_exit) $(boot_output_value mode_bogus_named))"
     fi
 
-    # the default arm is the control: under MELODY_DEFAULT_MODE=cli the bare binary prints its usage and leaves,
-    # so a /health answered by the next arm is the flag's doing
     if boot_output_has 'default_cli_exit=0' && boot_output_has 'mode_http_ready=1'; then
         check_pass "--mode=http serves /health over a configured cli default, where the bare binary exits after its usage"
     else
         check_fail "--mode=http did not serve over a cli default ($(boot_output_value default_cli_exit) $(boot_output_value mode_http_ready))"
     fi
 
-    # the http arm runs with an APP_JWT_SECRET of its own: a bearer token minted by the empty-env binary, which
-    # signs with the development value .env commits, is refused, and one minted with the configured secret is
-    # served, so the token firewall verifies with the configuration and not with a constant compiled in
     if boot_output_has 'jwt_own_status=200' && boot_output_has 'jwt_committed_status=401'; then
         check_pass "with APP_JWT_SECRET of its own the token firewall serves its own token (200) and refuses one signed with the committed development secret (401)"
     else
@@ -2015,7 +1593,6 @@ else
         check_fail "an empty .env did not refuse the http boot on its parameters ($(boot_output_value empty_dotenv_http_exit) $(boot_output_value empty_dotenv_http_named))"
     fi
 
-    # the refusal is not the http server's: a console command refuses on the same parameters, and says why
     if boot_output_has 'empty_dotenv_cli_exit=1' && boot_output_has 'empty_dotenv_cli_warned=1'; then
         check_pass "an empty .env refuses a console command as well, warning that no key was loaded from the .env artifacts"
     else
@@ -2052,8 +1629,6 @@ else
         check_fail "a malformed %env( placeholder was not refused ($(boot_output_value malformed_exit) $(boot_output_value malformed_named))"
     fi
 
-    # the warning alone would also appear if the process value had been APPLIED and then reported, so the value the
-    # parameter table holds is read beside it
     if boot_output_has 'process_env_warned=1'; then
         check_pass "a process environment variable shadowing a .env key is logged as ignored, naming MYSQL_HOST"
     else
@@ -2066,61 +1641,42 @@ else
         check_fail "MYSQL_HOST did not keep the .env value ($(boot_output_value process_env_parameter))"
     fi
 
-    # outside development the credentials .env commits are public, so a production boot holding one refuses by the
-    # key's name before anything is built, and the refusal carries no byte of the value; the encrypt keys are read
-    # first, the signing secret after them, and the arm below with values of its own is the one that boots
     if boot_output_has 'prod_committed_encrypt_exit=1' && boot_output_has 'prod_committed_encrypt_named=1' && boot_output_has 'prod_committed_encrypt_leaked=0' && boot_output_has 'prod_committed_jwt_exit=1' && boot_output_has 'prod_committed_jwt_named=1' && boot_output_has 'prod_committed_jwt_leaked=0'; then
         check_pass "under MELODY_ENV=prod a committed APP_ENCRYPT_KEYS and then a committed APP_JWT_SECRET refuse the boot by name (exit 1), with no byte of the value in the record"
     else
         check_fail "a production boot did not refuse the committed credentials by name ($(boot_output_value prod_committed_encrypt_exit) $(boot_output_value prod_committed_encrypt_named) $(boot_output_value prod_committed_encrypt_leaked) $(boot_output_value prod_committed_jwt_exit) $(boot_output_value prod_committed_jwt_named) $(boot_output_value prod_committed_jwt_leaked))"
     fi
 
-    # the debug family builds services and prints parameters, so outside development it is not registered at all,
-    # while debug:router, the one that reads nothing but the route table, stays: the second arm is what makes the
-    # first a filter on the environment rather than a broken binary
     if boot_output_has 'prod_debug_container_exit=2' && boot_output_has 'prod_debug_container_named=1' && boot_output_has 'prod_debug_router_exit=0'; then
         check_pass "under MELODY_ENV=prod debug:container is not a command (exit 2) while debug:router still answers"
     else
         check_fail "the debug family was not filtered outside development ($(boot_output_value prod_debug_container_exit) $(boot_output_value prod_debug_container_named) $(boot_output_value prod_debug_router_exit))"
     fi
 
-    # the example opens its catalogue at the first resolution of its handle, so a catalogue that cannot be opened is
-    # refused by the first command that reads it: the refusal names the database and its location and ends in the exit
-    # line of a refusal inside Run, with exit 1, rather than a goroutine dump and exit 2
     if boot_output_has 'missing_database_exit=1' && boot_output_has 'missing_database_emergency=1' && boot_output_has 'missing_database_certified=1' && boot_output_has 'missing_database_dumped=0'; then
         check_pass "a catalogue that cannot be opened refuses the first command that reads it with exit 1, naming the database and its location, and the exit line, no goroutine dump"
     else
         check_fail "the refused catalogue did not end in a recorded exit ($(boot_output_value missing_database_exit) $(boot_output_value missing_database_emergency) $(boot_output_value missing_database_certified) $(boot_output_value missing_database_dumped))"
     fi
 
-    # a 500 a door answers through the presenter is journaled by the presenter and marked logged, so the kernel files no
-    # second record: the one record is read by the request id of the access line that answered 500, and its chain
-    # carries the driver's refusal of the missing archive database
     if boot_output_has 'archive_http_ready=1' && boot_output_has 'archive_answered_500=1' && boot_output_has 'archive_error_records=1' && boot_output_has 'archive_cause_named=1'; then
         check_pass "an archive that cannot be opened answers 500 with exactly one server error record, its cause chain naming the missing database"
     else
         check_fail "the 500 was not journaled once with its cause ($(boot_output_value archive_http_ready) $(boot_output_value archive_answered_500) $(boot_output_value archive_error_records) $(boot_output_value archive_cause_named))"
     fi
 
-    # the request carried an X-Request-Id of the client's own; the journal ties the records by the id the kernel minted,
-    # so the claim appears in none of them
     if boot_output_has 'archive_answered_500=1' && boot_output_has 'archive_claim_journaled=0'; then
         check_pass "the journal carries the minted request id, never the X-Request-Id the client claimed"
     else
         check_fail "the client's claimed request id reached the journal ($(boot_output_value archive_claim_journaled))"
     fi
 
-    # rename-based rotation: after the rename the process still writes the old descriptor, SIGHUP makes the serving
-    # process reopen its path, and the renamed file stops growing while the fresh one takes the next request
     if boot_output_has 'hup_reopened=1' && boot_output_has 'hup_rotated_unchanged=1' && boot_output_has 'hup_alive=1'; then
         check_pass "SIGHUP reopens the journal after a rename: a fresh file takes the next request, the renamed one stops growing, the process lives"
     else
         check_fail "SIGHUP did not reopen the journal ($(boot_output_value hup_reopened) $(boot_output_value hup_rotated_unchanged) $(boot_output_value hup_alive))"
     fi
 
-    # the sessions of the served process are kept in var/session/session.json and expire a day after their last
-    # request: the file the sign-in above wrote is read out of band, its entry's expiry a day away, and the boot journal
-    # carries no warning of an unbounded in-memory storage
     SESSION_SECONDS_LEFT_STRING="$(boot_output_value session_seconds_left | sed 's/^session_seconds_left=//')"
     if [[ "${SESSION_SECONDS_LEFT_STRING}" =~ ^[0-9]+$ ]] && [[ 86000 -lt "${SESSION_SECONDS_LEFT_STRING}" ]] && [[ 86401 -gt "${SESSION_SECONDS_LEFT_STRING}" ]] && boot_output_has 'unbounded_ttl_warnings=0'; then
         check_pass "the signed-in session is kept in var/session/session.json and expires a day after its request (${SESSION_SECONDS_LEFT_STRING}s left), with no unbounded-ttl warning at boot"
@@ -2128,8 +1684,6 @@ else
         check_fail "the session file does not carry the day's expiry ($(boot_output_value session_seconds_left) $(boot_output_value unbounded_ttl_warnings))"
     fi
 
-    # without redis the write budget is counted in the process itself: thirty refused sign-ins from one address
-    # are answered 401 and the thirty-first 429, where the budget used to be absent and every guess reached the door
     if boot_output_has 'no_redis_ready=1' && boot_output_has 'no_redis_login_refused=30' && boot_output_has 'no_redis_login_last=429'; then
         check_pass "without redis the sign-in is throttled in process: thirty wrong passwords answered 401 and the thirty-first 429"
     else
@@ -2139,17 +1693,8 @@ fi
 
 check_section_end "V3 BOOT CONFIGURATION" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 LOGIN FAILURE JOURNAL — a refused password on the supervised example reaches the security journal
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 LOGIN FAILURE JOURNAL" "${TAG_VALIDATE}" "e2e"
 
-# the login door authenticates the credentials itself, so the security.login.failure event is its own to raise; the
-# journal line is read out of band, from the supervised example's own log. The request carries a user agent no other
-# client sends, which the access log records beside the request id: that id, read from the access line, is what ties
-# the failure line to this request and not to one an earlier run left behind. The log is read by its last lines, since
-# it outgrows the byte offsets busybox tail accepts, and the failure line must name neither credential that was tried.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "LOG_PATH=var/log/dev.log
     USER_AGENT=e2e-login-failure-\$\$-\$(date +%s%N)
     wget -q -O /dev/null -U \"\${USER_AGENT}\" --header 'Accept: application/json' --header 'Content-Type: application/json' --post-data '{\"username\":\"e2e-login-failure-probe\",\"password\":\"e2e-wrong-password\"}' http://127.0.0.1:8080/login 2>/tmp/example-login-failure.log
@@ -2184,12 +1729,6 @@ fi
 
 check_section_end "V3 LOGIN FAILURE JOURNAL" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 DEBUG COMMANDS — the dev-registered family answers from the v3 example, and the two commands that
-# used to build in order to list now describe by default. The split is asserted on STATE — the state
-# column, the scoped block, and the two exit codes — not on the command's own word about itself.
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 DEBUG COMMANDS" "${TAG_VALIDATE}" "e2e"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:version 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
@@ -2199,9 +1738,6 @@ else
     check_fail "v3 debug:version did not report the framework version (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# the application declares its own version, set by the build through -ldflags: a build that sets one reports it in the
-# meta of every document and in debug:version's application row, a build that sets none reports dev, and the melody row
-# stays the framework's
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run -ldflags '-X main.applicationVersion=e2e-2026.09.29' . debug:version --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"version\":{\"application\":\"[^\"]*\",\"melody\":\"[^\"]*\"' | head -1 | sed 's/^/stamped=/'
     go run . debug:version --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"version\":{\"application\":\"[^\"]*\"' | head -1 | sed 's/^/unstamped=/'"
 V3_APPLICATION_VERSION_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2212,9 +1748,6 @@ else
     check_fail "the example's own version did not follow its build (${V3_APPLICATION_VERSION_STRING:-<empty>})"
 fi
 
-# the serving process is the build the dev compose stamps (MELODY_DEV_RUN_COMMAND, -X main.applicationVersion=dev-stack),
-# and its /health reports the version that build carries, so the stamp is read off the live process, not off a command run
-# beside it; a supervised app on an older command line, or one that ignored the stamp, answers dev
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "wget -q -O - \"\${EXAMPLE_BASE_URL}/health\" 2>/dev/null | tr -d ' \n\t' | grep -o '\"version\":\"[^\"]*\"' | head -1 | sed 's/^/serving=/'"
 V3_SERVING_VERSION_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 if grep -qx 'serving="version":"dev-stack"' <<<"${V3_SERVING_VERSION_STRING}"; then
@@ -2239,9 +1772,6 @@ else
     check_fail "v3 debug:middleware did not list the pipeline (${V3_MIDDLEWARE_OUTPUT_STRING:-<empty>})"
 fi
 
-# the describing listing carries what only the description channel knows: the definition name, the
-# priority the ordering used and the status of each entry. The build channel hands back the built chain
-# alone, so a listing produced by building could name none of the three
 if grep -q 'priority' <<<"${V3_MIDDLEWARE_OUTPUT_STRING}" && grep -q 'reason' <<<"${V3_MIDDLEWARE_OUTPUT_STRING}"; then
     check_pass "v3 debug:middleware describes the pipeline rather than building it"
 else
@@ -2256,27 +1786,18 @@ else
     check_fail "v3 debug:container did not list the example services (${V3_CONTAINER_OUTPUT_STRING:-<empty>})"
 fi
 
-# the scoped block is the half the pre-repair listing could not reach at all: it walked Names(), which
-# does not see scoped registrations, so a scoped definition was invisible to the command that exists to
-# show what the container holds
 if grep -q 'service-example-reporting-request-trail' <<<"${V3_CONTAINER_OUTPUT_STRING}"; then
     check_pass "v3 debug:container lists the request-scoped report trail"
 else
     check_fail "v3 debug:container does not list the scoped report trail (${V3_CONTAINER_OUTPUT_STRING:-<empty>})"
 fi
 
-# state, not the command's word: a service the boot never resolved reads registered, which it can only
-# do if nothing ran its provider. The old listing called Get on every name, so every row would read built
 if grep -q 'service.example.product.repository *| registered' <<<"${V3_CONTAINER_OUTPUT_STRING}"; then
     check_pass "v3 debug:container ran no provider for the listing"
 else
     check_fail "v3 debug:container built a service it only had to list (${V3_CONTAINER_OUTPUT_STRING:-<empty>})"
 fi
 
-# the deployment gate, end to end: the bare listing succeeds where the sweep refuses. The scoped report
-# trail depends on the request context, which a console process has no scope carrying — so --build has a
-# real failure to report here, and that is what makes the two exit codes a measurement rather than a pair
-# of zeroes
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:container --limit=0 >/dev/null 2>&1; echo status=\$?"
 if grep -q 'status=0' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "v3 debug:container exits zero when it only describes"
@@ -2299,8 +1820,6 @@ else
     check_fail "v3 debug:container --build did not fail the gate (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# the two discriminators the dispatch breaks ties on: without them two overlapping routes render
-# identically and the command cannot answer which one responds
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:router --limit=3 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
 if grep -q 'priority' <<<"${RUN_IN_DEV_OUTPUT_STRING}" && grep -q 'order' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "v3 debug:router reports the priority and the registration order"
@@ -2308,9 +1827,6 @@ else
     check_fail "v3 debug:router did not report the discriminators (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# the example arms the parallel teardown in main.go, so the plan the listing prints is the one a stopping process
-# walks: the block names its waves, and the one edge the example declares — the notification hub, which logs its
-# own close, closes before the logger — is read on both ends of the edge, with the ordering the plan proved for it
 if grep -q 'TEARDOWN (DEPENDENCY WAVES)' <<<"${V3_CONTAINER_OUTPUT_STRING}"; then
     check_pass "v3 debug:container prints the armed teardown plan in dependency waves"
 else
@@ -2330,10 +1846,6 @@ else
     check_fail "v3 teardown plan does not order the hub before the logger (hub ${V3_HUB_TEARDOWN_STRING:-<missing>}; logger ${V3_LOGGER_TEARDOWN_STRING:-<missing>})"
 fi
 
-# the order the example registers its middlewares in is the order they wrap the handler: the metrics outermost,
-# then the compression of the answer, then the timing that reports the duration, then the journal flush the timing
-# measures. The json listing names each
-# by its constructor, so the positions are read off the one document
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:middleware --format=json 2>/dev/null"
 V3_MIDDLEWARE_ORDER_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t' | grep -o 'NewMetricsMiddleware\|CompressionMiddleware\|NewTimingMiddleware\|NewCatalogJournalFlushMiddleware\|NewTracingMiddleware' | tr '\n' ',' || true)"
 if [[ "NewMetricsMiddleware,CompressionMiddleware,NewTimingMiddleware,NewCatalogJournalFlushMiddleware,NewTracingMiddleware," == "${V3_MIDDLEWARE_ORDER_STRING}" ]]; then
@@ -2342,8 +1854,6 @@ else
     check_fail "v3 debug:middleware lists the example's middlewares out of order: ${V3_MIDDLEWARE_ORDER_STRING:-<none>}"
 fi
 
-# the manifest is filtered by zone: the health route is exposed in the public zone only, so the frontend export must
-# leave it out while the public one carries it — the second arm is what makes the absence a filter rather than a gap
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . melody:routes:manifest --zone frontend 2>/dev/null | grep -c '\"pattern\": \"/health\"'; go run . melody:routes:manifest --zone public 2>/dev/null | grep -c '\"pattern\": \"/health\"'"
 V3_MANIFEST_COUNTS_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr '\n' ',')"
 if [[ "0,1" == "${V3_MANIFEST_COUNTS_STRING%,}" ]]; then
@@ -2352,10 +1862,6 @@ else
     check_fail "the manifest zones did not filter /health (frontend,public counts: ${V3_MANIFEST_COUNTS_STRING:-<none>})"
 fi
 
-# the standard flags every listing command shares, read on debug:router because its route table is fixed by the
-# code: the order, the window and the two refusals the flag validators own, the pretty form of the one document, and
-# the verbose table. Each arm is read against the plain ascending listing of the same process, so a flag that did
-# nothing would answer the control's value
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "PATTERNS=\$(go run . debug:router --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"pattern\":\"[^\"]*\"')
     printf '%s\n' \"\${PATTERNS}\" | sed -n '1p' | sed 's/^/asc_first=/'
     printf '%s\n' \"\${PATTERNS}\" | sed -n '2p' | sed 's/^/asc_second=/'
@@ -2412,10 +1918,6 @@ else
     check_fail "debug:router --verbose did not add the detail columns (verbose $(router_flags_value verbose_columns), plain $(router_flags_value plain_columns))"
 fi
 
-# the static file server answers ahead of routing and the router takes a door with or without its trailing slash, so
-# every door's first segment, and every locale of a localized door, is held against MELODY_STATIC_EXCLUDED_PATHS: a
-# file dropped under public/ with a door's name must never be served in place of the door. The route table is the one
-# debug:router prints; an entry claims what it prefixes and, with a trailing slash, its bare spelling
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "EXCLUDED=\$(grep '^MELODY_STATIC_EXCLUDED_PATHS=' .env | cut -d= -f2-)
     go run . debug:router --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"pattern\":\"[^\"]*\"[^}]*\"locales\":\"[^\"]*\"' \
         | sed 's/^\"pattern\":\"\([^\"]*\)\".*\"locales\":\"\([^\"]*\)\"$/\1 \2/' \
@@ -2456,8 +1958,6 @@ else
     check_fail "MELODY_STATIC_EXCLUDED_PATHS leaves doors a file under public/ could shadow (routes ${STATIC_EXCLUSION_ROUTES_STRING:-<none>}, uncovered ${STATIC_EXCLUSION_UNCOVERED_STRING:-<none>}): ${STATIC_EXCLUSION_STRING:0:400}"
 fi
 
-# the failure the sweep reports carries the context the resolution raised it with, redacted: the unregistered type the
-# scoped trail asks for is named, and nothing of a stack or a trace is handed to the document
 if grep -qF 'serviceType\":\"*http.RequestContext' <<<"${V3_CONTAINER_BUILD_JSON_STRING}" \
     && ! grep -qE '(trace|stack|panicStack)(\\)?":' <<<"${V3_CONTAINER_BUILD_JSON_STRING}"; then
     check_pass "debug:container --build names the unresolved type in the failure's context and carries no stack or trace"
@@ -2465,8 +1965,6 @@ else
     check_fail "the --build failure context did not name the type or carried a stack (${V3_CONTAINER_BUILD_JSON_STRING:-<empty>})"
 fi
 
-# the listing a console process prints: the example's required kernel.request listener is in the table, and the two
-# security listeners, which only the http serving process registers, are named apart rather than left out
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:events --format=json --verbose 2>/dev/null"
 V3_EVENTS_VERBOSE_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d '\n\t')"
 if grep -q '"eventName":"kernel.request","order":[0-9]*,"priority":-*[0-9]*,"required":true,[^}]*registerRequiredRequestContextListener' <<<"${V3_EVENTS_VERBOSE_JSON_STRING// /}" \
@@ -2476,7 +1974,6 @@ else
     check_fail "debug:events did not carry the required listener and the serving process's listeners (${V3_EVENTS_VERBOSE_JSON_STRING:-<empty>})"
 fi
 
-# --build asks the chain to be constructed rather than described: every entry the example registers must build
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:middleware --build --format=json 2>/dev/null; echo \"status=\$?\""
 V3_MIDDLEWARE_BUILD_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 V3_MIDDLEWARE_BUILT_INTEGER="$(printf '%s' "${V3_MIDDLEWARE_BUILD_STRING}" | { grep -o '"status":"built"' || true; } | wc -l | tr -d ' ')"
@@ -2489,31 +1986,8 @@ fi
 
 check_section_end "V3 DEBUG COMMANDS" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 DATABASE MIGRATIONS — the db:* family and the composition root run one migration over eight tables
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 
-# THIS SECTION EMPTIES LIVE TABLES MID-FLIGHT: the rollback drops all eight tables of the v3 example's own
-# melody_example_v3 database — the four catalogue ones, the session index, the identifier sequence, the journal, and the two-factor enrollment table
-# neither frozen major carries. Every later step exists to put the state back — the next boot restores the
-# schema, and the two resolutions after it reseed the catalogue and the user directory — so the section must
-# run to its end whatever the intermediate verdicts, which check_fail already guarantees. The journal is
-# append-only with no seeds and nobody is enrolled by default, so an empty journal and an empty enrollment
-# table ARE their restored state. The framework's own tables are untouched: the outbox store and the audit
-# registry open their schema through the module that owns it, and the set claims neither.
-#
-# This major differs from the two frozen ones in WHEN the set is applied. Its composition root is eager —
-# the connection is dialled at boot and the two-factor build step applies the set there — where v1 and v2
-# apply it lazily at the first repository resolution. So every command of this application boots over an
-# up-to-date schema, and what the checks below read is the database itself rather than a command's word for
-# it: the count of the example's own tables before and after each step.
-#
-# The eight are named one by one rather than matched on a prefix: the audit registry's own table is called
-# melody_example_v3_audit and would be counted by any LIKE that catches the eight, while it belongs to the
-# framework module that opens it and correctly survives a rollback of this set. Its survival is the check's
-# quiet half — a set that had claimed it would take it down with the rest.
 V3_EXAMPLE_TABLE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'melody_example_v3' AND table_name IN ('melody_example_v3_category', 'melody_example_v3_currency', 'melody_example_v3_product', 'melody_example_v3_user', 'melody_example_v3_user_session', 'melody_example_v3_identifier_sequence', 'melody_example_v3_catalog_journal', 'melody_example_v3_two_factor')"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:init >/dev/null 2>&1; echo status=\$?"
@@ -2539,18 +2013,9 @@ else
     check_fail "v3 db:status does not report the applied set (${V3_STATUS_OUTPUT_STRING:-<empty>})"
 fi
 
-# the machine document is the half of the command family a person never reads: one closed json object on one
-# line, keyed on stable names rather than on the headings the table renders, with the server's own identity
-# beside the set. Only an application wired to a live database can answer it, which is why it is asserted
-# here rather than in the package's own tests.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:status --format=json 2>/dev/null | tail -1"
 V3_STATUS_JSON_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | tr -d ' \n\t')"
 
-# the applied list is asserted CLOSED — the opening brace of the migrations block, the one identifier, and
-# the bracket and brace that end it — because the schema is ONE migration. Measured on the live document,
-# an empty pending list is not rendered at all, so the closed list is what states that the set holds one
-# migration and that it is applied; a check that only looked for the identifier somewhere in the document
-# would pass over a set that had grown a second step.
 if grep -q '"migrations":{"applied":\["20260907000001"\]}' <<<"${V3_STATUS_JSON_STRING}" \
     && grep -q '"database":"melody_example_v3"' <<<"${V3_STATUS_JSON_STRING}" \
     && grep -q '"error":null' <<<"${V3_STATUS_JSON_STRING}"; then
@@ -2573,17 +2038,6 @@ else
     check_fail "v3 db:rollback did not report the reverted group (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# read out of band, between the rollback and the next boot: this is the one window in which the drop is
-# observable, because the very next application process applies the set again on its way up.
-#
-# One rollback clears the WHOLE schema, and that is a property of the schema being one migration rather
-# than a hope about how a volume was provisioned. It did not hold while the schema was a set of steps: a
-# development volume that already carried the tables when a later step was added held that step in a group
-# of its own, and no number of rollbacks reached the older group — every invocation boots first, the
-# composition root re-applies the pending step as a NEW group on its way up, and the rollback reverts that
-# one. That whole class went away with the steps. What a volume carrying an OLDER set holds now is rows
-# naming migrations this schema no longer has: bun ignores them, they never appear in db:status, and
-# example:db:reset is what takes them away.
 V3_TABLE_COUNT_AFTER_ROLLBACK_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
 if [[ "0" = "${V3_TABLE_COUNT_AFTER_ROLLBACK_STRING}" ]]; then
     check_pass "the v3 example tables are gone from mysql after the rollback (read out of band; the audit table, which the set does not own, stands)"
@@ -2591,10 +2045,6 @@ else
     check_fail "the rollback left ${V3_TABLE_COUNT_AFTER_ROLLBACK_STRING:-<no answer>} v3 example tables standing"
 fi
 
-# a fresh process resolves the product repository, which runs the same migration set programmatically and
-# then reseeds the empty catalogue — the first-request tolerance the migration switch had to preserve. The
-# boot has already recreated every table by this point; what this step adds is the seed, which belongs to
-# the repository rather than to the set
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . product:list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
 if grep -q 'prod-1' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "a fresh v3 resolution migrated and reseeded the emptied catalogue (prod-1 is back)"
@@ -2609,10 +2059,6 @@ else
     check_fail "the restored schema holds ${V3_TABLE_COUNT_AFTER_RESTORE_STRING:-<no answer>} of the eight v3 example tables"
 fi
 
-# the user table has no command of its own; resolving the user repository by name through debug:container
-# is the one deterministic door that reseeds it, which the login flow of the dev-supervised app needs;
-# the seeded rows are read back out of band, because a resolution that succeeds without reseeding
-# exits 0 all the same and the failure would surface only as login failures in the next run
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . debug:container service.example.user.repository >/dev/null 2>&1; echo status=\$?"
 V3_USER_ROW_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT COUNT(*) FROM melody_example_v3_user")"
 if grep -q 'status=0' <<<"${RUN_IN_DEV_OUTPUT_STRING}" && [[ "${V3_USER_ROW_COUNT_STRING}" =~ ^[1-9][0-9]*$ ]]; then
@@ -2621,9 +2067,6 @@ else
     check_fail "the v3 user repository resolution did not restore the directory (status ${RUN_IN_DEV_OUTPUT_STRING:-<empty>}, rows ${V3_USER_ROW_COUNT_STRING:-<no answer>})"
 fi
 
-# the manager a status reads is chosen per call: --manager archive answers the archive's postgres where the bare
-# command answers the catalogue's mysql, a manager the registry does not hold is one json failure document naming the
-# registered ones, and the text form names the connection it reports as the migration's own
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:status --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"port\":[0-9]*' | head -1 | sed 's/^/default_/'
     go run . db:status --manager archive --format=json 2>/dev/null | tr -d ' \n\t' | grep -o '\"port\":[0-9]*' | head -1 | sed 's/^/archive_/'
     go run . db:status --manager nope --format=json >/tmp/migrate-status.json 2>/dev/null
@@ -2655,17 +2098,8 @@ fi
 
 check_section_end "V3 DATABASE MIGRATIONS" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 MIGRATION LOCK HELD — a lock row another process left is waited on, then refused with its remedy
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 MIGRATION LOCK HELD" "${TAG_VALIDATE}" "e2e"
 
-# the lock is only waited on while there is something left to migrate, so the probe is a database of its own, empty,
-# whose lock table holds the row a crashed migration leaves: the insert of the lock row answers the duplicate key the
-# driver reports, which is read as a held lock and waited on for the whole window, and the refusal names the command
-# that clears it. The row is read out of band afterwards — the refusal must not have taken it — and the database is
-# dropped. The name falls under the grant the example databases carry, so the example's own user reaches it
 V3_LOCK_PROBE_DATABASE_STRING="melody_example_v3_lockprobe"
 e2e_mysql_scalar "mysql" "DROP DATABASE IF EXISTS \`${V3_LOCK_PROBE_DATABASE_STRING}\`; CREATE DATABASE \`${V3_LOCK_PROBE_DATABASE_STRING}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; CREATE TABLE \`${V3_LOCK_PROBE_DATABASE_STRING}\`.bun_migration_locks (id bigint NOT NULL AUTO_INCREMENT, table_name varchar(255) DEFAULT NULL, PRIMARY KEY (id), UNIQUE KEY table_name (table_name)); INSERT INTO \`${V3_LOCK_PROBE_DATABASE_STRING}\`.bun_migration_locks (table_name) VALUES ('bun_migrations')" >/dev/null
 V3_LOCK_ROW_BEFORE_STRING="$(e2e_mysql_scalar "${V3_LOCK_PROBE_DATABASE_STRING}" "SELECT COUNT(*) FROM bun_migration_locks")"
@@ -2704,29 +2138,14 @@ fi
 
 check_section_end "V3 MIGRATION LOCK HELD" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 ROLE GRANT — example:grant:role writes the role through the repository's atomic door, on mysql
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 ROLE GRANT" "${TAG_VALIDATE}" "e2e"
 
-# the grant is asserted OUT OF BAND, on the row the atomic door wrote: the door runs its own transaction with
-# the row locked, and no test of the package drives it against a database. It sits right before the reset,
-# which is the door that gives the role back — every section before this one reads the seeded directory,
-# and the account it widens is the one the sections above needed narrow
-# a session opened BEFORE the grant carries the authority the account holds NOW: the session resolver reads the
-# account through the repository on every request, so the write role the grant adds opens the write doors to the
-# same cookie, and a password changed behind the application (out of band, past every cache) closes the session.
-# The status code is read at the door; the cookie is carried across the separate container shells in this shell
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data='{\"username\":\"user\",\"password\":\"user\"}' --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/login/\" 2>&1 | sed -n 's/^ *Set-Cookie: *\([^;]*\).*/session_cookie=\1/p' | head -1"
 V3_AUTHORITY_COOKIE_STRING="$(sed -n 's/^session_cookie=//p' <<<"${RUN_IN_DEV_OUTPUT_STRING}" | head -1 || true)"
 V3_AUTHORITY_STATUS_SNIPPET_STRING="wget -q -S -O /dev/null --header='Cookie: ${V3_AUTHORITY_COOKIE_STRING}' --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/outbox/status\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/status=\1/p' | tail -1"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${V3_AUTHORITY_STATUS_SNIPPET_STRING}"
 V3_STATUS_BEFORE_GRANT_STRING="$(printf '%s' "${RUN_IN_DEV_OUTPUT_STRING}" | sed -n 's/^status=//p' | tail -1)"
 
-# the directory is seeded flat, one role per account, and the role hierarchy is what widens it: the admin's stored
-# roles are ROLE_ADMIN alone, read out of band, and its session still reads the catalogue (ROLE_USER) and the products
-# (ROLE_EDITOR), both granted through the hierarchy the global configuration declares
 V3_ADMIN_ROLES_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT roles FROM melody_example_v3_user WHERE id = 'user-3'")"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "COOKIE=\$(wget -q -S -O /dev/null --header='Content-Type: application/json' --post-data='{\"username\":\"admin\",\"password\":\"admin\"}' --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/login/\" 2>&1 | sed -n 's/^ *Set-Cookie: *\([^;]*\).*/\1/p' | head -1)
     for ROUTE in /categories/api/read/ /products/api/read/; do
@@ -2749,9 +2168,6 @@ else
     check_fail "the v3 grant did not land on the row: output ${RUN_IN_DEV_OUTPUT_STRING:-<empty>}, roles ${V3_GRANTED_ROLES_STRING:-<no answer>}"
 fi
 
-# the audit trail names the console run that granted the role: a run has no signed-in user, so the actor is the
-# run's own process id, the one its journal records carry — read out of band on the audit row and tied to the
-# "starting cli application" record the same process wrote, rather than the bare "system" every run shared
 V3_GRANT_ACTOR_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT actor FROM melody_example_v3_audit WHERE id > ${V3_GRANT_AUDIT_BEFORE_STRING:-0} AND entity = 'user' AND entity_id = 'user-1' ORDER BY id DESC LIMIT 1")"
 V3_GRANT_PROCESS_ID_STRING="${V3_GRANT_ACTOR_STRING#process:}"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "grep -c '\"message\":\"starting cli application\".*\"processId\":\"${V3_GRANT_PROCESS_ID_STRING:-none}\"' var/log/dev.log"
@@ -2761,8 +2177,6 @@ else
     check_fail "the grant's audit actor is ${V3_GRANT_ACTOR_STRING:-<no row>}, with ${RUN_IN_DEV_OUTPUT_STRING:-<no answer>} journal records starting that process: wanted process:<the run's id> and exactly one"
 fi
 
-# the second run, spelled with the flag's short alias, finds the role held by the ROW — the repository is the only
-# arbiter — and writes nothing
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role -r ROLE_EDITOR user 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 V3_REGRANTED_ROLES_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT roles FROM melody_example_v3_user WHERE id = 'user-1'")"
 if grep -q 'already holds role "ROLE_EDITOR"' <<<"${RUN_IN_DEV_OUTPUT_STRING}" \
@@ -2772,8 +2186,6 @@ else
     check_fail "the second grant did not read the row as held: output ${RUN_IN_DEV_OUTPUT_STRING:-<empty>}, roles ${V3_REGRANTED_ROLES_STRING:-<no answer>}"
 fi
 
-# --role is required: an invocation that leaves it out is refused by the framework, naming the flag, before the
-# command runs, and the row is left as the grants above wrote it
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:grant:role user >/tmp/grant-bare.log 2>&1; echo \"bare_exit=\$?\"; if grep -q 'Required flag \"role\" not set' /tmp/grant-bare.log; then echo bare_named=1; else echo bare_named=0; fi; rm -f /tmp/grant-bare.log"
 V3_BARE_GRANT_ROLES_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT roles FROM melody_example_v3_user WHERE id = 'user-1'")"
 if grep -qx 'bare_exit=1' <<<"${RUN_IN_DEV_OUTPUT_STRING}" && grep -qx 'bare_named=1' <<<"${RUN_IN_DEV_OUTPUT_STRING}" \
@@ -2802,20 +2214,7 @@ fi
 
 check_section_end "V3 ROLE GRANT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 DATABASE RESET — example:db:reset restores the one state this application has
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
-
-# THIS SECTION DESTROYS LIVE DATA: it is the command whose whole purpose is to. It runs after the migration
-# section has already put the schema back, and it leaves the database in exactly the state a fresh volume
-# holds, which is what every section after it expects.
-#
-# The example carries this command because it has no history: an example has one state, the present one, so
-# a database left in an older shape is answered here rather than by a migration that repairs its past. What
-# the checks read is the database itself — the bookkeeping row count, the table count, the trail — rather
-# than the command's word for any of it.
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:db:reset 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 V3_RESET_REFUSAL_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -2829,8 +2228,6 @@ else
     check_fail "the v3 reset refusal did not hold (${V3_RESET_REFUSAL_STRING:-<empty>}, tables ${V3_TABLE_COUNT_AFTER_REFUSAL_STRING:-<no answer>})"
 fi
 
-# the run reports each step as it completes and names the database it ran on — host, port and schema — and
-# clears the cache last, which is the half of "the state a fresh volume holds" the database cannot carry
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:db:reset --force 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
 if grep -q 'catalogue reset: the schema was dropped and recreated on mysql:3306/melody_example_v3' <<<"${RUN_IN_DEV_OUTPUT_STRING}" \
     && grep -q 'the nomenclature was reseeded' <<<"${RUN_IN_DEV_OUTPUT_STRING}" \
@@ -2840,9 +2237,6 @@ else
     check_fail "v3 example:db:reset --force did not report its steps (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# the bookkeeping is the half a rollback cannot reach: a volume migrated by an older set keeps rows naming
-# migrations this schema no longer has, and the reset is where they go. Exactly one row is the statement
-# that the whole table was dropped and recreated rather than appended to.
 V3_BOOKKEEPING_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT COUNT(*) FROM bun_migrations")"
 V3_TABLE_COUNT_AFTER_RESET_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_EXAMPLE_TABLE_COUNT_STATEMENT_STRING}")"
 if [[ "1" = "${V3_BOOKKEEPING_COUNT_STRING}" ]] && [[ "8" = "${V3_TABLE_COUNT_AFTER_RESET_STRING}" ]]; then
@@ -2851,11 +2245,6 @@ else
     check_fail "the v3 reset left ${V3_BOOKKEEPING_COUNT_STRING:-<no answer>} bookkeeping row(s) and ${V3_TABLE_COUNT_AFTER_RESET_STRING:-<no answer>} table(s)"
 fi
 
-# the trail's SCHEMA belongs to the audit module, which opens it through its own door, so the reset empties its rows
-# and leaves the table standing, and then writes the reseed into it as ONE audit transaction: a trail carried across a
-# reset would name entities that no longer exist, while the reseed's own entries are the state the trail now accounts for. What is read out of
-# band: the five products and three users seeded, each with its insert entry, all under the one transaction row the
-# reset opened, whose actor is the console run and whose extras name the command
 V3_AUDIT_ROW_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT COUNT(*) FROM melody_example_v3_audit")"
 V3_AUDIT_GROUPED_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT COUNT(*) FROM melody_example_v3_audit a JOIN melody_audit_transaction t ON t.id = a.transaction_id WHERE a.operation = 'INSERT' AND t.extras LIKE '%example:db:reset%'")"
 V3_AUDIT_TRANSACTION_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT CONCAT(COUNT(*), '|', MIN(actor)) FROM melody_audit_transaction")"
@@ -2867,12 +2256,6 @@ else
     check_fail "the v3 trail after the reset holds ${V3_AUDIT_ROW_COUNT_STRING:-<no answer>} row(s), ${V3_AUDIT_GROUPED_COUNT_STRING:-<no answer>} grouped under the reset, transaction rows ${V3_AUDIT_TRANSACTION_STRING:-<no answer>}, table ${V3_AUDIT_TABLE_COUNT_STRING:-<no answer>}"
 fi
 
-# the reset seeds ALL FOUR nomenclatures through one door, which is what separates it from the lazy seeding
-# a repository resolution performs: a command that resolves only the catalogue leaves the user directory
-# empty, measured on this very volume. All four are counted rather than the two ends, because the door is a
-# list of four and a list is exactly the shape that loses a member without anything else changing. On this
-# major the four counts are also the whole proof of that door: the repository package's test handle renders
-# statements and cannot execute them, so there is no package-level double to drive it against.
 V3_SEEDED_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT CONCAT_WS('/', (SELECT COUNT(*) FROM melody_example_v3_category), (SELECT COUNT(*) FROM melody_example_v3_currency), (SELECT COUNT(*) FROM melody_example_v3_product), (SELECT COUNT(*) FROM melody_example_v3_user))")"
 if [[ "${V3_SEEDED_COUNT_STRING}" =~ ^[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*/[1-9][0-9]*$ ]]; then
     check_pass "the v3 reset reseeded all four nomenclatures in one pass (categories/currencies/products/accounts = ${V3_SEEDED_COUNT_STRING})"
@@ -2882,18 +2265,8 @@ fi
 
 check_section_end "V3 DATABASE RESET" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 SCHEMA DRIFT — a volume in another shape than the code is refused by name, not answered with a 500
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 SCHEMA DRIFT" "${TAG_VALIDATE}" "e2e"
 
-# The example's schema is ONE migration recorded as applied by name, and its tables are created IF NOT EXISTS,
-# so a volume provisioned before a column was added passes the set untouched. Measured before this section was
-# written: the currency column added in the same change made the live harness read a product as a 500, the
-# journal saying "Unknown column". The section puts the live volume in that shape on purpose — the column
-# dropped out of band — and requires a command that reaches the catalogue to refuse it by name, then resets and
-# requires the same command to run.
 e2e_mysql_scalar "melody_example_v3" "ALTER TABLE melody_example_v3_currency DROP COLUMN provider_rate_as_of" >/dev/null
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . product:list 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
@@ -2913,9 +2286,6 @@ else
     check_fail "v3 product:list after the reset answered status ${RUN_IN_DEV_STATUS_INTEGER}: ${RUN_IN_DEV_OUTPUT_STRING:-<empty>}"
 fi
 
-# the columns alone do not show a key or a constraint changed under the same names, which is how the amended
-# migration reaches a volume built before it: the set records the hash of the statements it built the volume
-# with, and a volume holding another hash is refused by name. The section writes another hash out of band.
 e2e_mysql_scalar "melody_example_v3" "UPDATE melody_example_v3_schema_fingerprint SET fingerprint = REPEAT('0', 64) WHERE set_name = 'catalogue'" >/dev/null
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . product:list 2>&1 | sed 's/\x1b\[[0-9;]*m//g'"
@@ -2937,16 +2307,8 @@ fi
 
 check_section_end "V3 SCHEMA DRIFT" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 CACHE CLEAR — the cache emptied by a door of its own, without the reset's two databases
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 CACHE CLEAR" "${TAG_VALIDATE}" "e2e"
 
-# the count is read out of redis over RESP by the dev container's nc, so the check does not trust the line the
-# command prints about itself. The pattern ends on the product list's own key and matches it under EVERY layout
-# token, so an entry an older build left orphaned is counted before and after alike: what the check owns is that
-# the entry THIS build cached is gone, which is "after is smaller than before", not a number
 V3_CACHE_PRODUCT_LIST_COUNT_COMMAND_STRING='P="melody-example-v3:cache:*example-product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | head -1 | tr -d "\r*"'
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . product:list >/dev/null 2>&1; ${V3_CACHE_PRODUCT_LIST_COUNT_COMMAND_STRING}"
@@ -2968,10 +2330,6 @@ else
     check_fail "v3 example:cache:clear left the cached product list standing (read out of redis: ${V3_CACHE_COUNT_BEFORE_STRING:-<no answer>} -> ${V3_CACHE_COUNT_AFTER_STRING:-<no answer>})"
 fi
 
-# eight signed listings race on the empty key: Remember runs the loader on one of them and hands its answer to the
-# other seven, so the database sees ONE execution of the listing's select, read out of performance_schema as root
-# beside the one key the race left in redis. With the stampede protection switched off the same race runs the select
-# four to seven times, which is what makes the single execution the coalescing's doing and not the requests' pacing
 V3_CACHE_LIST_DIGEST_STATEMENT_STRING="SELECT COALESCE(SUM(COUNT_STAR),0) FROM performance_schema.events_statements_summary_by_digest WHERE SCHEMA_NAME='melody_example_v3' AND DIGEST_TEXT LIKE 'SELECT%FROM \`melody_example_v3_product\` AS \`product\` ORDER BY%'"
 V3_CACHE_PRODUCT_LIST_KEYS_COMMAND_STRING='P="melody-example-v3:cache:*example-product-list"; printf "*2\r\n\$4\r\nKEYS\r\n\$${#P}\r\n${P}\r\n" | nc -w 2 redis 6379 | tr -d "\r" | grep -v "^[*$]" | sort'
 
@@ -2998,9 +2356,6 @@ else
     check_fail "the concurrent listings were not coalesced (select executions ${V3_CACHE_DIGEST_BEFORE_STRING:-?} -> ${V3_CACHE_DIGEST_AFTER_STRING:-?}, fresh keys ${V3_CACHE_FRESH_KEY_COUNT_INTEGER:-?})"
 fi
 
-# a payload the serializer cannot decode is a miss, not a failure: a corrupt value planted out of band under the key
-# the race just filled is answered by recomputing, and the recompute's write replaces it, so the listing answers 200
-# and the key holds a value of another length afterwards
 V3_CACHE_CORRUPT_PAYLOAD_STRING='not-a-gob-payload'
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "K='$(head -1 <<<"${V3_CACHE_FRESH_KEY_STRING}")'
     V='${V3_CACHE_CORRUPT_PAYLOAD_STRING}'
@@ -3021,9 +2376,6 @@ else
     check_fail "the corrupt payload did not heal (${V3_CACHE_HEAL_OUTPUT_STRING:-<empty>})"
 fi
 
-# a product read counts itself on the cache backend's own increment: three reads of one product answer counts two
-# apart between the first and the third, the counter is read out of redis as the decimal text of the last answer, and
-# a read of an absent product leaves no counter behind
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     for READ in 1 2 3; do
         wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/products/api/read/prod-1/\" 2>/dev/null | grep -o '\"views\":[0-9]*' | head -1 | sed \"s/^\\\"views\\\":/views_\${READ}=/\"
@@ -3052,17 +2404,8 @@ fi
 
 check_section_end "V3 CACHE CLEAR" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 PLATFORM CHECK — the readiness door takes the shared lock and leaves no object behind
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 PLATFORM CHECK" "${TAG_VALIDATE}" "e2e"
 
-# the door takes the redis lease named example.platform.check before it touches storage, so a lease another holder
-# owns turns it away with 409, the one status only a refused acquire answers; the lease is planted out of band over RESP with a token of the harness's own and
-# removed after, and the 200 on either side of it is the control. The storage half is read out of band too: the
-# probe object the door writes and deletes must be absent from the bucket afterwards, read unsigned from localstack,
-# where an object the harness put there itself reads 200 through the same request
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     platform_status() {
         wget -q -S -O /dev/null --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/platform/check\" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | head -1
@@ -3101,8 +2444,6 @@ else
     check_fail "the platform check did not honour the held lease ($(printf '%s' "${V3_PLATFORM_OUTPUT_STRING}" | grep -o '^\(platform\|lease\)_[a-z_]*=.*' | tr '\n' ' '))"
 fi
 
-# the control's own writes are read before the bucket is: each holds the connection open until localstack has
-# answered, so a read of the control can never race the write it follows, and a refused write names itself
 if platform_output_has 'control_put=200' && platform_output_has 'control_delete=204'; then
     check_pass "the harness's control object was written and deleted, localstack answering 200 and 204"
 else
@@ -3117,16 +2458,8 @@ fi
 
 check_section_end "V3 PLATFORM CHECK" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 MAILER SEND — the console door hands one message to the smtp relay, read back out of mailpit
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 MAILER SEND" "${TAG_VALIDATE}" "e2e"
 
-# the command's own exit is not the evidence: the relay's inbox is, read over mailpit's api by a subject carrying a
-# nonce, so a message another run left cannot answer for this one. The parsed message carries both bodies, decoded,
-# and the raw source their structure: the two alternatives under the related part that holds the inline logo. The
-# message is deleted after, so the inbox is left as it was found
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
     NONCE=\$(date +%s%N)
     go run . mailer:send --to ada@example.com --subject e2e-mailer-\${NONCE} --text hello-\${NONCE} >/tmp/mailer-send.log 2>&1
@@ -3160,7 +2493,6 @@ else
     check_fail "mailer:send did not deliver the message it was given ($(printf '%s' "${V3_MAILER_OUTPUT_STRING}" | grep -o '^\(send_exit\|received\|text_body\|html_body\)=.*' | tr '\n' ' '))"
 fi
 
-# the message is removed with the connection held open until mailpit answers, so the removal is read, not assumed
 if grep -qx 'mail_removed=200' <<<"${V3_MAILER_OUTPUT_STRING}"; then
     check_pass "the delivered message was removed from mailpit, which answered 200"
 else
@@ -3175,19 +2507,8 @@ fi
 
 check_section_end "V3 MAILER SEND" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 TWO-FACTOR RELEASE — the enrollment table the reset just recreated cascades its rows with the account
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 TWO-FACTOR RELEASE" "${TAG_VALIDATE}" "e2e"
 
-# An enrollment row that outlives its account is a second factor for nobody, and was the next holder's while
-# identifiers were minted as the highest present suffix plus one. A subscriber releases the row on the deletion event (pinned by the example's
-# unit tests; the cascade below hides it from any live read); what this section reads is the OTHER half, the one that holds when no listener
-# runs at all: the foreign key the schema declares, cascading the row with the account. It sits after the
-# reset because CREATE TABLE IF NOT EXISTS leaves a table an older volume already held as it was — the reset
-# is the door that brings such a volume to the schema as it stands, and only the schema the reset applied can
-# be read here as the schema this tree ships.
 V3_TWO_FACTOR_CASCADE_COUNT_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT COUNT(*) FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = 'melody_example_v3' AND TABLE_NAME = 'melody_example_v3_two_factor' AND REFERENCED_TABLE_NAME = 'melody_example_v3_user' AND DELETE_RULE = 'CASCADE'")"
 if [[ "1" = "${V3_TWO_FACTOR_CASCADE_COUNT_STRING}" ]]; then
     check_pass "the v3 two-factor table cascades its rows with the account they were enrolled for (foreign key read out of information_schema after the reset)"
@@ -3197,20 +2518,7 @@ fi
 
 check_section_end "V3 TWO-FACTOR RELEASE" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 EXCHANGE RATES — the outbound http client, driven through the door that needs one
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 EXCHANGE RATES" "${TAG_VALIDATE}" "e2e"
-
-# This section is the only thing in the repository that calls melody/v3/httpclient at all: nothing else
-# imports it, on any major, so compilation is all the package had before this. It runs after the reset, which
-# is what makes the opening quotes a known value rather than whatever a previous run left behind.
-#
-# The provider is a vhost of the development load balancer answering under its own name. It is not on the
-# public internet on purpose — the gate has twice spent a session diagnosing external DNS — and the failure
-# arms are BASES rather than targets, so pointing the application at one exercises a real failure through the
-# real wiring instead of a second code path written for a test.
 
 V3_RATE_QUOTE_STATEMENT_STRING="SELECT CONCAT(rate, '@', DATE_FORMAT(rate_as_of, '%Y-%m-%dT%H:%i:%sZ')) FROM melody_example_v3_currency WHERE id = 'cur-usd'"
 
@@ -3229,8 +2537,6 @@ else
     check_fail "the refresh reported ${V3_REFRESH_OUTPUT_STRING:-<empty>}, wanted the provider's instant with attempts 1, updated 3, skipped 0"
 fi
 
-# the command's word for what it wrote is not the evidence; the database is. Both halves move: the number
-# and the instant, and the instant is the PROVIDER's rather than the moment the refresh happened to run.
 V3_REFRESHED_QUOTE_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_RATE_QUOTE_STATEMENT_STRING}")"
 if [[ "1.0842@2026-09-07T09:00:00Z" = "${V3_REFRESHED_QUOTE_STRING}" ]]; then
     check_pass "the provider's quote landed in the catalogue (cur-usd ${V3_REFRESHED_QUOTE_STRING}, read out of band)"
@@ -3238,15 +2544,10 @@ else
     check_fail "cur-usd is quoted ${V3_REFRESHED_QUOTE_STRING:-<no answer>}, wanted the provider's 1.0842@2026-09-07T09:00:00Z"
 fi
 
-# the provider serves its rates to a client presenting its api key only, so the refresh above landed because the rates
-# client sent RATES_API_KEY: the same document asked for without the key, or with another, is refused 401 — the control
-# that the provider enforces it — and debug:parameters shows the key redacted, as the credential it is
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "wget -q -S -O /dev/null http://rates.melody.localhost.precision-soft.com/v1/latest 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/keyless=\1/p' | head -1
     wget -q -S -O /dev/null --header='x-api-key: not-the-key' http://rates.melody.localhost.precision-soft.com/v1/latest 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/wrong_key=\1/p' | head -1
     go run . debug:parameters --format json 2>/dev/null | tr -d ' \n\t' | grep -o '\"name\":\"RATES_API_KEY\"[^}]*' | head -1 | sed 's/^/key_entry=/'"
 V3_RATES_KEY_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
-# the redaction is read on the entry itself, which has to exist: a renamed parameter or a crashed command leaves no
-# entry, and an absent entry carries no key in clear
 V3_RATES_KEY_ENTRY_STRING="$(printf '%s' "${V3_RATES_KEY_STRING}" | sed -n 's/^key_entry=//p')"
 if grep -qx 'keyless=401' <<<"${V3_RATES_KEY_STRING}" && grep -qx 'wrong_key=401' <<<"${V3_RATES_KEY_STRING}" \
     && grep -q '"value":"\*\*\*\*\*\*\*\*"' <<<"${V3_RATES_KEY_ENTRY_STRING}" \
@@ -3257,9 +2558,6 @@ else
     check_fail "the rates api key did not hold: ${V3_RATES_KEY_STRING:-<empty>}"
 fi
 
-# the reading is stored in both reference frames: the provider's stamp as it came, beside the same instant moved
-# onto this application's clock. The stub answers from the balancer, whose clock is this host's, so the offset is
-# measured as none and the two instants are one — the table says so in its last column.
 V3_PROVIDER_STAMP_STRING="$(e2e_mysql_scalar "melody_example_v3" "SELECT DATE_FORMAT(provider_rate_as_of, '%Y-%m-%dT%H:%i:%sZ') FROM melody_example_v3_currency WHERE id = 'cur-usd'")"
 if [[ "2026-09-07T09:00:00Z" = "${V3_PROVIDER_STAMP_STRING}" ]]; then
     check_pass "the provider's own stamp landed beside the quote (cur-usd provider_rate_as_of ${V3_PROVIDER_STAMP_STRING}, read out of band)"
@@ -3273,10 +2571,6 @@ else
     check_fail "the refresh reported ${V3_REFRESH_OUTPUT_STRING:-<empty>}, wanted a measured provider clock at +0s"
 fi
 
-# the same document a second time is a provider between two moves: nothing is written and the run says
-# so under its own heading, where the previous form issued a full-row UPDATE per currency and, on mysql,
-# read its zero affected rows as three currencies deleted inside the run (SKIPPED 3). Columns: AS_OF,
-# ATTEMPTS, UPDATED, SKIPPED, UNCHANGED, STALE, REFUSED, PROVIDER_CLOCK
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:currency:refresh-rates 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
 V3_SECOND_REFRESH_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 if grep -qE '2026-09-07T09:00:00Z[[:space:]]*\|[[:space:]]*1[[:space:]]*\|[[:space:]]*0[[:space:]]*\|[[:space:]]*0[[:space:]]*\|[[:space:]]*3[[:space:]]*\|[[:space:]]*0[[:space:]]*\|[[:space:]]*0' <<<"${V3_SECOND_REFRESH_OUTPUT_STRING}"; then
@@ -3285,9 +2579,6 @@ else
     check_fail "the second refresh reported ${V3_SECOND_REFRESH_OUTPUT_STRING:-<empty>}, wanted updated 0, skipped 0, unchanged 3"
 fi
 
-# the export is read three ways, none of them a substring: the command's exit status, the EXPORTED and ARCHIVED
-# cells of the reading's row read by column (RECORDED_AT | HEADLINE | PAYLOAD | EXPORTED | ARCHIVED), and, out of
-# band, the balancer's own log holding the POST the sink answered 2xx inside the run's window
 V3_EXPORT_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
 V3_EXPORT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
@@ -3303,19 +2594,12 @@ else
     check_fail "the report refresh exited ${V3_EXPORT_STATUS_INTEGER:-<no status>} with EXPORTED ${V3_EXPORT_EXPORTED_STRING:-<none>}, ARCHIVED ${V3_EXPORT_ARCHIVED_STRING:-<none>} and ${V3_EXPORT_DELIVERED_INTEGER:-?} sink POST(s) answered 2xx, wanted 0, true, true and at least one (${V3_EXPORT_OUTPUT_STRING:-<empty>})"
 fi
 
-# melody resolves configuration from .env files and never from the process environment, so the two arms below
-# land their base in .env.local, which overrides .env and is git-ignored. The trap and the pre-clear are the
-# same hygiene the process-role section uses: a run killed before its EXIT trap would otherwise leave a base
-# behind that poisons every later section.
 trap restore_example_env_local EXIT
 move_example_env_local_aside
 
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nRATES_BASE_URL=http://rates.melody.localhost.precision-soft.com/unavailable/\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
-# the exit code is the property, not the message: this command runs unattended on a schedule, and a provider
-# it could not read has to reach an operator somehow. A zero here would leave the catalogue quoting stale
-# rates with a green cron log above it.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . example:currency:refresh-rates >/dev/null 2>&1"
 V3_REFRESH_FAILURE_STATUS_INTEGER="${RUN_IN_DEV_STATUS_INTEGER}"
 if [[ "0" != "${V3_REFRESH_FAILURE_STATUS_INTEGER}" ]]; then
@@ -3324,7 +2608,6 @@ else
     check_fail "the refresh exited zero over a provider that answered 503 to every attempt"
 fi
 
-# the quote must not have moved: a refresh that failed has to leave the catalogue exactly as it found it
 V3_QUOTE_AFTER_FAILURE_STRING="$(e2e_mysql_scalar "melody_example_v3" "${V3_RATE_QUOTE_STATEMENT_STRING}")"
 if [[ "${V3_REFRESHED_QUOTE_STRING}" = "${V3_QUOTE_AFTER_FAILURE_STRING}" ]]; then
     check_pass "a failed refresh left the quote untouched (cur-usd still ${V3_QUOTE_AFTER_FAILURE_STRING})"
@@ -3332,15 +2615,9 @@ else
     check_fail "a failed refresh moved cur-usd from ${V3_REFRESHED_QUOTE_STRING} to ${V3_QUOTE_AFTER_FAILURE_STRING:-<no answer>}"
 fi
 
-# an absent base is how this application spells "this door is unwired", the same switch every optional
-# integration carries. It is a no-op that says so and exits zero, so a deployment without a rate provider
-# runs the schedule without failing it.
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nRATES_BASE_URL=\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 
-# pipefail is set explicitly because the container runs this string through a fresh `bash -c`, which does
-# NOT inherit it from this script: without it the status of a pipeline is sed's, and sed always exits zero,
-# so the exit-code half of the assertion below would hold whatever the command did
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . example:currency:refresh-rates 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
 V3_UNCONFIGURED_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V3_UNCONFIGURED_STATUS_INTEGER="${RUN_IN_DEV_STATUS_INTEGER}"
@@ -3351,10 +2628,6 @@ else
     check_fail "an unconfigured refresh exited ${V3_UNCONFIGURED_STATUS_INTEGER:-<no status>} saying ${V3_UNCONFIGURED_OUTPUT_STRING:-<empty>}"
 fi
 
-# the export client refuses a redirect rather than following it: the sink answered from /v1/moved-sink is a 307 to the
-# real sink, so a client that followed would still deliver and report success. The refusal is read on both sides —
-# the command reports the export as not done and fails, and the balancer's own log, read out of band, holds the one
-# POST it answered 307 and no request at all to the sink it redirected to
 docker_compose_no_log exec -T "${E2E_SERVICE_NAME_STRING}" \
     bash -c "printf '%s\nAPP_REPORTING_EXPORT_ENDPOINT=http://rates.melody.localhost.precision-soft.com/v1/moved-sink\n' '${EXAMPLE_ENV_LOCAL_MARKER_STRING}' > ${EXAMPLE_ENV_LOCAL_PATH_STRING}" </dev/null
 V3_REDIRECT_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -3376,26 +2649,11 @@ restore_example_env_local
 
 check_section_end "V3 EXCHANGE RATES" "${TAG_VALIDATE}" "e2e"
 
-# ---------------------------------------------------------------------------------------------------
-# V3 READING ARCHIVE — the second database, on postgres, and the command family pinned to it
-# ---------------------------------------------------------------------------------------------------
-
 check_section_start "V3 READING ARCHIVE" "${TAG_VALIDATE}" "e2e"
-
-# The v3 example holds two databases: the catalogue on mysql and the archive of catalogue readings on
-# postgres. This section is the only thing that drives the pgsql PROVIDER anywhere in the repository —
-# the harness's own postgres connection is a bare pgdriver connector, and the advisory-lock check beside
-# it builds its locker over that, so before this the provider had compilation and its package tests.
-#
-# The out-of-band reads go through e2e_pgsql_scalar, which did not exist until this section needed it:
-# until now a postgres set could only be asserted through the application's own db:<context>:status,
-# which is the application's word for the state rather than the state itself.
 
 V3_ARCHIVE_DATABASE_STRING="melody_example_v3"
 V3_ARCHIVE_COUNT_STATEMENT_STRING="SELECT COUNT(*) FROM melody_example_v3_catalog_reading"
 
-# the archive's own command family, pinned to its manager: it reaches postgres and only postgres. Run over
-# a set the boot has already applied, so success here is idempotence rather than a first migration.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:archive:migrate >/dev/null 2>&1; echo status=\$?"
 if grep -q 'status=0' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "v3 db:archive:migrate answers success over the set the archive provider already applied"
@@ -3403,8 +2661,6 @@ else
     check_fail "v3 db:archive:migrate failed (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# the two families are pinned to two managers, so each names its own database. This is what a context
-# buys over a second module registration, and the document each command prints is where it shows.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:archive:status --format=json 2>/dev/null"
 V3_ARCHIVE_STATUS_JSON_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 if grep -q '"20260907100001' <<<"${V3_ARCHIVE_STATUS_JSON_STRING}"; then
@@ -3413,8 +2669,6 @@ else
     check_fail "v3 db:archive:status did not name the archive set (${V3_ARCHIVE_STATUS_JSON_STRING:-<empty>})"
 fi
 
-# the catalogue family is unmoved by the archive's arrival: it still reaches mysql, and its own set is
-# what it reports. A pin that had gone to the wrong manager would show here first.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "go run . db:status --format=json 2>/dev/null"
 if grep -q '"database":"melody_example_v3"' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "v3 db:status still names the catalogue database, so the base family kept its manager"
@@ -3422,9 +2676,6 @@ else
     check_fail "v3 db:status no longer names the catalogue database (${RUN_IN_DEV_OUTPUT_STRING:-<empty>})"
 fi
 
-# what the refresh SAYS it did is not the evidence; the archive is. The count is read out of band, before
-# and after, so the assertion is a difference rather than a total — the archive carries whatever earlier
-# runs left, and a total would be an assertion about the order the sections happen to run in.
 V3_ARCHIVE_COUNT_BEFORE_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'"
@@ -3443,10 +2694,6 @@ else
     check_fail "the refresh did not report an archive column (${V3_ARCHIVE_REFRESH_OUTPUT_STRING:-<empty>})"
 fi
 
-# the row the archive holds and the payload it carries agree on the instant, which is the property the
-# truncation to the second exists for: the payload writes recorded_at as RFC3339, so a key kept finer
-# would disagree with the value it keys. Asserted as an EQUALITY between the two halves of one row rather
-# than against a clock, so it holds whatever second the run lands in.
 V3_ARCHIVE_AGREEMENT_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "SELECT CASE WHEN payload LIKE '%recorded_at=' || to_char(taken_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') THEN 'agree' ELSE 'differ' END FROM melody_example_v3_catalog_reading ORDER BY taken_at DESC LIMIT 1")"
 if [[ "agree" = "${V3_ARCHIVE_AGREEMENT_STRING}" ]]; then
     check_pass "the archived row and the payload it carries name the same instant"
@@ -3454,9 +2701,6 @@ else
     check_fail "the archived row and its payload disagree on the instant (${V3_ARCHIVE_AGREEMENT_STRING:-<no answer>})"
 fi
 
-# two processes running the same schedule record ONE reading between them rather than one each. That is
-# the advisory lock doing the only thing it is there for, and it cannot be proved by mutation (a guard
-# against a race is not), so it is driven here. The assertion is a difference of one over two runs.
 V3_ARCHIVE_CONCURRENT_BEFORE_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
 
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go build -o melody-example-e2e . && ( ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-a.out 2>&1 & ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-b.out 2>&1 & wait ); rm -f melody-example-e2e; sed 's/\x1b\[[0-9;]*m//g' /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out; rm -f /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out"
@@ -3470,21 +2714,12 @@ else
     check_fail "two concurrent refreshes added ${V3_ARCHIVE_CONCURRENT_DELTA_INTEGER} readings, wanted exactly 1"
 fi
 
-# the one reading is the LOCK's doing, not the second's luck: the lock is taken around the whole run, so
-# the process that could not take it took no reading at all and said so — where the previous form let both
-# take one and left the primary key, on the instant truncated to the second, to fold two readings into one
-# only when both landed inside the same second
 if grep -q 'another process is taking this reading' <<<"${V3_ARCHIVE_CONCURRENT_OUTPUT_STRING}"; then
     check_pass "the refresh that lost the archive lock skipped its run and said another process was taking the reading"
 else
     check_fail "neither concurrent refresh reported a lost lock (${V3_ARCHIVE_CONCURRENT_OUTPUT_STRING:-<empty>})"
 fi
 
-# the read half. Only the anonymous arm is driven here: the authenticated flow belongs where the Go
-# harness drives the listing itself, its limit and its refusals (the session snippet above serves the
-# sections that have no Go twin). What this arm states is worth stating on its own: the archive carries
-# the catalogue's history, so a door onto it that answered an anonymous caller would publish what the
-# listings are gated for.
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "wget -q -S -O /dev/null \"\${EXAMPLE_BASE_URL}/reports/api/history/\" 2>&1 | grep -m1 'HTTP/' || true"
 if grep -q '401' <<<"${RUN_IN_DEV_OUTPUT_STRING}"; then
     check_pass "an anonymous caller is refused the archive listing"
@@ -3492,9 +2727,6 @@ else
     check_fail "the archive listing answered ${RUN_IN_DEV_OUTPUT_STRING:-<no answer>} to an anonymous caller, wanted 401"
 fi
 
-# the listing's limit is a query value read through the bag: the first value of a repeated key is the one taken,
-# and a value that is not a positive whole number is refused. The control is the same listing without a limit, which
-# holds at least the two readings the refreshes above recorded, so a limit that did nothing would answer more than one
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     for QUERY in 'limit=1' 'limit=1&limit=5' ''; do
         COUNT=\$(wget -q -O- --header=\"\${SESSION_COOKIE_HEADER}\" --header='Accept: application/json' \"\${EXAMPLE_BASE_URL}/reports/api/history/?\${QUERY}\" 2>/dev/null | grep -o '\"product_count\"' | wc -l | tr -d ' ')
@@ -3512,9 +2744,6 @@ else
     check_fail "the archive listing's limit did not hold ($(printf '%s' "${V3_HISTORY_LIMIT_STRING}" | grep -o '^\(readings\|status\)_[a-z0-9_]*=[0-9]*' | tr '\n' ' '))"
 fi
 
-# the export answers the same readings as a csv attachment: signed in, ?limit=2 is a header and two rows, named through
-# Content-Disposition, and the newest reading's headline the json listing answers is the one the csv carries first —
-# the same data through the two doors
 run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "${EXAMPLE_SIGN_IN_SNIPPET}
     wget -q -S -O /tmp/readings-export.csv --header=\"\${SESSION_COOKIE_HEADER}\" \"\${EXAMPLE_BASE_URL}/reports/api/export/?limit=2\" 2>/tmp/readings-export.headers
     sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/export_status=\1/p' /tmp/readings-export.headers | head -1
@@ -3539,7 +2768,5 @@ else
 fi
 
 check_section_end "V3 READING ARCHIVE" "${TAG_VALIDATE}" "e2e"
-
-# ---------------------------------------------------------------------------------------------------
 
 finish_checks "stack v3" "${EXPECTED_CHECK_COUNT_INTEGER}"

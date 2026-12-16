@@ -1,65 +1,5 @@
 #!/usr/bin/env bash
 
-# Checks the per-major package documents against the code of every major.
-#
-#   .dev/validate/documentation.sh
-#   .dev/validate/documentation.sh --undocumented [<document or package filter>]
-#
-# The majors are deliberate near-copies, and their documents drifted independently: a symbol
-# documented for one major stayed undocumented for another that had carried it all along, because
-# nothing compared them. Reading the documents against each other is not enough either — most of the
-# divergence between them is legitimate, since v3 and v4 have whole packages the others do not.
-#
-# So the check is narrower than "the documents match": for every exported symbol any major's document
-# lists, every OTHER major whose code declares that symbol must document it too. The fourth major is
-# checked against the documents of the first three, and its own documents demand nothing of them. A symbol that only one
-# major implements is documented only there and never reported, and a difference in prose is never
-# reported at all. What is reported is exactly the case where a reader of one major cannot find an API
-# that major ships.
-#
-# Two halves have to be right for that to mean anything, and both were silently wrong before:
-#
-# The reading half must see every entry the documents actually write. They use `-` and `*` bullets
-# interchangeably, and one whole document is written entirely in `*` — anchoring on `-` alone dropped it
-# in full while the pair count stayed the same, so the check reported a healthy number having read
-# nothing of it.
-#
-# The declaring half must see every declaration the code actually makes. Searching the tree per lookup
-# meant a depth limit, which hid every subpackage; a top-level-only pattern, which never matched a
-# method; and no notion of which package the entry belongs to, which resolved a name to whichever file
-# happened to match first. It is now one index built per major in a single pass — functions, types,
-# constants and variables, the members of grouped const/var blocks, and methods — and an entry that
-# links to a file is looked up only inside the package that file lives in, so a name that two packages
-# share cannot answer for the other.
-#
-# The check above can only ever compare one major against another, so a door no major documents is
-# invisible to it by construction, and so is the reverse question the citation band asks — that one reads
-# what the documents cite and asks whether the code has it. Neither can say what the code has and no
-# document names. `--undocumented` asks exactly that, and reports rather than gates: which exported symbol
-# a major declares is enrolled in no entry list of any major.
-#
-# It cannot be a gate, and the shape of the number says why. Of some 1270 exported symbols a published
-# major declares, around 900 are enrolled nowhere, and most of that is correct — the documents list types,
-# constructors and the doors an integrator comes through, not every method of every type. A band that
-# demanded an entry for each of them would need its exceptions counted in the hundreds, which is the same
-# reason the citation band refuses to assert a bare backticked name and the parity baseline refuses a
-# wildcard: a dimension whose exception list grows without bound is a suppression list wearing a check's
-# clothes.
-#
-# What makes the report usable instead of a dump is that each row carries the evidence that is available
-# without judgement, and nothing beyond it:
-#
-#   - the row is grouped under the document that covers the package, taken from where that document's own
-#     entries link, so a symbol in a package no document covers is counted and not listed;
-#   - `mentioned` means the covering document already writes the symbol as a code token and still has no
-#     entry for it — the document is talking about a door it never lists. `absent` means the document does
-#     not name it at all.
-#
-# Neither flag is a verdict. Ranking is all a tool can honestly do here; whether a door deserves an entry
-# is read at the site.
-#
-# Needs no container: it reads the tree.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -74,17 +14,12 @@ fi
 
 cd "${REPOSITORY_ROOT_DIRECTORY_STRING}"
 
-# everything a commit would carry, tracked or not. The integration half below enumerates from this rather
-# than from `find`, for the two reasons the neighbouring bands were repaired for: a walk of the tree
-# descends into the module cache under `.dev-data`, which holds released copies of melody itself, and a
-# walk of the index alone cannot see a document the session ADDS, and a file the session deleted is not carried.
 list_repository_path() {
     comm -23 \
         <(git ls-files --cached --others --exclude-standard -- "$@" | sort -u) \
         <(git ls-files --deleted -- "$@" | sort -u)
 }
 
-# a listed file the readers below cannot open fails only inside a process substitution, so it is refused here
 UNREADABLE_PATH_STRING_LIST=()
 while IFS= read -r LISTED_PATH_STRING; do
     if [[ ! -f "${LISTED_PATH_STRING}" || ! -r "${LISTED_PATH_STRING}" ]]; then
@@ -103,10 +38,6 @@ MAJOR_DIRECTORY_STRING_LIST=(
     "v4"
 )
 
-# the majors whose documents demand an entry of the others. The fourth major is judged against what the
-# first three document and demands nothing of them: its surface was redesigned before its tag, so a door
-# its documents list is a door the frozen majors' documents take up never, and the names its entries share
-# with them are as often another symbol under the same name as the same door.
 DEMANDING_MAJOR_DIRECTORY_STRING_LIST=(
     "."
     "v2"
@@ -134,61 +65,12 @@ if [[ "" != "${FILTER_STRING}" && 0 -eq ${UNDOCUMENTED_MODE_INTEGER} ]]; then
     fail "a filter is only read by --undocumented"
 fi
 
-# the symbol a list entry names, and the package it says the symbol lives in, separated by a tab.
-#
-# All three entry shapes the documents use are read — ``- `pkg.Ident(...)` ``, ``- [`(*Type).Ident(...)`](link)``
-# and `- **pkg.Ident**` — under either bullet character, because the type lists are written in bold while
-# the function lists are written in backticks, and one document is written entirely in `*`. Reading only
-# one shape or only one bullet silently empties part of the inventory: a check that never learns a symbol
-# exists can never report it missing.
-#
-# Two more shapes are read for the same reason, and both were found the way the first three were — by a
-# symbol that could not possibly be missing reading as missing.
-#
-# The type lists group their entries under a label, ``- Tokens: [`AnonymousToken`](…), …``, and the
-# responsibility lists name a door mid-sentence, `- route configuration via [`RouteOptions`](…)`. Neither
-# begins with a symbol, so anchoring on the head of the bullet dropped both in full: `PathPrefixMatcher`
-# and `AnonymousToken` are listed in plain sight and were enrolled nowhere. So every linked token in the
-# bullet is read, not only the one the bullet opens with, and the head shapes are still read on top of
-# that — widening both sides at once, since the same inventory decides what is demanded and what satisfies
-# the demand.
-#
-# And a bullet is a bullet at any indent. The configuration sections nest their entries one level under a
-# heading bullet — `- Builder:` over ten indented entries — which is 321 entries on a published major, the
-# whole `security/config` surface among them, read by an anchor pinned to the first column as nothing at
-# all. That one reported thirteen doors as undocumented that the document lists in plain sight, which is
-# the failure this check exists to avoid, pointed the wrong way.
-#
-# Anchoring to the whole token matters as much: matching a `New`/`Must` prefix anywhere in the line
-# instead picks `MustFromResolver` out of `LoggerMustFromResolver` and then reports the generic container
-# helper as missing from every document that mentions a logger.
-#
-# The package comes from the entry's own link, which every document writes relative to itself as
-# `../../<major-relative path>`, so it needs no guessing, and each link is read with its own target rather
-# than with the first one on the line — a bullet naming three doors in three packages would otherwise look
-# all three up inside the first. An entry without a link yields an empty package and is looked up across
-# the whole major, the way every entry used to be.
-#
-# Only a target spelled `../../` is treated as a link. A looser pattern reads the `](` inside a backticked
-# call — `MustFromResolver[T](resolver, Service)` — as one, and then looks the symbol up in a package named
-# after the argument list.
-#
-# The link spelling depends on where the document sits, so it is a mode rather than one pattern. A package
-# document sits two levels under its major and writes every target as `../../<major-relative path>`, which
-# is strict enough to be its own guard. An integration readme sits in the module it documents and writes
-# `./provider.go` or `../../v2/manager_registry.go`, so the mode that reads it accepts any `./` or `../`
-# target and resolves it against the document's own directory. Requiring that leading `./` or `../` is what
-# keeps the `](` inside a backticked call — `MustFromResolver[T](resolver, Service)` — from being read as a
-# link into a package named after the argument list.
 extract_documented_entry_list() {
     local DOCUMENT_PATH_STRING="${1:?}"
     local LINK_MODE_STRING="${2:-major}"
 
     awk -v linkMode="${LINK_MODE_STRING}" \
         -v documentDirectory="$(dirname "${DOCUMENT_PATH_STRING}")" '
-        # a relative target resolved against the directory it was written in, as a repository-relative
-        # path. Walking the segments is what makes `../../v2/manager_registry.go` in a driver readme come
-        # back as the core module it actually names, rather than as a path nothing can look up.
         function normalizePath(base, target,   segmentList, segmentCount, piece, keptCount, walk, result) {
             segmentCount = split(base "/" target, piece, "/")
             keptCount = 0
@@ -228,23 +110,11 @@ extract_documented_entry_list() {
         function symbolOf(token,   candidate) {
             candidate = token
 
-            # the declaration keyword is part of how the type lists are written — ``[`type Error`](…)``,
-            # ``[`const ServiceRouter`](…)`` — and it starts with a lower-case letter, so the anchor that
-            # keeps `MustFromResolver` out of `LoggerMustFromResolver` threw all 385 of them away. Every
-            # contract list in the tree is written this way, which is why `Error`, `AlreadyLogged` and
-            # `ContextProvider` read as undocumented on the two majors that list them in plain sight.
             sub(/^(type|func|const|var) /, "", candidate)
 
             sub(/^\(\*?[A-Za-z][A-Za-z0-9_]*\)\./, "", candidate)
             sub(/^[a-z][a-z0-9]*\./, "", candidate)
 
-            # a package document writes a method as ``(*Manager).Get``; an integration readme writes it as
-            # ``Provider.OpenContext``, and the two spellings are not interchangeable to the rule above,
-            # which keeps only what precedes the dot. So every method of every binding reduced to the name
-            # of its TYPE: v2 documents `Provider.OpenContext`, `Provider.OpenForMigration` and
-            # `Provider.OpenForMigrationContext`, v1 declares all three and documents none, and the check
-            # saw three entries that all said `Provider`. Read on the integration corpus alone, so the
-            # package documents keep the inventory they were measured with.
             if ("relative" == linkMode) {
                 sub(/^[A-Z][A-Za-z0-9_]*\./, "", candidate)
             }
@@ -270,13 +140,6 @@ extract_documented_entry_list() {
             return directory
         }
 
-        # the link pattern, as a regex LITERAL per mode rather than one string chosen outside and passed
-        # in. A pattern handed to awk through -v is a dynamic regex, so the implementation processes its
-        # escapes before compiling it, and `\]` is not a defined escape sequence: mawk keeps the bracket
-        # and matches, the awk on a clean ubuntu runner drops the whole match. The band then read no link
-        # at all, reported 977 symbol/major pairs instead of 3530, and turned 38 baseline lines stale
-        # while inventing 42 gaps — green on the machine that wrote it, red everywhere else. A literal is
-        # compiled by the lexer and never passes through string escaping, so both implementations agree.
         function matchLink(text) {
             if ("relative" == linkMode) {
                 return match(text, /\]\(\.\.?\/[^)]*\)/)
@@ -285,13 +148,6 @@ extract_documented_entry_list() {
             return match(text, /\]\(\.\.\/\.\.\/[^)]*\)/)
         }
 
-        # every symbol named inside a link in the text, printed with the package its own target names, and
-        # answering with the package of the first link so the caller can file an unlinked head under it.
-        #
-        # A linked entry names every symbol it covers inside the link text, and several list a whole family
-        # on one line — the env key constants, the kernel parameter names. Reading only the first leaves the
-        # rest outside the inventory, which is not merely incomplete: the missing ones are then reported as
-        # undocumented for whichever major happens to list one of them first.
         function scanLinkedSymbol(text,   rest, closeStart, closeLength, head, target, packageDirectory,
                                   headPackageDirectory, openAt, bracketDepthInteger, position, character,
                                   linkText, tokenStart, tokenLength, token, symbol) {
@@ -305,11 +161,6 @@ extract_documented_entry_list() {
                 target = targetOf(substr(rest, closeStart + 2, closeLength - 3))
                 rest = substr(rest, closeStart + closeLength)
 
-                # the link opens at the bracket that matches the one `](` closes, found by walking left at
-                # bracket depth rather than by taking the nearest `[`. Half the constructor entries carry a
-                # Go signature inside the link text, and the nearest bracket in
-                # ``[`NewRoleHierarchy(inheritedRolesByRole map[string][]string)`](…)`` is the `[` of
-                # `[]string` — which cuts the text after the symbol and drops the entry entirely.
                 openAt = 0
                 bracketDepthInteger = 0
                 for (position = length(head); 1 <= position; position--) {
@@ -355,19 +206,10 @@ extract_documented_entry_list() {
             return headPackageDirectory
         }
 
-        # an integration readme writes its doors as prose, not as a list: `[`NewManagerRegistry`](./…) takes
-        # a logger as its first argument` is a paragraph, and `Entry point: [`NewProvider`](./provider.go)`
-        # is a bare line. Anchoring on the bullet read nine entries of a readme that documents forty doors,
-        # and three symbols that cannot possibly be missing — the registry constructor, the generate command
-        # and the rueidis provider — read as undocumented. So in this corpus the entry is the LINKED symbol
-        # wherever it stands, which is the shape these documents actually use, and it is read on both sides
-        # at once: the same inventory decides what is demanded and what satisfies the demand.
         "relative" == linkMode && $0 !~ /^[ \t]*[-*] / {
             scanLinkedSymbol($0)
         }
 
-        # a bullet wrapped at the document width carries the rest of its entry on indented continuation
-        # lines, so a package document reads them as the bullet they continue, in the package of that bullet
         "relative" != linkMode && 1 == inEntry && $0 ~ /^[ \t]+[^ \t]/ && $0 !~ /^[ \t]*[-*] / {
             continuationPackageDirectory = scanLinkedSymbol($0)
             if ("" == entryPackageDirectory) {
@@ -404,13 +246,6 @@ extract_documented_entry_list() {
             entryTokens = 0
             entryPackageDirectory = headPackageDirectory
 
-            # the head and sibling shapes below are how a package document writes a list, and they carry no
-            # package of their own. In the integration corpus that is not merely weaker, it manufactures
-            # demands: the v3 token store lists its methods as bare bullets, so ``* `Delete` — revoke a
-            # single token`` demanded a `Delete` of the two published majors, which have one — on the cache
-            # backend service, a different symbol in a different package that only shares the name. The
-            # rule declared for this corpus is the linked symbol, and reading a second, weaker shape beside
-            # it is what let a name collision cross a package boundary the framework half scopes away.
             if ("relative" == linkMode) {
                 next
             }
@@ -430,12 +265,6 @@ extract_documented_entry_list() {
                 print symbol "\t" headPackageDirectory
             }
 
-            # an entry that opens with a symbol may carry its siblings on the same line, unlinked —
-            # `- `SetBaseUrl`, `SetHeader`, `SetTimeout`` is one entry naming three methods, and reading the
-            # head alone left two of them demanded of every other major and enrolled by none. The rest of
-            # the bullet is scanned only because the head established it as an entry: the same scan over a
-            # prose bullet would enrol whatever a sentence happens to quote, which is how a bare text search
-            # made the check green over a deleted entry before it was an inventory.
             rest = entry
 
             while (0 != match(rest, /`[^`]+`/)) {
@@ -453,12 +282,6 @@ extract_documented_entry_list() {
     ' "${DOCUMENT_PATH_STRING}" 2>/dev/null || true
 }
 
-# every symbol this major lists in any of its package documents. Membership is tested against this
-# inventory rather than against a plain text search of the one document: a bare `grep` for a short name
-# such as `Item` matches the `*cache.Item` inside a constructor's return type, so deleting the entry
-# that documents the type would leave the check green — which is exactly what it did before this was
-# an inventory. Spanning every document of the major is deliberate: a symbol whose home is another
-# package's document is documented, just not here.
 list_major_documented_symbol_inventory() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
 
@@ -470,11 +293,6 @@ list_major_documented_symbol_inventory() {
     done | sort -u
 }
 
-# the source files that belong to this major and to nothing else. The majors are disjoint trees, so v1 is
-# everything that is not under another major, an integration, or a dot directory — and that last exclusion
-# is load-bearing rather than tidy: the repository carries a module cache under `.dev-data`, which holds
-# released copies of melody itself, so a walk that descends into it finds every symbol declared in every
-# major at once and can answer for a package that no longer exists.
 list_major_source_file() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
 
@@ -488,21 +306,12 @@ list_major_source_file() {
     find "${MAJOR_DIRECTORY_STRING}" -type f -name "*.go" ! -name "*_test.go" ! -path "*/.*/*"
 }
 
-# every top-level declaration this major makes, as `symbol<tab>file`, in one pass over its sources.
-#
-# The member of a grouped `const (` / `var (` block is a declaration the eye reads as one and the older
-# line-anchored pattern never saw; tracking the block is what tells such a member apart from a struct
-# field, which is written at the same indent but only ever inside a `type` block the tracker is not in.
-# Methods are indexed under their own name because that is how the documents list them, and a method is
-# the single largest thing the previous pattern could not match at all.
 build_major_declaration_index() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
 
     list_major_source_file "${MAJOR_DIRECTORY_STRING}" | index_declaration_from_source_list
 }
 
-# the same pass over whatever source list is piped in, so the framework majors and the integration bindings
-# are indexed by one implementation rather than by two that drift apart.
 index_declaration_from_source_list() {
     xargs -r awk '
         FNR == 1 { insideBlock = 0 }
@@ -547,10 +356,6 @@ load_major_declaration_index() {
     done < <(build_major_declaration_index "${MAJOR_DIRECTORY_STRING}")
 }
 
-# the file in this major that declares the symbol, if any, preferring one inside the package the entry
-# links to. The scope is what keeps a shared name honest: `New` and `Warning` and `Item` are declared in
-# more than one package, so a lookup that accepts any file at all reports the wrong major's document as
-# incomplete and names a file the reader will not find the symbol described in.
 find_declaring_file() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
     local SYMBOL_STRING="${2:?}"
@@ -572,8 +377,6 @@ find_declaring_file() {
     printf '%s\n' "${DECLARATION_STRING}" | grep -F "${PACKAGE_PREFIX_STRING}" | head -1 || true
 }
 
-# how many times a document links into each package directory, as `count<tab>package`. Both link spellings
-# are read: a `.go` target names the package by its directory, a bare directory target names it outright.
 list_document_linked_package() {
     local DOCUMENT_PATH_STRING="${1:?}"
 
@@ -613,13 +416,6 @@ list_document_linked_package() {
     ' "${DOCUMENT_PATH_STRING}" 2>/dev/null | sort -k2
 }
 
-# every symbol a document writes as a code token, reduced the way an entry token is reduced so the two are
-# read in the same spelling. A qualified `security.RolesReplacer` and a method `(*Manager).Get` both come
-# back as the bare name the inventory carries.
-#
-# The scan position is read into locals before anything else can call match: `sub` inside the loop would
-# otherwise move RSTART out from under the line that has to be advanced by it, and a token with nothing to
-# substitute leaves the position on itself, so the line never shortens and the loop never ends.
 list_document_mentioned_symbol() {
     local DOCUMENT_PATH_STRING="${1:?}"
 
@@ -642,39 +438,11 @@ list_document_mentioned_symbol() {
     ' "${DOCUMENT_PATH_STRING}" 2>/dev/null | sort -u
 }
 
-# ------------------------------------------------------------------------------------------------------
-# the integration bindings
-# ------------------------------------------------------------------------------------------------------
-#
-# The framework majors are three trees of the same shape, so one directory names each. An integration is
-# not shaped like that: every binding is its own Go module, the first major's binding sits at the suite
-# root while the later ones sit under it, and a suite can ship several modules together — bunorm has a
-# core, two drivers and a migration module. So a binding is discovered from its module file and carries
-# three names: the SUITE it ships with, the FAMILY that pairs it with the same module of another major,
-# and the MAJOR itself.
-#
-# Nothing compared this corpus before. The check above excluded `integrations/` from both of its halves,
-# and the citation band only ever asks the reverse question — whether what a document cites exists — so
-# what a binding ships and its readme never names was unmeasured on every module of every major.
-#
-# What counts as an entry is not what counts in a package document, and the difference was measured rather
-# than assumed. A package document writes a list; an integration readme writes prose —
-# ``[`NewManagerRegistry`](./manager_registry.go) takes a logger as its first argument`` is a paragraph,
-# and ``Entry point: [`NewProvider`](./provider.go)`` is a bare line. Anchoring on the bullet read nine
-# entries of a readme that documents forty doors, and three symbols that cannot possibly be missing read as
-# undocumented. So here the entry is the LINKED symbol wherever it stands.
-#
-# The boundary that leaves is declared rather than hidden: a door named in backticks and NOT linked is a
-# mention, not an entry — `cron.NewGenerateCommand(configuration)` in the cron umbrella is named in plain
-# sight and enrolled nowhere. Demanding every backticked token of a prose line instead would enrol whatever
-# a sentence happens to quote, on both sides at once. `--undocumented` reports such a door as `mentioned`,
-# which is what it is.
 list_integration_binding() {
     local GO_MOD_PATH_STRING
     while IFS= read -r GO_MOD_PATH_STRING; do
         local DIRECTORY_STRING="${GO_MOD_PATH_STRING%/go.mod}"
 
-        # an example application inside a binding is not a binding: it ships no surface and documents none.
         case "/${DIRECTORY_STRING}/" in */.*/) continue ;; esac
 
         if [[ ! -f "${DIRECTORY_STRING}/README.md" ]]; then
@@ -693,9 +461,6 @@ list_integration_binding() {
     done < <(list_repository_path 'integrations/*go.mod')
 }
 
-# the sources of one binding: everything under its module root that a deeper module root does not claim.
-# Without that second half the bunorm core would answer for the surface of both drivers and the migration
-# module, and every door of theirs would read as documented by the core readme.
 list_binding_source_file() {
     local DIRECTORY_STRING="${1:?}"
 
@@ -715,9 +480,6 @@ list_binding_source_file() {
     while IFS= read -r SOURCE_PATH_STRING; do
         case "${SOURCE_PATH_STRING}" in *_test.go) continue ;; esac
 
-        # an example application under a binding is not the binding's surface. Two of the three cron
-        # examples are their own module and are dropped by the rule above; the third is not, and counting it
-        # filed a template the example defines for itself as a door the umbrella fails to document.
         case "/${SOURCE_PATH_STRING}" in */.*/*) continue ;; esac
 
         local NESTED_DIRECTORY_STRING
@@ -738,15 +500,6 @@ list_binding_source_file() {
     done < <(list_repository_path "${DIRECTORY_STRING}/*.go")
 }
 
-# the documents a reader of this binding is sent to: its own readme, plus the suite umbrella when the
-# readme delegates to it. Measured on the link graph rather than assumed — of the twenty-six integration
-# readmes only the two cron stubs delegate, and they say so outright ("See the umbrella README for the
-# full design"), so folding the umbrella in is what keeps sixty doors of a shared design document from
-# being demanded of a thirty-three line stub.
-#
-# The consequence is declared where it lands: a suite documented by ONE shared umbrella cannot produce a
-# cross-major gap at all, because every major's inventory is then the same set. For cron the gate below is
-# vacuous by construction and the reporting pass is what covers it. A green there is not coverage.
 list_binding_document() {
     local SUITE_STRING="${1:?}"
     local DIRECTORY_STRING="${2:?}"
@@ -851,9 +604,6 @@ for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
 done
 
 if [[ 1 -eq ${UNDOCUMENTED_MODE_INTEGER} ]]; then
-    # the union is what makes the two passes partition the space rather than overlap: a symbol one major
-    # documents and another ships is the gated check's finding, and it stays out of this report even while
-    # it is missing here, so a run of this pass never re-reports what the gate already refuses to pass.
     UNION_INVENTORY_STRING=$'\n'"$(
         for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
             list_major_documented_symbol_inventory "${MAJOR_DIRECTORY_STRING}"
@@ -864,25 +614,6 @@ if [[ 1 -eq ${UNDOCUMENTED_MODE_INTEGER} ]]; then
         fail "the documented inventory of every major is empty: the reading half is broken, and every symbol would read as undocumented"
     fi
 
-    # which document covers which package, read from where that document links rather than from the
-    # document's name: `HTTP.md` covers `http`, `http/contract`, `http/cors` and `http/static`, and no
-    # naming rule says so.
-    #
-    # Every link is read, not only the ones that carry an entry, because a whole subpackage is otherwise
-    # invisible to the report: `VALIDATION.md` reaches `validation/contract` through
-    # ``[`validation/contract/`](../../validation/contract)``, whose link text is a path and yields no
-    # symbol, so a coverage map built from entries alone left `ParameterizedConstraint` — the interface a
-    # userland author has to implement — counted as outside every document and never listed.
-    #
-    # A target is kept only when the major really has that directory, so a link to a document, a heading or
-    # a moved path cannot invent a package for symbols to be filed under.
-    #
-    # A package gets exactly one owning document, the one that links into it most, because every document
-    # links into `application`, `container` and `http` while cross-referencing: filing a symbol under each
-    # of them turned nine hundred rows into eight thousand and buried the one document a reader would
-    # actually go to. The count decides it, ties go to the first name in order, and the winner is measured
-    # rather than guessed from the document's title — `HTTP.md` owns `http/static`, and no naming rule
-    # would have said so.
     declare -A PACKAGE_LINK_COUNT_MAP=()
 
     for MAJOR_DIRECTORY_STRING in "${MAJOR_DIRECTORY_STRING_LIST[@]}"; do
@@ -1024,10 +755,6 @@ if [[ 1 -eq ${UNDOCUMENTED_MODE_INTEGER} ]]; then
         unset DOCUMENT_ROW_STRING_MAP DOCUMENT_DECLARED_COUNT_MAP DOCUMENT_ENROLLED_COUNT_MAP
     done
 
-    # the same report over the integration bindings. It needs no coverage map: a binding is one module with
-    # one readme, so the document that covers a symbol is the readme of the module that declares it. This
-    # half is the only measurement a suite documented by a single shared umbrella ever gets — the gate
-    # cannot produce a finding there, because every major's inventory is then the same set.
     declare -A FAMILY_UNION_INVENTORY_STRING_MAP=()
     declare -A BINDING_MENTION_STRING_MAP=()
     declare -A BINDING_FAMILY_STRING_MAP=()
@@ -1160,14 +887,6 @@ for DOCUMENT_NAME_STRING in "${DOCUMENT_NAME_STRING_LIST[@]}"; do
     done <<< "${ENTRY_UNION_STRING}"
 done
 
-# the same question asked of the integration bindings, keyed on the family so a module is only ever
-# compared with the same module of another major.
-#
-# What satisfies a demand is the FAMILY's own documents rather than everything its suite ships, and the
-# difference is the one the framework half draws with its package-scoped lookup. `Provider` is declared by
-# the bunorm core, by the mysql driver and by the pgsql driver, and they are three different symbols: an
-# inventory spanning the suite lets the core readme answer for a door deleted from a driver readme, which
-# is the check reporting green over exactly what it exists to catch.
 declare -A FAMILY_INVENTORY_STRING_MAP=()
 declare -A BINDING_DECLARATION_STRING_MAP=()
 declare -A BINDING_DIRECTORY_STRING_MAP=()
@@ -1284,13 +1003,6 @@ if [[ 0 -lt ${STALE_COUNT_INTEGER} ]]; then
     fail "${STALE_COUNT_INTEGER} stale baseline line(s): the gap each one excuses has been closed, so the line has to go"
 fi
 
-# history in a comment. The house rule keeps the story of a change in the CHANGELOG and the package documents,
-# and a comment states the present contract only, so a comment that narrates what the code used to do, or
-# carries a measurement, is counted per file: against comment.baseline on the third major, and against
-# comment-frozen.baseline on the first and second majors, their integrations and their example applications.
-# Only comment text is read: a phrase inside a string literal, a raw string or a rune is code, and `//go:`
-# directives and the generated-code header are not prose. Each baseline is a ratchet — a file above its line
-# fails, and a file below it fails until the line is lowered — so the count only ever goes down.
 COMMENT_BASELINE_PATH_STRING=".dev/validate/comment.baseline"
 
 if [[ ! -f "${COMMENT_BASELINE_PATH_STRING}" ]]; then
@@ -1303,12 +1015,8 @@ if [[ ! -f "${COMMENT_FROZEN_BASELINE_PATH_STRING}" ]]; then
     fail "the baseline is missing: ${COMMENT_FROZEN_BASELINE_PATH_STRING}. Without it every history clause reads as new, so restore it rather than let the run invent a verdict"
 fi
 
-# prints "path<tab>count" for every file whose comments carry at least one history phrase.
 list_history_comment_count() {
     awk '
-        # every occurrence counts, so a comment that already carries a phrase cannot grow a second one for free; the
-        # search resumes after a match, where the (^|...) alternative reads the start of the rest as the boundary the
-        # match consumed
         function occurrences(text, pattern,    total) {
             total = 0
             while (0 < match(text, pattern)) {
@@ -1322,7 +1030,6 @@ list_history_comment_count() {
             gsub(/[ \t]+/, " ", lowered)
             total = 0
             remaining = lowered
-            # the prefix is read from the whole text, so a "used to" glued to the one before it follows a letter
             consumed = 0
             while (0 < (position = index(remaining, "used to"))) {
                 prefix = substr(lowered, 1, consumed + position - 1)
@@ -1391,8 +1098,6 @@ list_history_comment_count() {
     ' "$@" | sort
 }
 
-# every temporary path the run makes is registered here and removed by the one EXIT trap, since bash keeps a single
-# EXIT trap and a second one would silently replace the first
 TEMPORARY_PATH_STRING_LIST=()
 remove_temporary_path() {
     if [[ 0 -lt ${#TEMPORARY_PATH_STRING_LIST[@]} ]]; then
@@ -1401,30 +1106,6 @@ remove_temporary_path() {
 }
 trap remove_temporary_path EXIT
 
-# the controls run before the tree is read: a planted history clause has to be counted, and the same phrase in
-# a string, a raw string spanning a comment opener, a string or a rune carrying an escaped quote, a directive and the
-# generated-code header has to count nothing. A block comment is read as one text, so a phrase broken across its lines
-# is counted and "is used to" broken the same way is not. The planted file carries the shapes a broken string, rune or
-# escape state would leak through AHEAD of its last history comments, so a leak lowers the count instead of passing
-# unseen, a comment repeating a phrase counts each occurrence, and one block continues on an unindented line, so the
-# phrase broken there is joined by the space the scanner adds and by nothing else. A capitalised phrase, two blocks on
-# one line, a block continued across a CRLF line end, the repair vocabulary, every phrase without a boundary and a
-# history comment after a raw string on the same line each count once, a word that only carries a phrase inside it,
-# on either side, counts nothing, and a file that ends inside a comment is read ahead of the negative one, so a state
-# carried from one file into the next counts the negative file's raw string as history. Every bounded phrase opens a
-# line comment and closes one, and two sit side by side, so each boundary's start and end alternatives count; every
-# member of an alternation is planted once; a block continues on a tab-indented line; a line comment carrying an
-# apostrophe precedes a counted one, and a string and a block each close ahead of a counted comment on their line;
-# a "used to" glued to the one before it counts once, and three in one comment count three; every bounded phrase is
-# also planted between punctuation, and a "used to" after a digit; a phrase beside "go:" or "Code generated" inside
-# a comment is counted; a string and a rune ending in an escaped backslash precede a counted comment on their line;
-# every bounded phrase is planted between digits, which bound it as punctuation does; the file that ends inside a
-# comment carries one counted clause of its own, so the count is kept per file; every form of "is used to", one
-# opening a comment included, and a phrase split by a carriage return inside a line count nothing; a "used to" whose
-# comment carries "is " earlier is counted, so the is-guard is read at the end of the prefix only; a line comment
-# opening with "go" and no colon is counted; every bounded phrase glued to a "z" or an "a" on one side only, and a
-# "used to" glued to either, counts nothing, while an "is" glued to either ahead of a "used to" leaves it counted,
-# so each character class is read to both its endpoints on each side.
 COMMENT_CONTROL_DIRECTORY_STRING="$(mktemp -d)"
 TEMPORARY_PATH_STRING_LIST+=("${COMMENT_CONTROL_DIRECTORY_STRING}")
 
@@ -1522,10 +1203,6 @@ if [[ "${COMMENT_CONTROL_DIRECTORY_STRING}/positive.go"$'\t'"81"$'\n'"${COMMENT_
     fail "the history comment control failed: expected the planted file with 81 and the unterminated one with 1, read [${COMMENT_CONTROL_OUTPUT_STRING}] — no verdict over the tree is possible"
 fi
 
-# reads one baseline and holds the files it covers to it: a file above its line fails, a line above its file
-# fails until it is lowered, and a line for a file that carries none fails until it is deleted.
-#
-#   check_comment_baseline <baseline path> <scope> <file>...
 check_comment_baseline() {
     local baseline_path_string="$1"
     local scope_string="$2"
@@ -1623,8 +1300,6 @@ done < <(list_repository_path 'v3/*.go' 'integrations/*/v3/*.go' 'v4/*.go' 'inte
 
 check_comment_baseline "${COMMENT_BASELINE_PATH_STRING}" "the third and fourth majors" "${COMMENT_FILE_STRING_LIST[@]}"
 
-# the first and second majors, their integrations and their example applications: every Go file outside the
-# third and fourth majors and outside .dev.
 COMMENT_FROZEN_FILE_STRING_LIST=()
 while IFS= read -r COMMENT_FILE_STRING; do
     case "${COMMENT_FILE_STRING}" in

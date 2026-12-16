@@ -25,7 +25,6 @@ cleanup() {
 trap cleanup EXIT
 
 STAGED_PATH_LIST_STRING="$(git --no-pager diff --cached --name-only | awk 'NF' || true)"
-# an amend that changes only the message, or --allow-empty, stages nothing for the checks below to read
 if [[ "" = "${STAGED_PATH_LIST_STRING}" ]]; then
     info "no staged change: nothing to check"
     exit 0

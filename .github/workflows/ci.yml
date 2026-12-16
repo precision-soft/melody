@@ -7,9 +7,6 @@ on:
     workflow_dispatch:
 
 jobs:
-    # vet + test for every workspace module, across the build-tag matrix the
-    # local `.dev/validate/all.sh` (mva) runs: no tags, env-embedded,
-    # static-embedded, and both.
     matrix:
         runs-on: ubuntu-latest
         strategy:
@@ -22,8 +19,6 @@ jobs:
                 with:
                     go-version-file: go.work
                     cache: true
-            # the files a generator writes are not committed, and the v3 and v4 examples compile only with their
-            # generated wiring. Mirrors the generation `.dev/validate/all.sh` runs before its lanes.
             -   name: generate the uncommitted files
                 run: .dev/generate.sh
             -   name: vet and test all workspace modules
@@ -31,19 +26,12 @@ jobs:
                     GOFLAGS: ${{ matrix.tags != '' && format('-tags={0}', matrix.tags) || '' }}
                 run: |
                     set -euo pipefail
-                    # assigned first: a failing go list inside the for list would leave the loop empty and green
                     module_directory_list="$(go list -m -f '{{.Dir}}' | sort)"
                     test -n "${module_directory_list}"
                     for module_directory in ${module_directory_list}; do
                         echo "=== ${module_directory} (tags: '${{ matrix.tags }}') ==="
                         (cd "${module_directory}" && go vet ./... && go test ./...)
                     done
-            # the e2e harness module sits outside go.work on purpose (it builds
-            # GOWORK=off against the local replaces), so the workspace loop above
-            # never compiles it; without this a break in the harness — or a stale
-            # framework pin in its go.mod — surfaces only when someone runs
-            # run.sh/stack-v*.sh by hand. Mirrors run_e2e_harness_checks in
-            # `.dev/validate/all.sh`.
             -   name: vet and test the e2e harness modules (outside the workspace)
                 if: matrix.tags == ''
                 env:
@@ -57,11 +45,6 @@ jobs:
                     (cd .dev/validate/typecheck && go test -count=1 ./...)
                     .dev/validate/vulnmodule.sh --self-test
 
-    # the package documents against the code of every major. The three majors are near-copies whose
-    # documents drifted independently, and nothing compared them: a symbol one major documents while
-    # another ships it undocumented is invisible to every compiler and every test. Reads the tree only,
-    # so it needs neither Go nor a service container. Mirrors run_documentation_checks in
-    # `.dev/validate/all.sh`.
     documentation:
         runs-on: ubuntu-latest
         steps:
@@ -69,11 +52,6 @@ jobs:
             -   name: package documentation against every major
                 run: .dev/validate/documentation.sh
 
-    # one published major against the next, after the import path is rewritten. v1 and v2 are the same
-    # framework twice over — the port was a copy with the module path rewritten, not a translation — and
-    # they are separate modules, so no build ever sees them together: a fix that lands on one major and is
-    # forgotten on the other compiles, tests and documents cleanly on both. Reads the tree only, so it
-    # needs neither Go nor a service container. Mirrors run_parity_checks in `.dev/validate/all.sh`.
     parity:
         runs-on: ubuntu-latest
         steps:
@@ -81,11 +59,6 @@ jobs:
             -   name: v1 against v2 after the import path rewrite
                 run: .dev/validate/parity.sh
 
-    # what every document of a major CITES, against what that major declares. The documentation job above
-    # asks whether a symbol a major ships is documented and can never ask the opposite, which is where a
-    # document rots: a note that keeps naming what the code stopped having stays green forever. The sample
-    # pass is not run here — it needs a Go toolchain, and this job, like the two above it, reads the tree
-    # only. Mirrors run_citation_checks in `.dev/validate/all.sh`.
     citation:
         runs-on: ubuntu-latest
         steps:
@@ -93,12 +66,6 @@ jobs:
             -   name: document citations against the code of every major
                 run: .dev/validate/citation.sh
 
-    # the shape of every changelog block: which sections it opens, in which order, and whether the two
-    # published majors file the same entry under the same one. The three jobs above read what a document
-    # CLAIMS and none of them reads a heading, so a session that opened a second `### Fixed` at the head of
-    # a block instead of writing into the one already there left half a cycle where no reader would find
-    # it. Reads the tree only, so it needs neither Go nor a service container. Mirrors
-    # run_changelog_checks in `.dev/validate/all.sh`.
     changelog:
         runs-on: ubuntu-latest
         steps:
@@ -106,17 +73,6 @@ jobs:
             -   name: changelog block shape across every major
                 run: .dev/validate/changelog.sh
 
-    # the race detector over the concurrency-carrying packages of the core majors
-    # and the cron runner. The matrix job runs them without it, so a lost mutex or
-    # an unsynchronized memo stays green there: these packages hold goroutines that
-    # outlive a call (the lazy service memo, the signal watcher, the smtp
-    # cancellation watcher, the http client's redirect policy reading the header
-    # map, the logger's shared writer, the message bus dispatch, the cron runner's
-    # parallel dispatch), and only the detector can see them race — several of
-    # those tests assert nothing at all, so without this lane they can only ever
-    # pass. exception is here for the shared error the container memoizes: the
-    # owner writes its context in place while every waiter reads it. Needs no
-    # service containers.
     race:
         runs-on: ubuntu-latest
         steps:
@@ -140,12 +96,6 @@ jobs:
                         (cd "${bunorm_directory}" && go test -race -count=1 ./...)
                     done
 
-    # the env-gated live suites the matrix job cannot exercise: real RabbitMQ,
-    # Redis, MySQL, PostgreSQL and S3 (localstack) service containers. Every
-    # integration module is discovered and run with the race detector, so a module
-    # added later joins this lane on its own and a race inside an integration —
-    # which no other lane covers — is caught. Mirrors run_live_go_suites in
-    # `.dev/validate/all.sh`.
     live:
         runs-on: ubuntu-latest
         services:
@@ -209,18 +159,11 @@ jobs:
                 with:
                     go-version-file: go.work
                     cache: true
-            # the v4 example's config package compiles only with its generated wiring, which all.sh writes
-            # before every lane
             -   name: generate the uncommitted files
                 run: .dev/generate.sh
             -   name: live suites (every integration module, race detector on)
                 run: |
                     set -euo pipefail
-                    # discovered rather than listed, mirroring run_live_go_suites in
-                    # `.dev/validate/all.sh`: a module added later joins this lane
-                    # without anyone remembering to register it. The suites are gated
-                    # on their backend environment variables, so a module with no live
-                    # test simply runs its ordinary tests again.
                     find integrations -name go.mod -print0 |
                         while IFS= read -r -d '' MODULE_GO_MOD_PATH; do
                             MODULE_DIRECTORY="$(dirname "${MODULE_GO_MOD_PATH}")"
@@ -228,17 +171,11 @@ jobs:
                             (cd "${MODULE_DIRECTORY}" && go test -race -count=1 ./...)
                             echo "::endgroup::"
                         done
-                    # the bookkeeping init of the examples whose journal lives on postgres
-                    # (v1, v3 and v4) against the live postgres, named because the examples
-                    # are not integration modules; named-test.sh fails a unit whose named
-                    # test skipped or matched nothing, which `go test -run` answers ok
                     for EXAMPLE_DIRECTORY in .example v3/.example v4/.example; do
                         echo "::group::live ${EXAMPLE_DIRECTORY} migration bookkeeping"
                         (cd "${EXAMPLE_DIRECTORY}" && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./migration TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres)
                         echo "::endgroup::"
                     done
-                    # the v4 example's tests gated on redis and mysql, the same names
-                    # in the same order as LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING in all.sh
                     echo "::group::live v4/.example redis and mysql"
                     (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./config \
                         TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked \
@@ -255,7 +192,6 @@ jobs:
                         TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql \
                         TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken)
                     echo "::endgroup::"
-                    # the same names in the same order as LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING in all.sh
                     echo "::group::live v4/.example repository on mysql"
                     (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./repository \
                         TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql \
@@ -266,24 +202,11 @@ jobs:
                         TestBunWelcomeEmailDeliveryRepository_AFailedSendLeavesTheIdFreeForTheRedeliveryOnMySql \
                         TestBunWelcomeEmailDeliveryRepository_TwoConsumersOfOneIdSendItOnceOnMySql)
                     echo "::endgroup::"
-                    # the same names as LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING in all.sh
                     echo "::group::live v4/.example product pictures on localstack"
                     (cd v4/.example && bash "${GITHUB_WORKSPACE}/.dev/validate/named-test.sh" ./handler/product \
                         TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLocalstack)
                     echo "::endgroup::"
 
-    # govulncheck over every module, gated on the REACHABLE findings against
-    # `.dev/validate/vulncheck.baseline`. No other job reads a security advisory, so a vulnerable function
-    # this code actually calls is green everywhere else by construction. Mirrors run_vulncheck_checks in
-    # `.dev/validate/all.sh`, through the same entry point, because the baseline is tied to the toolchain
-    # the scan runs against: the standard-library rows name the go version of the DEV IMAGE, so the scan
-    # has to run inside it. A fresh image built here on a newer golang base fails the stale rows loudly —
-    # which is the signal that the local image is behind and the baseline is due a reseed, not a fault of
-    # this job. Kept off pull requests because it builds the dev image; `workflow_dispatch` runs it on a
-    # branch on demand. The same entry point runs run_vulncheck_checks' second lane, `.dev/validate/vulnmodule.sh`:
-    # every module's build list, its tests included, read with the workspace off and compared with the
-    # advisories' ranges against `.dev/validate/vulnmodule.baseline`, the version a module pins for its
-    # consumers that go.work lifts and govulncheck's test-only blind spot.
     vulncheck:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
@@ -295,17 +218,6 @@ jobs:
             -   name: govulncheck and the built versions of every module against the vulncheck and vulnmodule baselines
                 run: .dev/validate/all.sh --vulncheck
 
-    # every integration module against the framework version its own go.mod PINS, mirroring
-    # run_compatibility_checks in `.dev/validate/all.sh`, through the same entry point. The matrix job at
-    # the top of this file builds with go.work active — that is what `go list -m` enumerates — and a
-    # workspace substitutes the LOCAL module for the dependency each go.mod declares, so no job above has
-    # ever compiled an integration against the version it publishes itself as needing, which is what
-    # `go get` resolves for a consumer. Green there is a DEVELOPMENT answer; this job is the PUBLISHING
-    # one. It deliberately does not use `setup-go`: the lane runs inside the dev image, against the
-    # toolchain that builds, exactly as it does locally. Kept off pull requests for the same reason as the
-    # vulnerability job, because it builds that image — the branch is not uncovered meanwhile, since the
-    # local gate runs the lane on every `--all` and on any staged go source outside the examples;
-    # `workflow_dispatch` runs it on a branch on demand.
     compatibility:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
@@ -317,17 +229,6 @@ jobs:
             -   name: integration modules against the version each go.mod pins
                 run: .dev/validate/all.sh --compatibility
 
-    # the exported surface of every published module against the surface of its last tag, mirroring
-    # run_apidiff_checks in `.dev/validate/all.sh`, through the same entry point. The compatibility job
-    # above asks what a consumer compiles; this one asks what the publisher moved — a signature, a removed
-    # symbol, a constant's value, a method added to an interface a third party implements — and what it
-    # added, and gates every difference on `.dev/validate/apidiff.baseline`, where each row carries the
-    # decision the release has to make. It runs inside the dev image because apidiff lives there and the
-    # old side is fetched from the module proxy. The checkout is full rather than shallow, because the lane
-    # reads each module's last tag out of git and a depth-one checkout carries no tags at all — the lane
-    # would then skip every module as untagged and pass over nothing. Kept off pull requests for the same
-    # reason as the two jobs above, because it builds that image; `workflow_dispatch` runs it on a branch
-    # on demand.
     apidiff:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
@@ -339,11 +240,6 @@ jobs:
             -   name: exported surface of every published module against its last tag
                 run: .dev/validate/all.sh --apidiff
 
-    # the inventory of the fourth major's defaults against the code, mirroring run_defaults_checks in
-    # `.dev/validate/all.sh`, through the same entry point: every limit, boot-warning code, file mode and
-    # door field of a v4-line module has its row in `v4/.documentation/DEFAULTS.md`, every row names a
-    # declaration, and what the tree still owes is held in `.dev/validate/defaults.baseline`. It runs inside
-    # the dev image, where the type checker builds; kept off pull requests like the jobs above.
     defaults:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest
@@ -353,15 +249,6 @@ jobs:
             -   name: defaults inventory of the fourth major against the code
                 run: .dev/validate/all.sh --defaults
 
-    # the live e2e harness and the stack checks: the only lane that drives booted applications over the
-    # wire. Every other job compiles the harness and runs its unit tests, so a middleware whose ordering
-    # only matters once a real request traverses the chain, a route the router registers but never answers,
-    # or a session cookie that never reaches the wire is invisible to all of them. Unlike the jobs above
-    # this one needs the compose stack rather than service containers — prometheus and the load balancer
-    # are configured from files in `.dev/docker/`, which a `services:` container cannot mount — so it runs
-    # `.dev/validate/all.sh --e2e`, the same entry point a developer runs, and the stack comes up through
-    # the same wrapper. It is kept off pull requests because it builds the dev image and boots four
-    # applications; `workflow_dispatch` runs it on a branch on demand.
     e2e:
         if: github.event_name != 'pull_request'
         runs-on: ubuntu-latest

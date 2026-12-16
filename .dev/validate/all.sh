@@ -17,7 +17,6 @@ FRESH_BOOLEAN="false"
 
 MODE_FLAG_STRING=""
 
-# every argument is read, so a mistyped second flag is refused rather than ignored into a full run with live lanes
 for ARGUMENT_STRING in "$@"; do
     case "${ARGUMENT_STRING}" in
         -h)
@@ -86,16 +85,12 @@ GO_TAG_LIST_STRING_LIST=(
     "melody_env_embedded melody_static_embedded"
 )
 
-# go's test cache does not see an edit outside the module these tests walk, so they run uncached
 declare -A SOURCE_WALK_PACKAGE_LIST_MAP=(
     ["v4"]="./bound/ ./container/runtime/ ./wiring/"
 )
 
 CONTAINER_ROOT_PATH="/app"
 
-# the files a generator writes are not committed, and the v3 and v4 examples compile only with their generated wiring; the
-# container writes them at start, but a constructor edited since would leave them stale, so every run writes them
-# again before its lanes, inside the service the lanes run in
 run_section "generated files" "${TAG_VALIDATE}" "go" -- \
     run_in_service_shell "${SERVICE_NAME_STRING}" "bash ${CONTAINER_ROOT_PATH}/.dev/generate.sh"
 
@@ -159,17 +154,11 @@ LIVE_SERVICE_NAME_STRING_LIST=(
 
 LIVE_ENVIRONMENT_EXPORT_STRING="export AMQP_DSN='amqp://guest:guest@rabbitmq:5672/' REDIS_ADDRESS='redis:6379' MYSQL_DSN='melody:melody@tcp(mysql:3306)/melody_example' PGSQL_HOST='postgres' PGSQL_PORT='5432' PGSQL_DATABASE='melody_test' PGSQL_USER='melody' PGSQL_PASSWORD='melody' POSTGRES_DSN='postgres://melody:melody@postgres:5432/melody_test?sslmode=disable' MINIO_ENDPOINT='localstack:4566' MINIO_ACCESS_KEY='test' MINIO_SECRET_KEY='test'"
 
-# the live job of .github/workflows/ci.yml names the same tests in the same order
 LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING="TestBuildSecondFactorBudgetLimiter_AFailedReleaseIsReturnedMarked TestRedis_TwoNamespacesOverOneClientWriteDisjointKeys TestHub_TheRedisBackplaneIsInstalledByTheHubsProvider TestRegisterServerSentEventHubService_ClosesTheHubBeforeTheRedisConnectionItsBackplaneCaptured TestOutboxSchema_ACreatedTableHoldsEveryColumnAndAnExistingOneIsNotAlteredOnMySql TestOutboxSchema_ACreatedTableHoldsALongBlobPayloadAndAnExistingOneIsLeftOnMySql TestAuditSchema_EnsureSchemaIndexesTheTrailByRowAndByTransactionOnMySql TestOutboxSchema_AConfiguredTableServesTheClaimTheResolutionsAndTheRequeueOnMySql TestRegisterCatalogSchemaService_TheNextResolutionAfterTheDatabaseAnswersPreparesTheCatalogue TestGeneratedServices_TheTrailsCloseWritesItsEntriesToTheDatabaseJournalOnMySql TestProductDeletionNotice_ACommittedDeleteLeavesExactlyOneNoticeAndARolledBackOneNoneOnMySql TestAccountWelcomeNotice_ACommittedCreationLeavesExactlyOneNoticeAndAFailedOrRolledBackOneNeitherOnMySql TestRedis_TheWelcomeEmailAndProductViewStoresCarryNoLayoutToken"
 LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING="TestBunCategoryRepository_AReadInsideAUnitOfWorkSeesItsUncommittedWriteOnMySql TestBunRepositories_AWriteInsideAUnitOfWorkIsGoneAfterItsRollbackOnMySql TestBunRepositories_AMintInsideAUnitOfWorkReadsTheUnitsRowsAndLeavesAGapOnMySql TestBunRepositories_AMintOnAPoolOfOneOutsideAUnitAndOnAPoolOfTwoInsideOneCompletesOnMySql TestBunWelcomeEmailDeliveryRepository_SendsOncePerMessageIdAndTheRecordIsTheDatabasesOnMySql TestBunWelcomeEmailDeliveryRepository_AFailedSendLeavesTheIdFreeForTheRedeliveryOnMySql TestBunWelcomeEmailDeliveryRepository_TwoConsumersOfOneIdSendItOnceOnMySql"
 LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING="TestProductPictureDoors_UploadReadReplaceAndDeleteAgainstTheObjectStoreOnLocalstack"
 
 
-# every integration module is discovered rather than listed, so a module added later joins this lane without
-# anyone remembering to register it — the list that had to be maintained by hand is exactly the one that gets
-# forgotten. The suites are gated on their backend environment variables, so a module with no live test simply
-# runs its ordinary tests again, and the detector runs over all of them because a race in an integration is
-# caught by nothing else.
 run_live_go_suites() {
     local UNIT_MODULE_LIST=()
     local UNIT_COMMAND_LIST=()
@@ -186,24 +175,15 @@ run_live_go_suites() {
         UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_MODULE_RELATIVE_PATH_STRING} && go test -race -count=1 ./...")
     done < <(get_integration_module_directory_list)
 
-    # the bookkeeping init of the examples whose journal lives on postgres (v1, v3 and v4; v2's is mysql-only) against a
-    # live postgres: twelve connections creating the same bun tables at once, the race two replicas booting together
-    # run; the examples are not integration modules, so they are named. named-test.sh fails a unit whose named test
-    # skipped or matched nothing, which `go test -run` answers ok
     for LIVE_EXAMPLE_RELATIVE_PATH_STRING in .example v3/.example v4/.example; do
         UNIT_MODULE_LIST+=("${LIVE_EXAMPLE_RELATIVE_PATH_STRING}")
         UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_EXAMPLE_RELATIVE_PATH_STRING} && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./migration TestInitializeMigrationBookkeepingSurvivesConcurrentCreatorsOnPostgres")
     done
 
-    # the v4 example's tests gated on redis and mysql: the second factor budget's failed release, the namespaces over
-    # one client, the server-sent event backplane and its teardown edge, the outbox schema, the catalogue heal, the
-    # trail's close and the product delete's notice; then its repositories under a unit of work and the identifier mint
-    # on mysql
     UNIT_MODULE_LIST+=("v4/.example")
     UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./config ${LIVE_V4_EXAMPLE_TEST_NAME_LIST_STRING}")
     UNIT_MODULE_LIST+=("v4/.example")
     UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./repository ${LIVE_V4_EXAMPLE_REPOSITORY_TEST_NAME_LIST_STRING}")
-    # the product picture doors against the object store on localstack
     UNIT_MODULE_LIST+=("v4/.example")
     UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/v4/.example && bash ${CONTAINER_ROOT_PATH}/.dev/validate/named-test.sh ./handler/product ${LIVE_V4_EXAMPLE_PRODUCT_DOOR_TEST_NAME_LIST_STRING}")
 
@@ -237,25 +217,6 @@ run_live_go_suites() {
     section_end "melody live integration suites (mirrors the ci live job)" "success" "${TAG_VALIDATE}" "go"
 }
 
-# the race detector over the concurrency-carrying packages of the core majors and the cron runner, mirroring
-# the ci race job. The build-tag matrix above runs these without it, so a lost mutex or an unsynchronized memo
-# stays green there: these packages hold goroutines that outlive a call (the lazy service memo, the signal
-# watcher, the smtp cancellation watcher, the http client's redirect policy reading the header map, the
-# logger's shared writer, the message bus dispatch, the cron runner's parallel dispatch), and only the
-# detector sees them race — several of those tests assert nothing at all, so without this lane they can only
-# ever pass. validation carries the process-lifetime parse and constraint memos that concurrent requests share,
-# and openapi the schema memo, so both belong here too. session, http and internal carry the state a request
-# actually touches — the storages every concurrent request reads and writes, the middleware chain, the deep copy
-# that guards one request's data from another's — and their suites hold tests written specifically to catch a
-# race, with a goroutine and a wait group, which without this lane could only ever pass. exception belongs here
-# for the same reason: a creation failure the container memoizes is handed to the owner and to every waiter at
-# once, so one error's context map is written in place while another goroutine iterates it, and the mutex that
-# orders them is only observable to the detector. bunorm's manager registry belongs here for the same class of
-# reason and needs no database to show it: it coalesces concurrent opens of one definition onto a single dial,
-# publishes the result to parked waiters through a channel, and races a Close against an open still in flight —
-# and its suite holds the tests written for exactly those windows, which without this lane could only ever pass.
-# bag belongs here because its readers hold a read lock against its writers, which only the detector can see.
-# No service containers needed; the three add some four seconds per major.
 RACE_SUITE_SPECIFICATION_STRING_LIST=(
     ". ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/..."
     "v2 ./bag/... ./cache/... ./clock/... ./container/... ./application/... ./config/... ./event/... ./exception/... ./httpclient/... ./logging/... ./cli/... ./validation/... ./session/... ./security/... ./http/... ./internal/..."
@@ -288,15 +249,6 @@ run_race_go_suites() {
     section_end "melody race detector on the concurrency-carrying core packages (mirrors the ci race job)" "success" "${TAG_VALIDATE}" "go"
 }
 
-# the e2e harness modules, .dev/e2e and the fourth major's .dev/e2e/v4lib, are deliberately outside go.work
-# (they build GOWORK=off against the local replaces), so no other lane compiles them: a break in a harness —
-# or a stale framework pin in its go.mod — would otherwise surface only when someone runs run.sh or a stack
-# script by hand. Its own unit tests run here too:
-# they cover the parsing the harness does before it ever reaches a backend — the section catalogue, the
-# server-sent-event frame reader, the prometheus exposition reader, the token minters — and nothing else
-# executes them, so without this lane a harness assertion could stop working and every live run would
-# still report a pass. The type checker's module rides along for the same reason: nothing else vets it or
-# runs the tests of the interface lister the api surface band reads the v4-line modules through.
 run_e2e_harness_checks() {
     local HARNESS_MODULE_STRING
     for HARNESS_MODULE_STRING in .dev/e2e .dev/e2e/v4lib; do
@@ -305,7 +257,6 @@ run_e2e_harness_checks() {
         fi
     done
 
-    # the ci mirror test reads ci.yml, all.sh and the example's test files, so they join the key beside the modules
     local HARNESS_KEY_STRING=""
     if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         HARNESS_KEY_STRING="$(validation_cache_key "lane e2e-harness" "unit .dev/e2e" \
@@ -322,16 +273,10 @@ run_e2e_harness_checks() {
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go vet ./..." \
         "cd ${CONTAINER_ROOT_PATH}/.dev/validate/typecheck && GOWORK=off go test -count=1 ./..."
 
-    # the vulnmodule band's own comparison of hits and baseline rows, beside its comparator's tests above: fixture
-    # output and baseline, no container and no network, so it costs seconds and is not cached
     run_section "melody vulnmodule band self-test (new hit, stale and malformed rows, --module, a missing SCANNED line, a failed comparator)" "${TAG_VALIDATE}" "vulnmodule" -- \
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulnmodule.sh" --self-test
 }
 
-# the package documents against the code of every major. The three majors are near-copies whose documents
-# drifted independently, and nothing compared them: a symbol one major documents while another ships it
-# undocumented is invisible to every compiler and every test. Reads the tree only, so it needs no container
-# and costs seconds.
 run_documentation_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/documentation.sh" ]]; then
         fail "the documentation check is missing or not executable: .dev/validate/documentation.sh. It is not optional — the ci job invokes it directly, so a skip here reports a pass locally against a lane that fails in ci; restore it or chmod +x it"
@@ -341,11 +286,6 @@ run_documentation_checks() {
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/documentation.sh"
 }
 
-# one published major against the next, after the import path is rewritten. v1 and v2 are the same framework
-# twice over — the port was a copy with the module path rewritten, not a translation — and they are separate
-# modules, so no build, no vet run and no test binary ever sees them together: a fix that lands on one major
-# and is forgotten on the other compiles, tests and reads correctly on both sides, and nothing else in this
-# script can tell. Reads the tree only, so it needs no container and costs seconds.
 run_parity_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/parity.sh" ]]; then
         fail "the parity check is missing or not executable: .dev/validate/parity.sh. It is not optional — the ci job invokes it directly, so a skip here reports a pass locally against a lane that fails in ci, and it is the only lane that compares one major against another at all; restore it or chmod +x it"
@@ -355,17 +295,6 @@ run_parity_checks() {
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/parity.sh"
 }
 
-# what every document of a major cites, against what that major declares. The documentation check above asks
-# whether a symbol a major ships is documented; it structurally cannot ask the opposite, and the opposite is
-# where a document rots — an upgrade note that keeps naming a method the code no longer has reads as correct
-# to every check in this file. It also reaches the documents nothing else does: the per-integration README
-# and CHANGELOG are outside `<major>/.documentation`, so neither the documentation check nor the parity check
-# has ever looked at them.
-#
-# The --samples pass is deliberately not passed here. It type-checks the fenced go blocks that are whole
-# programs and therefore needs a Go toolchain, which on this project lives in the development container,
-# while this lane runs on the host like its two neighbours. Run it there when documents change:
-# `./dc exec dev bash -lc '.dev/validate/citation.sh --samples'`.
 run_citation_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/citation.sh" ]]; then
         fail "the citation check is missing or not executable: .dev/validate/citation.sh. It is not optional — the ci job invokes it directly, so a skip here reports a pass locally against a lane that fails in ci, and it is the only lane that asks whether what the documents claim exists at all; restore it or chmod +x it"
@@ -375,12 +304,6 @@ run_citation_checks() {
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/citation.sh"
 }
 
-# the shape of every changelog block: which sections it opens, in which order, and whether the two published
-# majors file the same entry under the same one. The three checks above read what a document CLAIMS; none of
-# them reads a heading, so a session that opened a second `### Fixed` at the head of a block instead of
-# writing into the one already there left half a cycle where no reader of that block would find it — which
-# is what ten of the fourteen `[Unreleased]` blocks of the published majors were measured doing. Reads the
-# tree only, so it needs no container and costs seconds.
 run_changelog_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/changelog.sh" ]]; then
         fail "the changelog check is missing or not executable: .dev/validate/changelog.sh. It is not optional — the ci job invokes it directly, so a skip here reports a pass locally against a lane that fails in ci, and it is the only lane that reads a changelog heading at all; restore it or chmod +x it"
@@ -390,14 +313,6 @@ run_changelog_checks() {
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/changelog.sh"
 }
 
-# govulncheck over every module, gated on the REACHABLE findings against .dev/validate/vulncheck.baseline.
-# No other lane asks the question: vet, the tests and the race detector judge the code this repository
-# writes, and the documentary bands judge what it claims — none of them reads a security advisory, so a
-# vulnerable function this code actually calls is green everywhere else by construction. Needs the dev
-# container (the scan runs against the toolchain that builds) and the network for the vulnerability
-# database, which is why the staged mode below runs it only when a staged change moves a go.mod or go.sum
-# — the one commit class that can change the answer from the tree's side; the toolchain side moves with
-# the image, and --all always asks.
 run_vulncheck_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulncheck.sh" ]]; then
         fail "the vulnerability check is missing or not executable: .dev/validate/vulncheck.sh. It is not optional — it is the only lane that reads a security advisory at all; restore it or chmod +x it"
@@ -405,9 +320,6 @@ run_vulncheck_checks() {
 
     run_published_lane_per_module "vulncheck" "melody govulncheck over every module against the vulncheck baseline"
 
-    # the version question beside the reachability one: govulncheck scans an unreleased major through go.work, which
-    # lifts a version a module pins, and does not follow a symbol reached only from test files, so every module's
-    # build list, its tests included, is read with the workspace off and compared with the database's ranges
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulnmodule.sh" ]]; then
         fail "the module-level vulnerability check is missing or not executable: .dev/validate/vulnmodule.sh. It is not optional — it is the only lane that compares the version a module pins, for its consumers and its tests, with an advisory's range; restore it or chmod +x it"
     fi
@@ -415,15 +327,6 @@ run_vulncheck_checks() {
     run_published_lane_per_module "vulnmodule" "melody built versions of every module, tests included, against the vulnmodule baseline (GOWORK=off)"
 }
 
-# every integration module against the framework version its own go.mod PINS, rather than against the
-# local tree. Every Go lane above builds with go.work active, and a workspace substitutes the LOCAL module
-# for the dependency a go.mod declares — so none of them has ever compiled an integration against the
-# version it publishes itself as needing, which is exactly what `go get` resolves for a consumer. Green
-# under the workspace is a DEVELOPMENT check; this is the PUBLISHING one, and they are two sections on
-# purpose. The lane splits its failures by cause rather than counting them: a module naming something the
-# pinned tag does not have is the normal state of an unreleased branch and dies when the release train
-# raises the pin, while a name that exists at the tag and changed shape is a backwards-incompatible change
-# no pin bump answers. Needs the dev container for the toolchain and the network on a cold module cache.
 run_compatibility_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/compatibility.sh" ]]; then
         fail "the compatibility check is missing or not executable: .dev/validate/compatibility.sh. It is not optional — it is the only lane that builds a published module against the version it declares, so a skip here reports a pass for the one class of defect every other lane is structurally blind to; restore it or chmod +x it"
@@ -432,15 +335,6 @@ run_compatibility_checks() {
     run_published_lane_per_module "compatibility" "melody integration modules against the version each go.mod pins (GOWORK=off)"
 }
 
-# the exported surface of every published module against the surface of its last tag, through apidiff.
-# The lane above asks the consumer's question — does what I publish compile against what I declare —
-# and this one asks the publisher's: what moved in the API since the tag, a signature, a removed symbol,
-# a constant's value, an interface a third party implements, and what was added. Every difference is
-# filed with a class and a disposition in .dev/validate/apidiff.baseline, so the list a release manager
-# decides on before a tag is measured rather than remembered. Every v4-line module is also checked against
-# v4/.documentation/CONTRACT.md, the list of its interfaces by class, before its first tag as after it.
-# Needs the dev container for apidiff and the network on a cold module cache, because the old side is
-# fetched from the proxy.
 run_apidiff_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/apidiff.sh" ]]; then
         fail "the api surface check is missing or not executable: .dev/validate/apidiff.sh. It is not optional — it is the only lane that compares what a module exports with what its last tag exported, so a skip here reports a pass for exactly the class of change a release has to decide on; restore it or chmod +x it"
@@ -449,11 +343,6 @@ run_apidiff_checks() {
     run_published_lane_per_module "apidiff" "melody exported surface of every published module against its last tag (apidiff)"
 }
 
-# the inventory of the fourth major's defaults against the code of every v4-line module, read through go/types by
-# the tool beside the interface lister: every limit, boot-warning code, file mode and door field has its row in
-# v4/.documentation/DEFAULTS.md, every row names a declaration, and what the tree still owes is held, with its
-# reason, in .dev/validate/defaults.baseline. Needs the dev container for the toolchain; one unit, keyed on the
-# v4-line modules' digests, the document, the baseline, the lane and the type checker.
 run_defaults_checks() {
     if [[ ! -x "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/defaults.sh" ]]; then
         fail "the defaults check is missing or not executable: .dev/validate/defaults.sh. It is not optional — it is the only lane that asks whether every default of the fourth major has its door or its reason; restore it or chmod +x it"
@@ -479,7 +368,6 @@ run_defaults_checks() {
         "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/defaults.sh"
 }
 
-# the baseline rows of a lane as the run started, each prefixed with the module its first field names and a tab
 validation_cache_baseline_row_list() {
     local BASELINE_PATH_STRING="${1:?}"
 
@@ -491,15 +379,6 @@ validation_cache_baseline_row_list() {
         awk -F '~' '"" == $0 || /^#/ { next } { module = $1; gsub(/^ +| +$/, "", module); print module "\t" $0 }'
 }
 
-# the four published lanes are recorded per module: every module the lane's own --list discovers is a unit, keyed
-# on what its measurement reads and on its own baseline rows, and the modules whose key moved run together in one
-# invocation of the lane, which records them only when it is green. The modules apidiff and vulncheck load through
-# the workspace are keyed on their melody require closure, and so are vulnmodule's, whose local modules replace
-# their own requirements; compatibility builds each one GOWORK=off against its pins, which the go.mod digest of every
-# key already holds, so its key is the module's own files and the type checker it builds. vulncheck and vulnmodule
-# also read the advisory database, so their keys carry the UTC day; vulncheck's carries the compatibility rows of the
-# module, which decide whether it scans through go.work, and vulnmodule's the comparator beside the type checker. A
-# row naming no discovered module is in every key of its lane, so the lane runs and refuses it.
 run_published_lane_per_module() {
     local LANE_STRING="${1:?}"
     local TITLE_STRING="${2:?}"
@@ -533,13 +412,10 @@ tags $(validation_cache_tag_digest)"
         LANE_KEY_STRING="${LANE_KEY_STRING}
 day $(date -u +%Y-%m-%d)"
     fi
-    # the module-level vulnerability lane compares through the comparator beside the type checker
     if [[ "vulnmodule" = "${LANE_STRING}" ]]; then
         LANE_KEY_STRING="${LANE_KEY_STRING}
 $(validation_cache_object_list .dev/validate/typecheck)"
     fi
-    # the apidiff lane also checks every v4-line module's interfaces against the one contract list, read
-    # through the interface lister beside the type checker, so both are part of every module's key
     if [[ "apidiff" = "${LANE_STRING}" ]]; then
         LANE_KEY_STRING="${LANE_KEY_STRING}
 $(validation_cache_object_list v4/.documentation/CONTRACT.md .dev/validate/typecheck)"
@@ -621,15 +497,6 @@ compatibility $(awk -F '\t' -v module="${MODULE_STRING}" '$1 == module' <<<"${CO
     done
 }
 
-# the two live e2e scripts. Every other lane compiles the harness and runs its unit tests; nothing until here
-# actually drives a booted application over the wire, and that is the only place a whole class of defect shows
-# up at all — a middleware ordering that only matters once a real request traverses the chain, a route the
-# router registers but never answers, a session cookie that never reaches the wire. The scripts are host
-# scripts: each execs into the dev container itself, so this lane brings the stack up and hands off. mailpit
-# and prometheus join the live backends because the mail and metric sections scrape them directly, the
-# load balancer because a stack check asserts what it routes, and the otel collector because the v3 example
-# EXPORTS to it — a span exporter with nowhere to send fails the application's own close with a context
-# deadline, so a collector that happened to be down failed this lane on ambient state rather than on code.
 E2E_SERVICE_NAME_STRING_LIST=(
     "rabbitmq"
     "redis"
@@ -639,8 +506,6 @@ E2E_SERVICE_NAME_STRING_LIST=(
     "mailpit"
     "prometheus"
     "otel-collector"
-    # the other example applications: THREE HOSTS asks the load balancer for each major's vhost, so
-    # every supervised application has to be up, not only the v3 one the dev service runs
     "dev-v1"
     "dev-v2"
     "dev-v4"
@@ -648,8 +513,6 @@ E2E_SERVICE_NAME_STRING_LIST=(
 )
 
 run_e2e_live_checks() {
-    # one stack script per major, each its own cached unit with its own declared check count, so the majors cache
-    # and fail apart
     local STACK_MAJOR_STRING_LIST=("1" "2" "3" "4")
 
     local E2E_SCRIPT_PATH_STRING
@@ -727,7 +590,6 @@ validation_cache_e2e_input_list() {
     printf 'backend %s\n' "${VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING}"
 
     local VARIABLE_NAME_STRING
-    # the shell's own variables vary between shells and change nothing the harness asserts
     for VARIABLE_NAME_STRING in $(cat "${REPOSITORY_ROOT_DIRECTORY_STRING}"/.dev/e2e/*.sh | grep -oE '\$\{?[A-Z_][A-Z0-9_]*' | tr -d '${' | grep -vxE 'PATH|HOME|PWD|OLDPWD|SHLVL|RANDOM|LINENO|PIPESTATUS|BASH_SOURCE|BASHPID|IFS|TERM|USER' | sort -u); do
         local VARIABLE_VALUE_STRING
         if VARIABLE_VALUE_STRING="$(printenv "${VARIABLE_NAME_STRING}")"; then
@@ -738,14 +600,6 @@ validation_cache_e2e_input_list() {
     done
 }
 
-# the proof a FULL green run leaves behind, for the pre-push hook to verify in milliseconds instead of
-# re-running the gate while git holds an open connection the server times out. The stamp names the tree
-# hash of the exact worktree content this run validated — any byte changed afterwards computes a different
-# hash and the stamp stops matching, so the hook can never pass on content the gate did not see. Only the
-# full --all run writes it: --skip-live and the partial modes prove less than what a push claims. The hash
-# is taken at the START of the run and checked again at the END: a run takes long enough to edit under,
-# and an edit made mid-run was validated by no lane before it — stamping the end-state would certify
-# content the gate never saw, so a run whose worktree moved finishes green and stamps nothing.
 VALIDATION_STAMP_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.temp/validate-stamp"
 VALIDATION_START_TREE_HASH_STRING=""
 VALIDATION_TREE_MOVED_BOOLEAN="false"
@@ -963,7 +817,6 @@ prepare_validation_cache() {
     done < "${WORK_PATH}/module.list"
 
     local DEV_CONTAINER_IMAGE_STRING
-    # a missing image names this run alone, so two runs without one never share a key
     DEV_CONTAINER_IMAGE_STRING="$(docker inspect --format '{{.Image}}' "$(docker_compose_no_log ps -q "${SERVICE_NAME_STRING}")" 2>/dev/null || printf 'absent %s %s' "$$" "$(date +%s%N)")"
 
     VALIDATION_CACHE_INFRASTRUCTURE_DIGEST_STRING="$({
@@ -1015,7 +868,6 @@ validation_cache_closure_digest_list() {
     awk 'NR == FNR { wanted[$0] = 1; next } $1 in wanted' <(validation_cache_module_closure "$@") "${VALIDATION_CACHE_WORK_DIRECTORY_PATH}/module-digest.list"
 }
 
-# nested modules count too, the examples included, so an edit there re-runs the walking tests
 validation_cache_source_walk_module_list() {
     local MODULE_DIRECTORY_STRING
     for MODULE_DIRECTORY_STRING in "$@"; do
@@ -1059,8 +911,6 @@ validation_cache_has() {
     [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" && "true" != "${FRESH_BOOLEAN}" && "" != "${KEY_STRING}" && -f "${VALIDATION_CACHE_DIRECTORY_PATH}/${KEY_STRING}" ]]
 }
 
-# answers whether the cache may still record: false once it is off, and it turns it off for the rest of the run when
-# the worktree moved from the tree the run started on
 validation_cache_tree_unmoved() {
     if [[ "true" != "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         return 1
@@ -1201,8 +1051,6 @@ has_staged_change_in_component() {
         COMPONENT_RELATIVE_PATH_STRING=""
     fi
 
-    # the root module owns every staged path no nested go.mod claims, as a nested module owns every path under it;
-    # the tooling under .dev and .github is no module's content
     if [[ "" = "${COMPONENT_RELATIVE_PATH_STRING}" ]]; then
         local STAGED_PATH_STRING
         while IFS= read -r STAGED_PATH_STRING; do
@@ -1402,9 +1250,6 @@ main() {
         fi
     done < <(get_integration_module_directory_list)
 
-    # the lane vets the type checker too, vulnmodule's comparator among it, and its mirror test reads ci.yml, all.sh
-    # and the example paths its cache key names; the staged list is read whole, since grep -q leaving the pipe early
-    # fails git with SIGPIPE, which pipefail turns into a skipped lane
     local HARNESS_STAGED_PATH_LIST_STRING
     HARNESS_STAGED_PATH_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
     if has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/e2e" ||
@@ -1415,33 +1260,14 @@ main() {
         info "skip .dev/e2e harness (no staged change to the harness, the type checker, ci.yml, all.sh or the example paths its mirror test reads)"
     fi
 
-    # ungated on purpose, unlike every lane above it. The check reads the whole tree rather than the staged
-    # subset, and the drift it reports is precisely between two things that are rarely staged together: a
-    # staged source file that adds an exported symbol makes an unstaged document wrong, so gating it on the
-    # staged paths would skip it in the one commit that introduced the gap. It needs no container and costs
-    # seconds, which is what makes running it every time affordable.
     run_documentation_checks
 
-    # ungated for the same reason as the documentation check above it, in a sharper form: the drift it
-    # reports lives between two majors that are never staged together. A fix staged on v1 is precisely what
-    # makes the unstaged v2 wrong, so gating on the staged paths would skip the check in the one commit that
-    # introduced the divergence. It reads the tree, needs no container and costs seconds.
     run_parity_checks
 
-    # ungated for the same reason, in its own form: a citation goes stale when the CODE moves, and the
-    # commit that moves it stages a .go file while the document that names it stays untouched. Gating on
-    # the staged paths would skip the check in exactly the commit that broke the claim.
     run_citation_checks
 
-    # ungated for the same reason, in the form closest to home: a changelog entry is written by the very
-    # commit that stages the code it describes, and it is written into a file gating on staged paths would
-    # then judge against the section it was just dropped into. The whole point is to catch the entry the
-    # moment it is filed, not a cycle later.
     run_changelog_checks
 
-    # gated, unlike the four documentary lanes above, because it is not free: it needs the container and
-    # the network. The gate is on the one staged change class that can move the answer from the tree's
-    # side — a go.mod or go.sum. The toolchain side moves with the image, and --all always asks.
     local STAGED_NAME_LIST_STRING
     STAGED_NAME_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
 
@@ -1451,14 +1277,6 @@ main() {
         info "skip vulnerability check (no staged go.mod or go.sum change)"
     fi
 
-    # gated like the vulnerability check above, and for the same reason: it needs the container and the
-    # network. The trigger is wider, because the answer moves from three sides rather than one — an
-    # integration's source, an integration's pin, and the PUBLIC API of a major. A signature change staged
-    # only under a major is precisely the case this lane exists to catch, so gating on go.mod alone would
-    # be the guard asking a different question than the one it was built for. Example applications and the
-    # dev harness are left out: neither is a published module, and the harness already builds GOWORK=off.
-    # The api surface lane shares the trigger, because its answer moves from the same three sides, and both
-    # lanes' own scripts and baselines, CONTRACT.md and the type checker fire it, as the other lanes name theirs.
     local PUBLISHED_STAGED_NAME_LIST_STRING
     PUBLISHED_STAGED_NAME_LIST_STRING="$(grep -vE '(^|/)\.example/' <<<"${STAGED_NAME_LIST_STRING}" | grep -vE '^\.dev/' || true)"
 
@@ -1470,8 +1288,6 @@ main() {
         info "skip compatibility and api surface checks (no staged go source, go.mod or go.sum outside the example applications and the dev harness, nor CONTRACT.md, either lane or the type checker)"
     fi
 
-    # gated like the api surface check, on the paths its answer moves with: a v4-line go source outside the
-    # example applications, the inventory, its baseline, its door write-offs, the lane and the type checker it builds
     if grep -qE '^(v4|integrations/.+/v4)/.*\.go$' <<<"${PUBLISHED_STAGED_NAME_LIST_STRING}" ||
         grep -qE '^(v4/\.documentation/DEFAULTS\.md|\.dev/validate/defaults\.(sh|baseline|not-doors|wide-fields)|\.dev/validate/typecheck/.*)$' <<<"${STAGED_NAME_LIST_STRING}"; then
         run_defaults_checks

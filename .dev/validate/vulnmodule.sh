@@ -1,61 +1,5 @@
 #!/usr/bin/env bash
 
-# Compares the version of every module a Go module of the tree is built from, its tests included, with the
-# affected ranges of the vulnerability database, and gates on every version inside one.
-#
-#   .dev/validate/vulnmodule.sh [--report]
-#   .dev/validate/vulnmodule.sh --module DIR [--module DIR ...]
-#   .dev/validate/vulnmodule.sh --list
-#   .dev/validate/vulnmodule.sh --self-test
-#   .dev/validate/vulnmodule.sh --help
-#
-# vulncheck.sh asks whether this code reaches a vulnerable symbol, and two answers it gives are blind by
-# construction: a module of an unreleased major scans through go.work, which lifts a dependency to the highest
-# version any workspace module requires, so a module whose own go.mod pins a vulnerable version is clean there and
-# vulnerable for every consumer; and govulncheck does not follow a symbol a package reaches only from its test
-# files. This band asks the version question instead, the way a consumer resolves the module: for every module,
-# with the workspace off, the versions its own go.mod pins, and every local module no tag releases replaced by its
-# directory through an alternate go.mod under .temp/vulnmodule/ (the tree is never written), it lists the modules
-# `go list -deps -test` builds packages from and compares each version with the affected ranges of the database.
-# A replace naming another module version is compared under the replacement's path and version. The build is
-# listed for linux/amd64, darwin/arm64 and windows/amd64, each with cgo on, and the hits are judged on the union:
-# a hit only some platforms build names them. The six pairs of the three systems on amd64 and arm64 took 4.7
-# times one platform's run (42 s against 9 s), so each system is read once, on its most common architecture. go list writes only the alternate go.mod, and a requirement of it
-# go list moved is a named error, since the versions listed would then not be the ones the module pins.
-#
-# The database is vuln.go.dev, the one govulncheck reads: its module index names the candidates and each
-# candidate advisory's own ranges decide; a version in it that is not a semantic version is an error. Every read
-# is retried once after a short pause and then fails the band: with no network, or the database down, the band
-# fails closed and never passes.
-#
-# Not compared: the main module, a module a local directory replaces and the standard library. The first two
-# are this repository's own code; the toolchain is vulncheck.sh's, and vulncheck.sh does not follow a test
-# file, so a standard library symbol reached only from a test is seen by neither band.
-#
-# The modules compared are vulncheck.sh's set plus .dev/validate/typecheck, the module this band's own
-# comparator builds from, so every go.mod of the tree is compared and none is excluded.
-#
-# A version inside a range lands in `vulnmodule.baseline`, one line per module, advisory and version, with a
-# mandatory reason. The baseline is bidirectional like vulncheck's: a hit with no line fails the check, and a
-# line whose hit no longer occurs fails it just as loudly, so a raised version or a withdrawn advisory demands
-# the line be deleted.
-#
-# The band needs the development container for the toolchain, which builds the comparator under
-# .dev/validate/typecheck/vulnmodule, and the network for the module download and the database.
-#
-# `--report` prints the current hits as baseline-shaped rows, the version that fixes each in the reason's place.
-#
-# `--module DIR` compares only the named modules and only their baseline rows; a row naming no discovered module
-# is still stale. `--list` prints the discovered modules and needs no container: all.sh reads it to key the band
-# per module.
-#
-# `--self-test` runs the band's own comparison of hits and baseline rows over fixture modules, a fixture
-# comparator output and a fixture baseline under .temp/vulnmodule-self-test/, and needs neither the container nor
-# the network: a new hit, a stale row, a malformed row, a missing SCANNED line, an ERROR line and a comparator
-# that did not run each fail, --module filters the rows, and a matching baseline passes. It drives the band
-# through three test-only flags, --fixture-discovered FILE, --fixture-scan FILE and --fixture-baseline FILE, which
-# stand in for the discovery, the container's comparator output and the baseline.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -83,8 +27,15 @@ while [[ 0 -lt $# ]]; do
         --list) LIST_BOOLEAN="true" ;;
         --self-test) SELF_TEST_BOOLEAN="true" ;;
         --help)
-            # the header above, every comment line from the third on, is the band's help
-            awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "${BASH_SOURCE[0]}"
+            println "usage: vulnmodule.sh [--help] [--report | --list | --self-test] [--module DIR ...]"
+            println ""
+            println "  --help       show this help and exit"
+            println "  --report     print the current hits as baseline-shaped rows, the fixing version in the reason's place"
+            println "  --module DIR compare only the named modules and their baseline rows"
+            println "  --list       print the discovered modules; needs no container"
+            println "  --self-test  run the band's comparison over fixtures, with neither the container nor the network"
+            println ""
+            println "see .dev/validate/README.md"
             exit 0
             ;;
         --fixture-discovered|--fixture-scan|--fixture-baseline)
@@ -139,13 +90,11 @@ if [[ "true" = "${SELF_TEST_BOOLEAN}" ]]; then
         printf '%s\n%s\n' "${ALPHA_ROW_STRING}" "${BETA_ROW_STRING}" >"${SELF_TEST_DIRECTORY_PATH}/baseline-matching"
         printf '%s\n' "${ALPHA_ROW_STRING}" >"${SELF_TEST_DIRECTORY_PATH}/baseline-new-hit"
         printf '%s\n%s\nfixture/alpha ~ GO-0000-0002 ~ example.com/other@v2.0.0 ~ a fixture reason\n' "${ALPHA_ROW_STRING}" "${BETA_ROW_STRING}" >"${SELF_TEST_DIRECTORY_PATH}/baseline-stale"
-        # the beta row with its reason left empty: with the reason check gone it would match the hit and pass
         printf '%s\nfixture/beta ~ GO-0000-0001 ~ example.com/vulnerable@v1.0.0 ~ \n' "${ALPHA_ROW_STRING}" >"${SELF_TEST_DIRECTORY_PATH}/baseline-malformed"
         printf '%s\n%s\nfixture/gone ~ GO-0000-0001 ~ example.com/vulnerable@v1.0.0 ~ a fixture reason\n' "${ALPHA_ROW_STRING}" "${BETA_ROW_STRING}" >"${SELF_TEST_DIRECTORY_PATH}/baseline-undiscovered"
 
         local CASE_COUNT_INTEGER="0"
         local FAILED_CASE_LIST_STRING=""
-        # case name, expected exit (0 or 1), a fixed string the output must hold, scan file, baseline file, extra flags
         run_self_test_case() {
             local CASE_NAME_STRING="${1}"
             local EXPECTED_EXIT_STRING="${2}"
@@ -185,9 +134,6 @@ if [[ "true" = "${SELF_TEST_BOOLEAN}" ]]; then
     exit 0
 fi
 
-# one module set for both vulnerability bands, vulncheck.sh's: the root module, the versioned majors, every example
-# application, every integration module and the e2e harness; this band adds the type checker's module, which its
-# own comparator builds from and which vulncheck.sh, scanning the published code, leaves out
 if [[ "" != "${FIXTURE_DISCOVERED_FILE_PATH}" ]]; then
     DISCOVERED_MODULE_LIST_STRING="$(cat "${FIXTURE_DISCOVERED_FILE_PATH}")"
 else
@@ -236,8 +182,6 @@ else
 
     ensure_service_running "${SERVICE_NAME_STRING}"
 
-    # the module paths a tag has released resolve from the proxy at the version a go.mod pins, as a consumer gets them;
-    # every other local module, a major under construction, is replaced by its directory
     RELEASED_MODULE_PATH_LIST_STRING="$(released_melody_module_path_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")"
     if [[ "" = "${RELEASED_MODULE_PATH_LIST_STRING}" ]]; then
         fail "no released melody major was read from the tags — without them every local module would replace its published version"
@@ -245,9 +189,6 @@ else
     mkdir -p "${REPOSITORY_ROOT_DIRECTORY_STRING}/${SCRATCH_RELATIVE_PATH}"
     printf '%s\n' "${RELEASED_MODULE_PATH_LIST_STRING}" >"${REPOSITORY_ROOT_DIRECTORY_STRING}/${SCRATCH_RELATIVE_PATH}/released.list"
 
-    # one container invocation for the whole comparison: the comparator prints one line per module and hit, each
-    # naming the module it is about, so a module that produced no SCANNED line is detected on the host rather than
-    # counted as clean; a build failure of the comparator hands its last lines to the host
     SCAN_OUTPUT_STRING="$(
         docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "${CONTAINER_ROOT_PATH}" "${SCRATCH_RELATIVE_PATH}" "${MODULE_RELATIVE_PATH_LIST[@]}" <<'CONTAINER_SCRIPT'
     set -u
@@ -303,7 +244,6 @@ if [[ "true" = "${REPORT_BOOLEAN}" ]]; then
     exit 0
 fi
 
-# the baseline rows: module ~ advisory ~ dependency@version ~ reason, reason mandatory, no wildcards
 BASELINE_KEY_LIST=()
 if [[ -f "${BASELINE_FILE_PATH}" ]]; then
     while IFS= read -r BASELINE_LINE_STRING; do
@@ -324,8 +264,6 @@ if [[ -f "${BASELINE_FILE_PATH}" ]]; then
         case "${BASELINE_MODULE_STRING}${BASELINE_FINDING_STRING}${BASELINE_DEPENDENCY_STRING}" in
             *'*'*) fail "wildcard refused in baseline line: ${BASELINE_LINE_STRING}" ;;
         esac
-        # a row of a discovered module this run does not compare is neither new nor stale here; a row naming no
-        # discovered module is compared whatever was asked, so it fails as stale on every run
         if grep -Fxq -- "${BASELINE_MODULE_STRING}" <<<"${DISCOVERED_MODULE_LIST_STRING}" && ! grep -Fxq -- "${BASELINE_MODULE_STRING}" <<<"${SELECTED_MODULE_LIST_STRING}"; then
             continue
         fi

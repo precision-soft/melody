@@ -9,49 +9,25 @@ services:
                 CONFIG_PATH: ${DOCKER_PATH}
                 ROOT_PATH: ${CONTAINER_ROOT_PATH}
         restart: 'no'
-        # tini reaps the orphans docker exec leaves behind, which reflex as PID 1 never waits for
         init: true
-        # a runaway run is killed inside the container before the desktop session
         mem_limit: ${DEV_MEMORY_LIMIT:-40g}
         memswap_limit: ${DEV_MEMORY_LIMIT:-40g}
         oom_score_adj: 500
         environment:
-            # go test binaries run under the RSS watchdog; build, vet and list ignore the flag, a limit of 0 turns it off
             GOFLAGS: -exec=/app/.dev/test-exec.sh
             MELODY_TEST_MEMORY_LIMIT: ${MELODY_TEST_MEMORY_LIMIT:-6G}
             MELODY_DEV_REFLEX_ENABLED: ${MELODY_DEV_REFLEX_ENABLED:-1}
             MELODY_DEV_EXAMPLE_DIR: ${MELODY_DEV_EXAMPLE_DIR:-/app/v3/.example}
-            # the third major's example reports the version its build stamped on /health, so the serving build is stamped
-            # the way a release build is; the value is one word, since the entrypoint splits the command on spaces and
-            # matches it against the process's command line
             MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run -ldflags=-X=main.applicationVersion=dev-stack .}
-            # the third major's serving process reopens its file journal on SIGHUP, so the entrypoint can rotate it by
-            # size; the first and second majors' do not, and the fourth major's journal rotates itself
-            # (MELODY_LOG_ROTATE_* in v4/.example/.env), so their services leave the entrypoint's rotation off.
             MELODY_DEV_LOG_ROTATE_BYTES: ${MELODY_DEV_LOG_ROTATE_BYTES:-67108864}
-            # note: the example's live-integration endpoints (MYSQL_HOST, REDIS_ADDRESS,
-            # AMQP_DSN, S3_*, SMTP_ADDRESS) live in v3/.example/.env and are loaded into the
-            # example process by its main() — deliberately NOT set here as container-wide
-            # environment, so `docker compose exec dev go test` (pre-push validation) does
-            # not inherit them and the env-gated integration tests skip cleanly instead of
-            # dialing services that the validation run does not start.
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}:${CONTAINER_ROOT_PATH}
-            # note: the go module and build caches live in named volumes, NOT host bind
-            # mounts: the go linker opens thousands of cache files in parallel and the
-            # Docker Desktop file-sharing daemon runs out of file descriptors ("too many
-            # open files" during go test ./...), besides being an order of magnitude
-            # slower for cache-heavy workloads. Named volumes stay inside the VM.
             - go-mod-cache:/go/pkg/mod
             - go-build-cache:/go/cache
             - ${RELATIVE_PATH_TO_ROOT}/.dev-data/bash/.bash_history:/home/.bash_history
         ports:
             - "127.0.0.1:${DEV_HTTP_HOST_PORT:-8180}:8080"
 
-    # the v1, v2 and v4 example applications, supervised the same way the v3 one is. They are the same image
-    # with a different example directory: the entrypoint takes MELODY_DEV_EXAMPLE_DIR, so nothing about it
-    # is per-major. No host port is published — they are reached through the load balancer by hostname,
-    # which keeps the host port map (.dev/docker/.env.local, per developer) out of this entirely.
     dev-v1:
         build:
             context: ${RELATIVE_PATH_TO_ROOT}
@@ -62,7 +38,6 @@ services:
                 CONFIG_PATH: ${DOCKER_PATH}
                 ROOT_PATH: ${CONTAINER_ROOT_PATH}
         restart: 'no'
-        # tini reaps the orphans docker exec leaves behind, which reflex as PID 1 never waits for
         init: true
         mem_limit: ${DEV_MEMORY_LIMIT:-40g}
         memswap_limit: ${DEV_MEMORY_LIMIT:-40g}
@@ -89,7 +64,6 @@ services:
                 CONFIG_PATH: ${DOCKER_PATH}
                 ROOT_PATH: ${CONTAINER_ROOT_PATH}
         restart: 'no'
-        # tini reaps the orphans docker exec leaves behind, which reflex as PID 1 never waits for
         init: true
         mem_limit: ${DEV_MEMORY_LIMIT:-40g}
         memswap_limit: ${DEV_MEMORY_LIMIT:-40g}
@@ -116,7 +90,6 @@ services:
                 CONFIG_PATH: ${DOCKER_PATH}
                 ROOT_PATH: ${CONTAINER_ROOT_PATH}
         restart: 'no'
-        # tini reaps the orphans docker exec leaves behind, which reflex as PID 1 never waits for
         init: true
         mem_limit: ${DEV_MEMORY_LIMIT:-40g}
         memswap_limit: ${DEV_MEMORY_LIMIT:-40g}
@@ -126,7 +99,6 @@ services:
             MELODY_TEST_MEMORY_LIMIT: ${MELODY_TEST_MEMORY_LIMIT:-6G}
             MELODY_DEV_REFLEX_ENABLED: ${MELODY_DEV_V4_REFLEX_ENABLED:-1}
             MELODY_DEV_EXAMPLE_DIR: /app/v4/.example
-            # stamped as the third major's serving build is, so /health reports the version the build carries
             MELODY_DEV_RUN_COMMAND: ${MELODY_DEV_RUN_COMMAND:-go run -ldflags=-X=main.applicationVersion=dev-stack .}
         volumes:
             - ${RELATIVE_PATH_TO_ROOT}:${CONTAINER_ROOT_PATH}
@@ -146,12 +118,6 @@ services:
             - ${RELATIVE_PATH_TO_ROOT}/${DOCKER_PATH}/load-balancer/vhost.conf:/etc/nginx/conf.d/default.conf:ro
         ports:
             - "127.0.0.1:${LOAD_BALANCER_HTTP_HOST_PORT:-80}:80"
-        # the vhost names resolve to 127.0.0.1 through the public *.localhost.precision-soft.com wildcard,
-        # which is what a browser on the host needs and what a container must not get: inside a container
-        # 127.0.0.1 is that container. The e2e harness works around it by dialing the service name and
-        # setting the Host header by hand, but an application cannot — httpclient takes the Host from the
-        # url it was configured with. The alias makes the name resolve to nginx on the compose network, so
-        # the example reaches the rate provider the way a deployment would, by its name.
         networks:
             default:
                 aliases:
@@ -191,9 +157,6 @@ services:
         restart: 'no'
         environment:
             MYSQL_ROOT_PASSWORD: root
-            # the scratch database of the live integration suites, which point MYSQL_DSN at it and create
-            # tables of their own. The .example applications do NOT use it: each holds its schema in a
-            # melody_example_v<major> database of its own, created by the init script mounted below.
             MYSQL_DATABASE: melody_example
             MYSQL_USER: melody
             MYSQL_PASSWORD: melody

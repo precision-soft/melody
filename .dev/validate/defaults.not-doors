@@ -1,16 +1,3 @@
-# The fields of a configuration .dev/validate/defaults.sh reads as door candidates that turn nothing off.
-#
-#   <package path>.<Type>.<Field> ~ reason
-#
-# Read by .dev/validate/defaults.sh. Every exported bool, every field typed by an enumeration of the line's own,
-# every *Disabled field and every bound limit of a configuration struct is a door candidate: a row names it, or
-# a line here says why it loosens nothing. A line naming no candidate, or a field a row names, fails the band.
-#
-#   env:<KEY> ~ reason
-#
-# Every env key the framework or a module declares is a door of some value: a row cites it as env:<KEY>, or a
-# line here says why it sets nothing a row tracks. A line naming no declared key, or a key a row cites, fails.
-
 integrations/amqp/v4.ModuleConfig.ConnectionBootFailure ~ hardens only: the zero value BootFailureWarns warns, BootFailureFailsBoot fails the boot
 integrations/amqp/v4.ModuleConfig.ConnectionBuiltAtBoot ~ moves the dial into Boot; off dials at first use, nothing guarded
 integrations/amqp/v4.ReplayDeadLettersOptions.DryRun ~ counts what a replay would take and publishes nothing; it guards nothing, an operator's choice per run

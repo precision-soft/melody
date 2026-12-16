@@ -1,9 +1,3 @@
-# the wide fields of a v4 configuration that turn nothing off: a function, a string, a string list, a *tls.Config or an
-# interface field the band reads as a door candidate, since a type cannot say whether it widens. One line each,
-# `field ~ reason`; a field a row names as a door does not belong here, and a field in this file and in
-# defaults.not-doors is refused. Seeded from the tree on 2026-12-06 with one reason per class of field, then reviewed
-# field by field against each field's GoDoc and code on 2026-12-06: a function or a list that widens what a protection
-# admits is a row's door, not a line here.
 integrations/amqp/v4.ModuleConfig.Connection ~ a collaborator the application hands in, its behaviour its own; the framework's checks around it stay
 integrations/amqp/v4.ProviderConfig.ConnectionName ~ names or places a thing the deployment owns; it loosens nothing
 integrations/amqp/v4.QueueSuffixConfig.DeadLetterExchange ~ names or places a thing the deployment owns; it loosens nothing

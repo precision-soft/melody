@@ -120,7 +120,6 @@ get_module_directory_list() {
     } | sort -u
 }
 
-# the harness and tool modules sit outside go.work, so they are tidied with the workspace off, as all.sh vets and tests them
 get_standalone_module_directory_list() {
     local STANDALONE_MODULE_STRING
     for STANDALONE_MODULE_STRING in .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck; do

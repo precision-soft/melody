@@ -2,15 +2,6 @@
 set -euo pipefail
 IFS=$'\n\t'
 
-# Runs the named tests of one package and fails unless every one of them ran and passed.
-#
-#   .dev/validate/named-test.sh <package> <test name> [<test name> ...]
-#
-# `go test -run` answers ok when its pattern matches nothing, and a test gated on a backend variable answers ok
-# when it skips, so a renamed test or a lost variable turns a live unit green while it checks nothing. Each name
-# has to show its own `--- PASS:` line here. Run from the module root, as `go test` would be; the live lane of
-# .dev/validate/all.sh and the live job of .github/workflows/ci.yml call it the same way.
-
 if [[ 2 -gt $# ]]; then
     printf 'usage: named-test.sh <package> <test name> [<test name> ...]\n' >&2
     exit 2

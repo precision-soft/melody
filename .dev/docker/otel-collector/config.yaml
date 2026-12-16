@@ -1,5 +1,3 @@
-# dev-only OTLP collector: receives spans from the example over grpc/http and prints them
-# (debug exporter) so the tracing pipeline can be verified end-to-end from the container logs.
 receivers:
     otlp:
         protocols:

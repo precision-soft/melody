@@ -1,165 +1,5 @@
 #!/usr/bin/env bash
 
-# Compares the EXPORTED surface of every published module with the surface of the last tag that module
-# carries, and gates on every difference.
-#
-#   .dev/validate/apidiff.sh [--report]
-#   .dev/validate/apidiff.sh --module DIR [--module DIR ...]
-#   .dev/validate/apidiff.sh --list
-#   .dev/validate/apidiff.sh --compare OLD NEW [--interfaces FILE]
-#
-# The band exists because no other lane asks the question. The compatibility lane next to it builds each
-# integration against the framework version its go.mod pins, which is the CONSUMER's question: does what I
-# publish still compile against what I declare. This lane asks the PUBLISHER's: what did I move in the API
-# since the last tag — a signature changed, a symbol removed, a constant's value changed, an interface
-# grown a method a third party implements — and what did I add. The first list is what a release manager
-# has to decide on before a tag, one row at a time; the second is what a minor release is allowed to carry
-# and a patch release is not. Neither list can be read off a changelog: the changelog carries the markers
-# somebody remembered to write, and measured on this tree the marked set was a third of the measured one,
-# with neither set inside the other.
-#
-# The measurement is apidiff's, in module mode. For each module the OLD side is the module at its last tag,
-# fetched from the module proxy into the module cache, which is the published truth rather than a local
-# checkout; the NEW side is this worktree. The tag is read from git at run time and printed beside the
-# module, never stored: a version written into a file is a version that goes stale on its own.
-#
-# The NEW side loads under the workspace deliberately. Eight integrations are ahead of the framework
-# version they pin, so outside the workspace they do not type-check at all, and a surface cannot be read
-# off a module that does not compile. Under the workspace the surface is the one the module will publish
-# once the release train raises its pins, which is the surface this lane is about; whether the pins are
-# right is the compatibility lane's question, and the two stay separate. One consequence has to be
-# handled rather than ignored: apidiff matches packages by their path relative to the module they belong
-# to, and under the repository's full workspace the pattern `<module>/...` also loads every workspace
-# module whose path sits UNDER the compared one — the nested example applications, and for the v1 modules
-# the v2 and v3 modules beneath them — whose packages then land on the same relative names as the compared
-# module's own and silently replace them. So the new side is loaded in a workspace built for that one
-# module, holding it and the closure of the melody modules it requires and nothing else; a package of
-# another workspace module that still reaches the report is an error of the run, never dropped.
-#
-# apidiff prints two sections, `Incompatible changes:` and `Compatible changes:`, and every row in BOTH
-# starts with `- `, so the class is read from the heading a row sits under, never from its prefix. A row
-# is `- <object>: <change>`; the object is `./<package>.<Name>` for a package under the module root, bare
-# `<Name>` for the root package, and `package <path>` for a whole package. Anything the reader does not
-# recognise is reported as an error of the run rather than skipped: an unknown line is a row the band did
-# not read, and a band that skips what it does not understand has stopped asking its question. The one
-# thing the tool prints that is not a row is a note about an object it reported twice, `! second,
-# different message ...` with the two messages indented under it, and that note carries a MEASURED FACT
-# rather than a diagnostic: apidiff keeps one message per object and its add() overwrites the earlier one
-# (`messageset.go`, `s[part] = msg`), so the row it prints is the SECOND message and the first reaches the
-# report never. Measured on this tree the surviving row said `./debug.MiddlewareProvider` changed
-# signature, while the destroyed message said `removed` — and the type has no declaration left in the
-# module at all, so the row a release manager would have decided on was fabricated. The note is therefore
-# parsed, not forwarded, and both messages are joined onto that object's row, sorted so the row reads the
-# same whichever way a run resolves the two add() calls; a note whose object reaches no row at all fails
-# the run.
-#
-# Every difference is filed in `apidiff.baseline`, as module, class, object, change, disposition and
-# reason, and the file is bidirectional like the compatibility, vulncheck and citation baselines: a
-# measured difference with no row fails the check, a row that no longer measures fails it just as loudly,
-# and a row whose class or change text differs from what the run measures fails too — the row describes a
-# different fact than the one that occurs. The disposition is the decision the row carries: `keep` means
-# the change ships on this major (backwards compatible, a security repair, a defect repair whose remedy
-# cannot be compatible), `cut` means it leaves this major before the tag, and `unclassified` means
-# measured and not yet decided. A decided row has to say why; an undecided one is allowed to say nothing,
-# because "measured, undecided" is exactly what it claims and a generic reason would be a reason nobody
-# can review. The undecided rows are counted in the green report: that number is the remaining work.
-#
-# The v1 and v2 modules are frozen and receive patch-level defect repairs only, so on them every row is a
-# finding about the freeze rather than routine; they are also the band's positive control, since a run in
-# which a frozen module measures nothing says the comparison ran.
-#
-# `--report` prints the current differences as baseline-shaped rows with the disposition left
-# `unclassified` and the reason empty, for seeding the file after a release moves the tags.
-#
-# `--module DIR` compares only the named modules, each one a published module the band discovers, against
-# the baseline rows of those modules; every row is still parsed, and a row naming no discovered module is
-# still stale. `--list` prints the discovered modules and needs no container: all.sh reads it to key the
-# band per module.
-#
-# `--compare OLD NEW [--interfaces FILE]` compares one explicit pair, without the baseline, and prints the
-# classified rows.
-# OLD and NEW are each a module directory in this tree or a `path@version`. This is the second axis the
-# major split needs — a copied major against the one it was copied from — and it comes with a measured
-# limit: apidiff matches packages by their path relative to the module root, so two majors DO line up,
-# but every signature that names a type of the module itself spells the module path into the text, and
-# a renamed module makes every such signature read as changed. The reader rewrites the new module path to
-# the old one in the change text before printing, which removes the rename and leaves what actually
-# moved. A row that still reads `changed from X to X` after that is real: apidiff prints identical text
-# when the named type behind the text changed identity, such as a type that became an alias of a type
-# in another package.
-#
-# The fourth major adds a question the rows alone cannot answer: WHO implements the interface a row
-# changes. `v4/.documentation/CONTRACT.md` is the one source of that answer, one `## Module `<dir>``
-# section per v4-line module (`v4` and every `integrations/.../v4`), one row per exported interface with
-# its class, `framework` or `application`, and a reason. v1 to v3 keep the policy they were published
-# under and are never read against it. Two checks read the list:
-#
-# Completeness runs in the gate for every selected v4-line module BEFORE the tags are read, so a module
-# with no tag yet — the whole fourth major until `v4.0.0` — is checked all the same. The interfaces come
-# from `.dev/validate/typecheck/interfaces`, which loads the module under the repository's workspace and
-# reads go/types from source: exported only, `internal/` out, a type-set constraint out, a generic
-# interface in, an alias of an exported interface the module declares adding no row, an alias of a
-# foreign, an `internal/`, an unexported or an anonymous one listed under the alias. Every interface has exactly one row, every row names an interface and links
-# the file that declares it, the class is one of the two and the reason is not empty; a row naming a
-# module the band does not discover as a v4-line module is stale whatever the selection.
-#
-# Classification judges an `incompatible` row filed `keep` whose object is a method of a listed
-# interface, `./<package>.<Interface>.<Method>` or `<Interface>.<Method>` in the root package. Measured
-# with `--compare` on a planted pair under `.temp/v4-g1/apidiff-fixture/`: a method added to an
-# interface prints `- ./contract.Grown.Second: added`, a method removed `- ./contract.Shrunk.Second:
-# removed`, a method whose signature changed `- ./contract.Changed.First: changed from func() to func()
-# error`, all three under `Incompatible changes:`, and the root package's `- RootGrown.Second: added`.
-# Two interfaces whose method sets were equal on the old side also print `no longer implements` on the
-# interface object itself; that row names no method, so the classification leaves it to the baseline as
-# any other. An `application` interface refuses every method row filed `keep`; a `framework` interface
-# admits `added` and prints it under "framework-implemented contracts grown — MINOR, marked **Breaking**",
-# and refuses `removed` and `changed`. `cut` and `unclassified` rows are not judged: neither ships. In
-# `--compare` mode there is no baseline, so every row reads as proposed to ship, against the list
-# `--interfaces FILE` names or, for a v4-line NEW, the major's own list. The move of an interface from
-# `application` to `framework` is a break the tool cannot see, having no history; the list's header
-# says so and the changelog's `**Breaking**` marker is its record.
-#
-# The pins, run by hand on 2026-11-22. P4-1: `--module v4` passes, 135 interfaces, 62 framework and 73
-# application; every integration v4 module passes, 18 interfaces, 8 and 10. P4-2: the row of
-# `clock/contract.Clock` deleted (the interface left unlisted, which is what a planted declaration
-# measures, without writing into a module a test matrix was reading) fails naming the interface, its
-# file and the list. P4-3: a row for `clock/contract.Gone` fails as "the row names nothing: delete it".
-# P4-4: a duplicate row, an unknown class, an empty class and an empty reason fail as four distinct
-# lines. P4-5: the outbox `Repository` row deleted fails under `--module integrations/outbox/v4` and not
-# under `--module v4`. P4-6: `--module v3`, whose interfaces have no row at all, passes. P4-7: the pair,
-# `contract.Grown` listed `application`, is refused with the application message. P4-8: the pair,
-# listed `framework`, is admitted and printed under the grown heading. P4-9: the pair reversed is
-# refused. P4-10: the lister's Go test. P4-11: a row repointed at a file that does not exist fails here
-# naming the declaring file; the citation band reads the list too and reports the dead link as a `link`
-# finding on v4, a major it does not gate yet, so the gate on the list's links is this band's.
-# The mutants, each run against its pin and restored: completeness behind the no-tag skip (P4-2 passes),
-# one direction only (P4-3 passes), every module read (P4-6 fails on v3), both classes admitted (P4-7
-# passes), any change admitted on `framework` (P4-9 passes), an unexported or `internal/` interface
-# listed (P4-10 fails), an empty class accepted (P4-4 loses its line): seven of seven killed. The lister
-# reads source, because export data hides the unexported declarations the exported check refuses.
-# P4-12: a planted pair under `.temp/codex-g1/alias-fixture/`, `LocalGrown = localGrown` and
-# `AnonymousGrown = interface{ First() }` each gaining `Second()`, measured `localGrown.Second: added`
-# and `AnonymousGrown: changed from interface{First()} to interface{First(); Second()}`: listed
-# `application` both are refused naming the alias, listed `framework` both print under the grown
-# heading, and the pair reversed refuses both, the removal and the method-set change.
-#
-# The fourth major leaves out of its measured surface every door whose first parameter is a seam token:
-# a `Token` of a package under the module's `internal/` directory whose name ends in `seam`, such as
-# `kernel.NewKernel(kernelseam.Token, ...)`. No importer outside the module can build the token, so the
-# door is no surface an application reaches and its signature may move within the major. The lister
-# `.dev/validate/typecheck/interfaces -seam-doors` reads those doors on the new side and on the old one,
-# functions, methods and promoted methods spelled as apidiff spells the object, and a row on one of them
-# is left out of the report and of the baseline; a lister that does not build or a side it cannot read
-# is an error of the run. Pinned on 2026-12-15 with a planted pair under `.temp/api14-seam-fixture/`
-# (old and new `v4`, `Install(bootseam.Token, string)` gaining a parameter, `Added(bootseam.Token)`
-# added, `Ordinary(string)` gaining one): the run reports `Ordinary` alone; with the filter removed it
-# reports `Install` and `Added` too.
-#
-# Like its neighbours the band needs the development container, because the Go toolchain and apidiff live
-# there, and it needs the network on a cold module cache — it fetches the tagged version of each module,
-# which is the whole point of comparing against what was published. apidiff is installed into the
-# container on first use, at the version pinned below.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -227,23 +67,11 @@ CONTAINER_ROOT_PATH="/app"
 BASELINE_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/apidiff.baseline"
 CONTRACT_FILE_RELATIVE_PATH="v4/.documentation/CONTRACT.md"
 CONTRACT_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/${CONTRACT_FILE_RELATIVE_PATH}"
-# the lister output of the completeness run, which the classification reads for its ALIAS lines
 CONTRACT_INTERFACE_OUTPUT_STRING=""
 INTERFACE_LIST_GOWORK_STRING=""
 
-# the tool is pinned, not `@latest`, for the reason the vulncheck band records: the container builds it
-# with the image's own toolchain under GOTOOLCHAIN=local, so a go directive past the image's refuses the
-# install. x/exp carries no tags, so the pin is a pseudo-version; it requires go 1.26, which the
-# golang:1.26 image satisfies, and its apidiff and cmd/apidiff sources are those the message parsing
-# below was measured against. It moves together with the FROM line of `.dev/docker/Dockerfile`.
 APIDIFF_VERSION_STRING="v0.0.0-20260908205506-85c1c2202aba"
 
-# the baseline rows: module ~ class ~ object ~ change ~ disposition ~ reason. The first five are mandatory;
-# the reason is mandatory on a decided row and allowed empty on an unclassified one. Class and change are
-# measured facts and are compared for equality, so a row keyed on (module, object) whose signature moves
-# again has to be rewritten — that is the row doing its job. Every field is compared for exact equality,
-# so nothing in this file can act as a pattern: a `*` in an object is a pointer receiver in apidiff's
-# own spelling, `(*Transport).Close`, never a wildcard. The module field alone refuses glob characters.
 BASELINE_KEY_LIST=()
 BASELINE_MODULE_LIST=()
 BASELINE_CLASS_LIST=()
@@ -293,9 +121,6 @@ if [[ "gate" = "${MODE_STRING}" && -f "${BASELINE_FILE_PATH}" ]]; then
     done < "${BASELINE_FILE_PATH}"
 fi
 
-# every published module of every major, discovered rather than listed: the root module, the versioned
-# majors, and every integration module. The example applications are out by rule, not by accident — they
-# are consumers, carry no tag, and publish no surface — and so is the e2e harness.
 get_published_module_relative_path_list() {
     {
         if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/go.mod" ]]; then
@@ -353,8 +178,6 @@ fi
 
 ensure_service_running "${SERVICE_NAME_STRING}"
 
-# the module path of a directory, read through the toolchain rather than out of the file's text: the
-# module directive has two spellings and a reader that greps for one answers a question about spelling.
 read_module_path_list() {
     docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "$@" <<'CONTAINER_SCRIPT'
 set -u
@@ -374,9 +197,6 @@ done
 CONTAINER_SCRIPT
 }
 
-# the last tag of a module, from the module path alone: the repository tags a module under the directory
-# convention Go prescribes — `<subdirectory>/vN.x.y`, with the major suffix folded into the version — so
-# the prefix is the module's sub-path without its major suffix and the version pattern is its major.
 get_latest_tag() {
     local MODULE_PATH_STRING="${1:?}"
 
@@ -393,21 +213,18 @@ get_latest_tag() {
         PREFIX_STRING="${SUB_PATH_STRING}/"
     fi
 
-    git tag -l "${PREFIX_STRING}v${MAJOR_NUMBER}.*" | sort -V | awk 'END { if (NR) print }'
+    git tag -l "${PREFIX_STRING}v${MAJOR_NUMBER}.*" \
+        | sed -E 's/^(.*v[0-9]+\.[0-9]+\.[0-9]+)-/\1~/' \
+        | sort -V \
+        | sed -E 's/^(.*v[0-9]+\.[0-9]+\.[0-9]+)~/\1-/' \
+        | awk 'END { if (NR) print }'
 }
 
-# one container invocation for the whole run. Each line of the input names a module directory, its module
-# path and its OLD side — `path@version` to fetch, or `dir:<relative path>` for a directory of this tree.
-# Every line of the protocol names the module it is about, so a module that produced no terminal line is
-# detected on the host rather than silently counted as clean. The reader drops packages that belong to
-# ANOTHER workspace module beneath the compared one, and says how many.
 run_comparisons() {
     docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "${APIDIFF_VERSION_STRING}" "$@" <<'CONTAINER_SCRIPT'
 set -u
 APIDIFF_VERSION="$1"
 shift
-# an install that fails hands its last lines to the host, so the refusal names the cause instead of
-# only the fact
 if ! command -v apidiff >/dev/null 2>&1; then
     INSTALL_OUTPUT="$(go install "golang.org/x/exp/cmd/apidiff@${APIDIFF_VERSION}" 2>&1)"
     INSTALL_EXIT_CODE=$?
@@ -418,12 +235,10 @@ if ! command -v apidiff >/dev/null 2>&1; then
     fi
 fi
 
-# the lister of the doors a seam token guards, which the fourth major leaves out of its measured surface
 SEAM_TOOL_BINARY="/tmp/melody-seam-door-list"
 SEAM_TOOL_OUTPUT="$(cd /app/.dev/validate/typecheck && GOWORK=off go build -o "${SEAM_TOOL_BINARY}" ./interfaces 2>&1)"
 SEAM_TOOL_BUILT=$?
 
-# every workspace module, path and directory, for building the per-module workspaces below
 WORKSPACE_MODULE_TABLE="$(cd /app && go list -m -json 2>/dev/null | awk -F'"' '
     /^\t"Path": / { path = $4 }
     /^\t"Dir": /  { print path "\t" $4 }
@@ -446,13 +261,6 @@ melody_requirements_of_directory() {
     '
 }
 
-# a workspace holding exactly the module and the closure of the melody modules it requires, and nothing
-# else. apidiff matches packages by their path relative to the module they belong to, so under the full
-# workspace a package of a module BENEATH the compared one — `.example/cache` beneath the root module,
-# `v3/kernel` beneath it too — lands on the same relative name as the compared module's own package and
-# silently replaces it: measured, the root module then read as 244 symbols removed and 131 added, every
-# one of them another module's. A workspace that contains only what the module requires cannot fold a
-# stranger in, and a stranger that still appears is reported as an error rather than dropped.
 build_workspace_for() {
     WORKSPACE_DIRECTORY="${1}"
     MODULE_DIRECTORY="${2}"
@@ -503,9 +311,6 @@ for INPUT_LINE in "$@"; do
             OLD_GOFLAGS="${GOFLAGS-}"
             ;;
         *)
-            # a module fetched from the proxy is read in module mode whatever it carries: the root module's
-            # zip ships the repository's go.work, whose `use` entries name directories the zip does not
-            # contain, and the toolchain would otherwise pick that file up and refuse the whole load
             OLD_GOWORK="off"
             OLD_MODULE_PATH="${OLD_SPEC%@*}"
             DOWNLOAD="$(cd "/app/${MODULE_PATH}" && GOWORK=off go mod download -json "${OLD_SPEC}" 2>&1)"
@@ -514,8 +319,6 @@ for INPUT_LINE in "$@"; do
                 printf '%s\tERROR\tcould not fetch %s: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${DOWNLOAD}" | tr '\t\n' '  ' | tail -c 600)"
                 continue
             fi
-            # a published go.sum may lack the sums of a sibling tagged after it, so the copy fills them in
-            # under -mod=mod, the module cache itself never being written
             rm -rf /tmp/apidiff-old-module
             cp -R "${OLD_DIRECTORY}" /tmp/apidiff-old-module && chmod -R u+w /tmp/apidiff-old-module
             OLD_DIRECTORY="/tmp/apidiff-old-module"
@@ -533,17 +336,6 @@ for INPUT_LINE in "$@"; do
 
     build_workspace_for /tmp/apidiff-new-workspace "/app/${MODULE_PATH}"
 
-    # apidiff iterates a type's method set as a map (compatibility.go, `range oldMethodSet`), so when one
-    # method still takes an old named type and a sibling method now takes a new one, which method is
-    # compared first decides which new type the old one is taken to correspond to — and the two answers
-    # print different rows: the honest one names the method whose parameter changed, the other declares
-    # the old type itself changed and hides the method. Measured on this tree the wrong reading came up in
-    # about three runs of five (20 of 30, then 17 of 30). It has a signature nothing else produces: an
-    # object reported as `changed from T to T` under its OWN name, which can only come from a contested
-    # correspondence. A run carrying that row is retried; the retry stops at the first clean run, so the
-    # expected cost is two or three runs of about a second, and the cap of forty only bounds a tail with a
-    # probability near one in a thousand million. A module that never yields an uncontested run fails
-    # naming the objects, rather than filing a row that a later run would call stale.
     REPORT_FILE="/tmp/apidiff-report.txt"
     ERROR_FILE="/tmp/apidiff-error.txt"
     ATTEMPT_NUMBER=0
@@ -579,9 +371,6 @@ for INPUT_LINE in "$@"; do
         continue
     fi
 
-    # a door whose first parameter is a v4 internal seam token is called by the framework alone: no importer
-    # outside the module can build the token, so the door is no surface an application can reach, and its
-    # rows are left out, read on both sides so a door added, removed or changed is left out alike
     SEAM_DOOR_LIST=""
     case "${MODULE_PATH}" in
         v4|*/v4)
@@ -698,14 +487,6 @@ for INPUT_LINE in "$@"; do
             print module "\tCHANGE\t" section "\t" object "\t" change
             next
         }
-        # apidiff throws a measured fact away here, and says so on stdout rather than in the report.
-        # messageset.go keeps at most one message per object and part, and its add() OVERWRITES a
-        # previous one -- s[part] = msg, under a comment calling the state one that should not happen
-        # -- so the surviving row carries the SECOND message and the first reaches collect() never.
-        # Both are facts a release manager decides on, and the destroyed one can be the true one:
-        # measured on this tree, ./debug.MiddlewareProvider was reported removed AND changed, the type
-        # has no declaration left in the module at all, and the row that survived was the change. So
-        # the note is parsed rather than forwarded, and its two messages are joined onto the row below.
         /^! second, different message for obj / {
             detail = substr($0, length("! second, different message for obj ") + 1)
             marker = index(detail, ", isNew ")
@@ -717,17 +498,9 @@ for INPUT_LINE in "$@"; do
             if (0 == partMarker) { print module "\tUNPARSED\t" $0; next }
             part = substr(rest, partMarker + 8)
             sub(/"$/, "", part)
-            # a part names an interface method or a struct field, whose row object is spelled Type.part;
-            # no such note has occurred on this tree, so rather than guess the spelling the reader
-            # refuses it -- the same rule the band applies to every form it has not learned
             if ("" != part) { print module "\tUNPARSED\t" $0; next }
-            # types.Object.String() writes <kind> <qualified name> <type>, so the qualified name is the
-            # second field; a method reads func (T).M(...) and does not match the module prefix, which
-            # is what sends it to the refusal below
             split(objectDescription, descriptionField, " ")
             qualified = descriptionField[2]
-            # isNew false means the object is the OLD side, which is the root apidiff spells it
-            # against -- the same choice messageSet.collect makes
             noteBase = oldpath
             if (1 == isNew) { noteBase = newpath }
             if (qualified == noteBase) {
@@ -771,17 +544,6 @@ done
 CONTAINER_SCRIPT
 }
 
-# the facts of a run, one per line: module ~ class ~ object ~ change, tab separated, from the protocol.
-#
-# An object apidiff reported TWICE carries both messages, joined. apidiff keeps one message per object
-# and overwrites the earlier one (`messageset.go`, `s[part] = msg`), so the row it prints is the second
-# and the first survives only in the `!` note the reader parses into a DOUBLE record. Filing the row
-# alone files whichever message happened to be added last: measured on this tree that was `changed from
-# ... to ...` for a type whose declaration the module no longer has at all, while the destroyed message
-# was `removed` — a fabricated fact in the one file a release manager decides from. The two are joined
-# rather than one being preferred, because nothing in apidiff orders the two add() calls: sorting them
-# makes the row identical whichever way a run resolves them, so the baseline cannot go stale on an
-# ordering nobody controls. A DOUBLE with no row of its own is an error of the run, not a silent drop.
 read_measured_fact_list() {
     printf '%s\n' "${1}" | awk -F'\t' '
         $2 == "DOUBLE" && NF >= 5 {
@@ -806,7 +568,6 @@ read_measured_fact_list() {
     ' | sort -u
 }
 
-# every object the run saw two messages for, so the caller can check each one reached a row
 read_doubled_key_list() {
     printf '%s\n' "${1}" | awk -F'\t' '$2 == "DOUBLE" && NF >= 5 { print $1 "\t" $3 }' | sort -u
 }
@@ -852,8 +613,6 @@ verify_protocol() {
             println "    ${RETRIED_MODULE_STRING}: apidiff needed ${ATTEMPT_COUNT_STRING} runs to resolve a contested type correspondence by name" >&2
         done
 
-    # every object apidiff reported twice has to have reached a row of its own: the joined change text is
-    # written onto that row, so a DOUBLE with no row would silently lose both messages instead of one
     local DOUBLED_KEY_LIST_STRING
     DOUBLED_KEY_LIST_STRING="$(read_doubled_key_list "${OUTPUT_STRING}")"
     if [[ "" != "${DOUBLED_KEY_LIST_STRING}" ]]; then
@@ -880,25 +639,12 @@ get_old_spec_of_module() {
     awk -F'\t' -v module="${MODULE_PATH_STRING}" '$1 == module && $2 == "OLD" { print $3; exit }' <<<"${COMPARISON_OUTPUT_STRING}"
 }
 
-# ---------------------------------------------------------------------------------------------------------
-# the contract list: every exported interface of a v4-line module, with the class that says who implements it
-# ---------------------------------------------------------------------------------------------------------
-
-# the fourth major's line is the only one the contract list covers: v1 to v3 keep the policy they were
-# published under, which knows no class, and reading them against v4's list would refuse what their own
-# policy admits
 is_contract_line_module() {
     local MODULE_RELATIVE_PATH_STRING="${1:?}"
 
     [[ "v4" = "${MODULE_RELATIVE_PATH_STRING}" || "${MODULE_RELATIVE_PATH_STRING}" =~ ^integrations/.+/v4$ ]]
 }
 
-# the rows of a contract list, one per line: ROW, module, interface, class, reason, link, line number; and
-# MALFORMED, line number, the cause, for every row the reader refuses. A module section is a `## Module
-# `<dir>`` heading; a table row outside one is refused, because a row that names no module checks nothing.
-# The interface is the first backticked text of the first cell, the link the target of that cell's link.
-# An empty class and an unknown class are two refusals, so a reader that let either through is caught
-# by a row planted for each.
 read_contract_row_list() {
     local CONTRACT_PATH_STRING="${1:?}"
 
@@ -967,8 +713,6 @@ read_contract_row_list() {
     ' "${CONTRACT_PATH_STRING}"
 }
 
-# the rows of a list, refused whole when one of them is malformed: a list the reader cannot read whole is a
-# list nothing can be checked against
 read_valid_contract_row_list() {
     local CONTRACT_PATH_STRING="${1:?}"
     local CONTRACT_LABEL_STRING="${2:?}"
@@ -990,12 +734,6 @@ read_valid_contract_row_list() {
     awk -F'\t' '$1 == "ROW"' <<<"${ROW_LIST_STRING}"
 }
 
-# every exported interface of each module, as the tool beside the type checker reads it through go/types:
-# module, INTERFACE, name, declaring file; module, ALIAS, the name apidiff measures an alias's unexported
-# interface under, the alias; LISTERROR with the cause when a module cannot be read; and a
-# LISTED line per module that finished, so a module that produced nothing is told from one that has no
-# interface. The tool loads under the repository's workspace, as the new side of the comparison does, so
-# an integration ahead of the framework version it pins still type-checks.
 list_module_interface_list() {
     docker_compose_no_log exec -T -e "LIST_GOWORK=${INTERFACE_LIST_GOWORK_STRING:-}" "${SERVICE_NAME_STRING}" sh -s -- "$@" <<'CONTAINER_SCRIPT'
 set -u
@@ -1021,11 +759,6 @@ done
 CONTAINER_SCRIPT
 }
 
-# completeness, live from the first commit of the major rather than from its first tag: it reads the code
-# and the list, never a published surface, so it runs for every selected v4-line module whether or not the
-# module carries a tag. Every interface has exactly one row, every row names an interface, and every link
-# is the declaring file; a row naming a module the band does not discover as a v4-line module is stale
-# whatever the selection, like a baseline row naming no module.
 check_contract_completeness() {
     local CONTRACT_MODULE_LIST=()
     local MODULE_RELATIVE_PATH_STRING
@@ -1044,7 +777,6 @@ check_contract_completeness() {
 
     local INTERFACE_OUTPUT_STRING
     INTERFACE_OUTPUT_STRING="$(list_module_interface_list "${CONTRACT_MODULE_LIST[@]}")"
-    # the classification reads the ALIAS lines of the same run
     CONTRACT_INTERFACE_OUTPUT_STRING="${INTERFACE_OUTPUT_STRING}"
 
     if grep -q $'^PROTOCOL\tTOOL-FAILED\t' <<<"${INTERFACE_OUTPUT_STRING}"; then
@@ -1138,17 +870,6 @@ check_contract_completeness() {
     done
 }
 
-# the class of every interface method row a module is about to ship, read against the list. A row's object
-# is `./<package>.<Interface>.<Method>`, or `<Interface>.<Method>` in the root package; the interface is
-# the object without its last part, and an object whose interface the list does not name is no interface
-# method — the completeness check guarantees every interface of a v4-line module has a row. apidiff reports
-# a method of an alias's unexported interface under that interface's name, which the lister's ALIAS lines
-# map to the listed alias; an alias of an anonymous interface has no method objects, its change is the
-# alias's own `changed from interface{…} to interface{…}`, judged as an addition when every old member is
-# still in the new set and as a change otherwise. Input rows are module, class, disposition, object,
-# change; only an incompatible row decided `keep` is judged, because `cut` and `unclassified` already keep
-# it from shipping. Output lines: REFUSED with the reason, or GROWN for a method added to a
-# framework-implemented interface, which ships in a MINOR marked **Breaking**.
 classify_contract_row_list() {
     local DECIDED_ROW_LIST_STRING="${1}"
     local CONTRACT_ROW_LIST_STRING="${2}"
@@ -1248,8 +969,6 @@ classify_contract_row_list() {
     ' <(printf '%s\n' "${CONTRACT_ROW_LIST_STRING}") <(printf '%s\n' "${INTERFACE_LIST_STRING}") <(printf '%s\n' "${DECIDED_ROW_LIST_STRING}")
 }
 
-# the judgement of the classification, printed: every refusal, then the framework-implemented contracts
-# grown under their own heading. Answers 1 when a row was refused.
 report_contract_classification() {
     local CLASSIFICATION_LIST_STRING="${1}"
 
@@ -1272,10 +991,6 @@ report_contract_classification() {
 
     return 0
 }
-
-# ---------------------------------------------------------------------------------------------------------
-# --compare OLD NEW: one explicit pair, no baseline
-# ---------------------------------------------------------------------------------------------------------
 
 resolve_compare_side() {
     local SIDE_STRING="${1:?}"
@@ -1315,9 +1030,6 @@ if [[ "compare" = "${MODE_STRING}" ]]; then
     info "${NEW_RELATIVE_PATH_STRING} against ${COMPARE_OLD_STRING}: ${INCOMPATIBLE_COUNT_NUMBER} incompatible, ${COMPATIBLE_COUNT_NUMBER} compatible"
     printf '%s\n' "${MEASURED_FACT_LIST_STRING}" | awk -F'\t' 'NF >= 4 { print $1 " ~ " $2 " ~ " $3 " ~ " $4 }'
 
-    # the pair has no baseline, so every row reads as a row proposed to ship: the classification judges
-    # each one as if it were filed `keep`, against the list --interfaces names or, for a v4-line NEW, the
-    # one source of the major
     COMPARE_CONTRACT_PATH_STRING=""
     if [[ "" != "${COMPARE_INTERFACES_FILE_STRING}" ]]; then
         COMPARE_CONTRACT_PATH_STRING="${COMPARE_INTERFACES_FILE_STRING}"
@@ -1326,7 +1038,6 @@ if [[ "compare" = "${MODE_STRING}" ]]; then
     fi
     if [[ "" != "${COMPARE_CONTRACT_PATH_STRING}" ]]; then
         COMPARE_CONTRACT_ROW_LIST_STRING="$(read_valid_contract_row_list "${COMPARE_CONTRACT_PATH_STRING}" "${COMPARE_CONTRACT_PATH_STRING}")"
-        # a planted pair sits outside the workspace, so its lister runs without one
         if ! is_contract_line_module "${NEW_RELATIVE_PATH_STRING}"; then
             INTERFACE_LIST_GOWORK_STRING="off"
         fi
@@ -1343,10 +1054,6 @@ if [[ "compare" = "${MODE_STRING}" ]]; then
     fi
     exit 0
 fi
-
-# ---------------------------------------------------------------------------------------------------------
-# the gate and --report: every published module against its last tag
-# ---------------------------------------------------------------------------------------------------------
 
 MODULE_RELATIVE_PATH_LIST=()
 while IFS= read -r MODULE_RELATIVE_PATH_STRING; do
@@ -1368,15 +1075,10 @@ if [[ "" != "${UNREADABLE_LINE_LIST_STRING}" ]]; then
     fail "the toolchain could not read the module declaration of the module(s) above — the band cannot tell what they publish, and a module whose path it cannot read is not a module that passed"
 fi
 
-# the contract list is checked before any tag is read: a module before its first tag publishes no surface,
-# but its interfaces and their classes are already the promise its first tag will make
 if [[ "gate" = "${MODE_STRING}" ]]; then
     check_contract_completeness "${MODULE_RELATIVE_PATH_LIST[@]}"
 fi
 
-# the comparison input: module directory, module path, old side — one line per module that has a tag. A
-# module with no tag has no published surface to compare against, so it is skipped with its reason and
-# counted; compared + skipped has to equal discovered.
 COMPARISON_INPUT_LIST=()
 SKIPPED_LINE_LIST=()
 for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
@@ -1393,8 +1095,6 @@ for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
     COMPARISON_INPUT_LIST+=("${MODULE_RELATIVE_PATH_STRING}"$'\t'"${MODULE_PATH_STRING}"$'\t'"${MODULE_PATH_STRING}@${VERSION_STRING}")
 done
 
-# a subset of untagged modules, such as a major before its first tag, is a run with nothing to compare by
-# construction; a tree from which no release tag was read is a run that read no tag, whatever was asked
 if [[ "" = "$(released_melody_module_path_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")" ]]; then
     fail "no released melody module was read from the tags — every module would read as untagged, and a pass over nothing is not a pass"
 fi
@@ -1490,7 +1190,6 @@ for INDEX_NUMBER in "${!BASELINE_KEY_LIST[@]}"; do
         continue
     fi
 
-    # a row of a discovered module this run did not compare is neither unfiled nor stale here
     if ! grep -Fxq -- "${BASELINE_MODULE_LIST[${INDEX_NUMBER}]}" <<<"${SELECTED_MODULE_LIST_STRING}"; then
         continue
     fi
@@ -1500,8 +1199,6 @@ for INDEX_NUMBER in "${!BASELINE_KEY_LIST[@]}"; do
     println "stale baseline row: ${BASELINE_MODULE_LIST[${INDEX_NUMBER}]} ${STALE_OBJECT_STRING} no longer differs from the last tag — the change it files is gone, or a release moved the tag past it, so the row has to go"
 done
 
-# a row filed `keep` on a method of a listed interface ships only if its class admits it; the list is read
-# only when a v4-line module has a decided row, so a run over the frozen majors never depends on it
 CLASSIFICATION_LIST_STRING=""
 CONTRACT_DECIDED_ROW_LIST_STRING="$(printf '%s' "${DECIDED_ROW_LIST_STRING}" | awk -F'\t' '$1 == "v4" || $1 ~ /^integrations\/.+\/v4$/')"
 if [[ "" != "${CONTRACT_DECIDED_ROW_LIST_STRING}" ]]; then
@@ -1516,8 +1213,6 @@ if [[ "true" = "${FAILED_BOOLEAN}" ]]; then
     fail "the differences from the last tags and the baseline disagree — file each new difference with its class and a disposition, re-decide every row whose class or change moved or whose interface class refuses it, and delete every stale row"
 fi
 
-# the green report reads by class and disposition, per module, with the tag beside the module: the
-# undecided count is the work left before a tag, and a row on a frozen major is a finding about the freeze.
 print_rows_of() {
     local CLASS_STRING="${1:?}"
     local DISPOSITION_STRING="${2:?}"

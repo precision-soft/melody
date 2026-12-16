@@ -1,42 +1,5 @@
 #!/usr/bin/env bash
 
-# Runs govulncheck over every Go module in the tree and gates on the REACHABLE findings.
-#
-#   .dev/validate/vulncheck.sh [--report]
-#   .dev/validate/vulncheck.sh --module DIR [--module DIR ...]
-#   .dev/validate/vulncheck.sh --list
-#
-# The band exists because no other lane asks the question at all: vet, the tests and the race detector
-# judge the code this repository writes, and the parity and citation bands judge what it documents — none
-# of them reads a security advisory. A vulnerable function this code actually calls is green everywhere
-# else by construction.
-#
-# The gate is on reachability, which is the analysis govulncheck exists to do: an advisory against a
-# module this tree merely requires, in code no call path here reaches, is reported by the tool as
-# informational and deliberately not gated — the dependency pinning policy of the integration modules
-# pins the OLDEST version that compiles, so ungated informational findings are expected and bumping every
-# pin they name would defeat that policy for nothing the binary can execute.
-#
-# Findings that ARE reachable land in `vulncheck.baseline`, one line per module and advisory, with a
-# mandatory reason. The baseline is bidirectional, like the citation band's: a reachable finding with no
-# line fails the check, and a line whose finding no longer occurs fails it just as loudly — the advisory
-# it excuses is gone, so the line has to go. That second half is what makes a toolchain bump visible: the
-# standard-library class dies wholesale at the next image rebuild, and this band then demands the rows be
-# deleted rather than letting them rot into a suppression list.
-#
-# Unlike its neighbours this band needs the development container: the Go toolchain lives there, and the
-# scan runs against the toolchain that builds — which is also why a standard-library advisory is a row
-# here until the IMAGE moves, not until any go.mod does. govulncheck is installed into the container on
-# first use, at the version pinned below, and needs the network for the module download and for the
-# vulnerability database.
-#
-# `--report` prints the current reachable findings as baseline-shaped rows (reason left for the reader to
-# write at the site), for regenerating the baseline after a toolchain or dependency move.
-#
-# `--module DIR` scans only the named modules, each one a module the band discovers, and compares only the
-# baseline rows of those modules; a row naming no discovered module is still stale. `--list` prints the
-# discovered modules and needs no container: all.sh reads it to key the band per module.
-
 set -euo pipefail
 IFS=$'\n\t'
 
@@ -78,16 +41,8 @@ SERVICE_NAME_STRING="dev"
 CONTAINER_ROOT_PATH="/app"
 BASELINE_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/vulncheck.baseline"
 
-# the tool is pinned, not `@latest`: the container builds it with the image's own toolchain under
-# GOTOOLCHAIN=local, so the day the tool's `go` directive moves past the image the install is refused and
-# the whole gate is red on a release nobody here made. The database the scan reads is fetched live
-# whatever the tool version, so the pin costs nothing an advisory could name. It moves together with the
-# FROM line of `.dev/docker/Dockerfile`: v1.8.0 requires go 1.26, which the golang:1.26 image satisfies.
 GOVULNCHECK_VERSION_STRING="v1.8.0"
 
-# the same module set the --all lane of all.sh validates, from the same discovery: the root module, the
-# versioned majors, every example application, every integration module, and the e2e harness. Each one scans
-# with GOWORK=off, against the versions its own go.mod pins, except the modules the compatibility baseline files.
 get_scanned_module_relative_path_list() {
     {
         if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/go.mod" ]]; then
@@ -168,12 +123,8 @@ fi
 ensure_service_running "${SERVICE_NAME_STRING}"
 
 
-# the modules the compatibility baseline files as not building against the framework version their own go.mod
-# pins: they cannot load with the workspace off, so they alone scan through go.work, and the run names them
 WORKSPACE_MODULE_LIST_STRING="$(grep -v '^#' "${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/compatibility.baseline" 2>/dev/null | grep -v '^[[:space:]]*$' | awk -F' ~ ' '{ print $1 }' | tr '\n' ' ' || true)"
 
-# the modules that pin a melody major no tag has released yet cannot load with the workspace off either, since the
-# proxy serves no version of a major under construction: they scan through go.work as well, and the run names them
 RELEASED_MODULE_PATH_LIST_STRING="$(released_melody_module_path_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")"
 if [[ "" = "${RELEASED_MODULE_PATH_LIST_STRING}" ]]; then
     fail "no released melody major was read from the tags — without them every module would scan through the workspace"
@@ -184,18 +135,12 @@ for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
     fi
 done
 
-# one container invocation for the whole scan: the loop runs inside, and every line of the protocol names
-# the module it is about, so a module that produced no line at all is detected on the host rather than
-# silently counted as clean. govulncheck answers 0 for a clean module and 3 for one with findings; any
-# other exit is the tool failing, which is a failure of the band, never a pass.
 SCAN_OUTPUT_STRING="$(
     docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "${GOVULNCHECK_VERSION_STRING}" "${WORKSPACE_MODULE_LIST_STRING}" "${MODULE_RELATIVE_PATH_LIST[@]}" <<'CONTAINER_SCRIPT'
 set -u
 GOVULNCHECK_VERSION="$1"
 WORKSPACE_MODULE_LIST="$2"
 shift 2
-# an install that fails hands its last lines to the host under the same DETAIL shape a failing module
-# uses, so the refusal names the cause instead of only the fact
 if ! command -v govulncheck >/dev/null 2>&1; then
     INSTALL_OUTPUT="$(go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}" 2>&1)"
     INSTALL_EXIT_CODE=$?
@@ -207,10 +152,6 @@ if ! command -v govulncheck >/dev/null 2>&1; then
 fi
 for MODULE_PATH in "$@"; do
     [ -n "${MODULE_PATH}" ] || continue
-    # a module scans against the versions its own go.mod pins, with the workspace off: that is what a user who
-    # requires it resolves, and go.work would let a sibling's higher requirement hide a vulnerable pin. A module
-    # the compatibility baseline files as not building against its own pin cannot load that way; it scans through
-    # the workspace and says so on its own line.
     case " ${WORKSPACE_MODULE_LIST} " in
         *" ${MODULE_PATH} "*)
             OUTPUT="$(cd "/app/${MODULE_PATH}" && govulncheck ./... 2>&1)"
@@ -268,7 +209,6 @@ if [[ "true" = "${REPORT_BOOLEAN}" ]]; then
     exit 0
 fi
 
-# the baseline rows: module ~ advisory ~ reason, reason mandatory, no wildcards
 BASELINE_KEY_LIST=()
 if [[ -f "${BASELINE_FILE_PATH}" ]]; then
     while IFS= read -r BASELINE_LINE_STRING; do
@@ -284,8 +224,6 @@ if [[ -f "${BASELINE_FILE_PATH}" ]]; then
         case "${BASELINE_MODULE_STRING}${BASELINE_FINDING_STRING}" in
             *'*'*) fail "wildcard refused in baseline line: ${BASELINE_LINE_STRING}" ;;
         esac
-        # a row of a discovered module this run does not scan is neither new nor stale here; a row naming no
-        # discovered module is compared whatever was asked, so it fails as stale on every run
         if grep -Fxq -- "${BASELINE_MODULE_STRING}" <<<"${DISCOVERED_MODULE_LIST_STRING}" && ! grep -Fxq -- "${BASELINE_MODULE_STRING}" <<<"${SELECTED_MODULE_LIST_STRING}"; then
             continue
         fi

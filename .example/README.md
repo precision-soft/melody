@@ -323,6 +323,23 @@ They are controlled independently via build tags.
   Environment configuration is embedded into the binary at build time.\
   The resulting binary can start without any external `.env` file.
 
+### Keys of `.env`
+
+What the keys of the committed `.env` are for; the file itself carries no comments.
+
+The framework reads configuration only from the `.env` files beside the application. A variable already set in the process or host environment (an `env:` entry in a Kubernetes manifest, an `export` in the shell) is ignored, and the boot writes a warning naming each key it ignored. Override a value by putting it in `.env.local` (git-ignored, loaded after `.env` and winning over it) or in `.env.<MELODY_ENV>`, not by setting it in the environment.
+
+- `APP_API_TOKEN`: A showcase wiring with the same switch as the live integrations, an empty (or removed) value leaving it unwired: the token arms the stateless API firewall on `/products/api`.
+- `APP_CORS_ALLOW_ORIGINS`: A showcase wiring with the same switch, an empty (or removed) value leaving it unwired: the origins arm the CORS listeners.
+- `APP_SESSION_FILE`: A showcase wiring with the same switch, an empty (or removed) value keeping the in-memory session storage: the file swaps it for the file-backed one, so a signed-in session survives a process restart. A relative session file is resolved against the project directory.
+- `APP_SESSION_COOKIE_SECURE`: The session cookie is marked `Secure` from the scheme the forwarded-headers list believes, the private ranges and loopback; behind a proxy that terminates TLS from outside them, `always` marks it `Secure` on every response. Empty or `from-scheme` keeps the scheme's answer; any other value refuses the boot.
+- `MELODY_HTTP_SESSION_TTL`: A signed-in session expires a day (`24h`) after the last request that wrote to it (a request that only reads it does not extend it), and the session storage drops what outlived it; without a lifetime every session the example ever opened stayed in the session file and was written again on each save.
+- `MYSQL_HOST`, `PGSQL_HOST`, `REDIS_ADDRESS`: The live-integration endpoints (database and cache), defaulting to the docker-compose service names so the integrations run live in development. An unset key skips its integration entirely: the application boots, falls back to what it can reach in the process, and nothing is dialled, which is what keeps `go test`, `all.sh --skip-live` and a machine with no containers working unchanged. A key is unset by removing its line or blanking it in `.env.local`: the parameters read `%env(default::MYSQL_HOST)%`, so an empty value is an absent one.
+- `MYSQL_DATABASE`: Each major's example holds its schema in a database of its own, all four in the one development MySQL: the `bunorm/migrate` command family builds its migrator on bun's default bookkeeping tables and bun matches an applied migration by name, so a shared database would give the four sets one `bun_migrations` and the first to land would answer for the others. The databases are created by `.dev/docker/mysql/init.sql` on a fresh volume and by the e2e harness on one that already exists.
+- `MYSQL_INSECURE`: `true` dials without TLS because the development MySQL speaks plain TCP; leave it empty against a server with a certificate and the provider verifies the handshake, the same as the journal database under `PGSQL_INSECURE`.
+- `PGSQL_HOST`, `PGSQL_DATABASE`: The journal keeps its record on a connection of its own: the catalog lives on MySQL (`MYSQL_HOST`), the journal of changes on Postgres (`PGSQL_HOST`), two live databases in one process, each with its own function and its own empty-means-unwired switch. The database is this major's own, the way `MYSQL_DATABASE` is: bun matches an applied migration by name and its bookkeeping is per database, so a set that shared a database with another major's would be answered for by whichever landed first.
+- `PGSQL_INSECURE`: `true` dials without TLS because the development Postgres speaks plain TCP; leave it empty against a server with a certificate and the provider verifies the handshake.
+
 ---
 
 ## 2) Static assets (`public/`)
