@@ -3614,9 +3614,9 @@ func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
     modifiedAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
     mapFileSystem := fstest.MapFS{
-        longName:                         &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
+        longName:                          &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
         "directory" + longName + "/a.css": &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
-        "device" + longName:              &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt, Mode: fs.ModeDevice},
+        "device" + longName:               &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt, Mode: fs.ModeDevice},
     }
 
     fileInfo, statErr := fs.Stat(mapFileSystem, longName)
