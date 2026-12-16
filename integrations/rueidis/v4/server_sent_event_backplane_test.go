@@ -478,32 +478,33 @@ func (instance *scriptedReceiveClient) calls() ([]time.Time, []time.Time) {
 func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResetsTheGrowth(t *testing.T) {
     client := &scriptedReceiveClient{
         Client:    newTokenStoreClient(t),
-        lifetimes: []time.Duration{0, 0, 0, 150 * time.Millisecond, 0},
+        lifetimes: []time.Duration{0, 0, 0, 600 * time.Millisecond, 0},
     }
 
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := NewServerSentEventBackplane(newTestConnection(client), hub, ServerSentEventBackplaneConfig{
         Channel:   "melody:sse:test:reset",
-        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(100 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
+        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(400 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
     })
     defer backplane.CloseWithContext(context.Background())
 
-    deadline := time.Now().Add(5 * time.Second)
+    deadline := time.Now().Add(15 * time.Second)
     for {
         startedAt, returnedAt := client.calls()
         if 6 <= len(startedAt) && 5 <= len(returnedAt) {
-            for index, minimum := range []time.Duration{100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond} {
+            for index, minimum := range []time.Duration{400 * time.Millisecond, 800 * time.Millisecond, 1600 * time.Millisecond} {
                 if gap := startedAt[index+1].Sub(returnedAt[index]); gap < minimum {
                     t.Fatalf("expected the wait after short subscription %d to have grown to %s, waited %s", index, minimum, gap)
                 }
             }
 
-            if gap := startedAt[4].Sub(returnedAt[3]); 40*time.Millisecond < gap {
+            /* a re-subscription that waited the initial backoff takes 400ms */
+            if gap := startedAt[4].Sub(returnedAt[3]); 240*time.Millisecond < gap {
                 t.Fatalf("expected the re-subscription after a subscription that lived the initial backoff to be immediate, waited %s", gap)
             }
 
-            if gap := startedAt[5].Sub(returnedAt[4]); gap < 100*time.Millisecond || 200*time.Millisecond <= gap {
-                t.Fatalf("expected the growth reset to the first attempt's 100ms after the long-lived subscription, waited %s", gap)
+            if gap := startedAt[5].Sub(returnedAt[4]); gap < 400*time.Millisecond || 800*time.Millisecond <= gap {
+                t.Fatalf("expected the growth reset to the first attempt's 400ms after the long-lived subscription, waited %s", gap)
             }
 
             return

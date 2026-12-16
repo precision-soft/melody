@@ -794,7 +794,7 @@ func TestRedisTokenStore_RevocationGenerationCapsARuntimeWithoutDeadlineAtTheCal
 }
 
 func TestRedisTokenStore_LookupKeepsATighterRequestDeadline(t *testing.T) {
-    store, _ := newWedgedTokenStore(t, TokenStoreConfig{CallTimeout: bound.Of(time.Second)})
+    store, _ := newWedgedTokenStore(t, TokenStoreConfig{CallTimeout: bound.Of(5 * time.Second)})
 
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
     defer cancel()
@@ -803,13 +803,14 @@ func TestRedisTokenStore_LookupKeepsATighterRequestDeadline(t *testing.T) {
     runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
 
     started := time.Now()
-    requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
+    requireDeadlineExceeded(t, awaitOutcome(t, 10*time.Second, func() error {
         _, _, lookupErr := store.Lookup(runtimeInstance, "token")
 
         return lookupErr
     }))
 
-    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
+    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
+    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
         t.Fatalf("expected the request's own deadline to end the lookup, it took %s", elapsed)
     }
 }

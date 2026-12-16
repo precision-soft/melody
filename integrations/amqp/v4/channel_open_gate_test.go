@@ -127,9 +127,10 @@ func TestChannelOpenGate_OpenWithinKeepsTheTimedOutOpenPendingUntilItReturns(t *
         t.Fatalf("expected the open timed out, got %d", verdict)
     }
 
+    /* a refusal that waited out the 10s open timeout fails the 1s budget */
     started := time.Now()
-    _, verdict, _ = gate.openWithin(context.Background(), time.Second, connection, open)
-    if channelOpenRefused != verdict || 100*time.Millisecond < time.Since(started) {
+    _, verdict, _ = gate.openWithin(context.Background(), 10*time.Second, connection, open)
+    if channelOpenRefused != verdict || time.Second < time.Since(started) {
         t.Fatalf("expected the next open refused at once, got %d after %s", verdict, time.Since(started))
     }
 

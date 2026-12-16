@@ -426,7 +426,7 @@ func TestProviderOpen_TheRetryWaitEndsWithTheContext(t *testing.T) {
 
     provider := NewProvider("melody", ProviderConfig{
         Client: ClientConfig{DialTimeout: bound.Of(250 * time.Millisecond)},
-        Retry:  RetryConfig{MaxAttempts: bound.Of(10), Backoff: bound.Backoff{Initial: bound.Of(time.Second), Max: bound.Of(5 * time.Second)}},
+        Retry:  RetryConfig{MaxAttempts: bound.Of(10), Backoff: bound.Backoff{Initial: bound.Of(3 * time.Second), Max: bound.Of(10 * time.Second)}},
         Logger: logger,
     })
 
@@ -441,7 +441,7 @@ func TestProviderOpen_TheRetryWaitEndsWithTheContext(t *testing.T) {
         t.Fatalf("expected the open refused, got %v, %v", connection, openErr)
     }
 
-    if 900*time.Millisecond < elapsed {
+    if 2500*time.Millisecond < elapsed {
         t.Fatalf("expected the wait to end with the context, it took %s", elapsed)
     }
 

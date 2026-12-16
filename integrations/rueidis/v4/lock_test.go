@@ -247,7 +247,7 @@ func TestRedisLock_RefreshIsBoundedByTheCallTimeout(t *testing.T) {
 }
 
 func TestRedisLock_AcquireKeepsATighterRequestDeadline(t *testing.T) {
-    lock, _ := newWedgedLock(t, LockerConfig{CallTimeout: bound.Of(time.Second)})
+    lock, _ := newWedgedLock(t, LockerConfig{CallTimeout: bound.Of(5 * time.Second)})
 
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
     defer cancel()
@@ -256,13 +256,14 @@ func TestRedisLock_AcquireKeepsATighterRequestDeadline(t *testing.T) {
     runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
 
     started := time.Now()
-    requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
+    requireDeadlineExceeded(t, awaitOutcome(t, 10*time.Second, func() error {
         _, acquireErr := lock.Acquire(runtimeInstance)
 
         return acquireErr
     }))
 
-    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
+    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
+    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
         t.Fatalf("expected the caller's own deadline to end the acquire, it took %s", elapsed)
     }
 }

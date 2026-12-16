@@ -88,7 +88,7 @@ func TestRedisNonceGuard_RememberIsBoundedByTheCallTimeout(t *testing.T) {
 }
 
 func TestRedisNonceGuard_RememberKeepsATighterRequestDeadline(t *testing.T) {
-    guard, _ := newWedgedNonceGuard(t, NonceGuardConfig{CallTimeout: bound.Of(time.Second)})
+    guard, _ := newWedgedNonceGuard(t, NonceGuardConfig{CallTimeout: bound.Of(5 * time.Second)})
 
     ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
     defer cancel()
@@ -97,13 +97,14 @@ func TestRedisNonceGuard_RememberKeepsATighterRequestDeadline(t *testing.T) {
     runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
 
     started := time.Now()
-    requireDeadlineExceeded(t, awaitOutcome(t, boundProbeBudget, func() error {
+    requireDeadlineExceeded(t, awaitOutcome(t, 10*time.Second, func() error {
         _, rememberErr := guard.Remember(runtimeInstance, "tight", bound.Of(5*time.Second))
 
         return rememberErr
     }))
 
-    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
+    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
+    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
         t.Fatalf("expected the request's own deadline to end the remember, it took %s", elapsed)
     }
 }

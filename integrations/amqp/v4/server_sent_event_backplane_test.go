@@ -1813,7 +1813,7 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResubsc
         return ownerOf(connection), dialErr
     }), ServerSentEventBackplaneConfig{
         Exchange:  "melody.sse.test.reset",
-        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(400 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
+        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(1200 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
     })
     defer backplane.CloseWithContext(context.Background())
 
@@ -1825,7 +1825,7 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResubsc
         t.Fatal("the backplane never dialed")
     }
 
-    time.Sleep(600 * time.Millisecond)
+    time.Sleep(1600 * time.Millisecond)
 
     droppedAt := time.Now()
     if dropErr := connection.Close(); nil != dropErr {
@@ -1834,7 +1834,8 @@ func TestServerSentEventBackplane_ASubscriptionThatLivedTheInitialBackoffResubsc
 
     select {
     case redialedAt := <-dialedAt:
-        if gap := redialedAt.Sub(droppedAt); 250*time.Millisecond <= gap {
+        /* a redial that waited the 1.2s initial backoff fails the 750ms budget */
+        if gap := redialedAt.Sub(droppedAt); 750*time.Millisecond <= gap {
             t.Fatalf("expected a subscription that lived the initial backoff to resubscribe at once, waited %s", gap)
         }
     case <-time.After(10 * time.Second):
@@ -2281,7 +2282,7 @@ func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndThe
     hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
     backplane := newTestServerSentEventBackplane(hub, borrowedSource(connection), ServerSentEventBackplaneConfig{
         Exchange:    "melody.sse.test.channelopenpending",
-        CallTimeout: bound.Of(300 * time.Millisecond),
+        CallTimeout: bound.Of(time.Second),
     })
     awaitBackplaneSubscribed(t, backplane)
     defer backplane.CloseWithContext(context.Background())
@@ -2304,7 +2305,8 @@ func TestServerSentEventBackplane_OneChannelOpenIsLeftPendingPerConnectionAndThe
         }
     }
 
-    if elapsed := time.Since(started); 200*time.Millisecond < elapsed {
+    /* a refusal that waited out the 1s call timeout fails the 700ms budget even alone */
+    if elapsed := time.Since(started); 700*time.Millisecond < elapsed {
         t.Fatalf("expected the further publishes refused at once, took %s", elapsed)
     }
 

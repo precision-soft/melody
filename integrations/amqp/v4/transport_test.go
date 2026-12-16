@@ -3332,6 +3332,9 @@ func TestTransport_ACutThatDidNotFreeTheWriteIsNoChannelFaultAndASecondSendIsRef
         t.Fatalf("expected a timed-out publish that is no channel fault, got %+v %v", disposition, abandonErr)
     }
 
+    /* a refusal that waited out the join bound takes 3s, so the 500ms budget tells it apart under load */
+    instance.joinBound = 3 * time.Second
+
     started := time.Now()
     _, _, _, channelErr := instance.ensurePublishChannel(context.Background())
     elapsed := time.Since(started)
@@ -3340,7 +3343,7 @@ func TestTransport_ACutThatDidNotFreeTheWriteIsNoChannelFaultAndASecondSendIsRef
         t.Fatalf("expected the second send refused over the blocked write, got %v", channelErr)
     }
 
-    if elapsed > 50*time.Millisecond {
+    if 500*time.Millisecond < elapsed {
         t.Fatalf("expected the refusal at once, it took %s", elapsed)
     }
 }
@@ -4138,7 +4141,7 @@ func TestConsumeLoop_AChannelLostAfterLivingTheInitialBackoffReopensAtOnce(t *te
         return providerDialer(dialContext)
     }), TransportConfig{
         Prefetch:  bound.Of(1),
-        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(400 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
+        Reconnect: ReconnectConfig{Backoff: bound.Backoff{Initial: bound.Of(1200 * time.Millisecond), Max: bound.Of(10 * time.Second)}},
     })
     defer transport.CloseWithContext(context.Background())
 
@@ -4149,7 +4152,7 @@ func TestConsumeLoop_AChannelLostAfterLivingTheInitialBackoffReopensAtOnce(t *te
         t.Fatalf("receive: %v", receiveErr)
     }
 
-    time.Sleep(600 * time.Millisecond)
+    time.Sleep(1600 * time.Millisecond)
 
     droppedAt := time.Now()
     if dropErr := connection.Close(); nil != dropErr {
@@ -4158,7 +4161,8 @@ func TestConsumeLoop_AChannelLostAfterLivingTheInitialBackoffReopensAtOnce(t *te
 
     select {
     case redialedAt := <-dialedAt:
-        if gap := redialedAt.Sub(droppedAt); 250*time.Millisecond <= gap {
+        /* a redial that waited the 1.2s initial backoff fails the 750ms budget */
+        if gap := redialedAt.Sub(droppedAt); 750*time.Millisecond <= gap {
             t.Fatalf("expected a channel that lived the initial backoff to reopen at once, waited %s", gap)
         }
     case <-time.After(10 * time.Second):
@@ -5447,7 +5451,8 @@ func TestTransport_OneChannelOpenIsLeftPendingPerConnectionAndTheNextSendsAreRef
     registry := NewMessageRegistry()
     RegisterMessage[testMessage](registry, "amqp.test.channel-open-pending.message")
 
-    transport := newTestTransport(queue, registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(300 * time.Millisecond), DeadLetterDisabled: true})
+    /* a refusal that waited out the call timeout takes 1s, so the 700ms budget tells it apart under load */
+    transport := newTestTransport(queue, registry, borrowedSource(connection), TransportConfig{CallTimeout: bound.Of(time.Second), DeadLetterDisabled: true})
     defer transport.CloseWithContext(context.Background())
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
@@ -5481,7 +5486,7 @@ func TestTransport_OneChannelOpenIsLeftPendingPerConnectionAndTheNextSendsAreRef
         }
     }
 
-    if 200*time.Millisecond < elapsed {
+    if 700*time.Millisecond < elapsed {
         t.Fatalf("expected the further sends refused at once, took %s", elapsed)
     }
 

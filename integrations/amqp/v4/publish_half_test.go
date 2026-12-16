@@ -413,7 +413,8 @@ func TestPublishHalf_AwaitTurnEndsWhenTheCallersContextIsCancelled(t *testing.T)
         t.Fatal("expected the publish lost in the queue once the caller's context was cancelled")
     }
 
-    if elapsed := time.Since(started); elapsed > 50*time.Millisecond {
+    /* the defect waits out the 5s attempt budget, five times the 1s allowed here */
+    if elapsed := time.Since(started); time.Second < elapsed {
         t.Fatalf("expected the turn to end at the cancellation, it took %s", elapsed)
     }
 

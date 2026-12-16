@@ -798,8 +798,11 @@ func TestEnsureMigratedRefusesALockInsertTheDatabaseDeniesAtOnce(t *testing.T) {
     database, recorder := newFakeBunDatabase()
 
     denied := &mysqldriver.MySQLError{Number: 1142, Message: "INSERT command denied to user 'app'@'%' for table 'bun_migration_locks'"}
+    lockInsertCount := 0
     recorder.execHook = func(query string) error {
         if true == isMigrationLockInsert(query) {
+            lockInsertCount++
+
             return denied
         }
 
@@ -813,8 +816,12 @@ func TestEnsureMigratedRefusesALockInsertTheDatabaseDeniesAtOnce(t *testing.T) {
     if nil == ensureErr {
         t.Fatal("expected the denied lock INSERT to refuse the resolution")
     }
-    if 50*time.Millisecond < cost {
-        t.Fatalf("expected the refusal at once, not after a wait, got %v", cost)
+    /* counted rather than timed: a retry of the denied INSERT is the defect, and the clock only bounds a wait for the whole window */
+    if 1 != lockInsertCount {
+        t.Fatalf("expected the denied lock INSERT tried once, got %d", lockInsertCount)
+    }
+    if migrationLockRetryWindow/2 < cost {
+        t.Fatalf("expected the refusal at once, not after the retry window, got %v", cost)
     }
     if "taking the migration lock" != exception.LogContext(ensureErr, exception.LogContextOptions{})["step"] {
         t.Fatalf("expected the step named, got %v", exception.LogContext(ensureErr, exception.LogContextOptions{}))
@@ -831,8 +838,11 @@ func TestEnsureArchiveMigratedRefusesALockInsertTheDatabaseDeniesAtOnce(t *testi
     database, recorder := newFakeBunDatabase()
 
     denied := postgresRefusal{sqlState: "42501"}
+    lockInsertCount := 0
     recorder.execHook = func(query string) error {
         if true == isMigrationLockInsert(query) {
+            lockInsertCount++
+
             return denied
         }
 
@@ -846,8 +856,12 @@ func TestEnsureArchiveMigratedRefusesALockInsertTheDatabaseDeniesAtOnce(t *testi
     if nil == ensureErr {
         t.Fatal("expected the denied lock INSERT to refuse the resolution")
     }
-    if 50*time.Millisecond < cost {
-        t.Fatalf("expected the refusal at once, not after a wait, got %v", cost)
+    /* counted rather than timed: a retry of the denied INSERT is the defect, and the clock only bounds a wait for the whole window */
+    if 1 != lockInsertCount {
+        t.Fatalf("expected the denied lock INSERT tried once, got %d", lockInsertCount)
+    }
+    if migrationLockRetryWindow/2 < cost {
+        t.Fatalf("expected the refusal at once, not after the retry window, got %v", cost)
     }
     if "taking the migration lock" != exception.LogContext(ensureErr, exception.LogContextOptions{})["step"] || "archive" != exception.LogContext(ensureErr, exception.LogContextOptions{})["set"] {
         t.Fatalf("expected the archive set and the step named, got %v", exception.LogContext(ensureErr, exception.LogContextOptions{}))

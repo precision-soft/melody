@@ -1473,8 +1473,8 @@ func openAgainstASilentPeer(t *testing.T, open func() (*bun.DB, error)) (time.Du
 
 func TestProvider_OpenForMigrationReturnsInsideTheConnectTimeoutAgainstAPeerThatAcceptsAndStaysSilent(t *testing.T) {
     host, port := silentPeer(t)
-    provider := NewProvider(ProviderConfig{Insecure: true, Timeout: TimeoutConfig{ConnectTimeout: bound.Of(500 * time.Millisecond), ReadTimeout: bound.Of(time.Second), WriteTimeout: bound.Of(time.Second)}, Retry: singleAttemptRetry})
-    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    provider := NewProvider(ProviderConfig{Insecure: true, Timeout: TimeoutConfig{ConnectTimeout: bound.Of(500 * time.Millisecond), ReadTimeout: bound.Of(30 * time.Second), WriteTimeout: bound.Of(30 * time.Second)}, Retry: singleAttemptRetry})
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
     defer cancel()
     open := func() (*bun.DB, error) {
         return provider.OpenForMigration(testRuntimeUnder(ctx), newTestParameters(host, port, "melody", "melody", "melody"), nil)
@@ -1485,7 +1485,7 @@ func TestProvider_OpenForMigrationReturnsInsideTheConnectTimeoutAgainstAPeerThat
         t.Fatal("expected the open against a silent peer to fail")
     }
 
-    if 1500*time.Millisecond < elapsed {
+    if 3*time.Second < elapsed {
         t.Fatalf("expected the open to return inside the 500ms connect timeout, it took %s", elapsed)
     }
 }
@@ -1502,7 +1502,7 @@ func TestProvider_OpenReturnsInsideTheConnectTimeoutAgainstASilentPeer(t *testin
         t.Fatal("expected the open against a silent peer to fail")
     }
 
-    if 1500*time.Millisecond < elapsed {
+    if 3*time.Second < elapsed {
         t.Fatalf("expected the open to return inside the 500ms connect timeout, not the 30s read deadline, it took %s", elapsed)
     }
 }

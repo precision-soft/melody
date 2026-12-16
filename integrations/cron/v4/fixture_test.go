@@ -667,7 +667,8 @@ func (instance *failingTickLock) Refresh(runtimeInstance containercontract.Runti
 }
 
 type blockingReleaseTickLock struct {
-    releases atomic.Int32
+    releases             atomic.Int32
+    enteredAfterARelease atomic.Int32
 }
 
 func (instance *blockingReleaseTickLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
@@ -675,6 +676,10 @@ func (instance *blockingReleaseTickLock) Acquire(runtimeInstance containercontra
 }
 
 func (instance *blockingReleaseTickLock) Release(runtimeInstance containercontract.Runtime) error {
+    if 0 < instance.releases.Load() {
+        instance.enteredAfterARelease.Add(1)
+    }
+
     <-runtimeInstance.Context().Done()
     instance.releases.Add(1)
 

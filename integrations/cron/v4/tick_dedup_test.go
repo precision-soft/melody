@@ -427,7 +427,7 @@ func TestTickDedup_MarkerIsNotReleasedWhenTheCommandReturns(t *testing.T) {
 
 func TestTickDedup_ReleasesOfAnOutageDoNotSerializeOnTheSchedulerLoop(t *testing.T) {
     job := &countingCommand{commandName: "job:every-minute"}
-    runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{TickDedup: TickDedupConfig{Locker: newSessionTickLocker(), CallTimeout: bound.Of(400 * time.Millisecond)}})
+    runner := newTickDedupRunner(job, EntryConfig{}, RunnerConfig{TickDedup: TickDedupConfig{Locker: newSessionTickLocker(), CallTimeout: bound.Of(time.Second)}})
     runtimeInstance := newRunnerTestRuntime(context.Background())
 
     blocking := &blockingReleaseTickLock{}
@@ -441,21 +441,26 @@ func TestTickDedup_ReleasesOfAnOutageDoNotSerializeOnTheSchedulerLoop(t *testing
 
     startedAt := time.Now()
     runner.sweepWonTicks(runtimeInstance, tickDedupMinute)
-    sweepTook := time.Since(startedAt)
+    endedDuringTheSweep := blocking.releases.Load()
 
     runner.inFlight.Wait()
     allTook := time.Since(startedAt)
 
-    if 100*time.Millisecond < sweepTook {
-        t.Fatalf("expected the sweep to hand its releases off the scheduler loop, it held the loop %s", sweepTook)
+    /* a release ends only at its one second call timeout, so one ended before the sweep returned means the sweep waited for it */
+    if 0 != endedDuringTheSweep {
+        t.Fatalf("expected the sweep to hand its releases off the scheduler loop, %d release(s) ended before it returned", endedDuringTheSweep)
     }
 
     if 4 != blocking.releases.Load() {
         t.Fatalf("expected every due tick released once, got %d", blocking.releases.Load())
     }
 
-    if 1200*time.Millisecond < allTook {
-        t.Fatalf("expected the releases to run concurrently, each bounded by the call timeout, got %s", allTook)
+    if 0 != blocking.enteredAfterARelease.Load() {
+        t.Fatalf("expected the releases to run concurrently, %d started only after another ended", blocking.enteredAfterARelease.Load())
+    }
+
+    if 5*time.Second < allTook {
+        t.Fatalf("expected the releases bounded by the call timeout, got %s", allTook)
     }
 }
 
