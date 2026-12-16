@@ -84,7 +84,7 @@ func (instance *ServerSentEventHub) Subscribe(topic string, bufferSize int) *Ser
             exception.NewError(
                 "server sent event subscriber buffer size may not be negative",
                 map[string]any{
-                    "topic":      topic,
+                    "topic":      internal.BoundDiagnosticText(topic),
                     "bufferSize": bufferSize,
                 },
                 nil,
@@ -300,7 +300,7 @@ func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentE
             logger,
             "server sent event subscriber buffer is full; events are being dropped",
             loggingcontract.Context{
-                "topic": subscriber.topic,
+                "topic": internal.BoundDiagnosticText(subscriber.topic),
             },
         )
     }
@@ -514,7 +514,7 @@ func (instance *ServerSentEventHub) replicate(topic string, event ServerSentEven
         "server sent event backplane publish failed",
         publishErr,
         exceptioncontract.Context{
-            "topic": topic,
+            "topic": internal.BoundDiagnosticText(topic),
         },
     )
 }

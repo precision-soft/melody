@@ -161,6 +161,8 @@ A wildcard named `*_locale` (single-segment or catch-all) binds it too. A route 
 
 A requirement declared on a parameter is validated against the value that is actually emitted, catch-all remainders included, so generation and matching agree.
 
+A refusal's context names the supplied parameters under `availableParameters` without their values, which may carry a secret such as a reset token, and the refused `value` is cut at 512 bytes.
+
 ## HTTP method semantics
 
 - [`HEAD`](../../http) requests are matched against explicit `HEAD` routes and also against `GET` routes. When a `GET` route handles a `HEAD` request, Melody keeps the same status code and headers as the `GET` handler while suppressing the response body during [`WriteToHttpResponseWriter`](../../http/response_writer.go).
@@ -358,6 +360,8 @@ answered them first. See [`FileServer.Serve`](../../http/static/file_server.go).
 The reason is that two parties read one request differently. A rule written on `/internal/` — a firewall entry, a reverse-proxy location, an [access-control matcher](SECURITY.md) — compares the raw path, and `//internal/secret.json` does not carry that prefix; the file server, folding the path before resolving it, would have found the file anyway. Refusing is what keeps the two views of the request in agreement. A redirect would not, because it teaches the client a spelling that reaches the file while sidestepping the rule. The comparison rebuilds the full path around the strip prefix rather than comparing only the remainder, so a doubled slash sitting exactly on the prefix boundary cannot be absorbed by the strip and pass unnoticed.
 
 The mount **root** is the one path the rule reads generously, and only in the sense that both of its canonical spellings answer with the configured index file: the strip prefix with a trailing slash and without it. Every folded spelling of the root — `//`, `/.` and `/./` — is declined exactly like a folded spelling of any other path, because the two views of the request have to agree there as well.
+
+The strip prefix claims a path only at a segment boundary: `/static` claims `/static` and `/static/app.js`, never `/staticfiles/app.js`, which falls through to the rest of the chain.
 
 ### Dot-prefixed paths
 

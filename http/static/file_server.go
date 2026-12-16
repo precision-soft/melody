@@ -177,7 +177,7 @@ func (instance *FileServer) Serve(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -198,7 +198,7 @@ func (instance *FileServer) Serve(
     }
 
     if "" != instance.config.stripPrefix {
-        if strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{
@@ -489,7 +489,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -510,7 +510,7 @@ func (instance *FileServer) serveForStreaming(
     }
 
     if "" != instance.config.stripPrefix {
-        if strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{

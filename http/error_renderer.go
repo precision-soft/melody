@@ -58,6 +58,9 @@ func renderErrorResponse(
         response.Headers().Set(HeaderRequestId, requestId)
     }
 
+    /* html, a negotiated body or the json default, each chosen on Accept */
+    addVary(response, "Accept")
+
     return response
 }
 

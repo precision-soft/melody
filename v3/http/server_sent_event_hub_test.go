@@ -10,6 +10,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v3/exception"
+    "github.com/precision-soft/melody/v3/internal"
     "github.com/precision-soft/melody/v3/internal/testhelper"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
 )
@@ -229,6 +230,7 @@ type hubRecordingLogger struct {
     mutex    sync.Mutex
     warnings []string
     errors   []string
+    contexts []loggingcontract.Context
 }
 
 func (instance *hubRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
@@ -243,6 +245,7 @@ func (instance *hubRecordingLogger) Warning(message string, context loggingcontr
     defer instance.mutex.Unlock()
 
     instance.warnings = append(instance.warnings, message)
+    instance.contexts = append(instance.contexts, context)
 }
 
 func (instance *hubRecordingLogger) Error(message string, context loggingcontract.Context) {
@@ -250,6 +253,7 @@ func (instance *hubRecordingLogger) Error(message string, context loggingcontrac
     defer instance.mutex.Unlock()
 
     instance.errors = append(instance.errors, message)
+    instance.contexts = append(instance.contexts, context)
 }
 
 func (instance *hubRecordingLogger) Emergency(message string, context loggingcontract.Context) {}
@@ -985,4 +989,59 @@ func TestServerSentEventHub_AClearWaitsOnTheBackplaneItRemovedAloneUnderNewPubli
         }
         cancel()
     }
+}
+
+func TestServerSentEventHub_ANegativeBufferRefusalBoundsTheTopic(t *testing.T) {
+    topic := strings.Repeat("t", 100000)
+
+    defer func() {
+        recoveredErr := exception.FromError(exception.PanicCause(recover()))
+        if nil == recoveredErr {
+            t.Fatal("expected the negative buffer size refused")
+        }
+
+        if recorded, _ := recoveredErr.Context()["topic"].(string); internal.BoundDiagnosticText(topic) != recorded {
+            t.Fatalf("expected the topic bounded, got %d bytes", len(recorded))
+        }
+    }()
+
+    NewServerSentEventHub().Subscribe(topic, -1)
+}
+
+func TestServerSentEventHub_ItsRecordsBoundTheTopic(t *testing.T) {
+    topic := strings.Repeat("t", 100000)
+
+    assertBounded := func(t *testing.T, logger *hubRecordingLogger) {
+        t.Helper()
+
+        logger.mutex.Lock()
+        defer logger.mutex.Unlock()
+
+        if 1 != len(logger.contexts) {
+            t.Fatalf("expected one record, got %d", len(logger.contexts))
+        }
+
+        if recorded, _ := logger.contexts[0]["topic"].(string); internal.BoundDiagnosticText(topic) != recorded {
+            t.Fatalf("expected the topic bounded, got %d bytes", len(recorded))
+        }
+    }
+
+    dropLogger := &hubRecordingLogger{}
+    dropHub := NewServerSentEventHub()
+    dropHub.SetLogger(dropLogger)
+    dropHub.Subscribe(topic, 1)
+
+    for index := 0; index < 3; index++ {
+        dropHub.DeliverLocal(topic, ServerSentEvent{Data: "payload"})
+    }
+
+    assertBounded(t, dropLogger)
+
+    publishLogger := &hubRecordingLogger{}
+    publishHub := NewServerSentEventHub()
+    publishHub.SetLogger(publishLogger)
+    publishHub.SetBackplane(&panickingBackplane{})
+    publishHub.Broadcast(topic, ServerSentEvent{Data: "payload"})
+
+    assertBounded(t, publishLogger)
 }

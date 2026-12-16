@@ -261,7 +261,7 @@ func (instance *FileServer) resolveAndOpen(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -284,7 +284,7 @@ func (instance *FileServer) resolveAndOpen(
     }
 
     if "" != instance.config.stripPrefix {
-        if true == strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{

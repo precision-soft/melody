@@ -10,6 +10,20 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Changed
+
+- `.documentation/package/HTTP.md`: the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values.
+
+### Fixed
+
+- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: the kernel's error responses, html, negotiated or the json default, and a controller result the serializer manager negotiated, its `406` and the default it fell back to included; before, a shared cache could serve an error or a `200` negotiated for one client to a client with another `Accept`.
+- http/static: a `StripPrefix` without a trailing slash claims a path only at a segment boundary, so `/static` no longer cuts `/staticfiles/app.js` to `files/app.js` and records a `static serve non canonical path` warning per request; such a path passes on with the debug `static serve strip prefix mismatch` record, as every path outside the mount does.
+
+### Security
+
+- http: the static server's `static serve method not eligible` record writes the method cut at 512 bytes, so a long request method cannot flood the journal.
+- http: a url generation refusal names the supplied parameters under `availableParameters` without their values and cuts the refused `value` at 512 bytes, where `route parameter missing` and `wildcard parameter missing` carried every parameter value, a reset token included, and the slash and requirement refusals an unbounded value.
+
 ## [v2.13.5] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
 
 ### Changed

@@ -2583,8 +2583,8 @@ func TestFileServer_ServeReader_AMountWithoutATrailingSlashDoesNotMatchALongerSe
         t.Fatalf("expected a longer segment not to be absorbed by the mount")
     }
 
-    if false == recordedContains(logger.warningMessages, "static serve non canonical path") {
-        t.Fatalf("expected the mismatch to be recorded as non canonical, got %v", logger.warningMessages)
+    if 0 != len(logger.warningMessages) || false == recordedContains(logger.debugMessages, "static serve strip prefix mismatch") {
+        t.Fatalf("expected the longer segment recorded as a strip prefix mismatch at debug, got %v and %v", logger.debugMessages, logger.warningMessages)
     }
 }
 
