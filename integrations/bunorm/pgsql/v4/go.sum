@@ -20,6 +20,10 @@ github.com/jinzhu/inflection v1.0.0/go.mod h1:h+uFLlag+Qp1Va5pdKtLDYj+kHp5pxUVkr
 github.com/joho/godotenv v1.5.1 h1:7eLL/+HRGLY0ldzfGMeQkb7vMd0as4CfYvUVzLqw0N0=
 github.com/joho/godotenv v1.5.1/go.mod h1:f4LDr5Voq0i2e/R5DDNOoa2zzDfwtkZa6DnEwAbqwq4=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
+github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0-rc.1 h1:JBmzBoCLBd3K1VkgGQLLMC4owdcPRU0z4CQJJjTK8QE=
+github.com/precision-soft/melody/integrations/bunorm/v4 v4.0.0-rc.1/go.mod h1:IhiYOWJ62idl5m2SqB4JdrZP6ATLb1Gag+Y0G24uD0c=
+github.com/precision-soft/melody/v4 v4.0.0-rc.1 h1:9iFP+9+2gYjyFFc0j2kqAIXUlaHyjBBJQAqb2v1Aj0g=
+github.com/precision-soft/melody/v4 v4.0.0-rc.1/go.mod h1:dUW6wNxRdEhNyAJyDaWq9QC9UZAYtdyvBRm8yO17abk=
 github.com/puzpuzpuz/xsync/v3 v3.5.1 h1:GJYJZwO6IdxN/IKbneznS6yPkVC+c3zyY/j19c++5Fg=
 github.com/puzpuzpuz/xsync/v3 v3.5.1/go.mod h1:VjzYrABPabuM4KyBh1Ftq6u8nhwY5tBPKP9jpmh0nnA=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=

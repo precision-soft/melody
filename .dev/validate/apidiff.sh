@@ -500,6 +500,7 @@ for INPUT_LINE in "$@"; do
             fi
             build_workspace_for /tmp/apidiff-old-workspace "${OLD_DIRECTORY}"
             OLD_GOWORK="/tmp/apidiff-old-workspace/go.work"
+            OLD_GOFLAGS="${GOFLAGS-}"
             ;;
         *)
             # a module fetched from the proxy is read in module mode whatever it carries: the root module's
@@ -513,12 +514,18 @@ for INPUT_LINE in "$@"; do
                 printf '%s\tERROR\tcould not fetch %s: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${DOWNLOAD}" | tr '\t\n' '  ' | tail -c 600)"
                 continue
             fi
+            # a published go.sum may lack the sums of a sibling tagged after it, so the copy fills them in
+            # under -mod=mod, the module cache itself never being written
+            rm -rf /tmp/apidiff-old-module
+            cp -R "${OLD_DIRECTORY}" /tmp/apidiff-old-module && chmod -R u+w /tmp/apidiff-old-module
+            OLD_DIRECTORY="/tmp/apidiff-old-module"
+            OLD_GOFLAGS="${GOFLAGS:+${GOFLAGS} }-mod=mod"
             ;;
     esac
 
     EXPORT_FILE="/tmp/apidiff-old.export"
     rm -f "${EXPORT_FILE}"
-    EXPORT_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" apidiff -m -w "${EXPORT_FILE}" "${OLD_MODULE_PATH}" 2>&1)"
+    EXPORT_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" GOFLAGS="${OLD_GOFLAGS}" apidiff -m -w "${EXPORT_FILE}" "${OLD_MODULE_PATH}" 2>&1)"
     if [ 0 -ne $? ] || [ ! -s "${EXPORT_FILE}" ]; then
         printf '%s\tERROR\tcould not read the old surface of %s in %s: %s\n' "${MODULE_PATH}" "${OLD_MODULE_PATH}" "${OLD_DIRECTORY}" "$(printf '%s' "${EXPORT_OUTPUT}" | grep -v '^Ignoring internal package' | tr '\t\n' '  ' | tail -c 600)"
         continue
@@ -587,7 +594,7 @@ for INPUT_LINE in "$@"; do
                 printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${NEW_MODULE_PATH}" "$(printf '%s' "${NEW_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
                 continue
             fi
-            OLD_SEAM_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
+            OLD_SEAM_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" GOFLAGS="${OLD_GOFLAGS}" "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
             if [ 0 -ne $? ]; then
                 printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${OLD_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
                 continue
