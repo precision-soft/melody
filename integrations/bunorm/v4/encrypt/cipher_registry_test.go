@@ -2,6 +2,7 @@ package encrypt
 
 import (
     "fmt"
+    "reflect"
     "strings"
     "testing"
 )
@@ -71,5 +72,16 @@ func TestStoreCipher_ASecondInstallReplacesTheFirst(t *testing.T) {
     resolved, resolveErr := cipherByName(defaultCipherName)
     if nil != resolveErr || second != resolved {
         t.Fatalf("expected the second cipher: %v %v", resolved, resolveErr)
+    }
+}
+
+func TestReplaceRegistries_AnswersTheGenerationItInstalled(t *testing.T) {
+    preserveRegistries(t)
+
+    first := replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+    second := replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+
+    if first+1 != second || false == installBuiltCipher(second, defaultCipherName, newFakeCipher()) || true == installBuiltCipher(first, defaultCipherName, newFakeCipher()) {
+        t.Fatalf("expected each replacement to answer its own generation, got %d then %d", first, second)
     }
 }

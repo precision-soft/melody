@@ -1020,3 +1020,213 @@ func TestModule_ALateFakeCipherRefusalWithdrawsTheCiphersItsRegisterServicesInst
         t.Fatalf("expected the recovered refusal to leave no cipher installed, got %T", installed)
     }
 }
+
+func newFactoryTestCipher() Cipher {
+    return NewCipher(NewStaticKeyProvider(KeyRing{CurrentKeyId: "v1", Keys: map[string][]byte{"v1": newKey(7)}}), CipherConfig{})
+}
+
+func resolveServiceCipher(t *testing.T, registrar moduleRegistrar) (Cipher, error) {
+    t.Helper()
+
+    return container.FromResolver[Cipher](t.Context(), registrar.Container, ServiceCipher)
+}
+
+func TestModule_RefusesACipherAndACipherFactoryBoth(t *testing.T) {
+    preserveRegistries(t)
+
+    refusalContext := recoverRefusalContext(t, func() {
+        NewModule(ModuleConfig{Cipher: newFakeCipher(), CipherFactory: func(containercontract.Runtime) (Cipher, error) { return newFakeCipher(), nil }}).RegisterServices(newModuleRegistrar())
+    })
+
+    if false == reflect.DeepEqual([]string{"ModuleConfig.Cipher", "ModuleConfig.CipherFactory"}, refusalContext["fields"]) {
+        t.Fatalf("expected the refusal to name both fields, got %v", refusalContext)
+    }
+}
+
+func TestModule_ACipherFactoryBuildsTheDefaultCipherWhenServiceCipherIsBuiltAndInstallsItThen(t *testing.T) {
+    preserveRegistries(t)
+    replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+
+    cipher := newFactoryTestCipher()
+    var handedRuntime containercontract.Runtime
+    calls := 0
+    registrar := newModuleRegistrar()
+
+    NewModule(ModuleConfig{CipherFactory: func(runtimeInstance containercontract.Runtime) (Cipher, error) {
+        calls++
+        handedRuntime = runtimeInstance
+
+        return cipher, nil
+    }}).RegisterServices(registrar)
+
+    if 0 != calls {
+        t.Fatalf("expected the factory not called at RegisterServices, called %d times", calls)
+    }
+
+    if _, notYetErr := cipherByName(defaultCipherName); nil == notYetErr {
+        t.Fatalf("expected no default cipher before the boot built it")
+    }
+
+    builtAtBoot := registrar.Container.(interface {
+        BuiltAtBootRegistrations() []containercontract.BuiltAtBootRegistration
+    }).BuiltAtBootRegistrations()
+    if 1 != len(builtAtBoot) || ServiceCipher != builtAtBoot[0].ServiceName || containercontract.BootFailureFailsBoot != builtAtBoot[0].BootFailure {
+        t.Fatalf("expected ServiceCipher built at boot and failing it, got %+v", builtAtBoot)
+    }
+
+    resolved, resolveErr := resolveServiceCipher(t, registrar)
+    if nil != resolveErr || cipher != resolved || 1 != calls || nil == handedRuntime {
+        t.Fatalf("expected the factory's cipher under ServiceCipher, built once under a runtime: %v %v calls %d runtime %v", resolved, resolveErr, calls, handedRuntime)
+    }
+
+    installed, installedErr := cipherByName(defaultCipherName)
+    if nil != installedErr || cipher != installed {
+        t.Fatalf("expected the factory's cipher installed as the default: %v %v", installed, installedErr)
+    }
+}
+
+func TestModule_ACipherFactoryFailureOrNoCipherFailsTheBuildNamingTheFieldAndInstallsNothing(t *testing.T) {
+    factoryErr := errors.New("key parameter unreadable")
+
+    for name, testCase := range map[string]struct {
+        factory  func(containercontract.Runtime) (Cipher, error)
+        message  string
+        causedBy error
+    }{
+        "an error":    {factory: func(containercontract.Runtime) (Cipher, error) { return nil, factoryErr }, message: "cipher factory failed", causedBy: factoryErr},
+        "no cipher":   {factory: func(containercontract.Runtime) (Cipher, error) { return nil, nil }, message: "returned no cipher"},
+        "a typed nil": {factory: func(containercontract.Runtime) (Cipher, error) { return (*aes256Cipher)(nil), nil }, message: "returned no cipher"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            preserveRegistries(t)
+            replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+            registrar := newModuleRegistrar()
+
+            NewModule(ModuleConfig{CipherFactory: testCase.factory}).RegisterServices(registrar)
+
+            _, resolveErr := resolveServiceCipher(t, registrar)
+            if nil == resolveErr || false == strings.Contains(resolveErr.Error()+causeChainText(resolveErr), testCase.message) || false == strings.Contains(causeChainText(resolveErr), "ModuleConfig.CipherFactory") {
+                t.Fatalf("expected %q naming the field, got %v", testCase.message, resolveErr)
+            }
+
+            if nil != testCase.causedBy && false == errors.Is(resolveErr, testCase.causedBy) {
+                t.Fatalf("expected the factory's error kept as the cause, got %v", resolveErr)
+            }
+
+            if installed, _ := cipherByName(defaultCipherName); nil != installed {
+                t.Fatalf("expected nothing installed, got %T", installed)
+            }
+        })
+    }
+}
+
+func TestModule_ACipherFactoryAnsweringTheFakeCipherFailsOutsideDevelopmentOnly(t *testing.T) {
+    for environment, refused := range map[string]bool{melodyconfig.EnvironmentProduction: true, melodyconfig.EnvironmentDevelopment: false} {
+        preserveRegistries(t)
+        replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+        registrar := configuredModuleRegistrar{moduleRegistrar: newModuleRegistrar(), environment: environment}
+
+        NewModule(ModuleConfig{CipherFactory: func(containercontract.Runtime) (Cipher, error) { return newFakeCipher(), nil }}).RegisterServices(registrar)
+
+        _, resolveErr := resolveServiceCipher(t, registrar.moduleRegistrar)
+        if refused != (nil != resolveErr && strings.Contains(resolveErr.Error()+causeChainText(resolveErr), "fake cipher")) {
+            t.Fatalf("%s: expected the fake refused %v, got %v", environment, refused, resolveErr)
+        }
+    }
+}
+
+func TestModule_ACipherFactorysSealBindingsAreCheckedAgainstTheCipherItBuilds(t *testing.T) {
+    preserveRegistries(t)
+    config := ModuleConfig{SealBindings: []SealBindingConfig{{Reference: defaultSecretBinding{}}}}
+
+    config.CipherFactory = func(containercontract.Runtime) (Cipher, error) { return wrappedCipher{Cipher: newFactoryTestCipher()}, nil }
+    refusedRegistrar := newModuleRegistrar()
+    NewModule(config).RegisterServices(refusedRegistrar)
+
+    if _, resolveErr := resolveServiceCipher(t, refusedRegistrar); nil == resolveErr || false == strings.Contains(resolveErr.Error()+causeChainText(resolveErr), "needs the package cipher") {
+        t.Fatalf("expected a wrapped cipher refused for a bound column at the build, got %v", resolveErr)
+    }
+
+    cipher := newFactoryTestCipher()
+    config.CipherFactory = func(containercontract.Runtime) (Cipher, error) { return cipher, nil }
+    admittedRegistrar := newModuleRegistrar()
+    NewModule(config).RegisterServices(admittedRegistrar)
+
+    if resolved, resolveErr := resolveServiceCipher(t, admittedRegistrar); nil != resolveErr || cipher != resolved {
+        t.Fatalf("expected the package cipher admitted for the bound column: %v %v", resolved, resolveErr)
+    }
+
+    if _, declared := sealBindingOf(reflect.TypeOf(defaultSecretBinding{})); false == declared {
+        t.Fatalf("expected the binding installed at RegisterServices")
+    }
+}
+
+func TestModule_ACipherFactoryInstallsNothingInTablesALaterRegistrationReplaced(t *testing.T) {
+    preserveRegistries(t)
+    registrar := newModuleRegistrar()
+
+    NewModule(ModuleConfig{CipherFactory: func(containercontract.Runtime) (Cipher, error) { return newFactoryTestCipher(), nil }}).RegisterServices(registrar)
+
+    later := newFakeCipher()
+    NewModule(ModuleConfig{Cipher: later}).RegisterServices(newModuleRegistrar())
+
+    if _, resolveErr := resolveServiceCipher(t, registrar); nil == resolveErr || false == strings.Contains(resolveErr.Error()+causeChainText(resolveErr), "replaced by a later registration") {
+        t.Fatalf("expected the build refused once the tables were replaced, got %v", resolveErr)
+    }
+
+    if installed, _ := cipherByName(defaultCipherName); later != installed {
+        t.Fatalf("expected the later registration's cipher kept, got %T", installed)
+    }
+}
+
+func TestModule_TheCommandOfACipherFactoryRunsUnderTheCipherItsBootBuiltEvenOnceALaterRegistrationOwnsTheDefault(t *testing.T) {
+    preserveRegistries(t)
+    replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+
+    for name, databaseConfig := range map[string]ModuleConfig{
+        "a database":         {Database: newMysqlDatabase()},
+        "a database factory": {DatabaseFactory: func(containercontract.Runtime) (*bun.DB, error) { return newMysqlDatabase(), nil }},
+    } {
+        cipher := newFactoryTestCipher()
+        config := databaseConfig
+        config.CipherFactory = func(containercontract.Runtime) (Cipher, error) { return cipher, nil }
+        module := NewModule(config)
+        registrar := newModuleRegistrar()
+        module.RegisterServices(registrar)
+
+        command := module.cliCommands(newFakeKernel())[0].(*EncryptDatabaseCommand)
+
+        if _, earlyErr := command.resolveMigrator(testRuntimeUnder(t.Context())); nil == earlyErr {
+            t.Fatalf("%s: expected the command refused before the boot built the cipher", name)
+        }
+
+        if _, resolveErr := resolveServiceCipher(t, registrar); nil != resolveErr {
+            t.Fatalf("%s: unexpected build error: %v", name, resolveErr)
+        }
+
+        NewModule(ModuleConfig{Cipher: newFactoryTestCipher()}).RegisterServices(newModuleRegistrar())
+
+        migrator, migratorErr := command.resolveMigrator(testRuntimeUnder(t.Context()))
+        if nil != migratorErr || cipher != migrator.cipher {
+            t.Fatalf("%s: expected the migrator under the boot's cipher: %v %v", name, migrator, migratorErr)
+        }
+    }
+}
+
+func causeChainText(err error) string {
+    text := ""
+    for current := err; nil != current; current = errors.Unwrap(current) {
+        text += " " + current.Error()
+        if refusal, isRefusal := current.(*exception.Error); true == isRefusal {
+            for key, value := range refusal.Context() {
+                text += " " + key + "=" + contextValueText(value)
+            }
+        }
+    }
+
+    return text
+}
+
+func contextValueText(value any) string {
+    return fmt.Sprint(value)
+}

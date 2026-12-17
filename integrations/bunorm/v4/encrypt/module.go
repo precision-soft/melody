@@ -3,6 +3,7 @@ package encrypt
 import (
     "reflect"
     "regexp"
+    "sync"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
@@ -19,6 +20,9 @@ const ServiceCipher = "service.encrypt.cipher"
 /* ModuleConfig wires the encrypt module; see the README. */
 type ModuleConfig struct {
     Cipher Cipher
+
+    /* CipherFactory builds the default cipher inside Boot, under the boot runtime, once the configuration is resolved, for a key a parameter holds; exactly one of Cipher and CipherFactory. Its failure, or a cipher refused, fails the boot naming ServiceCipher, and until it runs the default cipher is not installed. */
+    CipherFactory func(runtimeInstance containercontract.Runtime) (Cipher, error)
 
     Database *bun.DB
 
@@ -59,8 +63,12 @@ func NewModule(config ModuleConfig) *Module {
 const ModuleName = "bunorm.encrypt"
 
 type Module struct {
-    config    ModuleConfig
-    installed bool
+    config             ModuleConfig
+    installed          bool
+    registryGeneration uint64
+    /* the command reads the cipher this module's boot built, never the process-wide default a later registration may own */
+    builtCipherMutex sync.Mutex
+    builtCipher      Cipher
 }
 
 func (instance *Module) Name() string {
@@ -88,6 +96,23 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         )
     }
 
+    if nil != instance.config.CipherFactory {
+        environment := registrar.Environment()
+        registrar.RegisterService(
+            ServiceCipher,
+            func(resolver containercontract.Resolver) (Cipher, error) {
+                return instance.installFactoryCipher(resolver.Runtime(), environment)
+            },
+            containercontract.RegisterOptions{BuiltAtBoot: true, BootFailure: containercontract.BootFailureFailsBoot},
+        )
+    }
+
+    ciphers, bindings := instance.registries()
+    instance.registryGeneration = replaceRegistries(ciphers, bindings)
+    instance.installed = true
+}
+
+func (instance *Module) registries() (map[string]Cipher, map[reflect.Type]sealBinding) {
     ciphers := make(map[string]Cipher, len(instance.config.Contexts)+1)
     for _, contextConfig := range instance.config.Contexts {
         ciphers[contextConfig.Name] = contextConfig.Cipher
@@ -103,8 +128,67 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
         bindings[marker] = sealBinding{label: reflect.Zero(marker).Interface().(SealBindingReference).SealBinding(), refuseUnbound: false == bindingConfig.UnboundAdmitted}
     }
 
-    replaceRegistries(ciphers, bindings)
-    instance.installed = true
+    return ciphers, bindings
+}
+
+func (instance *Module) installFactoryCipher(runtimeInstance containercontract.Runtime, environment string) (Cipher, error) {
+    cipher, factoryErr := instance.config.CipherFactory(runtimeInstance)
+    if nil != factoryErr {
+        return nil, exception.NewError("encrypt module cipher factory failed", map[string]any{"field": "ModuleConfig.CipherFactory"}, factoryErr)
+    }
+
+    if true == exception.IsNil(cipher) {
+        return nil, exception.NewError("encrypt module cipher factory returned no cipher", map[string]any{"field": "ModuleConfig.CipherFactory"}, nil)
+    }
+
+    if _, chainErr := unwrapCipherChain(cipher); nil != chainErr {
+        refusal := exception.FromError(chainErr)
+        refusal.SetContextValue("field", "ModuleConfig.CipherFactory")
+
+        return nil, refusal
+    }
+
+    if melodyconfig.EnvironmentDevelopment != environment && true == isFakeCipher(cipher) {
+        return nil, exception.NewError(
+            fakeCipherOutsideDevelopmentMessage,
+            map[string]any{"field": "ModuleConfig.CipherFactory", "cipher": fakeCipherConstructorName, "environment": environment, "admitted": melodyconfig.EnvironmentDevelopment},
+            nil,
+        )
+    }
+
+    ciphersByName := instance.configuredCiphersByName()
+    ciphersByName[defaultCipherName] = cipher
+    if refusal := instance.sealBindingRefusal(ciphersByName, false); nil != refusal {
+        return nil, refusal
+    }
+
+    if false == installBuiltCipher(instance.registryGeneration, defaultCipherName, cipher) {
+        return nil, exception.NewError("encrypt module cipher tables were replaced by a later registration before the boot built the default cipher", map[string]any{"field": "ModuleConfig.CipherFactory"}, nil)
+    }
+
+    instance.builtCipherMutex.Lock()
+    instance.builtCipher = cipher
+    instance.builtCipherMutex.Unlock()
+
+    return cipher, nil
+}
+
+/* the unsuffixed command runs under Cipher, or under the one this module's CipherFactory built at boot, read when the command first runs */
+func (instance *Module) defaultCommandCipher() commandCipher {
+    if nil != instance.config.Cipher {
+        return commandCipher{cipher: instance.config.Cipher}
+    }
+
+    return commandCipher{resolve: func() (Cipher, error) {
+        instance.builtCipherMutex.Lock()
+        defer instance.builtCipherMutex.Unlock()
+
+        if nil == instance.builtCipher {
+            return nil, exception.NewError("encrypt command runs before the boot built the default cipher", map[string]any{"field": "ModuleConfig.CipherFactory", "service": ServiceCipher}, nil)
+        }
+
+        return instance.builtCipher, nil
+    }}
 }
 
 /* RegisterCliCommands registers the module's commands, refusing a fake cipher outside the development environment; see the README. */
@@ -126,7 +210,7 @@ func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clic
             instance.buildCommand(
                 instance.config.Database,
                 instance.config.DatabaseFactory,
-                instance.config.Cipher,
+                instance.defaultCommandCipher(),
                 "",
                 "",
                 instance.sealBindingsOf(defaultCipherName),
@@ -144,7 +228,7 @@ func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clic
             instance.buildCommand(
                 contextConfig.Database,
                 contextConfig.DatabaseFactory,
-                contextConfig.Cipher,
+                commandCipher{cipher: contextConfig.Cipher},
                 contextConfig.Name,
                 EncryptDatabaseCommandName+":"+contextConfig.Name,
                 instance.sealBindingsOf(contextConfig.Name),
@@ -224,7 +308,15 @@ func isNilKernel(kernelInstance kernelcontract.Kernel) bool {
 func (instance *Module) validateConfig() {
     config := instance.config
 
-    if (nil != config.Database || nil != config.DatabaseFactory) && nil == config.Cipher {
+    if nil != config.Cipher && nil != config.CipherFactory {
+        exception.Panic(exception.NewError(
+            "encrypt module received both a cipher and a cipher factory - set exactly one",
+            map[string]any{"fields": []string{"ModuleConfig.Cipher", "ModuleConfig.CipherFactory"}},
+            nil,
+        ))
+    }
+
+    if (nil != config.Database || nil != config.DatabaseFactory) && nil == config.Cipher && nil == config.CipherFactory {
         exception.Panic(exception.NewError(
             "encrypt module database needs a cipher",
             map[string]any{"field": "ModuleConfig.Cipher"},
@@ -232,10 +324,10 @@ func (instance *Module) validateConfig() {
         ))
     }
 
-    if nil == config.Cipher && 0 == len(config.Contexts) {
+    if nil == config.Cipher && nil == config.CipherFactory && 0 == len(config.Contexts) {
         exception.Panic(exception.NewError(
             "encrypt module needs a cipher or at least one context",
-            map[string]any{"fields": []string{"ModuleConfig.Cipher", "ModuleConfig.Contexts"}},
+            map[string]any{"fields": []string{"ModuleConfig.Cipher", "ModuleConfig.CipherFactory", "ModuleConfig.Contexts"}},
             nil,
         ))
     }
@@ -311,6 +403,12 @@ func (instance *Module) validateConfig() {
 }
 
 func (instance *Module) validateSealBindings() {
+    if refusal := instance.sealBindingRefusal(instance.configuredCiphersByName(), nil != instance.config.CipherFactory); nil != refusal {
+        exception.Panic(refusal)
+    }
+}
+
+func (instance *Module) configuredCiphersByName() map[string]Cipher {
     config := instance.config
 
     ciphersByName := make(map[string]Cipher, len(config.Contexts)+1)
@@ -322,65 +420,79 @@ func (instance *Module) validateSealBindings() {
         ciphersByName[defaultCipherName] = config.Cipher
     }
 
+    return ciphersByName
+}
+
+/* defaultPending defers a default binding's cipher checks to the boot, where CipherFactory answers the cipher they need */
+func (instance *Module) sealBindingRefusal(ciphersByName map[string]Cipher, defaultPending bool) *exception.Error {
+    config := instance.config
+
     seenMarkers := make(map[reflect.Type]bool, len(config.SealBindings))
     seenLabels := make(map[sealBindingLabelKey]bool, len(config.SealBindings))
 
     for position, bindingConfig := range config.SealBindings {
-        refuse := func(message string, extra map[string]any) {
+        refuse := func(message string, extra map[string]any) *exception.Error {
             refusalContext := map[string]any{"field": "ModuleConfig.SealBindings", "index": position}
             for key, value := range extra {
                 refusalContext[key] = value
             }
 
-            exception.Panic(exception.NewError(message, refusalContext, nil))
+            return exception.NewError(message, refusalContext, nil)
         }
 
         if nil == bindingConfig.Reference {
-            refuse("encrypt module seal binding has no Reference", nil)
+            return refuse("encrypt module seal binding has no Reference", nil)
         }
 
         marker := reflect.TypeOf(bindingConfig.Reference)
         if reflect.Pointer == marker.Kind() {
-            refuse("encrypt module seal binding Reference is a pointer; a marker must be a zero-size value type", map[string]any{"cipherReference": marker.String()})
+            return refuse("encrypt module seal binding Reference is a pointer; a marker must be a zero-size value type", map[string]any{"cipherReference": marker.String()})
         }
 
         if defect := markerShapeDefect(marker); "" != defect {
-            refuse(defect, map[string]any{"cipherReference": marker.String()})
+            return refuse(defect, map[string]any{"cipherReference": marker.String()})
         }
 
         label := bindingConfig.Reference.SealBinding()
         if false == sealBindingLabelPattern.MatchString(label) {
-            refuse("encrypt module seal binding label must match "+sealBindingLabelPattern.String(), map[string]any{"cipherReference": marker.String(), "sealBinding": label})
+            return refuse("encrypt module seal binding label must match "+sealBindingLabelPattern.String(), map[string]any{"cipherReference": marker.String(), "sealBinding": label})
         }
 
         name := bindingConfig.Reference.CipherName()
         if _, selectsDefault := bindingConfig.Reference.(defaultCipherSelector); defaultCipherName == name && false == selectsDefault {
-            refuse("encrypt module seal binding names the empty compartment without embedding DefaultCipherReference", map[string]any{"cipherReference": marker.String()})
+            return refuse("encrypt module seal binding names the empty compartment without embedding DefaultCipherReference", map[string]any{"cipherReference": marker.String()})
         }
 
         cipherInstance, installed := ciphersByName[name]
-        if false == installed {
-            refuse("encrypt module seal binding names a cipher the module does not install", map[string]any{"cipherReference": marker.String(), "cipherName": name})
+        pending := false == installed && true == defaultPending && defaultCipherName == name
+        if false == installed && false == pending {
+            return refuse("encrypt module seal binding names a cipher the module does not install", map[string]any{"cipherReference": marker.String(), "cipherName": name})
         }
 
         if true == seenMarkers[marker] {
-            refuse("encrypt module seal binding declares a marker twice", map[string]any{"cipherReference": marker.String()})
+            return refuse("encrypt module seal binding declares a marker twice", map[string]any{"cipherReference": marker.String()})
         }
 
         seenMarkers[marker] = true
 
+        if true == pending {
+            continue
+        }
+
         if _, carriesBinding := cipherInstance.(bindingSealer); false == carriesBinding {
-            refuse("encrypt module seal binding needs the package cipher; a cipher implemented outside the package, a wrapper included, cannot bind a seal", map[string]any{"cipherReference": marker.String(), "cipherName": name})
+            return refuse("encrypt module seal binding needs the package cipher; a cipher implemented outside the package, a wrapper included, cannot bind a seal", map[string]any{"cipherReference": marker.String(), "cipherName": name})
         }
 
         /* two markers of one label over one cipher would open each other's seals */
         labelKey := sealBindingLabelKey{cipher: cipherInstance, label: label}
         if true == seenLabels[labelKey] {
-            refuse("encrypt module seal binding declares a label twice under one cipher", map[string]any{"cipherReference": marker.String(), "sealBinding": label, "cipherName": name})
+            return refuse("encrypt module seal binding declares a label twice under one cipher", map[string]any{"cipherReference": marker.String(), "sealBinding": label, "cipherName": name})
         }
 
         seenLabels[labelKey] = true
     }
+
+    return nil
 }
 
 type sealBindingLabelKey struct {
@@ -395,13 +507,13 @@ func refuseForeignDialect(database *bun.DB, refusalContext map[string]any) {
 func (instance *Module) buildCommand(
     database *bun.DB,
     factory func(runtimeInstance containercontract.Runtime) (*bun.DB, error),
-    cipher Cipher,
+    cipher commandCipher,
     contextName string,
     commandName string,
     sealBindings []SealBindingConfig,
 ) clicontract.Command {
     if nil == factory {
-        return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
+        return newEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{Database: database, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
     }
 
     databaseResolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) {
@@ -429,7 +541,7 @@ func (instance *Module) buildCommand(
         return resolved, nil
     }
 
-    return NewEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseFactory: databaseResolver, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
+    return newEncryptDatabaseCommand(cipher, EncryptDatabaseCommandConfig{DatabaseFactory: databaseResolver, CommandName: commandName, SealBindings: sealBindings, PgdriverWarningSilenced: instance.config.PgdriverWarningSilenced})
 }
 
 func (instance *Module) sealBindingsOf(cipherName string) []SealBindingConfig {

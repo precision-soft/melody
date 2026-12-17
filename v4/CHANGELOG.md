@@ -69,7 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### bunorm
 
-- `UPGRADE.md`: the encrypt section says that a key read from a configuration parameter, which exists only once the application boots, is read by a `KeyProvider` of the application's own at its first call under `encrypt.NewCipher`, with a boot-time read so a missing key still stops the boot, and never by a cipher of its own built at its first use, which is refused a marker-shaped value and a bound column.
+- `UPGRADE.md`: the encrypt section says that a key read from a configuration parameter, which exists only once the application boots, is read through the encrypt module's `CipherFactory`, called inside `Boot`, a `KeyProvider` of the application's own under `encrypt.NewCipher` staying a valid form, and never by a cipher of its own built at its first use, which is refused a marker-shaped value and a bound column.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

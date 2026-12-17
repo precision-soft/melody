@@ -82,7 +82,7 @@ var cipherRegistryMutex sync.RWMutex
 var cipherRegistry = map[string]Cipher{}
 
 /* replaceRegistries installs one registration's whole state: the cipher table and the binding table are replaced, never merged, so a later application in the process keeps no cipher name and no marker of an earlier one; validateConfig has refused a nil cipher before */
-func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]sealBinding) {
+func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]sealBinding) uint64 {
     cipherRegistryMutex.Lock()
     defer cipherRegistryMutex.Unlock()
 
@@ -91,7 +91,34 @@ func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]seal
 
     cipherRegistry = ciphers
     sealBindingRegistry = bindings
+    registryGeneration++
+
+    return registryGeneration
 }
+
+/* a cipher built at boot lands only in the tables of the registration that asked for it, read under the same lock that replaced them */
+var registryGeneration uint64
+
+/* installBuiltCipher adds one cipher to the table of the given generation through a copy, so a reader holding the current table is undisturbed; a table another registration installed since answers false and gets nothing */
+func installBuiltCipher(generation uint64, name string, cipherInstance Cipher) bool {
+    cipherRegistryMutex.Lock()
+    defer cipherRegistryMutex.Unlock()
+
+    if generation != registryGeneration {
+        return false
+    }
+
+    ciphers := make(map[string]Cipher, len(cipherRegistry)+1)
+    for existingName, existingCipher := range cipherRegistry {
+        ciphers[existingName] = existingCipher
+    }
+
+    ciphers[name] = cipherInstance
+    cipherRegistry = ciphers
+
+    return true
+}
+
 
 func cipherByName(name string) (Cipher, error) {
     cipherRegistryMutex.RLock()

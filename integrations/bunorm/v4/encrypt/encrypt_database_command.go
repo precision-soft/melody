@@ -58,6 +58,15 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
 
     refuseMalformedCipherChain(cipher, map[string]any{"argument": "cipher"})
 
+    return newEncryptDatabaseCommand(commandCipher{cipher: cipher}, config)
+}
+
+type commandCipher struct {
+    cipher  Cipher
+    resolve func() (Cipher, error)
+}
+
+func newEncryptDatabaseCommand(cipher commandCipher, config EncryptDatabaseCommandConfig) *EncryptDatabaseCommand {
     if (nil == config.Database) == (nil == config.DatabaseFactory) {
         exception.Panic(
             exception.NewError(
@@ -91,6 +100,7 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
     }
 
     command := &EncryptDatabaseCommand{
+        database:                config.Database,
         databaseResolver:        config.DatabaseFactory,
         cipher:                  cipher,
         commandName:             config.CommandName,
@@ -98,8 +108,8 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
         pgdriverWarningSilenced: config.PgdriverWarningSilenced,
     }
 
-    if nil != config.Database {
-        command.migrator = NewMigrator(config.Database, cipher)
+    if nil != config.Database && nil != cipher.cipher {
+        command.migrator = NewMigrator(config.Database, cipher.cipher)
     }
 
     return command
@@ -107,8 +117,9 @@ func NewEncryptDatabaseCommand(cipher Cipher, config EncryptDatabaseCommandConfi
 
 type EncryptDatabaseCommand struct {
     migrator                *Migrator
+    database                *bun.DB
     databaseResolver        func(runtimeInstance containercontract.Runtime) (*bun.DB, error)
-    cipher                  Cipher
+    cipher                  commandCipher
     commandName             string
     sealBindingsByLabel     map[string]SealBindingConfig
     pgdriverWarningSilenced bool
@@ -121,6 +132,22 @@ func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containe
     defer instance.resolveMutex.Unlock()
 
     if nil != instance.migrator {
+        return instance.migrator, nil
+    }
+
+    cipherInstance := instance.cipher.cipher
+    if nil == cipherInstance {
+        resolvedCipher, cipherErr := instance.cipher.resolve()
+        if nil != cipherErr {
+            return nil, cipherErr
+        }
+
+        cipherInstance = resolvedCipher
+    }
+
+    if nil != instance.database {
+        instance.migrator = NewMigrator(instance.database, cipherInstance)
+
         return instance.migrator, nil
     }
 
@@ -137,7 +164,7 @@ func (instance *EncryptDatabaseCommand) resolveMigrator(runtimeInstance containe
         )
     }
 
-    instance.migrator = NewMigrator(database, instance.cipher)
+    instance.migrator = NewMigrator(database, cipherInstance)
 
     return instance.migrator, nil
 }

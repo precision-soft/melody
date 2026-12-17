@@ -274,10 +274,31 @@ This implements [`ServiceModule`](../../../../v4/application/contract/service_mo
 no unsuffixed `melody:encrypt:database` command.
 `EncryptDatabaseCommandConfig.DatabaseFactory` runs at the first command run whose flags are accepted, under the run's runtime, and is memoized on success; a failure or a nil database is answered from the run and resolved again on the next one. Both database fields or neither are refused, naming the two; `CommandName` is `melody:encrypt:database` when left out.
 
+### A key from the configuration: `CipherFactory`
+
+The module is built before the application boots, and an application's parameters exist only once it boots. A key a parameter holds is read through `ModuleConfig.CipherFactory`, in place of `Cipher`:
+
+```go
+app.RegisterModule(encrypt.NewModule(encrypt.ModuleConfig{
+    CipherFactory: func(runtimeInstance containercontract.Runtime) (encrypt.Cipher, error) {
+        keys, keysErr := keyRingFrom(config.ConfigMustFromRuntime(runtimeInstance)) // the application's own reading of its parameters
+        if nil != keysErr {
+            return nil, keysErr
+        }
+
+        return encrypt.NewCipher(encrypt.NewStaticKeyProvider(keys), encrypt.CipherConfig{}), nil
+    },
+    DatabaseFactory: databaseFactory,
+}))
+```
+
+The module registers `encrypt.ServiceCipher` built at boot, its failure failing the boot: inside `Boot`, after the configuration is resolved, it calls the factory once under the boot runtime, checks the cipher it answers as `Cipher` is checked at registration (no cipher, a typed nil, a malformed `Unwrap` chain, the fake outside development, a bound column under a cipher that cannot bind a seal), and only then installs it as the default cipher. A refusal names `ModuleConfig.CipherFactory` and installs nothing. Until the boot built it, the columns of the default cipher answer that no cipher is installed, and the unsuffixed command runs, after `Boot`, under the cipher its own module built, never under a default a later registration in the process installed. A `KeyProvider` of the application's own, reading the parameter at its first call under `encrypt.NewCipher`, stays a valid form; a `Cipher` of its own built at its first use does not, since it is refused a marker-shaped value and a bound column as any cipher outside the package is.
+
 A config the module cannot wire **panics** at registration, naming the field ([`module.go`](./module.go)), and nothing is installed:
 
-- no `Cipher` and no `Contexts` — `encrypt module needs a cipher or at least one context`;
-- a `Database` (or `DatabaseFactory`) with no `Cipher` — `encrypt module database needs a cipher`, judged first;
+- both `Cipher` and `CipherFactory` set — `encrypt module received both a cipher and a cipher factory - set exactly one`, judged first;
+- no `Cipher`, no `CipherFactory` and no `Contexts` — `encrypt module needs a cipher or at least one context`;
+- a `Database` (or `DatabaseFactory`) with neither `Cipher` nor `CipherFactory` — `encrypt module database needs a cipher`;
 - both `Database` and `DatabaseFactory` set — `encrypt module received both a database and a database factory - set exactly one`;
 - a prebuilt `Database`, the module's or a context's, of neither the MySQL nor the PostgreSQL dialect — `encrypt module database requires a mysql or pgsql dialect`; a factory's database is judged at the first command run;
 - a context with an empty or repeated `Name`, a `Name` that is not a lower-case ASCII letter followed by lower-case ASCII letters, digits, `_` or `-` (the grammar of the migrate contexts, since it ends the command name `melody:encrypt:database:<Name>`), with no `Cipher`, or with both a `Database` and a `DatabaseFactory`, each naming the context's index.

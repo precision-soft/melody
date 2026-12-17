@@ -746,8 +746,8 @@ func TestModule_HandsThePgdriverWarningDoorToEveryCommand(t *testing.T) {
         resolver := func(runtimeInstance containercontract.Runtime) (*bun.DB, error) { return database, nil }
 
         for _, command := range []clicontract.Command{
-            module.buildCommand(database, nil, newFakeCipher(), "", "melody:encrypt:database", nil),
-            module.buildCommand(nil, resolver, newFakeCipher(), "archive", "melody:encrypt:database:archive", nil),
+            module.buildCommand(database, nil, commandCipher{cipher: newFakeCipher()}, "", "melody:encrypt:database", nil),
+            module.buildCommand(nil, resolver, commandCipher{cipher: newFakeCipher()}, "archive", "melody:encrypt:database:archive", nil),
         } {
             if silenced != command.(*EncryptDatabaseCommand).pgdriverWarningSilenced {
                 t.Fatalf("expected the command's pgdriver warning silenced %v", silenced)

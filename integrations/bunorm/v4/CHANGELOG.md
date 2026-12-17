@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `encrypt/module.go`: freeze exception, rc.2: `ModuleConfig.CipherFactory`, exactly one with `Cipher`, builds the default cipher inside `Boot` under the boot runtime, once the configuration is resolved, through `ServiceCipher` built at boot, a failure failing the boot; the cipher it answers is checked as `Cipher` is at registration, the fake outside development and the seal bindings of the default compartment included, before it is installed, and the unsuffixed command runs under the cipher its own module built, never under a default a later registration in the process installed. The module is built before the application boots, so a key a configuration parameter holds had no door but a `KeyProvider` of the application's own; the field is new and changes nothing for a module configured with `Cipher`.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.
