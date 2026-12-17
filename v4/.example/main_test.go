@@ -343,3 +343,71 @@ func TestApplicationHttpHandler_ServesTheHealthRouteUnderAnotherServer(t *testin
         t.Fatalf("unexpected close error: %v", closeErr)
     }
 }
+
+/* the session cookie follows the forwarded scheme only from a proxy the kernel believes: the example's own list believes the loopback peer, and MELODY_HTTP_TRUSTED_PROXIES, set by a deployment, replaces it */
+func TestApplicationHttpHandler_TheTrustedProxiesKeyReplacesTheExamplesForwardedList(t *testing.T) {
+    for name, expectation := range map[string]struct {
+        trustedProxies string
+        secure         bool
+    }{
+        "the example's list":           {trustedProxies: "", secure: true},
+        "a deployment's list":          {trustedProxies: "203.0.113.0/24", secure: false},
+        "a deployment's loopback list": {trustedProxies: "127.0.0.0/8,::1/128", secure: true},
+    } {
+        t.Run(name, func(t *testing.T) {
+            originalArguments := os.Args
+            os.Args = []string{originalArguments[0]}
+            defer func() { os.Args = originalArguments }()
+
+            applicationInstance := application.NewApplication(
+                context.Background(),
+                application.ApplicationConfig{
+                    Version: applicationVersion,
+                    EnvironmentFiles: environmentFilesWith(t, map[string]string{
+                        "AMQP_DSN":                    closedLoopbackAmqpDsn,
+                        "REDIS_ADDRESS":               "",
+                        "APP_SESSION_STORAGE":         "memory",
+                        "OTEL_EXPORTER_OTLP_ENDPOINT": "",
+                        "MELODY_HTTP_TRUSTED_PROXIES": expectation.trustedProxies,
+                    }),
+                    PublicFiles:        embeddedPublicFiles,
+                    EnvironmentKeys:    config.EnvironmentKeys(),
+                    ParameterOverrides: config.ParameterOverrides(),
+                    SecurityHeaders:    config.SecurityHeaders(),
+                    HttpKernel:         config.HttpKernelConfig(),
+                },
+            )
+
+            config.Configure(context.Background(), applicationInstance, applicationVersion)
+
+            handler, handlerErr := applicationInstance.HttpHandler()
+            if nil != handlerErr {
+                t.Fatalf("unexpected http handler error: %v", handlerErr)
+            }
+
+            server := httptest.NewServer(handler)
+            defer server.Close()
+
+            request, _ := nethttp.NewRequest(nethttp.MethodGet, server.URL+"/csrf/token/", nil)
+            request.Header.Set("X-Forwarded-Proto", "https")
+            response, requestErr := nethttp.DefaultClient.Do(request)
+            if nil != requestErr {
+                t.Fatalf("unexpected request error: %v", requestErr)
+            }
+            _ = response.Body.Close()
+
+            cookies := strings.Join(response.Header.Values("Set-Cookie"), "; ")
+            if "" == cookies || expectation.secure != strings.Contains(cookies, "Secure") {
+                t.Fatalf("expected a session cookie Secure %v behind the list %q, got %d %q", expectation.secure, expectation.trustedProxies, response.StatusCode, cookies)
+            }
+
+            closeContext, cancelClose := context.WithTimeout(context.Background(), 10*time.Second)
+            defer cancelClose()
+
+            _ = applicationInstance.BeginHttpShutdown(closeContext)
+            if closeErr := applicationInstance.CloseWithContext(closeContext); nil != closeErr {
+                t.Fatalf("unexpected close error: %v", closeErr)
+            }
+        })
+    }
+}

@@ -9,6 +9,7 @@ import (
     "time"
 
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyencrypttest "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt/encrypttest"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -119,9 +120,7 @@ func TestEnrollment_SecretAndRecoveryCodesAreBoundToTheirColumns(t *testing.T) {
         CurrentKeyId: "two-factor-store-test",
         Keys:         map[string][]byte{"two-factor-store-test": []byte("two-factor-store-test-key-32byte")},
     }), melodyencrypt.CipherConfig{})
-    melodyencrypt.NewModule(melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: SealBindings()}).RegisterServices(
-        moduleRegistrar{Container: melodycontainer.NewContainer(melodycontainer.ContainerConfig{})},
-    )
+    melodyencrypttest.Install(t, melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: SealBindings()})
 
     sealedSecret, secretErr := melodyencrypt.EncryptedStringFor[SecretColumn]("zz-secret").Value()
     if nil != secretErr {

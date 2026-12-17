@@ -8,7 +8,6 @@ import (
     amqp "github.com/precision-soft/melody/integrations/amqp/v4"
     melodyawss3 "github.com/precision-soft/melody/integrations/aws/s3/v4"
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
-    melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
     melodyopentelemetry "github.com/precision-soft/melody/integrations/opentelemetry/v4"
     melodyrueidis "github.com/precision-soft/melody/integrations/rueidis/v4"
     handlerevent "github.com/precision-soft/melody/v4/.example/handler/event"
@@ -88,7 +87,6 @@ type Module struct {
 
     catalogLocation string
     archiveLocation string
-    cipher          melodyencrypt.Cipher
 }
 
 func NewExampleModule(ctx context.Context, configuration melodyconfigcontract.Configuration) *Module {
@@ -99,7 +97,6 @@ func NewExampleModule(ctx context.Context, configuration melodyconfigcontract.Co
     }
     moduleInstance.buildTrustedProxyResolver()
     moduleInstance.buildObservability()
-    moduleInstance.buildEncrypt()
     moduleInstance.buildRedis()
     moduleInstance.buildStorage()
     moduleInstance.buildDatabase()

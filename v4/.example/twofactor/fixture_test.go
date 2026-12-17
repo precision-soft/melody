@@ -10,8 +10,6 @@ import (
 
     mysqldriver "github.com/go-sql-driver/mysql"
 
-    melodyconfig "github.com/precision-soft/melody/v4/config"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect"
     "github.com/uptrace/bun/dialect/feature"
@@ -70,18 +68,6 @@ func newRenderingDatabase() *bun.DB {
 }
 
 var _ schema.Dialect = (*renderingDialect)(nil)
-
-type moduleRegistrar struct {
-    melodycontainercontract.Container
-}
-
-func (instance moduleRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance moduleRegistrar) RegisterService(serviceName string, provider any, options melodycontainercontract.RegisterOptions) {
-    instance.MustRegister(serviceName, provider, options)
-}
 
 type deadlockOnceConnector struct {
     mutex      sync.Mutex

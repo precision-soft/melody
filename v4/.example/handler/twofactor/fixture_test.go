@@ -16,9 +16,9 @@ import (
     "time"
 
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyencrypttest "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt/encrypttest"
     store2fa "github.com/precision-soft/melody/v4/.example/twofactor"
     "github.com/precision-soft/melody/v4/bound"
-    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -32,26 +32,14 @@ import (
 
 const fixtureCipherKeyId = "two-factor-test"
 
-func useFixtureCipher() melodyencrypt.Cipher {
+func useFixtureCipher(t *testing.T) melodyencrypt.Cipher {
     cipher := melodyencrypt.NewCipher(melodyencrypt.NewStaticKeyProvider(melodyencrypt.KeyRing{
         CurrentKeyId: fixtureCipherKeyId,
         Keys:         map[string][]byte{fixtureCipherKeyId: []byte("two-factor-handler-test-key-32by")},
     }), melodyencrypt.CipherConfig{})
-    melodyencrypt.NewModule(melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: store2fa.SealBindings()}).RegisterServices(fixtureServiceRegistrar{Container: melodycontainer.NewContainer(melodycontainer.ContainerConfig{})})
+    melodyencrypttest.Install(t, melodyencrypt.ModuleConfig{Cipher: cipher, SealBindings: store2fa.SealBindings()})
 
     return cipher
-}
-
-type fixtureServiceRegistrar struct {
-    melodycontainercontract.Container
-}
-
-func (instance fixtureServiceRegistrar) Environment() string {
-    return melodyconfig.EnvironmentDevelopment
-}
-
-func (instance fixtureServiceRegistrar) RegisterService(serviceName string, provider any, options melodycontainercontract.RegisterOptions) {
-    instance.MustRegister(serviceName, provider, options)
 }
 
 type enrollmentConnector struct {
@@ -239,7 +227,7 @@ func enrolledStore(t *testing.T, enrolledIdentifier string, secret string) (*sto
 func enrolledStoreWith(t *testing.T, enrolledIdentifier string, secret string, config store2fa.StoreConfig) (*store2fa.Store, *enrollmentConnector) {
     t.Helper()
 
-    useFixtureCipher()
+    useFixtureCipher(t)
 
     connector := &enrollmentConnector{enrolledIdentifier: enrolledIdentifier}
     if "" != enrolledIdentifier {

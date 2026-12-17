@@ -59,7 +59,7 @@ func Configure(ctx context.Context, app *melodyapplication.Application, applicat
     /* the bulk command resolves its database at its first run, so a boot without MYSQL_HOST stays clean */
     app.RegisterModule(melodyencrypt.NewModule(melodyencrypt.ModuleConfig{
         DatabaseFactory: moduleInstance.encryptDatabaseFactory,
-        Cipher:          moduleInstance.cipher,
+        CipherFactory:   moduleInstance.encryptCipherFactory,
         SealBindings:    twofactor.SealBindings(),
     }))
 

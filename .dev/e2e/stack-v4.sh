@@ -723,7 +723,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_missing_secret_exit=\$?\"
     if grep -q 'framework secret is required outside development' /tmp/example-v4-boot.log && grep -q 'MELODY_SECRET' /tmp/example-v4-boot.log; then echo prod_missing_secret_named=1; else echo prod_missing_secret_named=0; fi
-    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\n' > .env.local
+    printf 'MELODY_ENV=prod\nMELODY_SECRET=stack-chosen-framework-secret-of-its-own\nAPP_JWT_SECRET=stack-chosen-signing-secret-of-its-own\nAPP_JWT_PREVIOUS_SECRET=stack-chosen-previous-secret-of-its-own\nAPP_INTERNAL_AUTH_SECRET=stack-chosen-internal-secret-of-its-own\nAPP_METRICS_TOKEN=stack-chosen-metrics-scrape-token-of-its-own\n' > .env.local
     ./example-boot debug:router --limit=1 >/tmp/example-v4-boot.log 2>&1
     echo \"prod_committed_encrypt_exit=\$?\"
     if grep -q 'APP_ENCRYPT_KEYS holds the development value' /tmp/example-v4-boot.log; then echo prod_committed_encrypt_named=1; else echo prod_committed_encrypt_named=0; fi

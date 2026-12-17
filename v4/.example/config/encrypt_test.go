@@ -6,6 +6,9 @@ import (
     "strings"
     "testing"
 
+    melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
+    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
     melodycontainer "github.com/precision-soft/melody/v4/container"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
@@ -123,5 +126,48 @@ func TestEncryptDatabaseFactory_ResolvesTheSharedDatabaseThroughTheRunsScope(t *
     resolved, resolveErr := (&Module{}).encryptDatabaseFactory(melodyruntime.NewRun(context.Background(), containerInstance.NewScope()))
     if nil != resolveErr || database != resolved {
         t.Fatalf("expected the shared database, got %v and %v", resolved, resolveErr)
+    }
+}
+
+func runtimeOverConfiguration(configuration melodyconfigcontract.Configuration) melodycontainercontract.Runtime {
+    containerInstance := melodycontainer.NewContainer(melodycontainer.ContainerConfig{})
+    melodycontainer.MustRegister(containerInstance, melodyconfig.ServiceConfig, func(resolver melodycontainercontract.Resolver) (melodyconfigcontract.Configuration, error) {
+        return configuration, nil
+    }, melodycontainer.RegisterOptions{})
+
+    return melodyruntime.NewRun(context.Background(), containerInstance.NewScope())
+}
+
+func TestEncryptCipherFactory_BuildsTheCipherOverTheKeysTheConfigurationHolds(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{
+        melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction,
+        environmentKeyEncryptKeys:       "old:production-cipher-key-0001-xxxxx,new:production-cipher-key-0002-xxxxx",
+        environmentKeyEncryptCurrentKey: "new",
+    })
+
+    cipher, cipherErr := moduleInstance.encryptCipherFactory(runtimeOverConfiguration(moduleInstance.configuration))
+    if nil != cipherErr {
+        t.Fatalf("expected the cipher built, got %v", cipherErr)
+    }
+
+    sealed, sealErr := cipher.Encrypt("a secret", melodyencrypt.EncryptOptions{})
+    opened, openErr := cipher.Decrypt(sealed)
+    if nil != sealErr || nil != openErr || "a secret" != opened || false == strings.Contains(sealed, "new") {
+        t.Fatalf("expected a round trip under the current key new, got %q %q %v %v", sealed, opened, sealErr, openErr)
+    }
+}
+
+func TestEncryptCipherFactory_RefusesTheDevelopmentKeyOutsideDevelopment(t *testing.T) {
+    moduleInstance := moduleWithEnvironment(t, map[string]string{
+        melodyconfig.EnvironmentNameKey: melodyconfig.EnvironmentProduction,
+        environmentKeyEncryptKeys:       encryptDevelopmentKeyId + ":" + encryptDevelopmentKey,
+        environmentKeyEncryptCurrentKey: encryptDevelopmentKeyId,
+    })
+
+    refusal := recoveredRefusal(t, func() {
+        _, _ = moduleInstance.encryptCipherFactory(runtimeOverConfiguration(moduleInstance.configuration))
+    })
+    if nil == refusal {
+        t.Fatal("expected the committed development key refused outside development")
     }
 }

@@ -4,6 +4,7 @@ import (
     "strings"
 
     melodyencrypt "github.com/precision-soft/melody/integrations/bunorm/v4/encrypt"
+    melodyconfig "github.com/precision-soft/melody/v4/config"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
     melodyexception "github.com/precision-soft/melody/v4/exception"
@@ -18,15 +19,17 @@ const (
     encryptDevelopmentRotationKey = "melody-example-cipher-key-2027-x"
 )
 
-/* buildEncrypt builds the cipher over the keys APP_ENCRYPT_KEYS names, each written id:key and separated by commas, and encrypts under APP_ENCRYPT_CURRENT_KEY. Every named key decrypts, so a key is retired by adding the next, making it current, re-encrypting with melody:encrypt:database --mode reencrypt --target-key <next>, and only then removing the key it replaced. */
-func (instance *Module) buildEncrypt() {
+/* encryptCipherFactory builds the cipher inside Boot, once the configuration is resolved, over the keys APP_ENCRYPT_KEYS names, each written id:key and separated by commas, encrypting under APP_ENCRYPT_CURRENT_KEY; a refused list fails the boot. Every named key decrypts, so a key is retired by adding the next, making it current, re-encrypting with melody:encrypt:database --mode reencrypt --target-key <next>, and only then removing the key it replaced. */
+func (instance *Module) encryptCipherFactory(runtimeInstance melodycontainercontract.Runtime) (melodyencrypt.Cipher, error) {
+    configuration := melodyconfig.ConfigMustFromRuntime(runtimeInstance)
+
     currentKeyId, keysById := encryptKeys(
-        instance.parameterValue(parameterEncryptKeys),
-        instance.parameterValue(parameterEncryptCurrentKey),
-        instance.isDevelopment(),
+        configuration.MustGet(parameterEncryptKeys).MustString(),
+        configuration.MustGet(parameterEncryptCurrentKey).MustString(),
+        melodyconfig.EnvironmentDevelopment == configuration.Kernel().Environment(),
     )
 
-    instance.cipher = melodyencrypt.NewCipher(melodyencrypt.NewStaticKeyProvider(melodyencrypt.KeyRing{CurrentKeyId: currentKeyId, Keys: keysById}), melodyencrypt.CipherConfig{})
+    return melodyencrypt.NewCipher(melodyencrypt.NewStaticKeyProvider(melodyencrypt.KeyRing{CurrentKeyId: currentKeyId, Keys: keysById}), melodyencrypt.CipherConfig{}), nil
 }
 
 /* encryptKeys reads the key list and the current key id. An entry that is not id:key panics the boot naming the entry's position, and its id only when the separator was found, never the key: without the separator the whole entry may be the key, a bare key or the rotation typo id:k,<key>. A malformed key list is a wiring mistake and a boot that skipped it would fail to decrypt what it encrypted. Without a list, the development key is the one key in development; outside development a blank list or a key .env commits refuses the boot, naming the entry's position. */

@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: **Behavioural change**: `wiring:generate` refuses a bind whose target is a `kernel.*` parameter that holds its key as written, the eighteen whose empty default is filled elsewhere (`kernel.namespace`, `kernel.http.public_url`, the http server and teardown limits, the session policy keys, `kernel.http.session_touch_interval`, `kernel.http.session_max_ttl` and `kernel.http.trusted_proxies`), naming the constructor, the argument, the parameter and the door to the value the application resolved, where the generated binding handed the constructor an empty value wherever the key was unset and a provider such as `rueidis.NewProvider` or `amqp.NewProvider` panicked at its first resolution. See `UPGRADE.md`, the section on the namespace.
 
+#### example
+
+- The encrypt module is built with a `CipherFactory` that reads `APP_ENCRYPT_KEYS` and `APP_ENCRYPT_CURRENT_KEY` from the configuration inside `Boot`, where the cipher was built before the application booted; the two-factor tests install their cipher through `encrypttest.Install` in place of a service registrar of their own; a test boots the example with `MELODY_HTTP_TRUSTED_PROXIES` unset, naming another network and naming loopback, and reads the session cookie's `Secure` from a forwarded https request.
+
 ### Fixed
 
 #### container
