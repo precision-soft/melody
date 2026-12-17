@@ -4,6 +4,7 @@ import (
     "context"
     "fmt"
     "hash/fnv"
+    "strings"
 
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -118,6 +119,94 @@ func (instance *Store) ensurePgsqlSchema(ctx context.Context, statements []strin
     }
 
     return schemaErr
+}
+
+var fourthMajorColumns = []string{"sent_at", "headers", "transport"}
+
+const thirdMajorTableUpgradeSection = "UPGRADE.md: Outbox: the third major's table, altered in one pass"
+
+/* called only once the failing statement gave its connection back: the column read takes one from the pool */
+func (instance *Store) withSchemaDefect(ctx context.Context, failure error) error {
+    missingColumns, readErr := instance.missingFourthMajorColumns(ctx)
+    if nil != readErr || 0 == len(missingColumns) {
+        return failure
+    }
+
+    return exception.NewError(
+        "the outbox table lacks the columns the fourth major writes; alter it before the deploy",
+        exceptioncontract.Context{
+            "table":          instance.tableName,
+            "missingColumns": missingColumns,
+            "remedy":         thirdMajorTableUpgradeSection,
+        },
+        failure,
+    )
+}
+
+/* the insert runs inside the caller's transaction, which may hold the pool's last connection, so the column comes from the database's own error */
+func (instance *Store) withNamedColumnDefect(failure error) error {
+    failureText := failure.Error()
+    for _, columnName := range fourthMajorColumns {
+        mysqlUnknown := strings.Contains(failureText, "Unknown column '"+columnName+"'")
+        pgsqlUnknown := strings.Contains(failureText, "column \""+columnName+"\"") && strings.Contains(failureText, "does not exist")
+        if false == mysqlUnknown && false == pgsqlUnknown {
+            continue
+        }
+
+        return exception.NewError(
+            "the outbox table lacks the columns the fourth major writes; alter it before the deploy",
+            exceptioncontract.Context{
+                "table":          instance.tableName,
+                "missingColumns": []string{columnName},
+                "remedy":         thirdMajorTableUpgradeSection,
+            },
+            failure,
+        )
+    }
+
+    return failure
+}
+
+/* a table that does not exist lacks nothing: its failure is another one */
+func (instance *Store) missingFourthMajorColumns(ctx context.Context) ([]string, error) {
+    schemaFunction := "DATABASE()"
+    if dialect.PG == instance.database.Dialect().Name() {
+        schemaFunction = "current_schema()"
+    }
+
+    rows, queryErr := instance.database.QueryContext(ctx, "SELECT column_name FROM information_schema.columns WHERE table_schema = "+schemaFunction+" AND table_name = ?", instance.tableName)
+    if nil != queryErr {
+        return nil, queryErr
+    }
+
+    defer rows.Close()
+
+    present := map[string]bool{}
+    for rows.Next() {
+        var columnName string
+        if scanErr := rows.Scan(&columnName); nil != scanErr {
+            return nil, scanErr
+        }
+
+        present[strings.ToLower(columnName)] = true
+    }
+
+    if rowsErr := rows.Err(); nil != rowsErr {
+        return nil, rowsErr
+    }
+
+    if 0 == len(present) {
+        return nil, nil
+    }
+
+    missingColumns := make([]string, 0, len(fourthMajorColumns))
+    for _, columnName := range fourthMajorColumns {
+        if false == present[columnName] {
+            missingColumns = append(missingColumns, columnName)
+        }
+    }
+
+    return missingColumns, nil
 }
 
 func schemaAdvisoryLockKey(tableName string) int64 {

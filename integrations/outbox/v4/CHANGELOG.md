@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `store.go`, `store_schema.go`: a failure of `Enqueue`, of a claim or of `EnsureSchema` against a table of the third major, which lacks `sent_at`, `headers` and `transport`, is answered as that defect, naming the table, the missing columns and the upgrade guide's section that alters the table in one pass, the database's error kept as its cause, where only the database's unknown-column error deep in the cause chain said it; an enqueue, which runs inside the caller's transaction and may hold the pool's last connection, reads the column from the database's own error, a claim and `EnsureSchema`, which hold none once they fail, read the table's columns, and a failure that names no column of the fourth major is answered as it was.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

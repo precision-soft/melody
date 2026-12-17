@@ -112,6 +112,9 @@ type recordingConnector struct {
     /* createIndexFails fails every CREATE INDEX; concurrentCreation then has another instance's index in place */
     createIndexFails   bool
     concurrentCreation bool
+    /* insertError fails every INSERT with the database's text; tableColumns answers the column read, none for a table that does not exist */
+    insertError  string
+    tableColumns []string
 }
 
 func (instance *recordingConnector) Connect(context.Context) (driver.Conn, error) {
@@ -177,12 +180,25 @@ func (instance *recordingConnection) ExecContext(_ context.Context, query string
         instance.connector.claimIndexMissing = false
     }
 
+    if "" != instance.connector.insertError && true == strings.HasPrefix(query, "INSERT") {
+        return nil, errors.New(instance.connector.insertError)
+    }
+
     return driver.RowsAffected(0), nil
 }
 
 func (instance *recordingConnection) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
     instance.connector.mutex.Lock()
     defer instance.connector.mutex.Unlock()
+
+    if true == strings.Contains(query, "information_schema.columns") {
+        return &columnRows{values: append([]string(nil), instance.connector.tableColumns...)}, nil
+    }
+
+    /* an INSERT with RETURNING, which PostgreSQL runs, is a query */
+    if "" != instance.connector.insertError && true == strings.HasPrefix(query, "INSERT") {
+        return nil, errors.New(instance.connector.insertError)
+    }
 
     if true == strings.Contains(query, "information_schema.STATISTICS") || true == strings.Contains(query, "pg_indexes") {
         columns := claimIndexColumnList
@@ -218,6 +234,29 @@ func (instance *versionRows) Next(destination []driver.Value) error {
 
     instance.read = true
     destination[0] = instance.value
+
+    return nil
+}
+
+type columnRows struct {
+    values []string
+}
+
+func (instance *columnRows) Columns() []string {
+    return []string{"column_name"}
+}
+
+func (instance *columnRows) Close() error {
+    return nil
+}
+
+func (instance *columnRows) Next(destination []driver.Value) error {
+    if 0 == len(instance.values) {
+        return io.EOF
+    }
+
+    destination[0] = instance.values[0]
+    instance.values = instance.values[1:]
 
     return nil
 }

@@ -136,6 +136,14 @@ func (instance *Store) EnsureSchema(runtimeInstance containercontract.Runtime) e
         return refuseErr
     }
 
+    if schemaErr := instance.ensureSchema(runtimeInstance); nil != schemaErr {
+        return instance.withSchemaDefect(runtimeInstance.Context(), schemaErr)
+    }
+
+    return nil
+}
+
+func (instance *Store) ensureSchema(runtimeInstance containercontract.Runtime) error {
     statements, statementsErr := instance.SchemaStatements()
     if nil != statementsErr {
         return statementsErr
@@ -278,7 +286,7 @@ func (instance *Store) Enqueue(runtimeInstance containercontract.Runtime, execut
     }
 
     if _, insertErr := executor.NewInsert().Model(row).ModelTableExpr(bareTableExpression, instance.table).Exec(runtimeInstance.Context()); nil != insertErr {
-        return exception.NewError("could not enqueue outbox message", nil, insertErr)
+        return exception.NewError("could not enqueue outbox message", nil, instance.withNamedColumnDefect(insertErr))
     }
 
     return nil
@@ -417,7 +425,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
         return updateErr
     })
     if nil != claimErr {
-        return nil, exception.NewError("could not claim due outbox messages", nil, claimErr)
+        return nil, exception.NewError("could not claim due outbox messages", nil, instance.withSchemaDefect(ctx, claimErr))
     }
 
     pending := make([]Pending, 0, len(rows))
