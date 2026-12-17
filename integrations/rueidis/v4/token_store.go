@@ -12,6 +12,7 @@ import (
     "time"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     melodyclock "github.com/precision-soft/melody/v4/clock"
     clockcontract "github.com/precision-soft/melody/v4/clock/contract"
@@ -468,13 +469,15 @@ func (instance *TokenStore) Delete(runtimeInstance containercontract.Runtime, to
         return instance.storeFailure("redis token store delete failed", nil, parentContext, callContext, clientErr)
     }
 
-    result := tokenDeleteScript.Exec(
-        callContext,
-        client,
-        []string{instance.tokenKey(tokenString)},
-        []string{instance.userKeyPrefix()},
-    )
-    if resultErr := result.Error(); nil != resultErr {
+    _, resultErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, tokenDeleteScript.Exec(
+            callContext,
+            client,
+            []string{instance.tokenKey(tokenString)},
+            []string{instance.userKeyPrefix()},
+        ).Error()
+    })
+    if nil != resultErr {
         return instance.storeFailure("redis token store delete failed", nil, parentContext, callContext, resultErr)
     }
 
@@ -511,10 +514,12 @@ func (instance *TokenStore) DeleteByUser(runtimeInstance containercontract.Runti
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
-        scan, scanErr := client.Do(
-            scanContext,
-            client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
-        ).AsScanEntry()
+        scan, scanErr := callbound.Within(scanContext, func() (rueidis.ScanEntry, error) {
+            return client.Do(
+                scanContext,
+                client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
+            ).AsScanEntry()
+        })
         scanCancel()
         if nil != scanErr {
             return removed, instance.storeFailure("redis token store delete by user scan failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, scanContext, scanErr)
@@ -554,9 +559,9 @@ func (instance *TokenStore) deleteTokenBatch(parentContext context.Context, clie
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
-    result := tokenDeleteByUserScript.Exec(callContext, client, keys, []string{userIdentifier})
-
-    removed, resultErr := result.AsInt64()
+    removed, resultErr := callbound.Within(callContext, func() (int64, error) {
+        return tokenDeleteByUserScript.Exec(callContext, client, keys, []string{userIdentifier}).AsInt64()
+    })
     if nil != resultErr {
         return 0, instance.storeFailure("redis token store delete by user failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
@@ -601,10 +606,12 @@ func (instance *TokenStore) PurgeExpired(runtimeInstance containercontract.Runti
             }
 
             scanContext, scanCancel := instance.runtimeCallContext(parentContext)
-            scan, scanErr := node.Do(
-                scanContext,
-                node.B().Scan().Cursor(cursor).Match(pattern).Count(int64(instance.scanCount)).Build(),
-            ).AsScanEntry()
+            scan, scanErr := callbound.Within(scanContext, func() (rueidis.ScanEntry, error) {
+                return node.Do(
+                    scanContext,
+                    node.B().Scan().Cursor(cursor).Match(pattern).Count(int64(instance.scanCount)).Build(),
+                ).AsScanEntry()
+            })
             scanCancel()
             if nil != scanErr {
                 return pruned, instance.storeFailure("redis token store purge scan failed", nil, parentContext, scanContext, scanErr)
@@ -639,7 +646,9 @@ func (instance *TokenStore) walkedNodes(parentContext context.Context, client ru
         roleContext, roleCancel := instance.runtimeCallContext(parentContext)
         defer roleCancel()
 
-        return readNodeRole(roleContext, node)
+        return callbound.Within(roleContext, func() (redisnode.Role, error) {
+            return readNodeRole(roleContext, node)
+        })
     })
     if nil != walkedErr {
         return nil, instance.storeFailure("redis token store purge role read failed", nil, parentContext, nil, walkedErr)
@@ -658,10 +667,12 @@ func (instance *TokenStore) purgeUserIndex(parentContext context.Context, client
         }
 
         scanContext, scanCancel := instance.runtimeCallContext(parentContext)
-        scan, scanErr := client.Do(
-            scanContext,
-            client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
-        ).AsScanEntry()
+        scan, scanErr := callbound.Within(scanContext, func() (rueidis.ScanEntry, error) {
+            return client.Do(
+                scanContext,
+                client.B().Sscan().Key(indexKey).Cursor(cursor).Count(int64(instance.scanCount)).Build(),
+            ).AsScanEntry()
+        })
         scanCancel()
         if nil != scanErr {
             return pruned, instance.storeFailure("redis token store purge member scan failed", instance.userIndexContext(indexKey), parentContext, scanContext, scanErr)
@@ -701,9 +712,9 @@ func (instance *TokenStore) pruneTokenBatch(parentContext context.Context, clien
     callContext, cancel := instance.runtimeCallContext(parentContext)
     defer cancel()
 
-    result := tokenPurgeUserScript.Exec(callContext, client, keys, nil)
-
-    pruned, resultErr := result.AsInt64()
+    pruned, resultErr := callbound.Within(callContext, func() (int64, error) {
+        return tokenPurgeUserScript.Exec(callContext, client, keys, nil).AsInt64()
+    })
     if nil != resultErr {
         return 0, instance.storeFailure("redis token store purge failed", instance.userIndexContext(indexKey), parentContext, callContext, resultErr)
     }
@@ -732,12 +743,14 @@ func (instance *TokenStore) Lookup(
         return securitycontract.Claims{}, false, instance.storeFailure("redis token store lookup failed", nil, parentContext, callContext, clientErr)
     }
 
-    values, lookupErr := tokenLookupScript.Exec(
-        callContext,
-        client,
-        []string{instance.tokenKey(tokenString)},
-        []string{instance.generationKeyPrefix(), revocationDeviceFieldPrefix},
-    ).ToArray()
+    values, lookupErr := callbound.Within(callContext, func() ([]rueidis.RedisMessage, error) {
+        return tokenLookupScript.Exec(
+            callContext,
+            client,
+            []string{instance.tokenKey(tokenString)},
+            []string{instance.generationKeyPrefix(), revocationDeviceFieldPrefix},
+        ).ToArray()
+    })
 
     if nil != lookupErr {
         return securitycontract.Claims{}, false, instance.storeFailure("redis token store lookup failed", nil, parentContext, callContext, lookupErr)
@@ -853,12 +866,14 @@ func (instance *TokenStore) RevokeAll(
         return securitycontract.RevocationGeneration{}, incarnationErr
     }
 
-    values, resultErr := tokenRevokeAllScript.Exec(
-        callContext,
-        client,
-        []string{instance.generationKey(userIdentifier), instance.deviceOrderKey(userIdentifier)},
-        []string{revocationField(options.DeviceIdentifier), deviceField, strconv.Itoa(instance.maxDeviceGenerations), incarnation},
-    ).ToArray()
+    values, resultErr := callbound.Within(callContext, func() ([]rueidis.RedisMessage, error) {
+        return tokenRevokeAllScript.Exec(
+            callContext,
+            client,
+            []string{instance.generationKey(userIdentifier), instance.deviceOrderKey(userIdentifier)},
+            []string{revocationField(options.DeviceIdentifier), deviceField, strconv.Itoa(instance.maxDeviceGenerations), incarnation},
+        ).ToArray()
+    })
     if nil != resultErr {
         return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revoke failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, resultErr)
     }
@@ -910,12 +925,14 @@ func (instance *TokenStore) RevocationGeneration(
         return securitycontract.RevocationGeneration{}, instance.storeFailure("redis token store revocation generation read failed", map[string]any{"userLength": len(userIdentifier)}, parentContext, callContext, clientErr)
     }
 
-    values, readErr := tokenRevocationGenerationScript.Exec(
-        callContext,
-        client,
-        []string{instance.generationKey(userIdentifier)},
-        []string{incarnation, deviceField, writeAdmitted},
-    ).ToArray()
+    values, readErr := callbound.Within(callContext, func() ([]rueidis.RedisMessage, error) {
+        return tokenRevocationGenerationScript.Exec(
+            callContext,
+            client,
+            []string{instance.generationKey(userIdentifier)},
+            []string{incarnation, deviceField, writeAdmitted},
+        ).ToArray()
+    })
 
     if nil != readErr {
         return securitycontract.RevocationGeneration{}, instance.storeFailure(
@@ -1101,13 +1118,15 @@ func (instance *TokenStore) put(runtimeInstance containercontract.Runtime, token
         return incarnationErr
     }
 
-    result := tokenPutScript.Exec(
-        callContext,
-        client,
-        []string{instance.tokenKey(tokenString), instance.generationKey(claims.UserIdentifier)},
-        []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl, claims.DeviceIdentifier, revocationDeviceFieldPrefix, incarnation},
-    )
-    if resultErr := result.Error(); nil != resultErr {
+    _, resultErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, tokenPutScript.Exec(
+            callContext,
+            client,
+            []string{instance.tokenKey(tokenString), instance.generationKey(claims.UserIdentifier)},
+            []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl, claims.DeviceIdentifier, revocationDeviceFieldPrefix, incarnation},
+        ).Error()
+    })
+    if nil != resultErr {
         return instance.storeFailure("redis token store put failed", map[string]any{"userLength": len(claims.UserIdentifier)}, parentContext, callContext, resultErr)
     }
 

@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `nonce_guard.go`, `lock.go`, `token_store.go`, `rate_limit.go`, `session_storage.go`, `server_sent_event_backplane.go`, `cache/backend.go`: a call returns when its context ends, the client's call left to finish on its own goroutine, so a store that stops answering no longer holds a call past its deadline for the client's fixed one-second wait on a connection it closes, nor for the dial another caller is running on the same pipeline connection. A write already sent when its caller was answered can still be applied by the store, as one whose reply was lost; a lock acquire left behind is given back once it returns, so a lease it takes after its caller was answered is not held to its ttl. `cache.Backend.Set` and `SetMultiple` copy the value into the command, since a call left behind can still write it after its caller reused the slice.
+
 ### Documentation
 
-- `README.md`: a call against a store that stops answering can overrun its deadline by up to one second when it lands on a pipeline slot the client had not used yet, the client's own fixed wait for the closing `PING`.
+- `README.md`: every round trip of the module's services returns at its call context's end; a client taken through `ClientWithRuntime` keeps the client's own wait, up to one second for the closing `PING` of a pipeline slot it was dialing and up to another caller's deadline for a dial that caller runs on the same slot.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

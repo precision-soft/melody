@@ -2643,3 +2643,14 @@ func TestSessionStorage_Admit_AnAnswerOfAnotherShapeIsUnreadableNotAnOutage(t *t
         }
     }
 }
+
+func TestSessionStorage_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, storageGate := dialGatedOnOneWire(t)
+    storage := NewSessionStorage(newTestConnection(client), SessionStorageConfig{KeyPrefix: liveSessionPrefix(t, liveSessionClient(t)), CallTimeout: bound.Of(5 * time.Second)})
+
+    requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, storageGate, func(runtimeInstance containercontract.Runtime) error {
+        _, loadErr := storage.Load(runtimeInstance, sessionStorageTestId, sessioncontract.LoadOptions{})
+
+        return loadErr
+    })
+}

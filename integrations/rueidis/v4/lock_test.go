@@ -262,8 +262,7 @@ func TestRedisLock_AcquireKeepsATighterRequestDeadline(t *testing.T) {
         return acquireErr
     }))
 
-    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
-    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
+    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
         t.Fatalf("expected the caller's own deadline to end the acquire, it took %s", elapsed)
     }
 }
@@ -961,5 +960,112 @@ func TestRedisLock_OnlyAStoreThatCouldNotAnswerIsAnInfrastructureFailure(t *test
         if nil == doorErr || true == exception.IsInfrastructureFailure(doorErr) {
             t.Fatalf("%s: expected this process's own closed connection left unmarked, got %v", door, doorErr)
         }
+    }
+}
+
+func TestRedisLock_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, lockGate := dialGatedOnOneWire(t)
+    locker := NewLocker(newTestConnection(client), LockerConfig{CallTimeout: bound.Of(5 * time.Second)})
+    lock := mustCreateLock(locker.CreateLock(lockTestName(t, "redial"), lockcontract.CreateLockOptions{Ttl: bound.Of(10 * time.Second)}))
+
+    requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, lockGate, func(runtimeInstance containercontract.Runtime) error {
+        _, acquireErr := lock.Acquire(runtimeInstance)
+
+        return acquireErr
+    })
+}
+
+/* delayedFirstCallClient holds its first command until a later command has been answered, then sends it under no deadline, so the first lands after the second */
+type delayedFirstCallClient struct {
+    redisclient.Client
+    release      chan struct{}
+    releaseOnce  sync.Once
+    landed       chan struct{}
+    delayed      atomic.Bool
+    /* landedResult is the delayed command's reply, read after landed is closed */
+    landedResult redisclient.RedisResult
+}
+
+func (instance *delayedFirstCallClient) Do(ctx context.Context, command redisclient.Completed) redisclient.RedisResult {
+    if true == instance.delayed.CompareAndSwap(false, true) {
+        /* the library recycles a built command once its caller is done with it, so the delayed one is sent as a copy of its tokens */
+        tokens := append([]string(nil), command.Commands()...)
+
+        <-instance.release
+        defer close(instance.landed)
+
+        instance.landedResult = instance.Client.Do(context.Background(), instance.Client.B().Arbitrary(tokens...).Build())
+
+        return instance.landedResult
+    }
+
+    result := instance.Client.Do(ctx, command)
+    instance.releaseOnce.Do(func() {
+        close(instance.release)
+    })
+
+    return result
+}
+
+func TestRedisLock_AnAcquireThatLandsAfterItsCallerLeftIsGivenBack(t *testing.T) {
+    client := newTokenStoreClient(t)
+    delayed := &delayedFirstCallClient{Client: client, release: make(chan struct{}), landed: make(chan struct{})}
+    locker := NewLocker(newTestConnection(delayed), LockerConfig{CallTimeout: bound.Of(5 * time.Second)})
+    name := lockTestName(t, "late")
+    if deleteErr := client.Do(context.Background(), client.B().Del().Key(defaultLockKey(name)).Build()).Error(); nil != deleteErr {
+        t.Fatalf("clearing the key: %v", deleteErr)
+    }
+
+    /* the store learns the acquire script first, so the delayed EVALSHA runs it instead of answering NOSCRIPT */
+    warmLock := mustCreateLock(NewLocker(newTestConnection(client), LockerConfig{}).CreateLock(lockTestName(t, "warm"), lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
+    if warmed, warmErr := warmLock.Acquire(runtimeOver(context.Background())); false == warmed || nil != warmErr {
+        t.Fatalf("warming the acquire script: %v, %v", warmed, warmErr)
+    }
+
+    if releaseErr := warmLock.Release(runtimeOver(context.Background())); nil != releaseErr {
+        t.Fatalf("releasing the warm lock: %v", releaseErr)
+    }
+
+    lock := mustCreateLock(locker.CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)}))
+
+    callContext, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+    defer cancel()
+
+    acquired, acquireErr := false, error(nil)
+    awaitOutcome(t, 2*time.Second, func() error {
+        acquired, acquireErr = lock.Acquire(runtimeOver(callContext))
+
+        return acquireErr
+    })
+    if true == acquired || nil == acquireErr {
+        t.Fatalf("expected the acquire answered as failed at its deadline, got %v, %v", acquired, acquireErr)
+    }
+
+    select {
+    case <-delayed.landed:
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the delayed acquire never ran after the immediate give-back")
+    }
+
+    if taken, takenErr := delayed.landedResult.AsInt64(); nil != takenErr || 1 != taken {
+        t.Fatalf("expected the late acquire to take the lease, got %d, %v", taken, takenErr)
+    }
+
+    deadline := time.Now().Add(5 * time.Second)
+    for {
+        exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(defaultLockKey(name)).Build()).AsInt64()
+        if nil != existsErr {
+            t.Fatalf("exists: %v", existsErr)
+        }
+
+        if 0 == exists {
+            return
+        }
+
+        if time.Now().After(deadline) {
+            t.Fatalf("expected the lease the late acquire took to be given back")
+        }
+
+        time.Sleep(10 * time.Millisecond)
     }
 }

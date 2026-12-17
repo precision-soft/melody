@@ -8,6 +8,7 @@ import (
     "sync"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -166,16 +167,27 @@ func (instance *redisLock) Acquire(runtimeInstance containercontract.Runtime) (b
 
     dispatchContextErr := callContext.Err()
 
-    result := lockAcquireScript.Exec(
-        callContext,
-        client,
-        []string{instance.key},
-        []string{acquisitionToken, incumbentToken, milliseconds},
-    )
+    /* a context already done before the call refuses the command before it is written, so no lease was taken and no give-back is needed; a failed dial or a deadline firing mid-flight stays ambiguous and is still given back, again once an acquire its caller stopped waiting for returns */
+    var giveBackAfterAbandon func()
+    if nil == dispatchContextErr {
+        giveBackAfterAbandon = func() {
+            instance.releaseAmbiguousAcquire(client, acquisitionToken)
+        }
+    }
 
-    acquired, resultErr := result.AsInt64()
+    acquired, resultErr := callbound.WithinThen(
+        callContext,
+        func() (int64, error) {
+            return lockAcquireScript.Exec(
+                callContext,
+                client,
+                []string{instance.key},
+                []string{acquisitionToken, incumbentToken, milliseconds},
+            ).AsInt64()
+        },
+        giveBackAfterAbandon,
+    )
     if nil != resultErr {
-        /* a context already done before the call refuses the command before it is written, so no lease was taken and no give-back is needed; a failed dial or a deadline firing mid-flight stays ambiguous and is still given back */
         if nil == dispatchContextErr {
             instance.releaseAmbiguousAcquire(client, acquisitionToken)
         }
@@ -254,8 +266,10 @@ func (instance *redisLock) Release(runtimeInstance containercontract.Runtime) er
         return instance.storeFailure(runtimeInstance, "redis lock release failed", clientErr)
     }
 
-    result := lockReleaseScript.Exec(callContext, client, []string{instance.key}, []string{heldToken})
-    if resultErr := result.Error(); nil != resultErr {
+    _, resultErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, lockReleaseScript.Exec(callContext, client, []string{instance.key}, []string{heldToken}).Error()
+    })
+    if nil != resultErr {
         return instance.storeFailure(runtimeInstance, "redis lock release failed", resultErr)
     }
 
@@ -298,9 +312,9 @@ func (instance *redisLock) Refresh(runtimeInstance containercontract.Runtime, op
         return instance.storeFailure(runtimeInstance, "redis lock refresh failed", clientErr)
     }
 
-    result := lockRefreshScript.Exec(callContext, client, []string{instance.key}, []string{heldToken, milliseconds})
-
-    refreshed, resultErr := result.AsInt64()
+    refreshed, resultErr := callbound.Within(callContext, func() (int64, error) {
+        return lockRefreshScript.Exec(callContext, client, []string{instance.key}, []string{heldToken, milliseconds}).AsInt64()
+    })
     if nil != resultErr {
         return instance.storeFailure(runtimeInstance, "redis lock refresh failed", resultErr)
     }

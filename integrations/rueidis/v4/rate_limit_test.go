@@ -696,3 +696,14 @@ func TestRateLimiter_AFailureNamesTheKeyByItsLengthAlone(t *testing.T) {
         t.Fatalf("expected the key named by its length alone, got %v", failure)
     }
 }
+
+func TestRedisRateLimiter_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, limiterGate := dialGatedOnOneWire(t)
+    limiter := NewRateLimiter(newTestConnection(client), "redial", 3, time.Minute, RateLimiterConfig{KeyPrefix: rateLimiterTestPrefix, CallTimeout: bound.Of(5 * time.Second)})
+
+    requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, limiterGate, func(runtimeInstance containercontract.Runtime) error {
+        _, allowErr := limiter.Allow(runtimeInstance, "redial:"+t.Name(), httpcontract.AllowOptions{})
+
+        return allowErr
+    })
+}

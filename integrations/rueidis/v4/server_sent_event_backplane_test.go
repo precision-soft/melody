@@ -11,6 +11,7 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyhttp "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
@@ -625,4 +626,21 @@ func TestServerSentEventBackplane_ANilCloseContextClosesWithoutADeadline(t *test
     if closeErr := backplane.CloseWithContext(nil); nil != closeErr {
         t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
+}
+
+func TestRedisServerSentEventBackplane_APublishDeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, backplaneGate := dialGatedOnOneWire(t)
+
+    /* built without its listener, whose subscription would hold the one pipeline connection the probe breaks */
+    backplane := &ServerSentEventBackplane{
+        connection:  newTestConnection(client),
+        channel:     "melody:sse:test:redial",
+        origin:      newBackplaneOrigin(),
+        callTimeout: 5 * time.Second,
+        ctx:         context.Background(),
+    }
+
+    requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, backplaneGate, func(runtimeInstance containercontract.Runtime) error {
+        return backplane.Publish(runtimeInstance, "orders", melodyhttp.ServerSentEvent{Data: "x"})
+    })
 }

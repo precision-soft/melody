@@ -15,6 +15,7 @@ import (
     "github.com/redis/rueidis"
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -646,7 +647,9 @@ func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, 
     }
     defer cancel()
 
-    encoded, getErr := client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
+    encoded, getErr := callbound.Within(callContext, func() ([]byte, error) {
+        return client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
+    })
     if nil != getErr {
         if true == rueidis.IsRedisNil(getErr) {
             return sessioncontract.LoadResult{}, nil
@@ -670,12 +673,14 @@ func (instance *SessionStorage) Load(runtimeInstance containercontract.Runtime, 
 
 /* removed so its cookie meets a fresh session rather than a failure for the entry's whole life */
 func (instance *SessionStorage) removeUndecodable(runtimeInstance containercontract.Runtime, callContext context.Context, client rueidis.Client, sessionId string, encoded []byte, decodeErr error) error {
-    removed, removeErr := sessionDeleteScript.Exec(
-        callContext,
-        client,
-        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
-        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), sessionStorageCauseDeleted, "0", instance.keyPrefix, instance.capArgument(), "", string(encoded)},
-    ).AsInt64()
+    removed, removeErr := callbound.Within(callContext, func() (int64, error) {
+        return sessionDeleteScript.Exec(
+            callContext,
+            client,
+            []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
+            []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), sessionStorageCauseDeleted, "0", instance.keyPrefix, instance.capArgument(), "", string(encoded)},
+        ).AsInt64()
+    })
     if nil != removeErr {
         return instance.failure("load", runtimeInstance.Context(), callContext, removeErr)
     }
@@ -749,23 +754,25 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
     }
     defer cancel()
 
-    cause, saveErr := sessionSaveScript.Exec(
-        callContext,
-        client,
-        keys,
-        []string{
-            string(encoded),
-            sessionScriptMilliseconds(expiry),
-            sessionKeyDigest(sessionId),
-            accountDigest,
-            instance.accountKeyPrefix(),
-            instance.keyPrefix,
-            instance.capArgument(),
-            strconv.Itoa(sessionLiveAuditBatch),
-            retire,
-            strconv.Itoa(instance.maxSessionsAuditBatch),
-        },
-    ).ToString()
+    cause, saveErr := callbound.Within(callContext, func() (string, error) {
+        return sessionSaveScript.Exec(
+            callContext,
+            client,
+            keys,
+            []string{
+                string(encoded),
+                sessionScriptMilliseconds(expiry),
+                sessionKeyDigest(sessionId),
+                accountDigest,
+                instance.accountKeyPrefix(),
+                instance.keyPrefix,
+                instance.capArgument(),
+                strconv.Itoa(sessionLiveAuditBatch),
+                retire,
+                strconv.Itoa(instance.maxSessionsAuditBatch),
+            },
+        ).ToString()
+    })
     if nil != saveErr {
         return instance.failure("save", runtimeInstance.Context(), callContext, saveErr)
     }
@@ -832,12 +839,14 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
     }
     defer cancel()
 
-    deleteErr := sessionDeleteScript.Exec(
-        callContext,
-        client,
-        []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
-        []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), cause, retention, instance.keyPrefix, instance.capArgument(), replacedDigest},
-    ).Error()
+    _, deleteErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, sessionDeleteScript.Exec(
+            callContext,
+            client,
+            []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
+            []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), cause, retention, instance.keyPrefix, instance.capArgument(), replacedDigest},
+        ).Error()
+    })
     if nil != deleteErr {
         return instance.failure("delete", runtimeInstance.Context(), callContext, deleteErr)
     }
@@ -890,7 +899,9 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
 
     readValues, rewrittenValues := "", ""
     if false == options.WrittenAt.IsZero() {
-        due, probeErr := sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments("", "", "1")).AsInt64()
+        due, probeErr := callbound.Within(callContext, func() (int64, error) {
+            return sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments("", "", "1")).AsInt64()
+        })
         if nil != probeErr {
             return false, instance.failure("touch", runtimeInstance.Context(), callContext, probeErr)
         }
@@ -908,7 +919,9 @@ func (instance *SessionStorage) Touch(runtimeInstance containercontract.Runtime,
         }
     }
 
-    written, touchErr := sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments(readValues, rewrittenValues, "0")).AsInt64()
+    written, touchErr := callbound.Within(callContext, func() (int64, error) {
+        return sessionTouchScript.Exec(callContext, client, touchKeys, touchArguments(readValues, rewrittenValues, "0")).AsInt64()
+    })
     if nil != touchErr {
         return false, instance.failure("touch", runtimeInstance.Context(), callContext, touchErr)
     }
@@ -956,12 +969,14 @@ func (instance *SessionStorage) Shorten(runtimeInstance containercontract.Runtim
         return false, instance.failure("shorten", runtimeInstance.Context(), callContext, readErr)
     }
 
-    written, shortenErr := sessionShortenScript.Exec(
-        callContext,
-        client,
-        []string{instance.sessionKey(sessionId), instance.liveKey()},
-        []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId), readValues, rewrittenValues},
-    ).AsInt64()
+    written, shortenErr := callbound.Within(callContext, func() (int64, error) {
+        return sessionShortenScript.Exec(
+            callContext,
+            client,
+            []string{instance.sessionKey(sessionId), instance.liveKey()},
+            []string{sessionScriptMilliseconds(expiry), instance.accountKeyPrefix(), instance.keyPrefix, instance.capArgument(), sessionKeyDigest(sessionId), readValues, rewrittenValues},
+        ).AsInt64()
+    })
     if nil != shortenErr {
         return false, instance.failure("shorten", runtimeInstance.Context(), callContext, shortenErr)
     }
@@ -1012,25 +1027,27 @@ func (instance *SessionStorage) Admit(runtimeInstance containercontract.Runtime,
         return sessioncontract.AdmitResult{}, instance.failure("admit", runtimeInstance.Context(), callContext, readErr)
     }
 
-    answer, admitErr := sessionAdmitScript.Exec(
-        callContext,
-        client,
-        []string{instance.sessionKey(sessionId), instance.accountKeyPrefix() + sessionKeyDigest(account), instance.liveKey()},
-        []string{
-            sessionKeyDigest(sessionId),
-            sessionKeyDigest(account),
-            strconv.Itoa(limit),
-            retention,
-            instance.keyPrefix,
-            instance.accountKeyPrefix(),
-            instance.tombstoneKeyPrefix(),
-            instance.capArgument(),
-            strconv.Itoa(sessionLiveAuditBatch),
-            strconv.FormatUint(rand.Uint64N(1<<53), 10),
-            readValues,
-            admittedValues,
-        },
-    ).ToArray()
+    answer, admitErr := callbound.Within(callContext, func() ([]rueidis.RedisMessage, error) {
+        return sessionAdmitScript.Exec(
+            callContext,
+            client,
+            []string{instance.sessionKey(sessionId), instance.accountKeyPrefix() + sessionKeyDigest(account), instance.liveKey()},
+            []string{
+                sessionKeyDigest(sessionId),
+                sessionKeyDigest(account),
+                strconv.Itoa(limit),
+                retention,
+                instance.keyPrefix,
+                instance.accountKeyPrefix(),
+                instance.tombstoneKeyPrefix(),
+                instance.capArgument(),
+                strconv.Itoa(sessionLiveAuditBatch),
+                strconv.FormatUint(rand.Uint64N(1<<53), 10),
+                readValues,
+                admittedValues,
+            },
+        ).ToArray()
+    })
     if nil != admitErr {
         return sessioncontract.AdmitResult{}, instance.failure("admit", runtimeInstance.Context(), callContext, admitErr)
     }
@@ -1161,7 +1178,9 @@ var sessionValuesReadObserved = func() {}
 
 /* rewrittenValues answers the stored values as read and as rewrite changes them, both empty when the entry is gone, does not decode or rewrite changes nothing; the script writes the second only over the first */
 func (instance *SessionStorage) rewrittenValues(callContext context.Context, client rueidis.Client, sessionId string, rewrite func(map[string]any) (map[string]any, bool)) (string, string, error) {
-    encoded, getErr := client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
+    encoded, getErr := callbound.Within(callContext, func() ([]byte, error) {
+        return client.Do(callContext, client.B().Hget().Key(instance.sessionKey(sessionId)).Field(sessionStorageFieldValues).Build()).AsBytes()
+    })
     if nil != getErr {
         if true == rueidis.IsRedisNil(getErr) {
             return "", "", nil

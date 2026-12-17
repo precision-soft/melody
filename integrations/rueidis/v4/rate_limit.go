@@ -6,6 +6,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -203,7 +204,13 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
     var count, ttl int64
     var window string
     if nil == resultErr {
-        count, ttl, window, resultErr = readRateLimiterReply(rateLimiterScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{milliseconds}))
+        var reply rateLimiterReply
+        reply, resultErr = callbound.Within(callContext, func() (rateLimiterReply, error) {
+            replyCount, replyTtl, replyWindow, replyErr := readRateLimiterReply(rateLimiterScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{milliseconds}))
+
+            return rateLimiterReply{count: replyCount, ttl: replyTtl, window: replyWindow}, replyErr
+        })
+        count, ttl, window = reply.count, reply.ttl, reply.window
     }
 
     if nil != resultErr {
@@ -225,6 +232,12 @@ func (instance *RateLimiter) Allow(runtimeInstance containercontract.Runtime, ke
     }
 
     return httpcontract.RateLimitDecision{RetryAfter: time.Duration(max(ttl, 0)) * time.Millisecond, Limit: instance.limit}, nil
+}
+
+type rateLimiterReply struct {
+    count  int64
+    ttl    int64
+    window string
 }
 
 func readRateLimiterReply(result rueidis.RedisResult) (int64, int64, string, error) {
@@ -259,7 +272,9 @@ func (instance *RateLimiter) Reset(runtimeInstance containercontract.Runtime, ke
 
     client, resultErr := instance.connection.clientWithContext(callContext)
     if nil == resultErr {
-        resultErr = client.Do(callContext, client.B().Del().Key(instance.counterKey(key)).Build()).Error()
+        _, resultErr = callbound.Within(callContext, func() (struct{}, error) {
+            return struct{}{}, client.Do(callContext, client.B().Del().Key(instance.counterKey(key)).Build()).Error()
+        })
     }
 
     if nil != resultErr {
@@ -305,7 +320,9 @@ func (instance *RateLimiter) Refund(runtimeInstance containercontract.Runtime, k
 
     client, resultErr := instance.connection.clientWithContext(callContext)
     if nil == resultErr {
-        resultErr = rateLimiterRefundScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{strconv.Itoa(units), string(options.Window)}).Error()
+        _, resultErr = callbound.Within(callContext, func() (struct{}, error) {
+            return struct{}{}, rateLimiterRefundScript.Exec(callContext, client, []string{instance.counterKey(key)}, []string{strconv.Itoa(units), string(options.Window)}).Error()
+        })
     }
 
     if nil != resultErr {

@@ -5,6 +5,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -86,14 +87,14 @@ func (instance *NonceGuard) Remember(
 
     milliseconds := strconv.FormatInt(floorPositiveMilliseconds(resolvedTtl), 10)
 
-    result := nonceRememberScript.Exec(
-        callContext,
-        client,
-        []string{instance.key(nonce)},
-        []string{milliseconds},
-    )
-
-    seen, resultErr := result.AsInt64()
+    seen, resultErr := callbound.Within(callContext, func() (int64, error) {
+        return nonceRememberScript.Exec(
+            callContext,
+            client,
+            []string{instance.key(nonce)},
+            []string{milliseconds},
+        ).AsInt64()
+    })
     if nil != resultErr {
         return false, exception.NewError("redis nonce guard failed", map[string]any{"nonceLength": len(nonce), "keyPrefix": instance.keyPrefix}, resultErr)
     }

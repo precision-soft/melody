@@ -2,6 +2,7 @@ package cache
 
 import (
     "context"
+    "errors"
     "crypto/tls"
     "net"
     "os"
@@ -100,8 +101,27 @@ type gatedConn struct {
 }
 
 type gate struct {
-    mutex  sync.Mutex
-    wedged bool
+    mutex    sync.Mutex
+    wedged   bool
+    nextDial func(dialContext context.Context)
+}
+
+/* HoldNextDial runs hold on the next connection the client dials, after its connect returned and before the library's handshake */
+func (instance *gate) HoldNextDial(hold func(dialContext context.Context)) {
+    instance.mutex.Lock()
+    instance.nextDial = hold
+    instance.mutex.Unlock()
+}
+
+func (instance *gate) dialed(dialContext context.Context) {
+    instance.mutex.Lock()
+    hold := instance.nextDial
+    instance.nextDial = nil
+    instance.mutex.Unlock()
+
+    if nil != hold {
+        hold(dialContext)
+    }
 }
 
 func (instance *gate) Wedge() {
@@ -188,6 +208,19 @@ func (instance *gatedConn) Close() error {
 func dialGated(t *testing.T) (rueidis.Client, *gate) {
     t.Helper()
 
+    return dialGatedOver(t, 0)
+}
+
+/* dialGatedOnOneWire builds the client on one pipeline connection, so the connection a command lands on is known */
+func dialGatedOnOneWire(t *testing.T) (rueidis.Client, *gate) {
+    t.Helper()
+
+    return dialGatedOver(t, -1)
+}
+
+func dialGatedOver(t *testing.T, pipelineMultiplex int) (rueidis.Client, *gate) {
+    t.Helper()
+
     address := os.Getenv("REDIS_ADDRESS")
     if "" == address {
         t.Skip("REDIS_ADDRESS not set; skipping the live redis suite")
@@ -195,14 +228,17 @@ func dialGated(t *testing.T) (rueidis.Client, *gate) {
 
     shared := &gate{}
     client, clientErr := rueidis.NewClient(rueidis.ClientOption{
-        InitAddress:      []string{address},
-        DisableCache:     true,
-        ConnWriteTimeout: 5 * time.Second,
+        InitAddress:       []string{address},
+        DisableCache:      true,
+        ConnWriteTimeout:  5 * time.Second,
+        PipelineMultiplex: pipelineMultiplex,
         DialCtxFn: func(ctx context.Context, addr string, dialer *net.Dialer, tlsConfig *tls.Config) (net.Conn, error) {
             raw, dialErr := dialer.DialContext(ctx, "tcp", addr)
             if nil != dialErr {
                 return nil, dialErr
             }
+
+            shared.dialed(ctx)
 
             return &gatedConn{Conn: raw, gate: shared, deadlineChanged: make(chan struct{}, 1), closed: make(chan struct{})}, nil
         },
@@ -296,4 +332,39 @@ type teardownSpyClient struct {
 
 func (instance *teardownSpyClient) Close() {
     instance.closed = true
+}
+
+/* the ping returns only after the client put its only pipeline connection back to be dialed, so the call that follows dials it */
+func requireAnsweredAtTheDeadlineAsTheRedialConnects(t *testing.T, client rueidis.Client, storeGate *gate, call func(runtimeInstance containercontract.Runtime) error) error {
+    t.Helper()
+
+    storeGate.Wedge()
+
+    breakContext, cancelBreak := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancelBreak()
+
+    if nil == awaitOutcome(t, 10*time.Second, func() error { return client.Do(breakContext, client.B().Ping().Build()).Error() }) {
+        t.Fatalf("expected the ping against the wedged store to fail")
+    }
+
+    storeGate.HoldNextDial(func(dialContext context.Context) {
+        <-dialContext.Done()
+    })
+
+    callContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    callErr := awaitOutcome(t, 10*time.Second, func() error { return call(testRuntimeUnder(callContext)) })
+    elapsed := time.Since(started)
+
+    if false == errors.Is(callErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the call cut as its redial connects to fail on its deadline, got %v", callErr)
+    }
+
+    if 500*time.Millisecond < elapsed {
+        t.Fatalf("expected the call to be answered at its 50ms deadline, it took %s", elapsed)
+    }
+
+    return callErr
 }

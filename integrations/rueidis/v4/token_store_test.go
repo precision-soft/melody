@@ -809,8 +809,7 @@ func TestRedisTokenStore_LookupKeepsATighterRequestDeadline(t *testing.T) {
         return lookupErr
     }))
 
-    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
-    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
+    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
         t.Fatalf("expected the request's own deadline to end the lookup, it took %s", elapsed)
     }
 }
@@ -2049,4 +2048,15 @@ func TestRedisTokenStore_PurgeExpiredFailsOnANodeThatAnswersNoRoleAndNoMasterNam
     if nil == purgeErr || false == strings.Contains(fmt.Sprint(exception.LogContext(purgeErr, exception.LogContextOptions{})), "no master names it a replica") {
         t.Fatalf("expected the walk refused naming the node that may be a master, got %v", purgeErr)
     }
+}
+
+func TestRedisTokenStore_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, storeGate := dialGatedOnOneWire(t)
+    store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:redial:" + t.Name(), CallTimeout: bound.Of(5 * time.Second)})
+
+    requireDeadlineExceeded(t, requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, storeGate, func(runtimeInstance containercontract.Runtime) error {
+        _, _, lookupErr := store.Lookup(runtimeInstance, "token")
+
+        return lookupErr
+    }))
 }

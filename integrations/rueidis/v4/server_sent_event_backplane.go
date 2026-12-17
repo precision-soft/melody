@@ -7,6 +7,7 @@ import (
     "errors"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -141,11 +142,13 @@ func (instance *ServerSentEventBackplane) Publish(runtimeInstance containercontr
         return exception.NewError("redis sse backplane publish failed", map[string]any{"topic": topic}, clientErr)
     }
 
-    result := client.Do(
-        callContext,
-        client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
-    )
-    if resultErr := result.Error(); nil != resultErr {
+    _, resultErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, client.Do(
+            callContext,
+            client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
+        ).Error()
+    })
+    if nil != resultErr {
         return exception.NewError("redis sse backplane publish failed", map[string]any{"topic": topic}, resultErr)
     }
 

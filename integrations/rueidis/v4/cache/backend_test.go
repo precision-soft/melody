@@ -2573,3 +2573,25 @@ func TestClear_AnAnsweringReplicaIsNotScanned(t *testing.T) {
         t.Fatalf("expected the prefix emptied on its master, got %v and %v", values, manyErr)
     }
 }
+
+func TestBackend_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    client, backendGate := dialGatedOnOneWire(t)
+    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":", CallTimeout: bound.Of(5 * time.Second)})
+    if nil != backendErr {
+        t.Fatalf("could not build the backend: %v", backendErr)
+    }
+
+    requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, backendGate, func(runtimeInstance containercontract.Runtime) error {
+        _, _, getErr := backend.Get(runtimeInstance, "redial")
+
+        return getErr
+    })
+}
+
+func TestBackend_ACallAbandonedBatchIsAnsweredAsFailedForEachKey(t *testing.T) {
+    cause := errors.New("call timeout")
+    keyErrors := everyKeyFailed([]string{"first", "second"}, cause)
+    if 2 != len(keyErrors) || cause != keyErrors["first"] || cause != keyErrors["second"] {
+        t.Fatalf("expected each key failed with the cause, got %v", keyErrors)
+    }
+}

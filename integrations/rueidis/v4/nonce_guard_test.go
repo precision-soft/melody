@@ -9,9 +9,11 @@ import (
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
+    redisclient "github.com/redis/rueidis"
 )
 
 func TestRedisNonceGuard_FirstUseThenReplay(t *testing.T) {
@@ -103,8 +105,7 @@ func TestRedisNonceGuard_RememberKeepsATighterRequestDeadline(t *testing.T) {
         return rememberErr
     }))
 
-    /* rueidis closes a lazily dialed wire whose handshake the done context cut with a ping it awaits up to 1s, under the 5s call timeout */
-    if elapsed := time.Since(started); 2500*time.Millisecond < elapsed {
+    if elapsed := time.Since(started); 500*time.Millisecond < elapsed {
         t.Fatalf("expected the request's own deadline to end the remember, it took %s", elapsed)
     }
 }
@@ -185,4 +186,37 @@ func TestNonceGuard_RefusesANilRuntime(t *testing.T) {
 
     _, rememberErr := guard.Remember(nil, "nonce", bound.Of(time.Minute))
     expectRefusalNamingDoor(t, rememberErr, "rueidis.NonceGuard.Remember")
+}
+
+func newOneWireNonceGuard(t *testing.T) (*NonceGuard, redisclient.Client, *gate) {
+    t.Helper()
+
+    client, guardGate := dialGatedOnOneWire(t)
+    guard := NewNonceGuard(newTestConnection(client), NonceGuardConfig{KeyPrefix: "melody:nonce:test:wedge:" + t.Name(), CallTimeout: bound.Of(5 * time.Second)})
+
+    if _, warmErr := guard.Remember(newTokenStoreRuntime(), "warm", bound.Of(time.Second)); nil != warmErr {
+        t.Fatalf("warm-up remember: %v", warmErr)
+    }
+
+    return guard, client, guardGate
+}
+
+func rememberWith(guard *NonceGuard) func(runtimeInstance containercontract.Runtime) error {
+    return func(runtimeInstance containercontract.Runtime) error {
+        _, rememberErr := guard.Remember(runtimeInstance, "overrun", bound.Of(5*time.Second))
+
+        return rememberErr
+    }
+}
+
+func TestRedisNonceGuard_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *testing.T) {
+    guard, client, guardGate := newOneWireNonceGuard(t)
+
+    requireDeadlineExceeded(t, requireAnsweredAtTheDeadlineAsTheRedialConnects(t, client, guardGate, rememberWith(guard)))
+}
+
+func TestRedisNonceGuard_ATightDeadlineIsNotHeldBehindAnotherCallersDial(t *testing.T) {
+    guard, client, guardGate := newOneWireNonceGuard(t)
+
+    requireDeadlineExceeded(t, requireNotHeldBehindAnotherCallersDial(t, client, guardGate, rememberWith(guard)))
 }

@@ -127,6 +127,25 @@ type gate struct {
     wedged      bool
     replyType   byte
     passReplies int
+    nextDial    func(dialContext context.Context)
+}
+
+/* HoldNextDial runs hold on the next connection the client dials, after its connect returned and before the library's handshake */
+func (instance *gate) HoldNextDial(hold func(dialContext context.Context)) {
+    instance.mutex.Lock()
+    instance.nextDial = hold
+    instance.mutex.Unlock()
+}
+
+func (instance *gate) dialed(dialContext context.Context) {
+    instance.mutex.Lock()
+    hold := instance.nextDial
+    instance.nextDial = nil
+    instance.mutex.Unlock()
+
+    if nil != hold {
+        hold(dialContext)
+    }
 }
 
 func (instance *gate) Wedge() {
@@ -255,6 +274,19 @@ func (instance *gatedConn) Close() error {
 func dialGated(t *testing.T) (redisclient.Client, *gate) {
     t.Helper()
 
+    return dialGatedOver(t, 0)
+}
+
+/* dialGatedOnOneWire builds the client on one pipeline connection, so the connection a command lands on is known */
+func dialGatedOnOneWire(t *testing.T) (redisclient.Client, *gate) {
+    t.Helper()
+
+    return dialGatedOver(t, -1)
+}
+
+func dialGatedOver(t *testing.T, pipelineMultiplex int) (redisclient.Client, *gate) {
+    t.Helper()
+
     address := os.Getenv("REDIS_ADDRESS")
     if "" == address {
         t.Skip("REDIS_ADDRESS not set; skipping the live redis suite")
@@ -262,14 +294,17 @@ func dialGated(t *testing.T) (redisclient.Client, *gate) {
 
     shared := &gate{}
     client, clientErr := redisclient.NewClient(redisclient.ClientOption{
-        InitAddress:      []string{address},
-        DisableCache:     true,
-        ConnWriteTimeout: clientConnectionWriteTimeoutRule.Default,
+        InitAddress:       []string{address},
+        DisableCache:      true,
+        ConnWriteTimeout:  clientConnectionWriteTimeoutRule.Default,
+        PipelineMultiplex: pipelineMultiplex,
         DialCtxFn: func(ctx context.Context, addr string, dialer *net.Dialer, tlsConfig *tls.Config) (net.Conn, error) {
             raw, dialErr := dialer.DialContext(ctx, "tcp", addr)
             if nil != dialErr {
                 return nil, dialErr
             }
+
+            shared.dialed(ctx)
 
             return &gatedConn{Conn: raw, gate: shared, deadlineChanged: make(chan struct{}, 1), closed: make(chan struct{})}, nil
         },
@@ -414,6 +449,103 @@ func requireDeadlineExceeded(t *testing.T, err error) {
     if false == errors.Is(err, context.DeadlineExceeded) {
         t.Fatalf("expected context.DeadlineExceeded in the chain, got %v", err)
     }
+}
+
+/* far below the client's fixed one-second wait on a connection it closes, so a call held for it fails on the elapsed time */
+const overrunProbeBudget = 500 * time.Millisecond
+
+func scopedRuntimeOver(ctx context.Context) containercontract.Runtime {
+    return runtime.NewRun(ctx, container.NewContainer(container.ContainerConfig{}).NewScope())
+}
+
+/* breakTheOneWire wedges the store and lets one ping time out on the client's only pipeline connection, which the client puts back to be dialed by the next command before the ping returns */
+func breakTheOneWire(t *testing.T, client redisclient.Client, storeGate *gate) {
+    t.Helper()
+
+    storeGate.Wedge()
+
+    breakContext, cancelBreak := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancelBreak()
+
+    if nil == awaitOutcome(t, 10*time.Second, func() error { return client.Do(breakContext, client.B().Ping().Build()).Error() }) {
+        t.Fatalf("expected the ping against the wedged store to fail")
+    }
+}
+
+func requireAnsweredAtTheDeadlineAsTheRedialConnects(t *testing.T, client redisclient.Client, storeGate *gate, call func(runtimeInstance containercontract.Runtime) error) error {
+    t.Helper()
+
+    breakTheOneWire(t, client, storeGate)
+
+    storeGate.HoldNextDial(func(dialContext context.Context) {
+        <-dialContext.Done()
+    })
+
+    callContext, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    callErr := awaitOutcome(t, 10*time.Second, func() error { return call(scopedRuntimeOver(callContext)) })
+    elapsed := time.Since(started)
+
+    if false == errors.Is(callErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the call cut as its redial connects to fail on its deadline, got %v", callErr)
+    }
+
+    if overrunProbeBudget < elapsed {
+        t.Fatalf("expected the call to be answered at its 50ms deadline, it took %s", elapsed)
+    }
+
+    return callErr
+}
+
+func requireNotHeldBehindAnotherCallersDial(t *testing.T, client redisclient.Client, storeGate *gate, call func(runtimeInstance containercontract.Runtime) error) error {
+    t.Helper()
+
+    breakTheOneWire(t, client, storeGate)
+
+    dialStarted := make(chan struct{})
+    storeGate.HoldNextDial(func(dialContext context.Context) {
+        close(dialStarted)
+        <-dialContext.Done()
+    })
+
+    firstContext, cancelFirst := context.WithCancel(context.Background())
+    firstDone := make(chan struct{})
+
+    go func() {
+        defer close(firstDone)
+
+        _ = call(scopedRuntimeOver(firstContext))
+    }()
+
+    defer func() {
+        cancelFirst()
+        <-firstDone
+    }()
+
+    select {
+    case <-dialStarted:
+    case <-time.After(5 * time.Second):
+        t.Fatalf("the first call never dialed")
+    }
+
+    callContext, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+    defer cancel()
+
+    started := time.Now()
+    callErr := awaitOutcome(t, 10*time.Second, func() error { return call(scopedRuntimeOver(callContext)) })
+    elapsed := time.Since(started)
+
+    if false == errors.Is(callErr, context.DeadlineExceeded) {
+        t.Fatalf("expected the call waiting on another caller's dial to fail on its deadline, got %v", callErr)
+    }
+
+    if overrunProbeBudget < elapsed {
+        t.Fatalf("expected the call to be answered at its 10ms deadline, it took %s", elapsed)
+    }
+
+    return callErr
 }
 
 type capturingLogger struct {
