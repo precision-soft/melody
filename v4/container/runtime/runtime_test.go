@@ -125,6 +125,61 @@ func TestNewChildRun_OpensANewScopeOfTheSameContainer(t *testing.T) {
     }
 }
 
+func TestNewChildRun_AProvidersRuntimeOpensAChildRunOverTheContainerBehindIt(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        "service.shared",
+        func(resolver containercontract.Resolver) (string, error) {
+            return "shared", nil
+        },
+        container.RegisterOptions{},
+    )
+
+    var providerRuntime containercontract.Runtime
+    serviceContainer.MustRegister(
+        "service.holder",
+        func(resolver containercontract.Resolver) (int, error) {
+            providerRuntime = resolver.Runtime()
+
+            return 1, nil
+        },
+        container.RegisterOptions{},
+    )
+
+    requestScope := serviceContainer.NewScope()
+    if _, resolveErr := requestScope.Get(context.Background(), "service.holder"); nil != resolveErr {
+        t.Fatalf("expected the holder resolved, got %v", resolveErr)
+    }
+
+    _ = requestScope.CloseWithContext(context.Background())
+
+    child, childErr := NewChildRun(context.Background(), providerRuntime)
+    if nil != childErr {
+        t.Fatalf("expected a provider's runtime to open a child run after the request that built it ended, got %v", childErr)
+    }
+
+    if containercontract.KindRun != child.Kind() {
+        t.Fatalf("expected the child to be a run, got %s", child.Kind())
+    }
+
+    value, resolveErr := FromRuntime[string](child, "service.shared")
+    if nil != resolveErr || "shared" != value {
+        t.Fatalf("expected the child scope to resolve the container's service, got %q, %v", value, resolveErr)
+    }
+
+    if closeErr := child.Scope().CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected the child scope to close, got %v", closeErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected the container to close, got %v", closeErr)
+    }
+
+    if _, closedErr := NewChildRun(context.Background(), providerRuntime); false == errors.Is(closedErr, container.ErrContainerClosed) {
+        t.Fatalf("expected a closed container to answer ErrContainerClosed, got %v", closedErr)
+    }
+}
+
 func TestNewChildRun_RefusesAClosedParentScopeAndAForeignScope(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
 

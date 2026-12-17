@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+#### container
+
+- a provider's runtime, `resolver.Runtime()` inside a container provider, opens a child run through `runtime.NewChildRun` over a fresh scope of the container behind it, where its scope refused, so a process service a provider builds can run work of its own under a run of a scope of its own; the boot runtime still opens none.
+
 ### Documentation
 
 #### cli

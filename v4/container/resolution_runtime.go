@@ -75,6 +75,31 @@ func (instance *suspendedScope) ForGoroutine() containercontract.Resolver {
     return ForGoroutine(instance.resolver)
 }
 
+/* SpawnChildScope opens a new scope of the container behind, so a process service built by a provider can run work of its own, such as a background flush, under a run of a fresh scope */
+func (instance *suspendedScope) SpawnChildScope(token runtimeseam.Token) (containercontract.Scope, error) {
+    containerInstance := containerBehind(instance.resolver)
+    if nil == containerInstance {
+        return nil, exception.NewError("the runtime's scope cannot open a child scope", nil, nil)
+    }
+
+    if true == sourceReportsClosed(containerInstance) {
+        return nil, exception.NewError("the container behind the runtime is closed", nil, ErrContainerClosed)
+    }
+
+    return containerInstance.NewScope(), nil
+}
+
+func containerBehind(resolver containercontract.Resolver) *container {
+    switch source := resolver.(type) {
+    case *container:
+        return source
+    case *resolverContext:
+        return source.containerInstance
+    }
+
+    return nil
+}
+
 func (instance *suspendedScope) Closed() bool {
     return sourceReportsClosed(instance.resolver)
 }
@@ -245,5 +270,7 @@ var _ containercontract.Scope = (*providerScope)(nil)
 var _ runtimeseam.KindBinder = (*providerScope)(nil)
 
 var _ runtimeseam.ChildScopeSpawner = (*providerScope)(nil)
+
+var _ runtimeseam.ChildScopeSpawner = (*suspendedScope)(nil)
 
 var _ containercontract.GoroutineResolver = (*suspendedScope)(nil)
