@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: the framework key `MELODY_HTTP_TRUSTED_PROXIES` (`kernel.http.trusted_proxies`, `config.HttpTrustedProxiesKey`) lists, comma-separated, the CIDR prefixes and addresses whose forwarded headers the http kernel believes, and replaces `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`, its default, when it holds an entry; an entry that is neither a prefix nor an address fails the boot naming the key, and the key set on a kernel whose `TrustForwardedHeaders` is off refuses `NewApplication` naming the key and the field. A deployment's proxy addresses were reachable only from Go, built before the configuration exists, so an application read them with `os.Getenv` or kept a resolver of its own; the key is new and changes nothing for an application that does not set it.
 
+### Changed
+
+#### wiring
+
+- freeze exception, rc.2: **Behavioural change**: `wiring:generate` refuses a bind whose target is a `kernel.*` parameter that holds its key as written, the eighteen whose empty default is filled elsewhere (`kernel.namespace`, `kernel.http.public_url`, the http server and teardown limits, the session policy keys, `kernel.http.session_touch_interval`, `kernel.http.session_max_ttl` and `kernel.http.trusted_proxies`), naming the constructor, the argument, the parameter and the door to the value the application resolved, where the generated binding handed the constructor an empty value wherever the key was unset and a provider such as `rueidis.NewProvider` or `amqp.NewProvider` panicked at its first resolution. See `UPGRADE.md`, the section on the namespace.
+
 ### Fixed
 
 #### container

@@ -211,6 +211,72 @@ func TestGenerate_FailsWhenABindTargetsAnUndeclaredParameter(t *testing.T) {
     }
 }
 
+func TestGenerate_RefusesABindToAKernelParameterHoldingItsKeyAsWritten(t *testing.T) {
+    for parameterName := range keyAsWrittenKernelParameters {
+        bindSet := NewBindSet()
+        bindSet.Package(fixtureImportPath, fixtureDirectory).
+            Name("sessionTtl", "fixture.session_ttl").
+            Name("apiUrl", parameterName).
+            Name("retryCount", "fixture.retry_count").
+            Name("maxAttempts", "fixture.max_attempts").
+            Name("refreshBudget", "fixture.refresh_budget")
+        bindSet.Name("stageEnv", "fixture.stage_env")
+
+        _, _, generateErr := Generate(&GenerateRequest{
+            ProjectDirectory: fixtureProjectDirectory,
+            BindSet:          bindSet,
+            Config:           GenerateConfig{PackageName: "wiring"},
+        })
+
+        refusal, isRefusal := generateErr.(*exception.Error)
+        if false == isRefusal || false == strings.Contains(refusal.Error(), "holds its key as written") || parameterName != refusal.Context()["parameter"] || "" == refusal.Context()["readThrough"] {
+            t.Fatalf("%s: expected the bind refused naming the parameter and the door to its value, got %v", parameterName, generateErr)
+        }
+    }
+}
+
+func TestKeyAsWrittenKernelParameters_AreTheParametersTheConfigurationGuideDefaultsToAnEmptyValueResolvedElsewhere(t *testing.T) {
+    guide, readErr := os.ReadFile(filepath.Join("..", ".documentation", "package", "CONFIG.md"))
+    if nil != readErr {
+        t.Fatalf("read the configuration guide: %v", readErr)
+    }
+
+    documented := map[string]bool{}
+    for _, line := range strings.Split(string(guide), "\n") {
+        cells := strings.Split(line, "|")
+        if 5 > len(cells) || false == strings.Contains(cells[3], "`\"\"` (") {
+            continue
+        }
+
+        documented[strings.Trim(strings.TrimSpace(cells[2]), "`")] = true
+    }
+
+    if len(documented) != len(keyAsWrittenKernelParameters) {
+        t.Fatalf("expected the %d parameters the guide defaults to an empty value resolved elsewhere, got %d listed", len(documented), len(keyAsWrittenKernelParameters))
+    }
+
+    for parameterName := range documented {
+        if _, listed := keyAsWrittenKernelParameters[parameterName]; false == listed {
+            t.Fatalf("expected %s refused as a bind target", parameterName)
+        }
+    }
+}
+
+func TestGenerate_AdmitsABindToAKernelParameterOfAFixedDefault(t *testing.T) {
+    bindSet := NewBindSet()
+    bindSet.Package(fixtureImportPath, fixtureDirectory).
+        Name("sessionTtl", "fixture.session_ttl").
+        Name("apiUrl", "kernel.cli_name").
+        Name("retryCount", "fixture.retry_count").
+        Name("maxAttempts", "fixture.max_attempts").
+        Name("refreshBudget", "fixture.refresh_budget")
+    bindSet.Name("stageEnv", "fixture.stage_env")
+
+    if _, _, generateErr := Generate(&GenerateRequest{ProjectDirectory: fixtureProjectDirectory, BindSet: bindSet, Config: GenerateConfig{PackageName: "wiring"}}); nil != generateErr {
+        t.Fatalf("expected a bind to kernel.cli_name admitted, got %v", generateErr)
+    }
+}
+
 func TestGenerate_RequiresABindSet(t *testing.T) {
     _, _, generateErr := Generate(&GenerateRequest{ProjectDirectory: fixtureProjectDirectory})
     if nil == generateErr {

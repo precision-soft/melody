@@ -8,6 +8,7 @@ import (
     "strings"
     "unicode"
 
+    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
 )
@@ -598,6 +599,21 @@ func resolveArguments(
             )
         }
 
+        if readThrough, holdsTheKey := keyAsWrittenKernelParameters[parameterName]; true == holdsTheKey {
+            return nil, nil, exception.NewError(
+                "a bind points at a kernel parameter that holds its key as written, empty when the key is unset, never the value the application resolved",
+                map[string]any{
+                    "constructor": constructor.Name,
+                    "argument":    argument.Name,
+                    "parameter":   parameterName,
+                    "readThrough": readThrough,
+                    "file":        constructor.File,
+                    "line":        constructor.Line,
+                },
+                nil,
+            )
+        }
+
         if bindScopeDirective == bindScope {
             matchedDirectiveBinds[argument.Name] = true
         }
@@ -629,6 +645,28 @@ func resolveArguments(
     }
 
     return resolvedArguments, unusedDirectiveBinds, nil
+}
+
+/* keyAsWrittenKernelParameters are the kernel parameters whose empty default the application resolves elsewhere: each holds its key as written, so a constructor bound to one reads an empty value wherever the key is unset, and is refused with the door to the value the application runs on */
+var keyAsWrittenKernelParameters = map[string]string{
+    config.KernelNamespace:                   "Kernel().Namespace() or config.NamespaceFromRuntime(runtimeInstance)",
+    config.KernelHttpPublicUrl:               "Http().PublicUrl()",
+    config.KernelHttpShutdownTimeout:         "ApplicationConfig.HttpServer.ShutdownTimeout, which the key overrides",
+    config.KernelTeardownTimeout:             "ApplicationConfig.TeardownTimeout, which the key overrides",
+    config.KernelScopeTeardownTimeout:        "ApplicationConfig.ScopeTeardownTimeout, which the key overrides",
+    config.KernelContainerCreationWaiters:    "ApplicationConfig.ContainerCreationWaiters, which the key overrides",
+    config.KernelContainerTeardownSequential: "ApplicationConfig.ContainerTeardownSequential, which the key overrides",
+    config.KernelHttpReadTimeout:             "ApplicationConfig.HttpServer.ReadTimeout, which the key overrides",
+    config.KernelHttpReadHeaderTimeout:       "ApplicationConfig.HttpServer.ReadHeaderTimeout, which the key overrides",
+    config.KernelHttpWriteTimeout:            "ApplicationConfig.HttpServer.WriteTimeout, which the key overrides",
+    config.KernelHttpIdleTimeout:             "ApplicationConfig.HttpServer.IdleTimeout, which the key overrides",
+    config.KernelHttpMaxHeaderBytes:          "ApplicationConfig.HttpServer.MaxHeaderBytes, which the key overrides",
+    config.KernelHttpUnavailableRetryAfter:   "ApplicationConfig.HttpKernel.UnavailableRetryAfter, which the key overrides",
+    config.KernelHttpSessionEmptyOnOutage:    "ApplicationConfig.HttpKernel.SessionPolicy.EmptyOnOutage, which the key overrides",
+    config.KernelHttpSessionCookieSecure:     "ApplicationConfig.HttpKernel.SessionCookiePolicy.Secure, which the key overrides",
+    config.KernelHttpTrustedProxies:          "http.RequestForwardedHeadersPolicy(request)",
+    config.KernelHttpSessionTouchInterval:    "Http().SessionTouchInterval()",
+    config.KernelHttpSessionMaxTtl:           "Http().SessionMaxTtl()",
 }
 
 /* qualifiedConstructorName names a constructor by its import path and its name, so two constructors of one name in two packages are told apart in a report */

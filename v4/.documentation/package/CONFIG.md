@@ -113,7 +113,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_STATIC_CACHE_MAX_AGE`             | `kernel.static.cache_max_age`             | `3600`                                             |
 | `MELODY_STATIC_EXCLUDED_PATHS`            | `kernel.static.excluded_paths`            | `""`                                               |
 
-A parameter whose default reads `""` (the application's, then …) holds the key as written, empty when the key is unset, so a provider or a generated binding never reads it for the value: the value is the resolved one, `Kernel().Namespace()` and the other `Kernel()` and `Http()` accessors, or `config.NamespaceFromRuntime(runtimeInstance)`.
+A parameter whose default reads `""` followed by what fills it, the application's value or one the session manager derives, holds the key as written, empty when the key is unset, so a provider or a generated binding never reads it for the value: the value is the resolved one, `Kernel().Namespace()` and the other `Kernel()` and `Http()` accessors, or `config.NamespaceFromRuntime(runtimeInstance)`. `wiring:generate` refuses a bind to one of them, naming the constructor, the argument, the parameter and the door to the value the application runs on.
 
 Project layout defaults that are not env-overridable:
 
