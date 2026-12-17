@@ -64,6 +64,8 @@ func frameworkEnvironmentKeys() []configcontract.EnvironmentKey {
         frameworkEnvironmentKey(HttpUnavailableRetryAfterKey, KernelHttpUnavailableRetryAfter, ""),
         frameworkEnvironmentKey(HttpSessionEmptyOnOutageKey, KernelHttpSessionEmptyOnOutage, ""),
         frameworkEnvironmentKey(HttpSessionCookieSecureKey, KernelHttpSessionCookieSecure, ""),
+        /* empty so the kernel keeps the application's ForwardedHeadersPolicy.TrustedProxies */
+        frameworkEnvironmentKey(HttpTrustedProxiesKey, KernelHttpTrustedProxies, ""),
         frameworkEnvironmentKey(NamespaceKey, KernelNamespace, ""),
         /* no default: outside development the boot refuses a missing one */
         {Key: SecretKey, Parameter: KernelSecret, Field: SecretKey, Secret: true},

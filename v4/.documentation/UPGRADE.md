@@ -998,7 +998,7 @@ future `iat` no longer outlives a revocation.
 
 **Symptom.** Behind a proxy the kernel does not trust, or with no trusted proxy list, each service's spans start a trace of their own: a distributed trace breaks at this service, and a request the caller sampled may not be.
 
-**Remedy.** List the real proxies in `ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxyList: ...}`, and have each clear or overwrite the client's `traceparent`, `tracestate` and `baggage`. A mesh whose callers reach the service directly, with no proxy list, sets `InboundTraceContextTrusted: true` on the middleware, or on `otlp.ModuleConfig`, which builds it, and on the handler decorator too when one is installed: the middleware takes the decorator's span as its parent and extracts nothing under it.
+**Remedy.** List the real proxies in `ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: ...}`, or for one deployment in `MELODY_HTTP_TRUSTED_PROXIES`, which replaces the field's list on a kernel that trusts forwarded headers, and have each clear or overwrite the client's `traceparent`, `tracestate` and `baggage`. A mesh whose callers reach the service directly, with no proxy list, sets `InboundTraceContextTrusted: true` on the middleware, or on `otlp.ModuleConfig`, which builds it, and on the handler decorator too when one is installed: the middleware takes the decorator's span as its parent and extracts nothing under it.
 
 ### Session: the file storage refuses a session past 1 MiB
 
@@ -1028,9 +1028,9 @@ future `iat` no longer outlives a revocation.
 
 **What changed.** The login door's limiter, `LoginConfig.Limiter` with a `LimiterConfig` naming neither a `KeyExtractor` nor a `ClientIpResolver`, keys on [`middleware.KernelAttestedClientIp`](../http/middleware/client_ip.go), the client the serving kernel's `KernelConfig.ForwardedHeadersPolicy` attests, where it keyed on the direct peer. A policy that trusts no forwarded header, the default, keys as before. Every limiter an application builds (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `SimpleRateLimit`, `IpRateLimit`, the address fallback of `UserRateLimit`) keeps the direct peer or its own resolver.
 
-**Symptom.** Behind a trusted proxy each client spends its own login budget, where every client shared the proxy's. The residual risk: every address in `TrustedProxyList` can now name the client of the login throttle, so a list wider than the real proxies, a whole VPC or pod range trusted to detect https, lets any peer in it forge `X-Forwarded-For` for a fresh budget per request.
+**Symptom.** Behind a trusted proxy each client spends its own login budget, where every client shared the proxy's. The residual risk: every address in `TrustedProxies` can now name the client of the login throttle, so a list wider than the real proxies, a whole VPC or pod range trusted to detect https, lets any peer in it forge `X-Forwarded-For` for a fresh budget per request.
 
-**Remedy.** Keep `TrustedProxyList` to the real proxies. A login door that must trust another list, or the direct peer alone, sets `LimiterConfig.ClientIpResolver`: [`NewForwardedClientIpResolver`](../http/middleware/client_ip.go) with its own policy, or `middleware.DefaultClientIp`.
+**Remedy.** Keep `TrustedProxies` to the real proxies. A login door that must trust another list, or the direct peer alone, sets `LimiterConfig.ClientIpResolver`: [`NewForwardedClientIpResolver`](../http/middleware/client_ip.go) with its own policy, or `middleware.DefaultClientIp`.
 
 ### Httpclient: a stream takes the client's timeout
 

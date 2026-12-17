@@ -646,6 +646,29 @@ func TestConfigurationHttp_SessionCookieSecure_RefusesAnyOtherValueNamingTheKey(
     }
 }
 
+func TestConfigurationHttp_TrustedProxies_AdmitsPrefixesAddressesAndBlankEntries(t *testing.T) {
+    for _, value := range []string{"", "  ", "10.0.0.0/8", "10.0.0.0/8, 192.0.2.1", "fd00::/8,, ::1 ,"} {
+        if _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value}); nil != err {
+            t.Fatalf("%q: expected the list admitted, got %v", value, err)
+        }
+    }
+}
+
+func TestConfigurationHttp_TrustedProxies_RefusesAnEntryThatIsNeitherAPrefixNorAnAddressNamingTheKey(t *testing.T) {
+    for _, value := range []string{"10.0.0.0/33", "proxy.internal", "10.0.0.0/8,10.0.0", "192.0.2.1;10.0.0.1"} {
+        _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value})
+        assertLimitRefusal(t, err, HttpTrustedProxiesKey, "")
+    }
+}
+
+func TestCheckedTrustedProxies_RefusesAValueThatIsNeitherTextNorAListNamingTheKey(t *testing.T) {
+    assertLimitRefusal(t, checkedTrustedProxies(newParameter(HttpTrustedProxiesKey, "", 42, false)), HttpTrustedProxiesKey, "")
+
+    if checkErr := checkedTrustedProxies(newParameter(HttpTrustedProxiesKey, "", []string{"10.0.0.0/8"}, false)); nil != checkErr {
+        t.Fatalf("expected a list of prefixes admitted, got %v", checkErr)
+    }
+}
+
 func TestHttpConfiguration_APublicUrlWithUserInformationIsRefusedNamingTheHostAndNeverThePassword(t *testing.T) {
     _, keyErr := newConfigurationFromValues(map[string]string{HttpPublicUrlKey: "https://operator:s3cr3t@example.com/app"})
     if nil == keyErr {

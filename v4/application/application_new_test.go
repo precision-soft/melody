@@ -511,6 +511,58 @@ func TestNewApplication_HttpSessionCookieSecureKey_RefusedNamingTheKey(t *testin
     }
 }
 
+func TestNewApplication_HttpTrustedProxiesKey_WinsOverTheField(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        environmentLines string
+        field            []string
+        expected         bool
+    }{
+        "the key listing the peer over a field that does not": {environmentLines: config.HttpTrustedProxiesKey + "=192.0.2.0/24\n", field: []string{"10.0.0.0/8"}, expected: true},
+        "the key not listing the peer over a field that does": {environmentLines: config.HttpTrustedProxiesKey + "=10.0.0.0/8\n", field: []string{"192.0.2.0/24"}, expected: false},
+        "the field without the key":                           {environmentLines: "", field: []string{"192.0.2.0/24"}, expected: true},
+        "a blank key keeps the field":                         {environmentLines: config.HttpTrustedProxiesKey + "= , \n", field: []string{"192.0.2.0/24"}, expected: true},
+        "the key with blank entries and an address, no field": {environmentLines: config.HttpTrustedProxiesKey + "=10.0.0.0/8, ,192.0.2.1,\n", field: nil, expected: true},
+    } {
+        var trusted bool
+
+        applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, testCase.environmentLines, ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustForwardedHeaders: true, TrustedProxies: testCase.field}}}, nil)
+
+        applicationInstance.kernel.HttpRouter().Handle(
+            "/reads-the-trust",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                trusted = http.RequestFromTrustedProxy(request.HttpRequest())
+
+                return http.TextResponse(nethttp.StatusOK, "ok"), nil
+            },
+            httpcontract.RouteOptions{Methods: []string{nethttp.MethodGet}},
+        )
+
+        serveTestRequest(t, applicationInstance, httptest.NewRequest(nethttp.MethodGet, "http://app.example/reads-the-trust", nil))
+
+        if testCase.expected != trusted {
+            t.Fatalf("%s: expected the peer 192.0.2.1 trusted %v, got %v", name, testCase.expected, trusted)
+        }
+    }
+}
+
+func TestNewApplication_HttpTrustedProxiesKey_RefusedOnAKernelThatDoesNotTrustForwardedHeaders(t *testing.T) {
+    if value := os.Getenv(newApplicationRefusalProbeMarker); "" != value {
+        bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, config.HttpTrustedProxiesKey+"="+value+"\n", ApplicationConfig{HttpKernel: http.KernelConfig{ForwardedHeadersPolicy: httpcontract.ForwardedHeadersPolicy{TrustedProxies: []string{"10.0.0.0/8"}}}}, nil)
+
+        os.Exit(93)
+    }
+
+    child := exec.Command(os.Args[0], "-test.run=^TestNewApplication_HttpTrustedProxiesKey_RefusedOnAKernelThatDoesNotTrustForwardedHeaders$")
+    child.Env = append(os.Environ(), newApplicationRefusalProbeMarker+"=192.0.2.0/24")
+
+    output, runErr := child.CombinedOutput()
+
+    exitError, isExitError := runErr.(*exec.ExitError)
+    if false == isExitError || 1 != exitError.ExitCode() || false == strings.Contains(string(output), config.HttpTrustedProxiesKey) || false == strings.Contains(string(output), "TrustForwardedHeaders") {
+        t.Fatalf("expected the application refused naming the key and the field, got err %v with output: %s", runErr, string(output))
+    }
+}
+
 func TestApplicationBoot_InstallsThePipelineThroughTheSeam(t *testing.T) {
     applicationInstance := bootServingTestApplication(t, config.EnvironmentProduction, ApplicationConfig{}, nil)
 

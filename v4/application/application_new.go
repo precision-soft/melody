@@ -220,6 +220,11 @@ func NewApplication(
         exception.Panic(exception.NewError("the unavailable retry after is refused", nil, unavailableRetryAfterErr))
     }
 
+    forwardedHeadersPolicy, forwardedHeadersPolicyErr := resolveForwardedHeadersPolicy(configuration, applicationConfig)
+    if nil != forwardedHeadersPolicyErr {
+        exception.Panic(exception.FromError(forwardedHeadersPolicyErr))
+    }
+
     if 0 != len(applicationConfig.HttpKernel.Middlewares) {
         exception.Panic(
             exception.NewError(
@@ -238,6 +243,7 @@ func NewApplication(
     httpKernelConfig.UnavailableRetryAfter = bound.Of(unavailableRetryAfter)
     httpKernelConfig.SessionPolicy.EmptyOnOutage = resolveSessionEmptyOnOutage(configuration, applicationConfig)
     httpKernelConfig.SessionCookiePolicy.Secure = resolveSessionCookieSecure(configuration, applicationConfig)
+    httpKernelConfig.ForwardedHeadersPolicy = forwardedHeadersPolicy
 
     routeRegistry := http.NewRouteRegistry()
     httpRouter := http.NewRouterWithRouteRegistry(routeRegistry)

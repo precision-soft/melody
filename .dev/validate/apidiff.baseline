@@ -1,0 +1,2 @@
+v4 ~ compatible ~ ./config.HttpTrustedProxiesKey ~ added ~ keep ~ freeze exception, rc.2: a deployment's trusted proxy list was reachable only from Go, built before the configuration exists; the key replaces the field's list
+v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exception, rc.2: the parameter MELODY_HTTP_TRUSTED_PROXIES feeds, as every framework key has one

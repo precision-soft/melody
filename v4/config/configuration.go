@@ -921,6 +921,10 @@ func (instance *Configuration) buildHttpConfiguration() error {
         return serverLimitErr
     }
 
+    if serverLimitErr = checkedTrustedProxies(instance.MustGet(KernelHttpTrustedProxies)); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
     slidingExpirySwitch, slidingExpiryErr := checkedParameterSwitch(instance.MustGet(KernelHttpSessionSlidingExpiry), HttpSessionSlidingExpiryKey)
     if nil != slidingExpiryErr {
         return slidingExpiryErr

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+#### config
+
+- freeze exception, rc.2: the framework key `MELODY_HTTP_TRUSTED_PROXIES` (`kernel.http.trusted_proxies`, `config.HttpTrustedProxiesKey`) lists, comma-separated, the CIDR prefixes and addresses whose forwarded headers the http kernel believes, and replaces `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`, its default, when it holds an entry; an entry that is neither a prefix nor an address fails the boot naming the key, and the key set on a kernel whose `TrustForwardedHeaders` is off refuses `NewApplication` naming the key and the field. A deployment's proxy addresses were reachable only from Go, built before the configuration exists, so an application read them with `os.Getenv` or kept a resolver of its own; the key is new and changes nothing for an application that does not set it.
+
 ### Fixed
 
 #### container
@@ -27,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### general
 
+- `UPGRADE.md`: the sections on the inbound trace context and on the login door's limiter write the trusted proxy list `TrustedProxies`, as the fourth major names the field, where they wrote the third major's `TrustedProxyList`; the trace context's remedy names `MELODY_HTTP_TRUSTED_PROXIES` for a deployment's list.
 - `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
 - `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
 

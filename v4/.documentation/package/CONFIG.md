@@ -91,6 +91,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_HTTP_UNAVAILABLE_RETRY_AFTER`     | `kernel.http.unavailable_retry_after`     | `""` (the application's, then `5s`)                |
 | `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE`     | `kernel.http.session_empty_on_outage`     | `""` (the application's, then `false`)             |
 | `MELODY_HTTP_SESSION_COOKIE_SECURE`       | `kernel.http.session_cookie_secure`       | `""` (the application's, then `from-scheme`)       |
+| `MELODY_HTTP_TRUSTED_PROXIES`             | `kernel.http.trusted_proxies`             | `""` (the application's, then none)                |
 | `MELODY_NAMESPACE`                        | `kernel.namespace`                        | `""` (the application's, then `melody`)            |
 | `MELODY_SECRET`                           | `kernel.secret`                           | none (secret; random per process in development)   |
 | `MELODY_CLI_NAME`                         | `kernel.cli_name`                         | `"melody"`                                         |
@@ -447,6 +448,16 @@ Whether the session cookie is marked `Secure` on every response whatever the app
 | `MELODY_HTTP_SESSION_COOKIE_SECURE` | `kernel.http.session_cookie_secure` | `""`    |
 
 The value is [`HttpSessionCookieSecureAlways`](../../config/environment.go) (`always`), spelled exactly; anything else, `from-scheme` and `never` included, fails the boot with `invalid environment value`, naming the key and the admitted value. The key wins over the field, so a lower spelling would let a deployment weaken an `always` the composition root chose: `SessionCookieSecureFromScheme` and `SessionCookieSecureNever` are written in Go alone. Left out, the key is unset and the field decides; without the field the scheme decides.
+
+### Trusted proxies
+
+The proxies whose forwarded headers the http kernel believes, for a deployment whose proxy addresses are known only where it runs. Decided by the application against its own [`ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`](../../application/application_new.go): a key with at least one entry replaces the field's list, which is its default, and a blank key keeps the field.
+
+| Environment key               | Parameter name                | Default |
+|-------------------------------|-------------------------------|---------|
+| `MELODY_HTTP_TRUSTED_PROXIES` | `kernel.http.trusted_proxies` | `""`    |
+
+The value is a comma-separated list of CIDR prefixes (`10.0.0.0/8`) and bare addresses (`10.0.0.7`), surrounding whitespace trimmed and blank entries skipped; an entry that is neither fails the boot with `invalid environment value`, naming the key, the entry and its position. `TrustForwardedHeaders` has no key: whether the kernel believes forwarded headers at all is decided in Go, so the key set on a kernel whose field leaves it off refuses `NewApplication`, naming the key and the field, rather than trusting no proxy in silence. The parameter holds the key as written; the kernel's list is read nowhere else.
 
 ### Static file cache
 

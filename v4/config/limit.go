@@ -178,6 +178,28 @@ func checkedSessionCookieSecure(parameter configcontract.Parameter) (string, err
     return "", exception.NewError("invalid environment value", refusalContext, nil)
 }
 
+/* checkedTrustedProxies refuses here, naming the key, an entry the kernel would refuse later naming only the application's field */
+func checkedTrustedProxies(parameter configcontract.Parameter) error {
+    value := parameter.Value()
+
+    var cause error
+    if trustedProxyList, isList := internal.TrustedProxyListOf(value); true == isList {
+        validationErr := internal.ValidateTrustedProxyList(trustedProxyList)
+        if nil == validationErr {
+            return nil
+        }
+
+        cause = validationErr
+    }
+
+    refusalContext := limitRefusalContext(parameter, HttpTrustedProxiesKey)
+    if false == parameter.IsSecret() {
+        refusalContext["value"] = value
+    }
+
+    return exception.NewError("invalid environment value", refusalContext, cause)
+}
+
 /* an empty value is refused, not read as the default: the key has a default, so an empty line is a typo, and a second spelling of the default would be a second source */
 func checkedParameterJournalMode(parameter configcontract.Parameter, environmentKey string, floor os.FileMode, refusal string) (os.FileMode, error) {
     value := parameter.Value()

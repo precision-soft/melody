@@ -532,7 +532,7 @@ const ordersPath = routes.path("user_show", { id: 42, tab: "orders" }); // /user
 
 ## Forwarded headers and trusted proxies
 
-[`ForwardedHeadersPolicy`](../../http/contract/kernel.go) decides whether the kernel believes the forwarded headers a request carries. It is `KernelConfig.ForwardedHeadersPolicy`, `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy` in an application; the framework reads no configuration key for it.
+[`ForwardedHeadersPolicy`](../../http/contract/kernel.go) decides whether the kernel believes the forwarded headers a request carries. It is `KernelConfig.ForwardedHeadersPolicy`, `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy` in an application, where `MELODY_HTTP_TRUSTED_PROXIES` replaces its list for a deployment (see [CONFIG](CONFIG.md#trusted-proxies)); `TrustForwardedHeaders` is decided in Go alone, and the key set on a kernel that leaves it off refuses the boot naming the key.
 
 - **Default.** The zero value ignores every forwarded header: the scheme is `https` only when the direct connection is TLS, and the client address is the direct peer.
 - **Both fields are needed.** `TrustForwardedHeaders: true` and a non-empty `TrustedProxies`. An empty list trusts nobody, whatever the flag says.

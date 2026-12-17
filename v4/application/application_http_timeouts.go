@@ -11,6 +11,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -97,6 +98,31 @@ func resolveSessionCookieSecure(configuration configcontract.Configuration, appl
     }
 
     return applicationConfig.HttpKernel.SessionCookiePolicy.Secure
+}
+
+/* resolveForwardedHeadersPolicy answers the trusted proxies the key lists when the deployment set it and the application's field otherwise; a key set on a kernel that does not believe forwarded headers is refused naming the key, since it would trust no proxy in silence */
+func resolveForwardedHeadersPolicy(configuration configcontract.Configuration, applicationConfig ApplicationConfig) (httpcontract.ForwardedHeadersPolicy, error) {
+    policy := applicationConfig.HttpKernel.ForwardedHeadersPolicy
+
+    keyTrustedProxyList, _ := internal.TrustedProxyListOf(configuration.MustGet(config.KernelHttpTrustedProxies).Value())
+    if 0 == len(keyTrustedProxyList) {
+        return policy, nil
+    }
+
+    if false == policy.TrustForwardedHeaders {
+        return httpcontract.ForwardedHeadersPolicy{}, exception.NewError(
+            "the trusted proxies key is set on a kernel that does not trust forwarded headers",
+            exceptioncontract.Context{
+                "environmentKey": config.HttpTrustedProxiesKey,
+                "field":          "ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustForwardedHeaders",
+            },
+            nil,
+        )
+    }
+
+    policy.TrustedProxies = keyTrustedProxyList
+
+    return policy, nil
 }
 
 func resolveTeardownTimeout(configuration configcontract.Configuration, applicationConfig ApplicationConfig) (bound.Resolved[time.Duration], error) {

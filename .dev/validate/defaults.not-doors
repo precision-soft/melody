@@ -87,6 +87,7 @@ env:MELODY_DEFAULT_LOCALE ~ the locale a request without one is answered in
 env:MELODY_DEFAULT_MODE ~ selects whether a run without arguments serves http or runs the console
 env:MELODY_HTTP_ADDRESS ~ the address the server listens on
 env:MELODY_HTTP_PUBLIC_URL ~ the base an absolute url is generated behind, validated as an http or https url with a host and no user info
+env:MELODY_HTTP_TRUSTED_PROXIES ~ replaces the trusted proxy list of a kernel whose forwarded headers Go already trusts; it never turns the trust on, a key on a kernel that leaves it off refused at NewApplication, so the protection is still turned off and on in Go only
 env:MELODY_LOG_LEVEL ~ the least level the journal writes; a redaction applies at every level
 env:MELODY_LOG_PATH ~ where the journal is written; its file mode is the logging rows' own
 env:MELODY_LOG_ROTATE_COMPRESS ~ gzips the rotated generations from the second up; the size, the age and the count bound the journal either way
