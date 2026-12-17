@@ -1,3 +1,4 @@
+integrations/bunorm/v4 ~ compatible ~ ./encrypt/encrypttest.Install ~ added ~ keep ~ freeze exception, rc.2: since UseCipher was removed a test that runs no application had no door to install the encrypt cipher; the door ships on this major
 integrations/bunorm/v4 ~ compatible ~ ./encrypt.ModuleConfig.CipherFactory ~ added ~ keep ~ freeze exception, rc.2: the module is built before the configuration exists, so a key a parameter holds had no door but a KeyProvider of the application's own; the factory builds the cipher inside Boot
 v4 ~ compatible ~ ./config.HttpTrustedProxiesKey ~ added ~ keep ~ freeze exception, rc.2: a deployment's trusted proxy list was reachable only from Go, built before the configuration exists; the key replaces the field's list
 v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exception, rc.2: the parameter MELODY_HTTP_TRUSTED_PROXIES feeds, as every framework key has one

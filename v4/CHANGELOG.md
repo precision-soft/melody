@@ -69,6 +69,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### bunorm
 
+- `UPGRADE.md`: the encrypt section says that a test which installed a cipher and runs no application calls `encrypttest.Install(t, config)`, where it said to register the module through a registrar of its own.
 - `UPGRADE.md`: the encrypt section says that a key read from a configuration parameter, which exists only once the application boots, is read through the encrypt module's `CipherFactory`, called inside `Boot`, a `KeyProvider` of the application's own under `encrypt.NewCipher` staying a valid form, and never by a cipher of its own built at its first use, which is refused a marker-shaped value and a bound column.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major

@@ -119,6 +119,22 @@ func installBuiltCipher(generation uint64, name string, cipherInstance Cipher) b
     return true
 }
 
+func swapRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]sealBinding) func() {
+    cipherRegistryMutex.Lock()
+    defer cipherRegistryMutex.Unlock()
+
+    sealBindingRegistryMutex.Lock()
+    defer sealBindingRegistryMutex.Unlock()
+
+    previousCiphers, previousBindings := cipherRegistry, sealBindingRegistry
+    cipherRegistry = ciphers
+    sealBindingRegistry = bindings
+    registryGeneration++
+
+    return func() {
+        replaceRegistries(previousCiphers, previousBindings)
+    }
+}
 
 func cipherByName(name string) (Cipher, error) {
     cipherRegistryMutex.RLock()

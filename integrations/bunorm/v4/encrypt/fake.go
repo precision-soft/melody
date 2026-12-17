@@ -18,6 +18,22 @@ func init() {
     fakebridge.NewFakeCipher = func() any {
         return newFakeCipher()
     }
+
+    fakebridge.Install = func(config any) func() {
+        moduleConfig := config.(ModuleConfig)
+        if nil != moduleConfig.CipherFactory {
+            exception.Panic(exception.NewError(
+                "encrypttest.Install takes the cipher the test builds; a CipherFactory is called by the boot alone",
+                map[string]any{"field": "ModuleConfig.CipherFactory"},
+                nil,
+            ))
+        }
+
+        moduleInstance := NewModule(moduleConfig)
+        moduleInstance.validateConfig()
+
+        return swapRegistries(moduleInstance.registries())
+    }
 }
 
 /* newFakeCipher answers an identity cipher, for tests and local development only; encrypttest.NewFakeCipher is its door. */
