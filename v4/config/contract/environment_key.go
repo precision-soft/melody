@@ -3,7 +3,9 @@ package contract
 /* EnvironmentKey is one .env key a module or the application owns; see .documentation/package/CONFIG.md. */
 type EnvironmentKey struct {
     Key       string
+    /* Parameter is the parameter the key feeds, required; it is not registered beside the key. */
     Parameter string
+    /* Field is the name a refusal of the key is reported under, required. */
     Field     string
     Default   string
     Secret    bool

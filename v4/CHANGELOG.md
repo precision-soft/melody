@@ -6,6 +6,54 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+
+#### cli
+
+- `UPGRADE.md`: the `output.MetaConfig` field is written `Options`, as the code names it, where two places of the config-struct sections wrote `Option`.
+
+#### config
+
+- `UPGRADE.md`: declaring an environment key shows the whole declaration, the key, the parameter it feeds and the field its refusals are reported under, all three required, and says that a parameter a key feeds is not registered beside it; `contract/environment_key.go` says the same of `Parameter` and `Field`.
+- `UPGRADE.md`: the section on an unclosed `%name%` says that a `.env` value is a template too, so a printf pattern such as `https://%s.app.example` is written `https://%%s.app.example`, in every `.env.local` of a deployment as well.
+- `UPGRADE.md`: the section on the removed `%env(default:…)%` says that an application's own key, outside `MELODY_`, is declared in `ApplicationConfig.EnvironmentKeys`, a module's `RegisterEnvironmentKeys` refusing it.
+- `CONFIG.md` and `UPGRADE.md`: a `kernel.*` parameter whose default is the application's and then the framework's holds the key as written, empty when it is unset, so a provider or a generated binding reads the resolved value, `Kernel().Namespace()` or `config.NamespaceFromRuntime`, never the `kernel.namespace` parameter, under which a provider panics at its first resolution.
+
+#### general
+
+- `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
+- `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
+
+#### translation
+
+- `UPGRADE.md`: the translation section names the third major's constructor as it was, `NewManager("en", fallbacks, catalogs...)`.
+
+#### container
+
+- `UPGRADE.md`: the runtime section writes `runtime.NewChildRun(ctx, parent)`, the order the code takes, says that it answers an error, and drops the hand-built `debug.NewContainerCommand`, whose constructor is internal, since the application registers `debug:container` itself.
+
+- `UPGRADE.md`: the section on resolver doors taking the caller's context says why a handler never hands the resolver form a runtime's context and scope apart, and that a helper of the application's own called from both providers and handlers takes the runtime, a provider handing it `resolver.Runtime()`.
+
+#### security
+
+- `UPGRADE.md`: the HMAC secret provider section says that a client of the application's own that signs and took a `context.Context` takes the caller's runtime in its place, up to the handler, command, message handler or job that holds one, and that a derived context is handed as `runtime.WithContext` over it.
+- `UPGRADE.md`: the sections written for the third major's `JwtConfig` name `JwtTokenValidatorConfig` wherever an application writes the fourth major's code or reads its refusals, the rename table and the compile errors of the third major's code keeping the old name.
+- `UPGRADE.md`: the HMAC secret provider section says that a token source built in `RegisterSecurity`, which holds no runtime, reads the signer's service in `Resolve` through `runtime.MustFromRuntime` instead of building or holding the signer.
+- `SECURITY.md` and `UPGRADE.md`: the fallback rule of an access control is written as `PUBLIC_ACCESS` only on a segment prefix rule on `/` or a last `^/` regex rule, since a raw prefix rule, the empty one included, refuses `PUBLIC_ACCESS`, where both named the empty raw prefix as a public catch-all.
+
+#### http
+
+- `UPGRADE.md`: the section on a urlencoded body parsed by its first reader names a handler reading `PostForm` or `Form`, an OAuth `/token` or `/revoke` among them, and gives the search that finds every such reader.
+
+#### validation
+
+- `UPGRADE.md`: the section on a parameterized rule named without parameters names the bare `greaterThan`, which meant greater than 0, and writes `greaterThan=0` for it.
+- `UPGRADE.md`: the validator section says that a nil runtime panics, so a test that validated through a request built over a nil runtime builds one.
+
+#### messagebus
+
+- `UPGRADE.md`: the consume command section says that several transports of one type, each registered by name for `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of the fourth major, `github.com/precision-soft/melody/v4`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair, recorded here and, when an application has to act on it, in [`UPGRADE.md`](.documentation/UPGRADE.md). An application moving from the third major starts at the `v4.0.0-rc.1` section of that guide.
