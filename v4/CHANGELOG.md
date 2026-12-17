@@ -60,6 +60,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `UPGRADE.md`: the consume command section says that several transports of one type, each registered by name for `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`.
 
+#### bunorm
+
+- `UPGRADE.md`: the encrypt section says that a key read from a configuration parameter, which exists only once the application boots, is read by a `KeyProvider` of the application's own at its first call under `encrypt.NewCipher`, with a boot-time read so a missing key still stops the boot, and never by a cipher of its own built at its first use, which is refused a marker-shaped value and a bound column.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of the fourth major, `github.com/precision-soft/melody/v4`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair, recorded here and, when an application has to act on it, in [`UPGRADE.md`](.documentation/UPGRADE.md). An application moving from the third major starts at the `v4.0.0-rc.1` section of that guide.
