@@ -24,19 +24,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# git opened the connection to the remote before it ran this hook — it had to, because the remote sha below on
-# stdin comes from that connection's ref advertisement. Anything long-running here therefore kills the push:
-# the server's receive-pack times out waiting for the pack while the gate runs, and git dies with SIGPIPE
-# right after the hook reports success — keepalives do not feed the remote process, so no transport tuning
-# fixes it. The full gate cannot run inside this window, and it does not need to: it runs BEFORE the push,
-# and what runs here is the proof that it did.
-#
-# A green `.dev/validate/all.sh --all` stamps the tree hash of the exact worktree content it validated into
-# `.temp/validate-stamp`. This hook compares that hash with the tree of every commit being pushed —
-# milliseconds. A match means the content being pushed is byte-identical to what the full gate proved; a
-# commit of part of the worktree, another branch, or an edit after the run carries a different tree and is
-# refused by name. The stamp's age is deliberately not judged: identity of content is
-# the guarantee, and a clock would only refuse pushes the gate already covers.
 if [[ "" = "$(git config --get core.sshCommand || true)" ]]; then
     git config core.sshCommand "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=20"
 fi
@@ -44,18 +31,6 @@ fi
 VALIDATION_STAMP_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.temp/validate-stamp"
 VALIDATION_RUN_LOG_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.temp/validate-run.log"
 
-# git hands the hook, on stdin, the refs it is about to send: `<local ref> <local sha> <remote ref>
-# <remote sha>`, one line per update, and the remote's name as the first argument. A local sha reachable
-# from a remote-tracking ref of THAT remote is content the remote already holds — pushed once before,
-# through this same hook — so a push made of such shas alone (a new branch name on a commit already
-# pushed, `git push origin a:b`) carries not one byte the gate has not certified. The stamp is a proof
-# about CONTENT, and the content is not moving; demanding it here would run the full gate for nothing,
-# which is what it did: a branch-off of a pushed HEAD in a fresh clone, whose stamp another clone held,
-# was refused, ran the whole gate in the background, and reported red on a lane that failed for its
-# own reasons. Remote-tracking refs are stale in one direction only — a sha the remote has since dropped
-# was still pushed and validated when it was there — never towards a sha the remote has that the
-# ref does not name, because a push updates them. A deletion (an all-zero local sha) sends nothing.
-# Any sha the remote does not hold falls through to the stamp checks below, unchanged.
 REMOTE_NAME_STRING="${1:-}"
 PUSHED_UPDATE_COUNT_NUMBER=0
 UNHELD_SHA_COUNT_NUMBER=0
@@ -74,24 +49,15 @@ while IFS=" " read -r LOCAL_REF_STRING LOCAL_SHA_STRING REMOTE_REF_STRING REMOTE
     fi
 done
 
-if [[ 0 -lt "${PUSHED_UPDATE_COUNT_NUMBER}" ]] && [[ 0 -eq "${UNHELD_SHA_COUNT_NUMBER}" ]]; then
-    success "pre-push: every commit of the ${PUSHED_UPDATE_COUNT_NUMBER} ref update(s) is already held by ${REMOTE_NAME_STRING} — nothing the gate has not certified leaves this machine"
+if [[ 0 -eq "${UNHELD_SHA_COUNT_NUMBER}" ]]; then
+    success "pre-push: every commit of the ${PUSHED_UPDATE_COUNT_NUMBER} ref update(s) is already held by ${REMOTE_NAME_STRING:-the remote} or sends nothing — nothing the gate has not certified leaves this machine"
     exit 0
 fi
 
-# a push without a valid proof is refused — that part is not negotiable, the gate cannot run inside the
-# push window — but the refusal STARTS the gate instead of only naming it, so the worst case is pushing
-# twice: the first push kicks the full run off in the background and the second one, after it reports
-# green, passes on the stamp it wrote. One gate at a time: two concurrent runs would fight over the same
-# service containers, so a refusal while one is already running says wait rather than starting another.
 refuse_and_start_validation() {
     local REASON_STRING="${1:?}"
 
-    if pgrep -f '\.dev/validate/all\.sh' >/dev/null 2>&1; then
-        # a progress snapshot from the run's log, so the refusal answers "how far along" instead of only
-        # "wait" — but only when the log is demonstrably the RUNNING gate's (written in the last two
-        # minutes): a hand-started run logs to its own terminal, and quoting a stale file as its progress
-        # would report a finished run as the live one.
+    if [[ -n "$(checkout_gate_pid_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")" ]]; then
         local PROGRESS_STRING="its log: the shell it was started from"
         if [[ -f "${VALIDATION_RUN_LOG_FILE_PATH}" ]] && [[ -n "$(find "${VALIDATION_RUN_LOG_FILE_PATH}" -mmin -2 2>/dev/null)" ]]; then
             local GREEN_SECTION_COUNT_NUMBER
@@ -121,11 +87,6 @@ if [[ ! "${STAMPED_TREE_HASH_STRING}" =~ ^[0-9a-f]{40}$ ]]; then
     refuse_and_start_validation "malformed validation stamp (${VALIDATION_STAMP_FILE_PATH#${REPOSITORY_ROOT_DIRECTORY_STRING}/})"
 fi
 
-# the stamp is compared with the tree of every commit being sent, not with the worktree: what leaves this
-# machine is the commit, and a commit made of part of the worktree, or a push of another branch, carries a
-# tree the gate never built while the worktree still matches the stamp. A commit whose tree is the worktree's
-# only needs the gate run again when the stamp is stale; any other commit cannot be validated from this
-# worktree at all, and the refusal says so instead of starting a run that would prove something else.
 if ! CURRENT_TREE_HASH_STRING="$(compute_worktree_tree_hash)"; then
     fail "could not compute the worktree hash to check against the validation stamp"
 fi

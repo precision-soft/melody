@@ -1,94 +1,9 @@
 #!/usr/bin/env bash
 
-# Compares the EXPORTED surface of every published module with the surface of the last tag that module
-# carries, and gates on every difference.
-#
-#   .dev/validate/apidiff.sh [--report]
-#   .dev/validate/apidiff.sh --compare OLD NEW
-#
-# The band exists because no other lane asks the question. The compatibility lane next to it builds each
-# integration against the framework version its go.mod pins, which is the CONSUMER's question: does what I
-# publish still compile against what I declare. This lane asks the PUBLISHER's: what did I move in the API
-# since the last tag — a signature changed, a symbol removed, a constant's value changed, an interface
-# grown a method a third party implements — and what did I add. The first list is what a release manager
-# has to decide on before a tag, one row at a time; the second is what a minor release is allowed to carry
-# and a patch release is not. Neither list can be read off a changelog: the changelog carries the markers
-# somebody remembered to write, and measured on this tree the marked set was a third of the measured one,
-# with neither set inside the other.
-#
-# The measurement is apidiff's, in module mode. For each module the OLD side is the module at its last tag,
-# fetched from the module proxy into the module cache, which is the published truth rather than a local
-# checkout; the NEW side is this worktree. The tag is read from git at run time and printed beside the
-# module, never stored: a version written into a file is a version that goes stale on its own.
-#
-# The NEW side loads under the workspace deliberately. Eight integrations are ahead of the framework
-# version they pin, so outside the workspace they do not type-check at all, and a surface cannot be read
-# off a module that does not compile. Under the workspace the surface is the one the module will publish
-# once the release train raises its pins, which is the surface this lane is about; whether the pins are
-# right is the compatibility lane's question, and the two stay separate. One consequence has to be
-# handled rather than ignored: apidiff matches packages by their path relative to the module they belong
-# to, and under the repository's full workspace the pattern `<module>/...` also loads every workspace
-# module whose path sits UNDER the compared one — the nested example applications, and for the v1 modules
-# the v2 and v3 modules beneath them — whose packages then land on the same relative names as the compared
-# module's own and silently replace them. So the new side is loaded in a workspace built for that one
-# module, holding it and the closure of the melody modules it requires and nothing else; a package of
-# another workspace module that still reaches the report is an error of the run, never dropped.
-#
-# apidiff prints two sections, `Incompatible changes:` and `Compatible changes:`, and every row in BOTH
-# starts with `- `, so the class is read from the heading a row sits under, never from its prefix. A row
-# is `- <object>: <change>`; the object is `./<package>.<Name>` for a package under the module root, bare
-# `<Name>` for the root package, and `package <path>` for a whole package. Anything the reader does not
-# recognise is reported as an error of the run rather than skipped: an unknown line is a row the band did
-# not read, and a band that skips what it does not understand has stopped asking its question. The one
-# thing the tool prints that is not a row is a note about an object it reported twice, `! second,
-# different message ...` with the two messages indented under it, and that note carries a MEASURED FACT
-# rather than a diagnostic: apidiff keeps one message per object and its add() overwrites the earlier one
-# (`messageset.go`, `s[part] = msg`), so the row it prints is the SECOND message and the first reaches the
-# report never. Measured on this tree the surviving row said `./debug.MiddlewareProvider` changed
-# signature, while the destroyed message said `removed` — and the type has no declaration left in the
-# module at all, so the row a release manager would have decided on was fabricated. The note is therefore
-# parsed, not forwarded, and both messages are joined onto that object's row, sorted so the row reads the
-# same whichever way a run resolves the two add() calls; a note whose object reaches no row at all fails
-# the run.
-#
-# Every difference is filed in `apidiff.baseline`, as module, class, object, change, disposition and
-# reason, and the file is bidirectional like the compatibility, vulncheck and citation baselines: a
-# measured difference with no row fails the check, a row that no longer measures fails it just as loudly,
-# and a row whose class or change text differs from what the run measures fails too — the row describes a
-# different fact than the one that occurs. The disposition is the decision the row carries: `keep` means
-# the change ships on this major (backwards compatible, a security repair, a defect repair whose remedy
-# cannot be compatible), `cut` means it leaves this major before the tag, and `unclassified` means
-# measured and not yet decided. A decided row has to say why; an undecided one is allowed to say nothing,
-# because "measured, undecided" is exactly what it claims and a generic reason would be a reason nobody
-# can review. The undecided rows are counted in the green report: that number is the remaining work.
-#
-# The v1 and v2 modules are frozen and receive patch-level defect repairs only, so on them every row is a
-# finding about the freeze rather than routine; they are also the band's positive control, since a run in
-# which a frozen module measures nothing says the comparison ran.
-#
-# `--report` prints the current differences as baseline-shaped rows with the disposition left
-# `unclassified` and the reason empty, for seeding the file after a release moves the tags.
-#
-# `--compare OLD NEW` compares one explicit pair, without the baseline, and prints the classified rows.
-# OLD and NEW are each a module directory in this tree or a `path@version`. This is the second axis the
-# major split needs — a copied major against the one it was copied from — and it comes with a measured
-# limit: apidiff matches packages by their path relative to the module root, so two majors DO line up,
-# but every signature that names a type of the module itself spells the module path into the text, and
-# a renamed module makes every such signature read as changed. The reader rewrites the new module path to
-# the old one in the change text before printing, which removes the rename and leaves what actually
-# moved. A row that still reads `changed from X to X` after that is real: apidiff prints identical text
-# when the named type behind the text changed identity, such as a type that became an alias of a type
-# in another package.
-#
-# Like its neighbours the band needs the development container, because the Go toolchain and apidiff live
-# there, and it needs the network on a cold module cache — it fetches the tagged version of each module,
-# which is the whole point of comparing against what was published. apidiff is installed into the
-# container on first use, at the version pinned below.
-
 set -euo pipefail
 IFS=$'\n\t'
 
-REPOSITORY_ROOT_DIRECTORY_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+REPOSITORY_ROOT_DIRECTORY_STRING="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ "" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
     SCRIPT_DIRECTORY_STRING="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     DEV_DIRECTORY_STRING="$(cd -P "${SCRIPT_DIRECTORY_STRING}/.." && pwd)"
@@ -102,11 +17,29 @@ cd "${REPOSITORY_ROOT_DIRECTORY_STRING}"
 MODE_STRING="gate"
 COMPARE_OLD_STRING=""
 COMPARE_NEW_STRING=""
+COMPARE_INTERFACES_FILE_STRING=""
+REQUESTED_MODULE_LIST_STRING=""
 if [[ "--report" = "${1-}" ]]; then
     MODE_STRING="report"
     if [[ "" != "${2-}" ]]; then
         fail "--report takes no argument"
     fi
+elif [[ "--list" = "${1-}" ]]; then
+    MODE_STRING="list"
+    if [[ "" != "${2-}" ]]; then
+        fail "--list takes no argument"
+    fi
+elif [[ "--module" = "${1-}" ]]; then
+    while [[ 0 -lt $# ]]; do
+        if [[ "--module" != "${1}" ]]; then
+            fail "--module goes only with further --module: ${1}"
+        fi
+        if [[ "" = "${2-}" ]]; then
+            fail "--module takes a module directory relative to the repository root"
+        fi
+        REQUESTED_MODULE_LIST_STRING="${REQUESTED_MODULE_LIST_STRING}${2}"$'\n'
+        shift 2
+    done
 elif [[ "--compare" = "${1-}" ]]; then
     MODE_STRING="compare"
     COMPARE_OLD_STRING="${2-}"
@@ -114,8 +47,16 @@ elif [[ "--compare" = "${1-}" ]]; then
     if [[ "" = "${COMPARE_OLD_STRING}" || "" = "${COMPARE_NEW_STRING}" ]]; then
         fail "--compare needs OLD and NEW, each a module directory in this tree or a path@version"
     fi
-    if [[ "" != "${4-}" ]]; then
-        fail "--compare takes exactly two arguments"
+    if [[ "--interfaces" = "${4-}" ]]; then
+        COMPARE_INTERFACES_FILE_STRING="${5-}"
+        if [[ "" = "${COMPARE_INTERFACES_FILE_STRING}" ]]; then
+            fail "--interfaces takes the path of a contract list shaped like v4/.documentation/CONTRACT.md"
+        fi
+        if [[ "" != "${6-}" ]]; then
+            fail "--compare takes OLD, NEW and an optional --interfaces FILE, nothing more"
+        fi
+    elif [[ "" != "${4-}" ]]; then
+        fail "--compare takes OLD, NEW and an optional --interfaces FILE, nothing more"
     fi
 elif [[ "" != "${1-}" ]]; then
     fail "unknown flag: ${1}"
@@ -124,20 +65,13 @@ fi
 SERVICE_NAME_STRING="dev"
 CONTAINER_ROOT_PATH="/app"
 BASELINE_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/.dev/validate/apidiff.baseline"
+CONTRACT_FILE_RELATIVE_PATH="v4/.documentation/CONTRACT.md"
+CONTRACT_FILE_PATH="${REPOSITORY_ROOT_DIRECTORY_STRING}/${CONTRACT_FILE_RELATIVE_PATH}"
+CONTRACT_INTERFACE_OUTPUT_STRING=""
+INTERFACE_LIST_GOWORK_STRING=""
 
-# the tool is pinned, not `@latest`, for the reason the vulncheck band records: the container builds it
-# with the image's own toolchain under GOTOOLCHAIN=local, so a go directive past the image's refuses the
-# install. x/exp carries no tags, so the pin is a pseudo-version; it requires go 1.26, which the
-# golang:1.26 image satisfies, and its apidiff and cmd/apidiff sources are those the message parsing
-# below was measured against. It moves together with the FROM line of `.dev/docker/Dockerfile`.
 APIDIFF_VERSION_STRING="v0.0.0-20260908205506-85c1c2202aba"
 
-# the baseline rows: module ~ class ~ object ~ change ~ disposition ~ reason. The first five are mandatory;
-# the reason is mandatory on a decided row and allowed empty on an unclassified one. Class and change are
-# measured facts and are compared for equality, so a row keyed on (module, object) whose signature moves
-# again has to be rewritten — that is the row doing its job. Every field is compared for exact equality,
-# so nothing in this file can act as a pattern: a `*` in an object is a pointer receiver in apidiff's
-# own spelling, `(*Transport).Close`, never a wildcard. The module field alone refuses glob characters.
 BASELINE_KEY_LIST=()
 BASELINE_MODULE_LIST=()
 BASELINE_CLASS_LIST=()
@@ -187,20 +121,6 @@ if [[ "gate" = "${MODE_STRING}" && -f "${BASELINE_FILE_PATH}" ]]; then
     done < "${BASELINE_FILE_PATH}"
 fi
 
-acquire_validation_lock
-
-require_docker
-require_docker_daemon
-
-if ! docker_compose_service_exists "${SERVICE_NAME_STRING}"; then
-    fail "missing docker compose service: ${SERVICE_NAME_STRING}"
-fi
-
-ensure_service_running "${SERVICE_NAME_STRING}"
-
-# every published module of every major, discovered rather than listed: the root module, the versioned
-# majors, and every integration module. The example applications are out by rule, not by accident — they
-# are consumers, carry no tag, and publish no surface — and so is the e2e harness.
 get_published_module_relative_path_list() {
     {
         if [[ -f "${REPOSITORY_ROOT_DIRECTORY_STRING}/go.mod" ]]; then
@@ -235,8 +155,29 @@ get_published_module_relative_path_list() {
     } | sort -u
 }
 
-# the module path of a directory, read through the toolchain rather than out of the file's text: the
-# module directive has two spellings and a reader that greps for one answers a question about spelling.
+DISCOVERED_MODULE_LIST_STRING="$(get_published_module_relative_path_list)"
+
+if [[ "list" = "${MODE_STRING}" ]]; then
+    printf '%s\n' "${DISCOVERED_MODULE_LIST_STRING}"
+    exit 0
+fi
+
+SELECTED_MODULE_LIST_STRING="${DISCOVERED_MODULE_LIST_STRING}"
+if [[ "" != "${REQUESTED_MODULE_LIST_STRING}" ]]; then
+    SELECTED_MODULE_LIST_STRING="$(select_requested_module_list "${REQUESTED_MODULE_LIST_STRING}" <<<"${DISCOVERED_MODULE_LIST_STRING}")"
+fi
+
+acquire_validation_lock
+
+require_docker
+require_docker_daemon
+
+if ! docker_compose_service_exists "${SERVICE_NAME_STRING}"; then
+    fail "missing docker compose service: ${SERVICE_NAME_STRING}"
+fi
+
+ensure_service_running "${SERVICE_NAME_STRING}"
+
 read_module_path_list() {
     docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "$@" <<'CONTAINER_SCRIPT'
 set -u
@@ -256,9 +197,6 @@ done
 CONTAINER_SCRIPT
 }
 
-# the last tag of a module, from the module path alone: the repository tags a module under the directory
-# convention Go prescribes — `<subdirectory>/vN.x.y`, with the major suffix folded into the version — so
-# the prefix is the module's sub-path without its major suffix and the version pattern is its major.
 get_latest_tag() {
     local MODULE_PATH_STRING="${1:?}"
 
@@ -275,21 +213,18 @@ get_latest_tag() {
         PREFIX_STRING="${SUB_PATH_STRING}/"
     fi
 
-    git tag -l "${PREFIX_STRING}v${MAJOR_NUMBER}.*" | sort -V | awk 'END { if (NR) print }'
+    git tag -l "${PREFIX_STRING}v${MAJOR_NUMBER}.*" \
+        | sed -E 's/^(.*v[0-9]+\.[0-9]+\.[0-9]+)-/\1~/' \
+        | sort -V \
+        | sed -E 's/^(.*v[0-9]+\.[0-9]+\.[0-9]+)~/\1-/' \
+        | awk 'END { if (NR) print }'
 }
 
-# one container invocation for the whole run. Each line of the input names a module directory, its module
-# path and its OLD side — `path@version` to fetch, or `dir:<relative path>` for a directory of this tree.
-# Every line of the protocol names the module it is about, so a module that produced no terminal line is
-# detected on the host rather than silently counted as clean. The reader drops packages that belong to
-# ANOTHER workspace module beneath the compared one, and says how many.
 run_comparisons() {
     docker_compose_no_log exec -T "${SERVICE_NAME_STRING}" sh -s -- "${APIDIFF_VERSION_STRING}" "$@" <<'CONTAINER_SCRIPT'
 set -u
 APIDIFF_VERSION="$1"
 shift
-# an install that fails hands its last lines to the host, so the refusal names the cause instead of
-# only the fact
 if ! command -v apidiff >/dev/null 2>&1; then
     INSTALL_OUTPUT="$(go install "golang.org/x/exp/cmd/apidiff@${APIDIFF_VERSION}" 2>&1)"
     INSTALL_EXIT_CODE=$?
@@ -300,7 +235,10 @@ if ! command -v apidiff >/dev/null 2>&1; then
     fi
 fi
 
-# every workspace module, path and directory, for building the per-module workspaces below
+SEAM_TOOL_BINARY="/tmp/melody-seam-door-list"
+SEAM_TOOL_OUTPUT="$(cd /app/.dev/validate/typecheck && GOWORK=off go build -o "${SEAM_TOOL_BINARY}" ./interfaces 2>&1)"
+SEAM_TOOL_BUILT=$?
+
 WORKSPACE_MODULE_TABLE="$(cd /app && go list -m -json 2>/dev/null | awk -F'"' '
     /^\t"Path": / { path = $4 }
     /^\t"Dir": /  { print path "\t" $4 }
@@ -323,13 +261,6 @@ melody_requirements_of_directory() {
     '
 }
 
-# a workspace holding exactly the module and the closure of the melody modules it requires, and nothing
-# else. apidiff matches packages by their path relative to the module they belong to, so under the full
-# workspace a package of a module BENEATH the compared one — `.example/cache` beneath the root module,
-# `v3/kernel` beneath it too — lands on the same relative name as the compared module's own package and
-# silently replaces it: measured, the root module then read as 244 symbols removed and 131 added, every
-# one of them another module's. A workspace that contains only what the module requires cannot fold a
-# stranger in, and a stranger that still appears is reported as an error rather than dropped.
 build_workspace_for() {
     WORKSPACE_DIRECTORY="${1}"
     MODULE_DIRECTORY="${2}"
@@ -377,11 +308,9 @@ for INPUT_LINE in "$@"; do
             fi
             build_workspace_for /tmp/apidiff-old-workspace "${OLD_DIRECTORY}"
             OLD_GOWORK="/tmp/apidiff-old-workspace/go.work"
+            OLD_GOFLAGS="${GOFLAGS-}"
             ;;
         *)
-            # a module fetched from the proxy is read in module mode whatever it carries: the root module's
-            # zip ships the repository's go.work, whose `use` entries name directories the zip does not
-            # contain, and the toolchain would otherwise pick that file up and refuse the whole load
             OLD_GOWORK="off"
             OLD_MODULE_PATH="${OLD_SPEC%@*}"
             DOWNLOAD="$(cd "/app/${MODULE_PATH}" && GOWORK=off go mod download -json "${OLD_SPEC}" 2>&1)"
@@ -390,12 +319,16 @@ for INPUT_LINE in "$@"; do
                 printf '%s\tERROR\tcould not fetch %s: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${DOWNLOAD}" | tr '\t\n' '  ' | tail -c 600)"
                 continue
             fi
+            rm -rf /tmp/apidiff-old-module
+            cp -R "${OLD_DIRECTORY}" /tmp/apidiff-old-module && chmod -R u+w /tmp/apidiff-old-module
+            OLD_DIRECTORY="/tmp/apidiff-old-module"
+            OLD_GOFLAGS="${GOFLAGS:+${GOFLAGS} }-mod=mod"
             ;;
     esac
 
     EXPORT_FILE="/tmp/apidiff-old.export"
     rm -f "${EXPORT_FILE}"
-    EXPORT_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" apidiff -m -w "${EXPORT_FILE}" "${OLD_MODULE_PATH}" 2>&1)"
+    EXPORT_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" GOFLAGS="${OLD_GOFLAGS}" apidiff -m -w "${EXPORT_FILE}" "${OLD_MODULE_PATH}" 2>&1)"
     if [ 0 -ne $? ] || [ ! -s "${EXPORT_FILE}" ]; then
         printf '%s\tERROR\tcould not read the old surface of %s in %s: %s\n' "${MODULE_PATH}" "${OLD_MODULE_PATH}" "${OLD_DIRECTORY}" "$(printf '%s' "${EXPORT_OUTPUT}" | grep -v '^Ignoring internal package' | tr '\t\n' '  ' | tail -c 600)"
         continue
@@ -403,17 +336,6 @@ for INPUT_LINE in "$@"; do
 
     build_workspace_for /tmp/apidiff-new-workspace "/app/${MODULE_PATH}"
 
-    # apidiff iterates a type's method set as a map (compatibility.go, `range oldMethodSet`), so when one
-    # method still takes an old named type and a sibling method now takes a new one, which method is
-    # compared first decides which new type the old one is taken to correspond to — and the two answers
-    # print different rows: the honest one names the method whose parameter changed, the other declares
-    # the old type itself changed and hides the method. Measured on this tree the wrong reading came up in
-    # about three runs of five (20 of 30, then 17 of 30). It has a signature nothing else produces: an
-    # object reported as `changed from T to T` under its OWN name, which can only come from a contested
-    # correspondence. A run carrying that row is retried; the retry stops at the first clean run, so the
-    # expected cost is two or three runs of about a second, and the cap of forty only bounds a tail with a
-    # probability near one in a thousand million. A module that never yields an uncontested run fails
-    # naming the objects, rather than filing a row that a later run would call stale.
     REPORT_FILE="/tmp/apidiff-report.txt"
     ERROR_FILE="/tmp/apidiff-error.txt"
     ATTEMPT_NUMBER=0
@@ -449,11 +371,38 @@ for INPUT_LINE in "$@"; do
         continue
     fi
 
+    SEAM_DOOR_LIST=""
+    case "${MODULE_PATH}" in
+        v4|*/v4)
+            if [ 0 -ne "${SEAM_TOOL_BUILT}" ]; then
+                printf '%s\tERROR\tthe seam door lister under .dev/validate/typecheck/interfaces did not build: %s\n' "${MODULE_PATH}" "$(printf '%s' "${SEAM_TOOL_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            NEW_SEAM_OUTPUT="$(cd "/app/${MODULE_PATH}" && GOWORK=/tmp/apidiff-new-workspace/go.work "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
+            if [ 0 -ne $? ]; then
+                printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${NEW_MODULE_PATH}" "$(printf '%s' "${NEW_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            OLD_SEAM_OUTPUT="$(cd "${OLD_DIRECTORY}" && GOWORK="${OLD_GOWORK}" GOFLAGS="${OLD_GOFLAGS}" "${SEAM_TOOL_BINARY}" -seam-doors 2>&1)"
+            if [ 0 -ne $? ]; then
+                printf '%s\tERROR\tthe seam doors of %s could not be read: %s\n' "${MODULE_PATH}" "${OLD_SPEC}" "$(printf '%s' "${OLD_SEAM_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+                continue
+            fi
+            SEAM_DOOR_LIST="$(printf '%s\n%s\n' "${NEW_SEAM_OUTPUT}" "${OLD_SEAM_OUTPUT}" | awk 'NF' | sort -u)"
+            ;;
+    esac
+
     printf '%s\tOLD\t%s\n' "${MODULE_PATH}" "${OLD_SPEC}"
     printf '%s\tATTEMPTS\t%s\n' "${MODULE_PATH}" "${ATTEMPT_NUMBER}"
 
-    tr '\t' ' ' <"${REPORT_FILE}" | tr -d '\r' | awk -v module="${MODULE_PATH}" -v newpath="${NEW_MODULE_PATH}" -v oldpath="${OLD_MODULE_PATH}" -v workspace="$(printf '%s\n' "${WORKSPACE_MODULE_TABLE}" | cut -f1)" '
+    tr '\t' ' ' <"${REPORT_FILE}" | tr -d '\r' | awk -v module="${MODULE_PATH}" -v newpath="${NEW_MODULE_PATH}" -v oldpath="${OLD_MODULE_PATH}" -v workspace="$(printf '%s\n' "${WORKSPACE_MODULE_TABLE}" | cut -f1)" -v seamdoors="${SEAM_DOOR_LIST}" '
         BEGIN {
+            seamcount = split(seamdoors, seamentry, "\n")
+            for (i = 1; i <= seamcount; i++) {
+                if ("" != seamentry[i]) {
+                    seam[seamentry[i]] = 1
+                }
+            }
             count = split(workspace, entry, "\n")
             for (i = 1; i <= count; i++) {
                 if ("" == entry[i]) {
@@ -528,20 +477,16 @@ for INPUT_LINE in "$@"; do
                     object = "package ./" substr(package_path, length(base) + 2)
                 }
             }
+            if (object in seam) {
+                print module "\tSEAM\t" object
+                next
+            }
             if (newpath != oldpath) {
                 change = replace_all(change, newpath, oldpath)
             }
             print module "\tCHANGE\t" section "\t" object "\t" change
             next
         }
-        # apidiff throws a measured fact away here, and says so on stdout rather than in the report.
-        # messageset.go keeps at most one message per object and part, and its add() OVERWRITES a
-        # previous one -- s[part] = msg, under a comment calling the state one that should not happen
-        # -- so the surviving row carries the SECOND message and the first reaches collect() never.
-        # Both are facts a release manager decides on, and the destroyed one can be the true one:
-        # measured on this tree, ./debug.MiddlewareProvider was reported removed AND changed, the type
-        # has no declaration left in the module at all, and the row that survived was the change. So
-        # the note is parsed rather than forwarded, and its two messages are joined onto the row below.
         /^! second, different message for obj / {
             detail = substr($0, length("! second, different message for obj ") + 1)
             marker = index(detail, ", isNew ")
@@ -553,17 +498,9 @@ for INPUT_LINE in "$@"; do
             if (0 == partMarker) { print module "\tUNPARSED\t" $0; next }
             part = substr(rest, partMarker + 8)
             sub(/"$/, "", part)
-            # a part names an interface method or a struct field, whose row object is spelled Type.part;
-            # no such note has occurred on this tree, so rather than guess the spelling the reader
-            # refuses it -- the same rule the band applies to every form it has not learned
             if ("" != part) { print module "\tUNPARSED\t" $0; next }
-            # types.Object.String() writes <kind> <qualified name> <type>, so the qualified name is the
-            # second field; a method reads func (T).M(...) and does not match the module prefix, which
-            # is what sends it to the refusal below
             split(objectDescription, descriptionField, " ")
             qualified = descriptionField[2]
-            # isNew false means the object is the OLD side, which is the root apidiff spells it
-            # against -- the same choice messageSet.collect makes
             noteBase = oldpath
             if (1 == isNew) { noteBase = newpath }
             if (qualified == noteBase) {
@@ -591,7 +528,9 @@ for INPUT_LINE in "$@"; do
                 noteFirst = replace_all(noteFirst, newpath, oldpath)
                 noteSecond = replace_all(noteSecond, newpath, oldpath)
             }
-            print module "\tDOUBLE\t" noteObject "\t" noteFirst "\t" noteSecond
+            if (!(noteObject in seam)) {
+                print module "\tDOUBLE\t" noteObject "\t" noteFirst "\t" noteSecond
+            }
             noteState = ""
             noteFirst = ""
             noteSecond = ""
@@ -605,17 +544,6 @@ done
 CONTAINER_SCRIPT
 }
 
-# the facts of a run, one per line: module ~ class ~ object ~ change, tab separated, from the protocol.
-#
-# An object apidiff reported TWICE carries both messages, joined. apidiff keeps one message per object
-# and overwrites the earlier one (`messageset.go`, `s[part] = msg`), so the row it prints is the second
-# and the first survives only in the `!` note the reader parses into a DOUBLE record. Filing the row
-# alone files whichever message happened to be added last: measured on this tree that was `changed from
-# ... to ...` for a type whose declaration the module no longer has at all, while the destroyed message
-# was `removed` — a fabricated fact in the one file a release manager decides from. The two are joined
-# rather than one being preferred, because nothing in apidiff orders the two add() calls: sorting them
-# makes the row identical whichever way a run resolves them, so the baseline cannot go stale on an
-# ordering nobody controls. A DOUBLE with no row of its own is an error of the run, not a silent drop.
 read_measured_fact_list() {
     printf '%s\n' "${1}" | awk -F'\t' '
         $2 == "DOUBLE" && NF >= 5 {
@@ -640,7 +568,6 @@ read_measured_fact_list() {
     ' | sort -u
 }
 
-# every object the run saw two messages for, so the caller can check each one reached a row
 read_doubled_key_list() {
     printf '%s\n' "${1}" | awk -F'\t' '$2 == "DOUBLE" && NF >= 5 { print $1 "\t" $3 }' | sort -u
 }
@@ -686,8 +613,6 @@ verify_protocol() {
             println "    ${RETRIED_MODULE_STRING}: apidiff needed ${ATTEMPT_COUNT_STRING} runs to resolve a contested type correspondence by name" >&2
         done
 
-    # every object apidiff reported twice has to have reached a row of its own: the joined change text is
-    # written onto that row, so a DOUBLE with no row would silently lose both messages instead of one
     local DOUBLED_KEY_LIST_STRING
     DOUBLED_KEY_LIST_STRING="$(read_doubled_key_list "${OUTPUT_STRING}")"
     if [[ "" != "${DOUBLED_KEY_LIST_STRING}" ]]; then
@@ -714,9 +639,358 @@ get_old_spec_of_module() {
     awk -F'\t' -v module="${MODULE_PATH_STRING}" '$1 == module && $2 == "OLD" { print $3; exit }' <<<"${COMPARISON_OUTPUT_STRING}"
 }
 
-# ---------------------------------------------------------------------------------------------------------
-# --compare OLD NEW: one explicit pair, no baseline
-# ---------------------------------------------------------------------------------------------------------
+is_contract_line_module() {
+    local MODULE_RELATIVE_PATH_STRING="${1:?}"
+
+    [[ "v4" = "${MODULE_RELATIVE_PATH_STRING}" || "${MODULE_RELATIVE_PATH_STRING}" =~ ^integrations/.+/v4$ ]]
+}
+
+read_contract_row_list() {
+    local CONTRACT_PATH_STRING="${1:?}"
+
+    awk '
+        function trim(text) {
+            gsub(/^[ \t]+|[ \t]+$/, "", text)
+            return text
+        }
+        /^## / {
+            module = ""
+            if (match($0, /^## Module `[^`]+`$/)) {
+                module = substr($0, 12, length($0) - 12)
+            }
+            next
+        }
+        /^\|/ {
+            if ($0 ~ /^\| *Interface *\|/ || $0 ~ /^\|[-| :]+\|$/) {
+                next
+            }
+            if ("" == module) {
+                print "MALFORMED\t" NR "\ta table row outside a `## Module `<dir>`` section names no module"
+                next
+            }
+            line = $0
+            sub(/^\|/, "", line)
+            sub(/\|[ \t]*$/, "", line)
+            cellCount = split(line, cell, "|")
+            if (3 != cellCount) {
+                print "MALFORMED\t" NR "\ta row has " cellCount " cell(s), not the three of interface, class and reason"
+                next
+            }
+            interfaceCell = trim(cell[1])
+            class = trim(cell[2])
+            reason = trim(cell[3])
+            name = ""
+            if (match(interfaceCell, /`[^`]+`/)) {
+                name = substr(interfaceCell, RSTART + 1, RLENGTH - 2)
+            }
+            link = ""
+            if (match(interfaceCell, /\]\([^)]+\)/)) {
+                link = substr(interfaceCell, RSTART + 2, RLENGTH - 3)
+            }
+            if ("" == name) {
+                print "MALFORMED\t" NR "\tthe interface cell names no interface in backticks"
+                next
+            }
+            if ("" == class) {
+                print "MALFORMED\t" NR "\t" name " has an empty class — a row has to say framework or application"
+                next
+            }
+            if ("framework" != class && "application" != class) {
+                print "MALFORMED\t" NR "\t" name " has the unknown class \"" class "\" — a row has to say framework or application"
+                next
+            }
+            if ("" == reason) {
+                print "MALFORMED\t" NR "\t" name " has an empty reason — a class nobody can review is not a decision"
+                next
+            }
+            if ((module "\t" name) in seen) {
+                print "MALFORMED\t" NR "\t" name " in " module " has a second row (the first is line " seen[module "\t" name] ") — one interface has one class"
+                next
+            }
+            seen[module "\t" name] = NR
+            print "ROW\t" module "\t" name "\t" class "\t" reason "\t" link "\t" NR
+        }
+    ' "${CONTRACT_PATH_STRING}"
+}
+
+read_valid_contract_row_list() {
+    local CONTRACT_PATH_STRING="${1:?}"
+    local CONTRACT_LABEL_STRING="${2:?}"
+
+    if [[ ! -f "${CONTRACT_PATH_STRING}" ]]; then
+        fail "the contract list ${CONTRACT_LABEL_STRING} does not exist — the classes of the fourth major's interfaces are read from it"
+    fi
+
+    local ROW_LIST_STRING
+    ROW_LIST_STRING="$(read_contract_row_list "${CONTRACT_PATH_STRING}")"
+
+    local MALFORMED_LIST_STRING
+    MALFORMED_LIST_STRING="$(awk -F'\t' '$1 == "MALFORMED" { print "    " label ":" $2 ": " $3 }' label="${CONTRACT_LABEL_STRING}" <<<"${ROW_LIST_STRING}")"
+    if [[ "" != "${MALFORMED_LIST_STRING}" ]]; then
+        printf '%s\n' "${MALFORMED_LIST_STRING}" >&2
+        fail "the contract list ${CONTRACT_LABEL_STRING} carries the malformed row(s) above — fix each one before the list can be read"
+    fi
+
+    awk -F'\t' '$1 == "ROW"' <<<"${ROW_LIST_STRING}"
+}
+
+list_module_interface_list() {
+    docker_compose_no_log exec -T -e "LIST_GOWORK=${INTERFACE_LIST_GOWORK_STRING:-}" "${SERVICE_NAME_STRING}" sh -s -- "$@" <<'CONTAINER_SCRIPT'
+set -u
+if [ -n "${LIST_GOWORK}" ]; then
+    export GOWORK="${LIST_GOWORK}"
+fi
+TOOL_BINARY="/tmp/melody-interface-list"
+BUILD_OUTPUT="$(cd /app/.dev/validate/typecheck && GOWORK=off go build -o "${TOOL_BINARY}" ./interfaces 2>&1)"
+if [ 0 -ne $? ]; then
+    printf 'PROTOCOL\tTOOL-FAILED\t%s\n' "$(printf '%s' "${BUILD_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+    exit 0
+fi
+for MODULE_PATH in "$@"; do
+    [ -n "${MODULE_PATH}" ] || continue
+    LIST_OUTPUT="$(cd "/app/${MODULE_PATH}" && "${TOOL_BINARY}" 2>&1)"
+    if [ 0 -ne $? ]; then
+        printf '%s\tLISTERROR\t%s\n' "${MODULE_PATH}" "$(printf '%s' "${LIST_OUTPUT}" | tr '\t\n' '  ' | tail -c 600)"
+        continue
+    fi
+    printf '%s\n' "${LIST_OUTPUT}" | awk -F'\t' -v module="${MODULE_PATH}" 'NF >= 2 { print module "\tINTERFACE\t" $1 "\t" $2 } NF >= 3 { print module "\tALIAS\t" $3 "\t" $1 }'
+    printf '%s\tLISTED\n' "${MODULE_PATH}"
+done
+CONTAINER_SCRIPT
+}
+
+check_contract_completeness() {
+    local CONTRACT_MODULE_LIST=()
+    local MODULE_RELATIVE_PATH_STRING
+    for MODULE_RELATIVE_PATH_STRING in "$@"; do
+        if is_contract_line_module "${MODULE_RELATIVE_PATH_STRING}"; then
+            CONTRACT_MODULE_LIST+=("${MODULE_RELATIVE_PATH_STRING}")
+        fi
+    done
+
+    if [[ 0 -eq "${#CONTRACT_MODULE_LIST[@]}" ]]; then
+        return 0
+    fi
+
+    local CONTRACT_ROW_LIST_STRING
+    CONTRACT_ROW_LIST_STRING="$(read_valid_contract_row_list "${CONTRACT_FILE_PATH}" "${CONTRACT_FILE_RELATIVE_PATH}")"
+
+    local INTERFACE_OUTPUT_STRING
+    INTERFACE_OUTPUT_STRING="$(list_module_interface_list "${CONTRACT_MODULE_LIST[@]}")"
+    CONTRACT_INTERFACE_OUTPUT_STRING="${INTERFACE_OUTPUT_STRING}"
+
+    if grep -q $'^PROTOCOL\tTOOL-FAILED\t' <<<"${INTERFACE_OUTPUT_STRING}"; then
+        printf '%s\n' "${INTERFACE_OUTPUT_STRING}" | grep $'^PROTOCOL\tTOOL-FAILED\t' | cut -f3- | sed 's/^/    /' >&2
+        fail "the interface lister under .dev/validate/typecheck/interfaces did not build — without it no v4-line module's interfaces are read, and a complete list would be vouched for unread"
+    fi
+
+    local LISTERROR_LIST_STRING
+    LISTERROR_LIST_STRING="$(printf '%s\n' "${INTERFACE_OUTPUT_STRING}" | grep $'\tLISTERROR\t' || true)"
+    if [[ "" != "${LISTERROR_LIST_STRING}" ]]; then
+        printf '%s\n' "${LISTERROR_LIST_STRING}" | cut -f1,3- | sed 's/^/    /' >&2
+        fail "the interfaces of the module(s) above could not be read — a module that does not type-check gives no list, and a list nobody read is not complete"
+    fi
+
+    local LISTED_COUNT_NUMBER
+    LISTED_COUNT_NUMBER="$(printf '%s\n' "${INTERFACE_OUTPUT_STRING}" | grep -c $'\tLISTED$' || true)"
+    if [[ "${LISTED_COUNT_NUMBER}" -ne "${#CONTRACT_MODULE_LIST[@]}" ]]; then
+        fail "${LISTED_COUNT_NUMBER} of ${#CONTRACT_MODULE_LIST[@]} v4-line module(s) reported their interfaces — a module that vanished from the run is not a module whose list held"
+    fi
+
+    local FAILURE_LIST_STRING
+    FAILURE_LIST_STRING="$(awk -F'\t' -v contract="${CONTRACT_FILE_RELATIVE_PATH}" -v selected="$(printf '%s\n' "${CONTRACT_MODULE_LIST[@]}")" -v discovered="${DISCOVERED_MODULE_LIST_STRING}" '
+        BEGIN {
+            count = split(selected, entry, "\n")
+            for (i = 1; i <= count; i++) {
+                if ("" != entry[i]) {
+                    isSelected[entry[i]] = 1
+                }
+            }
+            count = split(discovered, entry, "\n")
+            for (i = 1; i <= count; i++) {
+                if (entry[i] == "v4" || entry[i] ~ /^integrations\/.+\/v4$/) {
+                    isLine[entry[i]] = 1
+                }
+            }
+        }
+        $1 == "ROW" {
+            key = $2 "\t" $3
+            rowClass[key] = $4
+            rowLink[key] = $6
+            rowLine[key] = $7
+            rowModule[key] = $2
+            next
+        }
+        $2 == "INTERFACE" {
+            key = $1 "\t" $3
+            declared[key] = $4
+            next
+        }
+        END {
+            for (key in rowClass) {
+                split(key, part, "\t")
+                if (!(part[1] in isLine)) {
+                    print "    " contract ":" rowLine[key] ": the row " part[2] " names the module " part[1] ", which is not a v4-line module this band discovers: delete the row or the section"
+                    continue
+                }
+                if (!(part[1] in isSelected)) {
+                    continue
+                }
+                if (!(key in declared)) {
+                    print "    " contract ":" rowLine[key] ": " part[1] " " part[2] " — the row names nothing: delete it"
+                    continue
+                }
+                if ("v4" == part[1]) {
+                    expected = "../" declared[key]
+                } else {
+                    expected = "../../" part[1] "/" declared[key]
+                }
+                if (rowLink[key] != expected) {
+                    print "    " contract ":" rowLine[key] ": " part[1] " " part[2] " links \"" rowLink[key] "\" and is declared in " part[1] "/" declared[key] ": link it as " expected
+                }
+            }
+            for (key in declared) {
+                if (!(key in rowClass)) {
+                    split(key, part, "\t")
+                    print "    " part[1] " " part[2] " (declared in " part[1] "/" declared[key] ") has no row: add a row to " contract
+                }
+            }
+        }
+    ' <(printf '%s\n' "${CONTRACT_ROW_LIST_STRING}") <(printf '%s\n' "${INTERFACE_OUTPUT_STRING}") | sort)"
+    if [[ "" != "${FAILURE_LIST_STRING}" ]]; then
+        printf '%s\n' "${FAILURE_LIST_STRING}" >&2
+        fail "the exported interfaces of the v4-line module(s) and ${CONTRACT_FILE_RELATIVE_PATH} disagree — every interface has one row with its class and reason, and every row names an interface the module declares"
+    fi
+
+    for MODULE_RELATIVE_PATH_STRING in "${CONTRACT_MODULE_LIST[@]}"; do
+        info "contract list: ${MODULE_RELATIVE_PATH_STRING} — $(awk -F'\t' -v module="${MODULE_RELATIVE_PATH_STRING}" '
+            $1 == "ROW" && $2 == module { total++; if ("framework" == $4) framework++; else application++ }
+            END { printf "%d interface(s), %d framework-implemented, %d application-implemented", total, framework, application }
+        ' <<<"${CONTRACT_ROW_LIST_STRING}")"
+    done
+}
+
+classify_contract_row_list() {
+    local DECIDED_ROW_LIST_STRING="${1}"
+    local CONTRACT_ROW_LIST_STRING="${2}"
+    local CONTRACT_LABEL_STRING="${3:?}"
+    local INTERFACE_LIST_STRING="${4:-}"
+
+    awk -F'\t' -v contract="${CONTRACT_LABEL_STRING}" '
+        FNR == 1 { fileIndex++ }
+        1 == fileIndex {
+            if ("ROW" == $1) {
+                interfaceClass[$2 "\t" $3] = $4
+            }
+            next
+        }
+        2 == fileIndex {
+            if ("ALIAS" == $2) {
+                aliasOf[$1 "\t" $3] = $4
+            }
+            next
+        }
+        $2 != "incompatible" || $3 != "keep" { next }
+        {
+            module = $1
+            object = $4
+            change = $5
+            isPackage = sub(/^\.\//, "", object)
+            directory = ""
+            rest = object
+            slash = 0
+            for (position = length(object); position > 0; position--) {
+                if ("/" == substr(object, position, 1)) {
+                    slash = position
+                    break
+                }
+            }
+            if (0 < slash) {
+                directory = substr(object, 1, slash)
+                rest = substr(object, slash + 1)
+            }
+            partCount = split(rest, part, ".")
+            isMethodSetChange = 0
+            if (1 == isPackage && 3 == partCount) {
+                interface = directory part[1] "." part[2]
+            } else if (0 == isPackage && 2 == partCount) {
+                interface = part[1]
+            } else if (1 == isPackage && 2 == partCount && change ~ /^changed from interface\{/) {
+                interface = directory part[1] "." part[2]
+                isMethodSetChange = 1
+            } else if (0 == isPackage && 1 == partCount && change ~ /^changed from interface\{/) {
+                interface = part[1]
+                isMethodSetChange = 1
+            } else {
+                next
+            }
+            key = module "\t" interface
+            if (!(key in interfaceClass) && (key in aliasOf)) {
+                interface = aliasOf[key]
+                key = module "\t" interface
+            }
+            if (!(key in interfaceClass)) {
+                next
+            }
+            if ("application" == interfaceClass[key]) {
+                print "REFUSED\t" module "\t" $4 "\t" change "\t" interface " is application-implemented (" contract "): a method added, removed or changed breaks every implementer — cut it, or move the capability to a new optional interface"
+                next
+            }
+            if (1 == isMethodSetChange) {
+                change = "changed"
+                separator = index($5, "} to interface{")
+                if (0 < separator) {
+                    oldSet = substr($5, length("changed from interface{") + 1, separator - length("changed from interface{") - 1)
+                    newSet = substr($5, separator + length("} to interface{"))
+                    sub(/\}$/, "", newSet)
+                    split("", newMember)
+                    newCount = split(newSet, newPart, "; ")
+                    for (i = 1; i <= newCount; i++) {
+                        newMember[newPart[i]] = 1
+                    }
+                    oldCount = split(oldSet, oldPart, "; ")
+                    kept = 1
+                    for (i = 1; i <= oldCount; i++) {
+                        if ("" != oldPart[i] && !(oldPart[i] in newMember)) {
+                            kept = 0
+                        }
+                    }
+                    if (1 == kept && newCount > oldCount) {
+                        change = "added"
+                    }
+                }
+            }
+            if ("added" == change) {
+                print "GROWN\t" module "\t" $4 "\t" change
+                next
+            }
+            print "REFUSED\t" module "\t" $4 "\t" change "\t" interface " is framework-implemented (" contract "): a method removed or changed breaks every caller, who is owed it within the major — cut it"
+        }
+    ' <(printf '%s\n' "${CONTRACT_ROW_LIST_STRING}") <(printf '%s\n' "${INTERFACE_LIST_STRING}") <(printf '%s\n' "${DECIDED_ROW_LIST_STRING}")
+}
+
+report_contract_classification() {
+    local CLASSIFICATION_LIST_STRING="${1}"
+
+    local REFUSED_LIST_STRING
+    REFUSED_LIST_STRING="$(awk -F'\t' '$1 == "REFUSED" { print "refused: " $2 " " $3 ": " $4 " — " $5 }' <<<"${CLASSIFICATION_LIST_STRING}")"
+    local GROWN_LIST_STRING
+    GROWN_LIST_STRING="$(awk -F'\t' '$1 == "GROWN" { print "    " $2 " " $3 ": " $4 }' <<<"${CLASSIFICATION_LIST_STRING}")"
+
+    if [[ "" != "${GROWN_LIST_STRING}" ]]; then
+        println ""
+        println "framework-implemented contracts grown — MINOR, marked **Breaking** — $(grep -c . <<<"${GROWN_LIST_STRING}") row(s)"
+        printf '%s\n' "${GROWN_LIST_STRING}"
+    fi
+
+    if [[ "" != "${REFUSED_LIST_STRING}" ]]; then
+        println ""
+        printf '%s\n' "${REFUSED_LIST_STRING}"
+        return 1
+    fi
+
+    return 0
+}
 
 resolve_compare_side() {
     local SIDE_STRING="${1:?}"
@@ -755,12 +1029,31 @@ if [[ "compare" = "${MODE_STRING}" ]]; then
     COMPATIBLE_COUNT_NUMBER="$(printf '%s\n' "${MEASURED_FACT_LIST_STRING}" | awk -F'\t' '$2 == "compatible"' | grep -c . || true)"
     info "${NEW_RELATIVE_PATH_STRING} against ${COMPARE_OLD_STRING}: ${INCOMPATIBLE_COUNT_NUMBER} incompatible, ${COMPATIBLE_COUNT_NUMBER} compatible"
     printf '%s\n' "${MEASURED_FACT_LIST_STRING}" | awk -F'\t' 'NF >= 4 { print $1 " ~ " $2 " ~ " $3 " ~ " $4 }'
+
+    COMPARE_CONTRACT_PATH_STRING=""
+    if [[ "" != "${COMPARE_INTERFACES_FILE_STRING}" ]]; then
+        COMPARE_CONTRACT_PATH_STRING="${COMPARE_INTERFACES_FILE_STRING}"
+    elif is_contract_line_module "${NEW_RELATIVE_PATH_STRING}"; then
+        COMPARE_CONTRACT_PATH_STRING="${CONTRACT_FILE_RELATIVE_PATH}"
+    fi
+    if [[ "" != "${COMPARE_CONTRACT_PATH_STRING}" ]]; then
+        COMPARE_CONTRACT_ROW_LIST_STRING="$(read_valid_contract_row_list "${COMPARE_CONTRACT_PATH_STRING}" "${COMPARE_CONTRACT_PATH_STRING}")"
+        if ! is_contract_line_module "${NEW_RELATIVE_PATH_STRING}"; then
+            INTERFACE_LIST_GOWORK_STRING="off"
+        fi
+        COMPARE_INTERFACE_OUTPUT_STRING="$(list_module_interface_list "${NEW_RELATIVE_PATH_STRING}")"
+        INTERFACE_LIST_GOWORK_STRING=""
+        if ! grep -q $'\tLISTED$' <<<"${COMPARE_INTERFACE_OUTPUT_STRING}"; then
+            printf '%s\n' "${COMPARE_INTERFACE_OUTPUT_STRING}" | sed 's/^/    /' >&2
+            fail "the interfaces of ${NEW_RELATIVE_PATH_STRING} could not be read — the classification maps an alias's measured name through them"
+        fi
+        CLASSIFICATION_LIST_STRING="$(classify_contract_row_list "$(awk -F'\t' 'NF >= 4 { print $1 "\t" $2 "\tkeep\t" $3 "\t" $4 }' <<<"${MEASURED_FACT_LIST_STRING}")" "${COMPARE_CONTRACT_ROW_LIST_STRING}" "${COMPARE_CONTRACT_PATH_STRING}" "${COMPARE_INTERFACE_OUTPUT_STRING}")"
+        if ! report_contract_classification "${CLASSIFICATION_LIST_STRING}"; then
+            fail "the row(s) above change a method of an interface ${COMPARE_CONTRACT_PATH_STRING} does not let change within the major"
+        fi
+    fi
     exit 0
 fi
-
-# ---------------------------------------------------------------------------------------------------------
-# the gate and --report: every published module against its last tag
-# ---------------------------------------------------------------------------------------------------------
 
 MODULE_RELATIVE_PATH_LIST=()
 while IFS= read -r MODULE_RELATIVE_PATH_STRING; do
@@ -768,7 +1061,7 @@ while IFS= read -r MODULE_RELATIVE_PATH_STRING; do
         continue
     fi
     MODULE_RELATIVE_PATH_LIST+=("${MODULE_RELATIVE_PATH_STRING}")
-done < <(get_published_module_relative_path_list)
+done <<<"${SELECTED_MODULE_LIST_STRING}"
 
 if [[ 0 -eq "${#MODULE_RELATIVE_PATH_LIST[@]}" ]]; then
     fail "no published module found to compare — an empty module list here would report a pass over nothing"
@@ -782,9 +1075,10 @@ if [[ "" != "${UNREADABLE_LINE_LIST_STRING}" ]]; then
     fail "the toolchain could not read the module declaration of the module(s) above — the band cannot tell what they publish, and a module whose path it cannot read is not a module that passed"
 fi
 
-# the comparison input: module directory, module path, old side — one line per module that has a tag. A
-# module with no tag has no published surface to compare against, so it is skipped with its reason and
-# counted; compared + skipped has to equal discovered.
+if [[ "gate" = "${MODE_STRING}" ]]; then
+    check_contract_completeness "${MODULE_RELATIVE_PATH_LIST[@]}"
+fi
+
 COMPARISON_INPUT_LIST=()
 SKIPPED_LINE_LIST=()
 for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
@@ -801,12 +1095,19 @@ for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
     COMPARISON_INPUT_LIST+=("${MODULE_RELATIVE_PATH_STRING}"$'\t'"${MODULE_PATH_STRING}"$'\t'"${MODULE_PATH_STRING}@${VERSION_STRING}")
 done
 
-if [[ 0 -eq "${#COMPARISON_INPUT_LIST[@]}" ]]; then
+if [[ "" = "$(released_melody_module_path_list "${REPOSITORY_ROOT_DIRECTORY_STRING}")" ]]; then
+    fail "no released melody module was read from the tags — every module would read as untagged, and a pass over nothing is not a pass"
+fi
+
+if [[ 0 -eq "${#COMPARISON_INPUT_LIST[@]}" && "" = "${REQUESTED_MODULE_LIST_STRING}" ]]; then
     fail "none of the ${#MODULE_RELATIVE_PATH_LIST[@]} discovered module(s) carries a tag — nothing to compare, and a pass over nothing is not a pass"
 fi
 
-COMPARISON_OUTPUT_STRING="$(run_comparisons "${COMPARISON_INPUT_LIST[@]}")"
-verify_protocol "${COMPARISON_OUTPUT_STRING}" "${#COMPARISON_INPUT_LIST[@]}"
+COMPARISON_OUTPUT_STRING=""
+if [[ 0 -lt "${#COMPARISON_INPUT_LIST[@]}" ]]; then
+    COMPARISON_OUTPUT_STRING="$(run_comparisons "${COMPARISON_INPUT_LIST[@]}")"
+    verify_protocol "${COMPARISON_OUTPUT_STRING}" "${#COMPARISON_INPUT_LIST[@]}"
+fi
 
 MEASURED_FACT_LIST_STRING="$(read_measured_fact_list "${COMPARISON_OUTPUT_STRING}")"
 
@@ -827,14 +1128,14 @@ fi
 
 MEASURED_COUNT_NUMBER="$(printf '%s\n' "${MEASURED_FACT_LIST_STRING}" | grep -c . || true)"
 
-info "${#MODULE_RELATIVE_PATH_LIST[@]} published module(s) discovered: ${#COMPARISON_INPUT_LIST[@]} compared with their last tag, ${#SKIPPED_LINE_LIST[@]} skipped, ${MEASURED_COUNT_NUMBER} difference(s) measured, ${#BASELINE_KEY_LIST[@]} baseline row(s)"
+info "${#MODULE_RELATIVE_PATH_LIST[@]} of $(grep -c . <<<"${DISCOVERED_MODULE_LIST_STRING}") discovered published module(s) run: ${#COMPARISON_INPUT_LIST[@]} compared with their last tag, ${#SKIPPED_LINE_LIST[@]} skipped, ${MEASURED_COUNT_NUMBER} difference(s) measured, ${#BASELINE_KEY_LIST[@]} baseline row(s)"
 
 for SKIPPED_LINE_STRING in "${SKIPPED_LINE_LIST[@]}"; do
     info "skipped ${SKIPPED_LINE_STRING}"
 done
 
 if [[ $((${#COMPARISON_INPUT_LIST[@]} + ${#SKIPPED_LINE_LIST[@]})) -ne "${#MODULE_RELATIVE_PATH_LIST[@]}" ]]; then
-    fail "compared ${#COMPARISON_INPUT_LIST[@]} + skipped ${#SKIPPED_LINE_LIST[@]} does not equal the ${#MODULE_RELATIVE_PATH_LIST[@]} modules discovered — the run did not account for every module"
+    fail "compared ${#COMPARISON_INPUT_LIST[@]} + skipped ${#SKIPPED_LINE_LIST[@]} does not equal the ${#MODULE_RELATIVE_PATH_LIST[@]} modules run — the run did not account for every module"
 fi
 
 FAILED_BOOLEAN="false"
@@ -883,31 +1184,35 @@ for INDEX_NUMBER in "${!BASELINE_KEY_LIST[@]}"; do
         continue
     fi
 
-    FAILED_BOOLEAN="true"
-
-    DISCOVERED_BOOLEAN="false"
-    for MODULE_RELATIVE_PATH_STRING in "${MODULE_RELATIVE_PATH_LIST[@]}"; do
-        if [[ "${MODULE_RELATIVE_PATH_STRING}" = "${BASELINE_MODULE_LIST[${INDEX_NUMBER}]}" ]]; then
-            DISCOVERED_BOOLEAN="true"
-            break
-        fi
-    done
-
-    STALE_OBJECT_STRING="$(printf '%s' "${BASELINE_KEY_LIST[${INDEX_NUMBER}]}" | cut -f2)"
-    if [[ "false" = "${DISCOVERED_BOOLEAN}" ]]; then
+    if ! grep -Fxq -- "${BASELINE_MODULE_LIST[${INDEX_NUMBER}]}" <<<"${DISCOVERED_MODULE_LIST_STRING}"; then
+        FAILED_BOOLEAN="true"
         println "stale baseline row: ${BASELINE_MODULE_LIST[${INDEX_NUMBER}]} is no longer a published module in this tree — the row names something the run cannot measure, so it has to go"
         continue
     fi
 
+    if ! grep -Fxq -- "${BASELINE_MODULE_LIST[${INDEX_NUMBER}]}" <<<"${SELECTED_MODULE_LIST_STRING}"; then
+        continue
+    fi
+
+    FAILED_BOOLEAN="true"
+    STALE_OBJECT_STRING="$(printf '%s' "${BASELINE_KEY_LIST[${INDEX_NUMBER}]}" | cut -f2)"
     println "stale baseline row: ${BASELINE_MODULE_LIST[${INDEX_NUMBER}]} ${STALE_OBJECT_STRING} no longer differs from the last tag — the change it files is gone, or a release moved the tag past it, so the row has to go"
 done
 
-if [[ "true" = "${FAILED_BOOLEAN}" ]]; then
-    fail "the differences from the last tags and the baseline disagree — file each new difference with its class and a disposition, re-decide every row whose class or change moved, and delete every stale row"
+CLASSIFICATION_LIST_STRING=""
+CONTRACT_DECIDED_ROW_LIST_STRING="$(printf '%s' "${DECIDED_ROW_LIST_STRING}" | awk -F'\t' '$1 == "v4" || $1 ~ /^integrations\/.+\/v4$/')"
+if [[ "" != "${CONTRACT_DECIDED_ROW_LIST_STRING}" ]]; then
+    CLASSIFICATION_LIST_STRING="$(classify_contract_row_list "${CONTRACT_DECIDED_ROW_LIST_STRING}" "$(read_valid_contract_row_list "${CONTRACT_FILE_PATH}" "${CONTRACT_FILE_RELATIVE_PATH}")" "${CONTRACT_FILE_RELATIVE_PATH}" "${CONTRACT_INTERFACE_OUTPUT_STRING}")"
+    if awk -F'\t' '$1 == "REFUSED" { found = 1 } END { exit !found }' <<<"${CLASSIFICATION_LIST_STRING}"; then
+        FAILED_BOOLEAN="true"
+        awk -F'\t' '$1 == "REFUSED" { print "refused: " $2 " " $3 ": " $4 " — " $5 }' <<<"${CLASSIFICATION_LIST_STRING}"
+    fi
 fi
 
-# the green report reads by class and disposition, per module, with the tag beside the module: the
-# undecided count is the work left before a tag, and a row on a frozen major is a finding about the freeze.
+if [[ "true" = "${FAILED_BOOLEAN}" ]]; then
+    fail "the differences from the last tags and the baseline disagree — file each new difference with its class and a disposition, re-decide every row whose class or change moved or whose interface class refuses it, and delete every stale row"
+fi
+
 print_rows_of() {
     local CLASS_STRING="${1:?}"
     local DISPOSITION_STRING="${2:?}"
@@ -933,6 +1238,7 @@ print_rows_of "incompatible" "keep" "incompatible, decided to ship on this major
 print_rows_of "compatible" "unclassified" "compatible additions, undecided"
 print_rows_of "compatible" "cut" "compatible additions, decided to leave this major"
 print_rows_of "compatible" "keep" "compatible additions, decided to ship"
+report_contract_classification "${CLASSIFICATION_LIST_STRING}"
 
 UNDECIDED_COUNT_NUMBER="$(printf '%s' "${DECIDED_ROW_LIST_STRING}" | awk -F'\t' '$3 == "unclassified"' | grep -c . || true)"
 println ""

@@ -35,7 +35,7 @@ func assertExampleCreatesConcurrentlyWithDistinctIdentifiers(major exampleMajor,
     rateLimitPrefix := exampleMajorRateLimitPrefix(major)
 
     client := newExampleClient(major)
-    signedIn := client.call("POST", exampleLoginRoute, "", "application/json", exampleCredentialBody(exampleAdminUsername, exampleAdminPassword))
+    signedIn := client.call("POST", exampleSignInRoute(major), "", "application/json", exampleCredentialBody(exampleAdminUsername, exampleAdminPassword))
     if http.StatusOK != signedIn.statusCode {
         fail("%s: the seeded admin could not sign in (%d): %s", label, signedIn.statusCode, exampleTruncate(signedIn.body))
     }
@@ -137,7 +137,7 @@ func assertExampleHoldsOneUsernameAgainstConcurrentCreates(label string, client 
 }
 
 func createExampleUser(client *exampleClient, username string) (int, string) {
-    body := `{"username":"` + username + `","password":"concurrent-password","roles":["ROLE_USER"]}`
+    body := `{"username":"` + username + `","email":"` + username + `@example.test","password":"concurrent-password","roles":["ROLE_USER"]}`
     response := client.call("POST", "/users/api/create/", "application/json", "application/json", body)
 
     created := struct {
@@ -150,10 +150,10 @@ func createExampleUser(client *exampleClient, username string) (int, string) {
     return response.statusCode, created.Payload.Id
 }
 
-/* removeExampleUsers deletes each probe account through the application, and on the third major the audit trail its writes left, so a run leaves the trail as it found it */
+/* removeExampleUsers deletes each probe account through the application, and from the third major on the journal entries and the audit trail its writes left in the major's own tables, so a run leaves them as it found them */
 func removeExampleUsers(label string, client *exampleClient, mysqlDsn string, major exampleMajor, idList []string) {
     var database *bun.DB
-    if 3 == major.number {
+    if 3 <= major.number {
         database = openMysql(label, mysqlDsn)
         defer database.Close()
     }
@@ -169,7 +169,7 @@ func removeExampleUsers(label string, client *exampleClient, mysqlDsn string, ma
         }
 
         if nil != database {
-            removeExampleV3AuditTrail(label, database, "user", id)
+            removeExampleRecordsIn(label, database, major, "user", id)
         }
     }
 }

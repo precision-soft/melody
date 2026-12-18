@@ -1,81 +1,9 @@
 #!/usr/bin/env bash
 
-# Checks one major of melody against another, after the import path is rewritten.
-#
-#   .dev/validate/parity.sh [--pair v1:v2] [--module integrations/cron] [--report]
-#
-# v1 and v2 are the same framework twice over. The port was a copy with the module path rewritten, not a
-# translation, and the two are separate Go modules, so no build, no vet run and no test binary ever sees
-# them together: a fix that lands on one major and is forgotten on the other compiles cleanly, passes its
-# suite and reads correctly in its own documents, on both sides. Nothing in the tree asserted otherwise
-# until this check existed — every porting session measured it by hand in a scratchpad script and threw
-# the script away, so the verdicts it reached could not be reproduced afterwards by anyone.
-#
-# Six dimensions, because each is blind to what the others see:
-#
-#   file      — a file present on one side only. The text comparison structurally cannot see it: it
-#               compares pairs, and there is no pair. This is what makes an identical count honest.
-#   text      — a change inside a file whose API did not move: an inverted condition, a dropped branch,
-#               a constant, a comment still naming the wrong major, and the runtime symbol prefixes in
-#               application/boot_collision.go, where a wrong prefix is a live defect that every
-#               name-comparing dimension reads as identical.
-#   symbol    — the exported production surface. On a pair that legitimately carries a large text diff,
-#               this is the assertion that survives: the API boundary is still exactly what was agreed.
-#   test      — the name of every test, and the file it lives in. The name catches a guard dropped in
-#               the port, which the symbol dimension cannot see because a test is not production code.
-#               The file catches the same tests re-housed under another name, which is how one
-#               integration arrived looking as though it carried material of its own when it did not.
-#   document  — the section titles of the per-major documents. The neighbouring documentation check
-#               compares documents against code and never one major's documents against another's, so a
-#               section that exists for one major and not for the next is invisible to it.
-#   dependency— the set of modules a go.mod requires, without versions and without ordering. go.mod
-#               cannot be compared byte for byte: the melody floor is per major by construction, the
-#               require block re-sorts because melody/v2 sorts after melody/integrations/bunorm/v2, and
-#               the root carries a retract directive that cannot exist on a later major.
-#
-# The rewrite runs FORWARD, from the older major into the newer major's namespace, and never canonicalizes
-# both sides. That is not a preference. Suppose a file under v2 wrongly holds
-# `melody/v2/integrations/cron`, which is not a module that exists. Stripping the major from both sides
-# turns it into `melody/integrations/cron`, which is exactly what v1 says, so the two compare equal and the
-# defect is invisible. Rewriting forward turns v1 into `melody/integrations/cron/v2` and the defect shows.
-#
-# The rewrite matches the LONGEST module path, one path segment at a time, against the module set the tree
-# declares. A `melody/` -> `melody/v2/` substitution is the obvious implementation and it is wrong: it
-# turns `melody/integrations/cron` into `melody/v2/integrations/cron`, a module that does not exist,
-# because an integration takes its major at its own module boundary and not after `melody`. The control
-# corpus below carries that exact row, and a boundary row — `integrations/cronjob`, which must NOT be read
-# as `integrations/cron` plus a suffix.
-#
-# Both controls run before the first pair is compared, the way the mutation harness demands a green control
-# before the first mutant, and a failed control produces NO verdict at all rather than a partial one:
-#
-#   the positive control has to EXERCISE the rewrite, not merely survive it. A control corpus that
-#   reproduces files containing no melody import proves the tool is harmless, not that it is correct, so
-#   the corpus below is nine rewrites with their expected output, and every pair additionally reports how
-#   many of its files the rewrite actually CHANGED. A pair with files but zero rewrites is refused.
-#
-#   the negative control plants the very defect the check exists for — a file the porter forgot to
-#   rewrite — and verifies the plant LANDED before believing the detection. A planted difference that
-#   silently failed to apply reads exactly like a tool that sees nothing.
-#
-# This script has no Go mutants, being shell. Its equivalent proof is deliberate breakage, and the four
-# experiments are written down rather than left implicit: break a v2 file and the run must report it;
-# add a baseline row for a site that is clean and the run must call it stale; replace the rewriter with
-# the naive substitution and the control corpus must fail on the trap row before anything is compared;
-# aim the negative control at a file with no module path and the run must refuse to conclude.
-#
-# Only v1:v2 is gated. Measured: v2 against v3 is 154 identical framework pairs against 341 divergent,
-# with 105 files v2 carries and v3 does not, and whole packages v3 has that no earlier major does. The
-# invariant that makes a gate worth having — identical modulo the rewrite — is true of v1:v2 and is not
-# true of any v3 pair and will not become true. A pair with no baseline is refused rather than compared,
-# so it cannot be greened by accident; `--report` prints its findings without a verdict.
-#
-# Needs no container: it reads the tree.
-
 set -euo pipefail
 IFS=$'\n\t'
 
-REPOSITORY_ROOT_DIRECTORY_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+REPOSITORY_ROOT_DIRECTORY_STRING="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ "" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
     SCRIPT_DIRECTORY_STRING="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     DEV_DIRECTORY_STRING="$(cd -P "${SCRIPT_DIRECTORY_STRING}/.." && pwd)"
@@ -139,8 +67,6 @@ for MAJOR_STRING in "${SOURCE_MAJOR_STRING}" "${TARGET_MAJOR_STRING}"; do
     fi
 done
 
-# v1 carries no suffix at all: its module path is the bare `github.com/precision-soft/melody` and its
-# tree is the repository root. Every later major is both a path suffix and a directory.
 major_suffix_for() {
     local MAJOR_STRING="${1:?}"
 
@@ -156,8 +82,6 @@ major_suffix_for() {
 SOURCE_SUFFIX_STRING="$(major_suffix_for "${SOURCE_MAJOR_STRING}")"
 TARGET_SUFFIX_STRING="$(major_suffix_for "${TARGET_MAJOR_STRING}")"
 
-# strips the source major from a path or a directory, so the target major can be appended to what is
-# left. `integrations/cron/v2` and `github.com/…/integrations/cron/v2` both reduce to their v1 spelling.
 strip_source_major() {
     local VALUE_STRING="${1:?}"
 
@@ -188,29 +112,10 @@ append_target_major() {
     printf '%s/%s' "${VALUE_STRING}" "${TARGET_SUFFIX_STRING}"
 }
 
-# every path the tree would carry into a commit: what git tracks, plus what it does not yet track and does
-# not ignore either.
-#
-# The second half is not a convenience. `git ls-files` alone answers with the index, and the index belongs
-# to whoever is committing, so a file a session ADDS is invisible to every dimension below until someone
-# stages it — which is exactly the shape of drift this check exists to catch, a file that landed on one
-# major and not on the other. Measured: a new test file on v2 left the run reporting the same 715 pairs it
-# reported before the file existed, while the baseline lines written for it read as stale, so the band was
-# red in the working tree and could only go green after the commit it was supposed to gate.
-#
-# Nothing is lost by widening it, because every exclusion the walk relies on is a .gitignore entry rather
-# than an accident of not being tracked: /.dev-data/ holds released copies of melody itself, /var/ and
-# /.dev/mutate/ hold run artifacts, and scratch tests are named zz_*_test.go. --exclude-standard honours
-# all four, so what this lists is what a commit would contain and nothing else.
 list_repository_path() {
     git ls-files --cached --others --exclude-standard -- "$@" | sort -u
 }
 
-# every module the tree declares, as `directory<tab>module path`. Discovered rather than listed, the way
-# the live lane discovers its integration modules: a module added later joins on its own, and the list
-# that has to be maintained by hand is exactly the one that gets forgotten. The example applications are
-# left out because the three of them deliberately do not mirror one another, and the e2e harness because
-# it is a v3-only module outside the workspace.
 list_declared_module() {
     local GO_MOD_PATH_STRING
     while IFS= read -r GO_MOD_PATH_STRING; do
@@ -236,10 +141,6 @@ list_declared_module() {
     done < <(list_repository_path '*go.mod')
 }
 
-# the modules that belong to a given major. A module belongs to vN when its declared path ends in /vN,
-# and to v1 when it ends in no major at all — the go module convention, read off the tree rather than
-# guessed from the directory, because an integration takes its major at its own module boundary
-# (integrations/bunorm/mysql/v2) while the framework takes it right after melody (melody/v2).
 list_module_of_major() {
     local MAJOR_STRING="${1:?}"
 
@@ -264,19 +165,6 @@ trap 'rm -rf "${TEMPORARY_DIRECTORY_STRING}"' EXIT
 REWRITER_PROGRAM_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/rewrite.awk"
 
 cat > "${REWRITER_PROGRAM_PATH_STRING}" <<'REWRITER_PROGRAM'
-# rewrites every occurrence of a source-major module path into the target major, at the module boundary,
-# longest match first, in a single left-to-right pass. Two properties the obvious implementations lose:
-#
-#   a chain of independent substitutions rewrites its own output — `melody/integrations/cron` becomes
-#   `melody/integrations/cron/v2` under the specific rule and then `melody/v2/integrations/cron/v2` under
-#   the general one — so the pass has to consume what it has already rewritten and continue past it.
-#
-#   extending one path SEGMENT at a time is what keeps the module boundary honest: `integrations/cronjob`
-#   extends to a candidate that is not a declared module, so it falls back to the root module instead of
-#   being read as `integrations/cron` with a suffix glued on.
-#
-# An occurrence that matches no declared module at all is left exactly as it stands. Inventing a rewrite
-# for a path this major does not declare would manufacture a difference rather than find one.
 BEGIN {
     MODULE_COUNT_INTEGER = split(MODULE_PATH_LIST_STRING, MODULE_PART_LIST, " ")
     for (INDEX_INTEGER = 1; INDEX_INTEGER <= MODULE_COUNT_INTEGER; INDEX_INTEGER++) {
@@ -306,9 +194,6 @@ BEGIN {
             segment = substr(tail, RSTART, RLENGTH)
             tail = substr(tail, RSTART + RLENGTH)
 
-            # a module path is followed by a dot in a runtime symbol literal — boot_collision.go writes
-            # `melody/application.(*Application).` — so the segment as written can carry the symbol on its
-            # tail. The head of such a segment is offered as a candidate too, and only a hit moves the match.
             dotIndex = index(segment, ".")
             if (0 != dotIndex) {
                 headCandidate = candidateModule substr(segment, 1, dotIndex - 1)
@@ -366,12 +251,6 @@ rewrite_module_path() {
         -f "${REWRITER_PROGRAM_PATH_STRING}"
 }
 
-# ------------------------------------------------------------------------------------------------------
-# the positive control, first layer: nine rewrites with the output each must produce. Written here rather
-# than in a fixture so it cannot drift away from the code it certifies, and chosen so that every row is a
-# shape the tree actually contains or a trap that has already been paid for. The corpus is expressed for
-# v1:v2 and is only exercised when that is the pair, because it is that pair's spellings it asserts.
-# ------------------------------------------------------------------------------------------------------
 run_positive_control_corpus() {
     if [[ "v1" != "${SOURCE_MAJOR_STRING}" || "v2" != "${TARGET_MAJOR_STRING}" ]]; then
         info "the control corpus is written for v1:v2; the rewrite is exercised for ${PAIR_STRING} by the per-pair rewrite counts alone"
@@ -415,18 +294,6 @@ run_positive_control_corpus() {
     info "control corpus green: ${#CONTROL_ROW_STRING_LIST[@]}/${#CONTROL_ROW_STRING_LIST[@]} rewrites"
 }
 
-# ------------------------------------------------------------------------------------------------------
-# enumeration
-# ------------------------------------------------------------------------------------------------------
-
-# the go files that belong to a module and to nothing else: carried by the repository, under the module
-# directory, outside every nested module and every dot directory.
-#
-# list_repository_path rather than find is what keeps the exclusions honest without a list to maintain —
-# the module cache under .dev-data holds released copies of melody itself, var/ holds run artifacts, and
-# scratch tests are named so they are ignored, and all three are excluded by .gitignore. The nested-module
-# prune is not tidiness either: without it integrations/bunorm swallows migrate, mysql and pgsql together
-# with their own v2 and v3 subtrees, and reports several hundred files as v1-only.
 list_module_file() {
     local MODULE_DIRECTORY_STRING="${1:?}"
 
@@ -483,10 +350,6 @@ list_module_file() {
     done < <(list_repository_path "${PATHSPEC_STRING}")
 }
 
-# every exported production declaration of a module, as `package.Symbol`, the module root rendering as a
-# bare dot. The grouped const/var member is tracked because the eye reads it as one declaration and a
-# line-anchored pattern never sees it; the package scopes the name, so New declared in two packages stays
-# two facts rather than one.
 list_module_symbol() {
     local MODULE_DIRECTORY_STRING="${1:?}"
 
@@ -540,10 +403,6 @@ list_module_symbol() {
     done < <(list_module_file "${MODULE_DIRECTORY_STRING}") | sort -u
 }
 
-# every test a module declares, as `package.Name<tab>file`. The file travels with the name because the
-# layout rule is one rule for the framework and for every integration alike — one <source>_test.go per
-# source, the test living beside the guard it proves — so the same tests re-housed under another roof is
-# a divergence even when the set of names is identical.
 list_module_test() {
     local MODULE_DIRECTORY_STRING="${1:?}"
 
@@ -578,10 +437,6 @@ list_module_test() {
     done < <(list_module_file "${MODULE_DIRECTORY_STRING}") | sort -u
 }
 
-# the modules a go.mod requires, as a set of names without versions and without ordering, with the
-# indirect mark kept because a dependency that changed from direct to indirect is a real change. The
-# melody modules among them are rewritten, so a v1 module requiring melody and its v2 twin requiring
-# melody/v2 agree instead of differing by construction.
 list_module_dependency() {
     local MODULE_DIRECTORY_STRING="${1:?}"
 
@@ -618,11 +473,6 @@ list_module_dependency() {
     ' "${GO_MOD_PATH_STRING}" | sort -u
 }
 
-# the section titles of the per-major documents, as `document<tab>title`. Only the titles: the prose
-# diverges legitimately — one document says it pins v1's surface where the next says v2's — and a
-# comparison that read prose would report that forever. The relative depth of a link inside a title is
-# normalized away for the same reason: a document one directory deeper writes ../.. where its twin writes
-# .., which is arithmetic, not a gap.
 list_major_document_heading() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
 
@@ -653,10 +503,6 @@ list_major_document_heading() {
     done < <(list_repository_path "${DOCUMENTATION_DIRECTORY_STRING}" | grep '\.md$') | sort -u
 }
 
-# ------------------------------------------------------------------------------------------------------
-# comparison
-# ------------------------------------------------------------------------------------------------------
-
 FINDING_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/finding"
 : > "${FINDING_PATH_STRING}"
 
@@ -676,10 +522,6 @@ TEST_COUNT_INTEGER=0
 
 NEGATIVE_CONTROL_DONE_BOOLEAN="false"
 
-# plants the very defect the check exists to catch — a file the port forgot to rewrite — into a copy of a
-# target file that currently compares identical, and requires the comparison to see it. The plant is
-# verified to have LANDED first: a substitution that silently matched nothing reads exactly like a
-# comparison that is blind, and one of those two conclusions is catastrophically wrong.
 run_negative_control() {
     local SOURCE_FILE_PATH_STRING="${1:?}"
     local TARGET_FILE_PATH_STRING="${2:?}"
@@ -903,10 +745,6 @@ compare_major_document() {
         "${SOURCE_DIRECTORY_STRING}/.documentation" "${SOURCE_HEADING_COUNT_INTEGER}" "${TARGET_DIRECTORY_STRING}"
 }
 
-# ------------------------------------------------------------------------------------------------------
-# run
-# ------------------------------------------------------------------------------------------------------
-
 run_positive_control_corpus
 
 MODULE_PAIR_STRING_LIST=()
@@ -962,10 +800,6 @@ if [[ "true" = "${REPORT_BOOLEAN}" ]]; then
     exit 0
 fi
 
-# ------------------------------------------------------------------------------------------------------
-# the baseline, read as a set of claims rather than as a filter
-# ------------------------------------------------------------------------------------------------------
-
 if [[ ! -f "${BASELINE_PATH_STRING}" ]]; then
     fail "the baseline is missing: ${BASELINE_PATH_STRING}. Without it every recorded divergence reads as new, so restore it rather than let the run invent a verdict"
 fi
@@ -1002,9 +836,6 @@ while IFS= read -r BASELINE_LINE_STRING || [[ "" != "${BASELINE_LINE_STRING}" ]]
 
     IFS='~' read -r ROW_PAIR_STRING ROW_DIMENSION_STRING ROW_MODULE_STRING ROW_KEY_STRING ROW_REASON_STRING <<< "${BASELINE_LINE_STRING}"
 
-    # every field is trimmed of surrounding whitespace, deliberately and unlike the mutation table, so the
-    # columns can be aligned for a reader without a trailing space turning a module name into one nothing
-    # matches. A key's own inner spacing is kept: a document heading is mostly spaces.
     ROW_PAIR_STRING="$(trim_field "${ROW_PAIR_STRING}")"
     ROW_DIMENSION_STRING="$(trim_field "${ROW_DIMENSION_STRING}")"
     ROW_MODULE_STRING="$(trim_field "${ROW_MODULE_STRING}")"
@@ -1050,11 +881,6 @@ while IFS= read -r BASELINE_LINE_STRING || [[ "" != "${BASELINE_LINE_STRING}" ]]
     BASELINE_CONSUMED_INTEGER_MAP["${BASELINE_KEY_STRING}"]=0
 done < "${BASELINE_PATH_STRING}"
 
-# a pair nobody has ever recorded is refused rather than compared, and the refusal names the way out. The
-# findings would otherwise arrive as thousands of lines that read as a catastrophe rather than as the
-# ordinary state of a major that was redesigned, and a list authored under the pressure of turning a red
-# lane green is exactly the dead-entry list the staleness rule exists to prevent. A pair that genuinely
-# diverges nowhere still passes: this refuses only when there is something to record and nothing recorded.
 if [[ 0 -eq ${#BASELINE_LINE_INTEGER_MAP[@]} && 0 -lt ${FINDING_COUNT_INTEGER} ]]; then
     fail "no baseline records the ${PAIR_STRING} pair, and the run found ${FINDING_COUNT_INTEGER} difference(s): run with --report to read them without a verdict, and record them deliberately rather than in bulk"
 fi

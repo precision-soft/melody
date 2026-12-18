@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1" name="viewport"/>
+    <meta content="{{csrf_token}}" name="csrf-token"/>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous" rel="stylesheet"/>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" integrity="sha384-PPIZEGYM1v8zp5Py7UjFb79S58UeqCL9pYVnVPURKEqvioPROaVAJKKLzvH2rDnI" crossorigin="anonymous" rel="stylesheet"/>
+    <link href="/assets/app.css" rel="stylesheet"/>
+    <title>Product</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg"/>
+    <link rel="icon" type="image/x-icon" href="/favicon.ico"/>
+    <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png"/>
+</head>
+<body class="bg-light" data-page="product_detail">
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h1 class="h3 mb-0" id="title"><i class="fa-solid fa-box me-2"></i>Product</h1>
+        <a class="btn btn-outline-secondary btn-sm" data-route="example.products.list.page" href="#">
+            <i class="fa-solid fa-arrow-left me-1"></i>Back to list
+        </a>
+    </div>
+
+    <div class="alert alert-info py-2" id="status">Loading...</div>
+
+    <p class="text-muted small d-none" id="productViews"></p>
+
+    <div class="row g-3">
+        <div class="col-lg-8">
+            <div class="card shadow-sm">
+                <div class="card-body">
+                    <div class="mb-3" id="productIdRow">
+                        <label class="form-label" for="productId">Id</label>
+                        <input class="form-control" id="productId" readonly type="text"/>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productName">Name</label>
+                        <input class="form-control" id="productName" type="text"/>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productDescription">Description</label>
+                        <input class="form-control" id="productDescription" type="text"/>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productCategoryId">Category</label>
+                        <select class="form-select" id="productCategoryId"></select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productPrice">Price</label>
+                        <input class="form-control" id="productPrice" min="0" step="0.01" type="number"/>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productCurrencyId">Currency</label>
+                        <select class="form-select" id="productCurrencyId"></select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label" for="productStock">Stock</label>
+                        <input class="form-control" id="productStock" min="0" step="1" type="number"/>
+                    </div>
+
+                    <div class="mb-3 d-none" id="pictureRow">
+                        <label class="form-label" for="productPicture">Picture</label>
+                        <div class="mb-2">
+                            <img alt="Product picture" class="img-thumbnail d-none" id="productPictureImage" style="max-height: 240px"/>
+                            <span class="text-muted small d-none" id="productPictureNone">No picture yet.</span>
+                        </div>
+                        <div class="input-group">
+                            <input accept="image/gif,image/jpeg,image/png,image/webp" class="form-control" id="productPicture" type="file"/>
+                            <button class="btn btn-outline-primary" id="pictureUploadButton" type="button">
+                                <i class="fa-solid fa-upload me-1"></i>Upload
+                            </button>
+                        </div>
+                        <div class="form-text">A GIF, JPEG, PNG or WebP image of at most 1 MiB; a new picture replaces the current one.</div>
+                    </div>
+
+                    <div class="row g-2" id="timestampsRow">
+                        <div class="col-md-6">
+                            <label class="form-label" for="productCreatedAt">Created at</label>
+                            <input class="form-control" id="productCreatedAt" readonly type="text"/>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="productUpdatedAt">Updated at</label>
+                            <input class="form-control" id="productUpdatedAt" readonly type="text"/>
+                        </div>
+                    </div>
+
+                    <div class="d-flex gap-2 mt-3">
+                        <button class="btn btn-primary" id="saveButton" type="button">
+                            <i class="fa-solid fa-floppy-disk me-1"></i><span id="saveLabel">Save</span>
+                        </button>
+                        <button class="btn btn-outline-danger d-none" id="deleteButton" type="button">
+                            <i class="fa-solid fa-trash me-1"></i>Delete
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.7.1/dist/jquery.min.js" integrity="sha384-1H217gwSVyLSIfaLxHbE7dRb3v4mYCKbpQvzx0cegeju1MVsGrX5xXxAvs/HgeFs" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script type="text/javascript">window.melodyRoutes = JSON.parse('{{routes_json}}');</script>
+<script type="text/javascript">window.melodyViewer = JSON.parse('{{viewer_json}}');</script>
+<script src="/assets/app.js"></script>
+
+<script type="text/javascript">
+    $(document).ready(() => {
+
+        const initPage = async () => {
+            const nameInput = $('#productName');
+            if (0 === nameInput.length) {
+                return;
+            }
+
+            const path = String(window.location.pathname ?? '').trim();
+            const parts = path.split('/').filter((p) => '' !== String(p ?? '').trim());
+            const isCreate = 'create' === parts[1];
+            const isUpdate = 'update' === parts[1];
+
+            let productId = '';
+            if (true === isUpdate) {
+                productId = String(parts?.[2] ?? '').trim();
+            }
+
+            const title = $('#title');
+            const saveLabel = $('#saveLabel');
+            const productIdRow = $('#productIdRow');
+            const productIdInput = $('#productId');
+            const timestampsRow = $('#timestampsRow');
+            const deleteButton = $('#deleteButton');
+
+            const descriptionInput = $('#productDescription');
+            const categoryIdInput = $('#productCategoryId');
+            const priceInput = $('#productPrice');
+            const currencyIdInput = $('#productCurrencyId');
+            const stockInput = $('#productStock');
+            const createdAtInput = $('#productCreatedAt');
+            const updatedAtInput = $('#productUpdatedAt');
+            const saveButton = $('#saveButton');
+            const productViews = $('#productViews');
+            const pictureRow = $('#pictureRow');
+            const pictureInput = $('#productPicture');
+            const pictureImage = $('#productPictureImage');
+            const pictureNone = $('#productPictureNone');
+
+            /* the picture is streamed by the application under the product's route; the version query makes a replaced picture load again */
+            const renderPicture = (product) => {
+                if (true !== product?.hasPicture) {
+                    pictureImage.addClass('d-none').removeAttr('src');
+                    pictureNone.removeClass('d-none');
+                    return;
+                }
+
+                const pictureUrl = window.melodyExample.routing.route('example.products.api.picture.read', {id: productId});
+                pictureImage.attr('src', pictureUrl + '?version=' + encodeURIComponent(String(product?.updatedAt ?? ''))).removeClass('d-none');
+                pictureNone.addClass('d-none');
+            };
+
+            /* the window is a key of the deployment, so the line names its span rather than saying "day" */
+            const windowLabel = (seconds) => {
+                for (const [unit, span] of [['d', 86400], ['h', 3600], ['m', 60]]) {
+                    if (0 === seconds % span) {
+                        return String(seconds / span) + unit;
+                    }
+                }
+
+                return String(seconds) + 's';
+            };
+
+            const renderViews = (detail) => {
+                const views = detail?.views;
+                const dailyViews = detail?.dailyViews;
+                const windowSeconds = detail?.viewsWindowSeconds;
+                if (undefined === views || undefined === dailyViews || undefined === windowSeconds) {
+                    return;
+                }
+
+                productViews
+                    .text('Viewed ' + String(views) + ' times, ' + String(dailyViews) + ' in the current window (' + windowLabel(Number(windowSeconds)) + ')')
+                    .removeClass('d-none');
+            };
+
+            const populateSelectOptions = (selectElement, options, valueKey, labelKey) => {
+                const element = $(selectElement);
+                element.empty();
+
+                for (const option of (Array.isArray(options) ? options : [])) {
+                    const value = String(option?.[valueKey] ?? '').trim();
+                    const label = String(option?.[labelKey] ?? '').trim();
+                    if ('' === value) {
+                        continue;
+                    }
+
+                    $('<option/>')
+                        .attr('value', value)
+                        .text(label)
+                        .appendTo(element);
+                }
+            };
+
+            /* the version this page read; a save naming it is refused once another editor saved since */
+            let productVersion = 0;
+
+            const renderProduct = (product) => {
+                productIdInput.val(product?.id ?? '');
+                nameInput.val(product?.name ?? '');
+                descriptionInput.val(product?.description ?? '');
+                categoryIdInput.val(product?.categoryId ?? '');
+                priceInput.val(Number(product?.price ?? 0).toFixed(2));
+                currencyIdInput.val(product?.currencyId ?? '');
+                stockInput.val(product?.stock ?? 0);
+                createdAtInput.val(product?.createdAt ?? '');
+                updatedAtInput.val(product?.updatedAt ?? '');
+                productVersion = Number(product?.version ?? 0);
+            };
+
+            /* a page whose nomenclature or product did not load says why and offers no save or delete, rather than a form that writes over what it never read */
+            try {
+                if (true === isCreate) {
+                    title.text('Create product');
+                    saveLabel.text('Create');
+                    productIdRow.addClass('d-none');
+                    timestampsRow.addClass('d-none');
+                    deleteButton.addClass('d-none');
+
+                    const categoriesResult = await window.melodyExample.http.getJson(
+                        window.melodyExample.routing.route('example.categories.api.read.all')
+                    );
+                    const currenciesResult = await window.melodyExample.http.getJson(
+                        window.melodyExample.routing.route('example.currencies.api.read.all')
+                    );
+
+                    populateSelectOptions(categoryIdInput, categoriesResult?.payload ?? [], 'id', 'name');
+                    populateSelectOptions(currencyIdInput, currenciesResult?.payload ?? [], 'id', 'code');
+
+                    window.melodyExample.ui.setStatus('');
+                } else {
+                    title.text('Update product');
+                    saveLabel.text('Save');
+
+                    const detailResult = await window.melodyExample.http.getJson(
+                        window.melodyExample.routing.route('example.products.api.read', {id: productId})
+                    );
+
+                    const detail = detailResult?.payload ?? {};
+                    populateSelectOptions(categoryIdInput, detail?.categories ?? [], 'id', 'name');
+                    populateSelectOptions(currencyIdInput, detail?.currencies ?? [], 'id', 'code');
+
+                    renderProduct(detail?.product ?? null);
+                    renderPicture(detail?.product ?? null);
+                    renderViews(detail);
+                    pictureRow.removeClass('d-none');
+                    deleteButton.removeClass('d-none');
+                    window.melodyExample.ui.setStatus('');
+                }
+            } catch (err) {
+                saveButton.prop('disabled', true);
+                deleteButton.addClass('d-none');
+                window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
+                return;
+            }
+
+            saveButton.on('click', async () => {
+                saveButton.prop('disabled', true);
+
+                try {
+                    const dto = {
+                        name: String(nameInput.val() ?? '').trim(),
+                        description: String(descriptionInput.val() ?? '').trim(),
+                        categoryId: String(categoryIdInput.val() ?? '').trim(),
+                        price: Number(priceInput.val() ?? 0),
+                        currencyId: String(currencyIdInput.val() ?? '').trim(),
+                        stock: Number(stockInput.val() ?? 0)
+                    };
+
+                    if (false === isCreate) {
+                        dto.version = productVersion;
+                    }
+
+                    if (true === isCreate) {
+                        const createResult = await window.melodyExample.http.postJson(
+                            window.melodyExample.routing.route('example.products.api.create'),
+                            dto
+                        );
+
+                        const createdId = String(createResult?.payload?.id ?? '').trim();
+                        if ('' !== createdId) {
+                            window.location.href = window.melodyExample.routing.route(
+                                'example.products.update.page',
+                                {id: createdId}
+                            );
+                            return;
+                        }
+
+                        saveButton.prop('disabled', false);
+                        return;
+                    }
+
+                    const updateResult = await window.melodyExample.http.putJson(
+                        window.melodyExample.routing.route('example.products.api.update', {id: productId}),
+                        dto
+                    );
+
+                    renderProduct(updateResult?.payload ?? null);
+                    window.melodyExample.ui.setStatus('Saved.');
+                } catch (err) {
+                    if (409 === err?.statusCode) {
+                        /* the edits stay in the form; the save reopens on a reload */
+                        window.melodyExample.ui.setStatus(String(err?.message ?? err), 'warning');
+                        return;
+                    }
+
+                    window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
+                }
+
+                saveButton.prop('disabled', false);
+            });
+
+            $('#pictureUploadButton').on('click', async () => {
+                const file = pictureInput.prop('files')?.[0];
+                if (undefined === file) {
+                    window.melodyExample.ui.setStatus('Choose a picture first.', 'warning');
+                    return;
+                }
+
+                try {
+                    const formData = new FormData();
+                    formData.append('picture', file);
+
+                    const response = await fetch(
+                        window.melodyExample.routing.route('example.products.api.picture.upload', {id: productId}),
+                        {
+                            method: 'POST',
+                            body: formData,
+                            credentials: 'same-origin',
+                            headers: {
+                                Accept: 'application/json',
+                                'X-CSRF-Token': String($('meta[name="csrf-token"]').attr('content') ?? '').trim()
+                            }
+                        }
+                    );
+                    const result = await response.json().catch(() => ({}));
+                    if (false === response.ok || true !== result?.success) {
+                        throw new Error((Array.isArray(result?.errors) ? result.errors.join('; ') : '') || ('HTTP ' + String(response.status)));
+                    }
+
+                    renderProduct(result?.payload ?? null);
+                    renderPicture(result?.payload ?? null);
+                    pictureInput.val('');
+                    window.melodyExample.ui.setStatus('Picture saved.');
+                } catch (err) {
+                    window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
+                }
+            });
+
+            deleteButton.on('click', async () => {
+                const confirmed = window.confirm('Delete this product?');
+                if (true !== confirmed) {
+                    return;
+                }
+
+                try {
+                    await window.melodyExample.http.deleteJson(
+                        window.melodyExample.routing.route('example.products.api.delete', {id: productId})
+                    );
+
+                    window.location.href = window.melodyExample.routing.route('example.products.list.page');
+                } catch (err) {
+                    window.melodyExample.ui.setStatus(String(err?.message ?? err), 'danger');
+                }
+            });
+        };
+
+        void initPage();
+    });
+</script>
+</body>
+</html>

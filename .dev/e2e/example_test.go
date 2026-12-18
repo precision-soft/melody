@@ -3,6 +3,8 @@ package main
 import (
     "net/http"
     "os"
+    "regexp"
+    "strconv"
     "strings"
     "testing"
 )
@@ -48,22 +50,41 @@ func TestExampleMajorList_AcceptsSpaceCommaAndVPrefixedEntries(t *testing.T) {
     }
 }
 
-/* the ports have to stay distinct from each other, from the :8080 the dev container supervises and from the :18080 and :18084 stack.sh's signal and teardown-budget checks use, or two applications fight for one socket and the section that loses reports a boot failure that has nothing to do with the code under test. */
+/* the ports have to stay distinct from each other, from the :8080 the dev container supervises and from every port the stack scripts' own checks bind, or two applications fight for one socket and the section that loses reports a boot failure that has nothing to do with the code under test. The scripts' ports are read from their executable lines rather than listed here, so a section that takes a new port is held to the rule without anyone remembering to add it, and no port serves two scripts. */
 func TestExampleMajorCatalog_PortsAreDistinctAndReserved(t *testing.T) {
-    seen := map[int]bool{
-        8080:  true,
-        18080: true,
-        18084: true,
+    seen := map[int]string{8080: "the supervised dev application"}
+
+    for _, major := range stackScriptMajors {
+        for _, match := range stackScriptPortPattern.FindAllStringSubmatch(readStackScriptOfMajor(t, major), -1) {
+            port, parseErr := strconv.Atoi(match[1])
+            if nil != parseErr {
+                t.Fatalf("stack-v%s.sh: port %q: %v", major, match[1], parseErr)
+            }
+
+            owner := "stack-v" + major + ".sh"
+            if previous, isTaken := seen[port]; true == isTaken && owner != previous {
+                t.Fatalf("%s binds port %d, already %s's", owner, port, previous)
+            }
+
+            seen[port] = owner
+        }
+    }
+
+    if 0 == len(seen) {
+        t.Fatalf("no stack script port was found, the pattern no longer reads the scripts")
     }
 
     for _, major := range exampleMajorCatalog {
-        if true == seen[major.port] {
-            t.Fatalf("major %s reuses port %d", major.label, major.port)
+        if previous, isTaken := seen[major.port]; true == isTaken {
+            t.Fatalf("major %s reuses port %d, already %s's", major.label, major.port, previous)
         }
 
-        seen[major.port] = true
+        seen[major.port] = "major " + major.label
     }
 }
+
+/* stackScriptPortPattern reads a port the way the scripts bind and probe one: an address ending in :180NN */
+var stackScriptPortPattern = regexp.MustCompile(`:(180[0-9]{2})\b`)
 
 /* the command prints its boot log to stdout before the file logger exists, and those lines are json objects of their own; picking the FIRST decodable object would hand a log line to the decoder instead of the envelope, and under --format=json the envelope is a single line exactly like they are. */
 func TestExampleJsonDocument_SkipsTheBootLogLines(t *testing.T) {

@@ -6,17 +6,14 @@ if [ -n "${BASH_VERSION:-}" ]; then
     fi
 fi
 
-# generic
 alias ll="ls -al"
 alias nrd="npm run dev"
 alias nrp="npm run prod"
 alias nrw="npm run watch"
 
 alias app="cd /app/"
-# end generic
 
 if [ -n "${BASH_VERSION:-}" ]; then
-    # go
     gv() {
         go vet "$@" ./...
     }
@@ -89,9 +86,7 @@ if [ -n "${BASH_VERSION:-}" ]; then
     alias gbse="go_build_static_embedded"
     alias gbes="go_build_env_and_static_embedded"
     alias gbam="go_build_all_embedded_modes"
-    # end go
 
-    # npm
     snpm() {
         if [[ -e 'package.json' ]]; then
             print_command "npm $*"
@@ -103,24 +98,9 @@ if [ -n "${BASH_VERSION:-}" ]; then
     }
 
     alias npmw="snpm run watch"
-    # end npm
 
-    # melody
-    melody_validate_all() {
-        bash /app/.dev/validate/all.sh --all "$@"
-    }
-
-    melody_validate_staged() {
-        bash /app/.dev/validate/all.sh --staged "$@"
-    }
-
-    alias mva="melody_validate_all"
-    alias mvs="melody_validate_staged"
-    # end melody
-
-    # git
     sgit() {
-        if [[ $(command -v git &>/dev/null) ]]; then
+        if command -v git > /dev/null 2>&1; then
             print_command "git $*"
             git "$@"
         else
@@ -152,7 +132,6 @@ if [ -n "${BASH_VERSION:-}" ]; then
     }
 
     alias gdiffc="gdiff --cached"
-    # end git
 
     if [[ -f ~/.bash_aliases_local ]]; then
         . ~/.bash_aliases_local

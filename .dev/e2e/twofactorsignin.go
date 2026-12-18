@@ -15,25 +15,13 @@ import (
     "github.com/precision-soft/melody/v3/security/totp"
 )
 
-const (
-    twoFactorLoginRoute = "/login/"
-
-    /* twoFactorReplayKeyPrefix and twoFactorBudgetKeyPrefix are the redis names the example keeps the burned codes and the per-account budget under (.example/config/two_factor.go) */
-    twoFactorReplayKeyPrefix = "melody-example-v3:2fa"
-    twoFactorBudgetKeyPrefix = "melody-example-v3:second_factor_budget:"
-
-    /* twoFactorBudgetAllowance is the example's secondFactorBudgetAllowance */
-    twoFactorBudgetAllowance = 5
-
-    /* twoFactorJournalPath and twoFactorSessionPath are the supervised example's journal and session file, read from the harness's own seat in the dev container */
-    twoFactorJournalPath = "../../v3/.example/var/log/dev.log"
-    twoFactorSessionPath = "../../v3/.example/var/session/session.json"
-)
+/* twoFactorBudgetAllowance is the example's secondFactorBudgetAllowance */
+const twoFactorBudgetAllowance = 5
 
 /* assertTwoFactorSignIn signs the enrolled editor in through the login door itself, where the second factor now gates the session rather than a second door after it. The password alone answers the challenge and is announced to nobody; the code the verification door already accepted is refused here, since both doors burn a code in one memory; a fresh code opens a session; the same code again is a failed sign-in; a recovery code opens one session once. The journal is read out of band: the challenge leaves no login failure line under its request id, while the refused replay leaves exactly one. The per-account budget closes the section: once the account has presented its allowance of codes, even a right one is refused 429 before it is read. */
-func assertTwoFactorSignIn(baseUrl string, redisAddress string, enrollment twoFactorEnrollPayload, spentCode string) {
-    challenge := twoFactorSignIn(baseUrl, nil)
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with the password alone", challenge.response, http.StatusUnauthorized)
+func assertTwoFactorSignIn(target supervisedExample, redisAddress string, enrollment twoFactorEnrollPayload, spentCode string) {
+    challenge := twoFactorSignIn(target, nil)
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with the password alone", challenge.response, http.StatusUnauthorized)
     if false == strings.Contains(challenge.response.bodyText(), `"factor":"totp"`) || false == strings.Contains(challenge.response.bodyText(), "second factor required") {
         fail("%s: the enrolled editor's password alone was answered %s, wanted the challenge naming the totp factor", twoFactorLabel, exampleTruncate(challenge.response.bodyText()))
     }
@@ -41,49 +29,49 @@ func assertTwoFactorSignIn(baseUrl string, redisAddress string, enrollment twoFa
 
     /* an expired code is refused 401 too, so the refusal proves the shared memory only while the spent code is still valid on both sides of the request */
     requireTwoFactorCodeStillValid(enrollment.Secret, spentCode, "before")
-    crossDoor := twoFactorSignIn(baseUrl, map[string]string{twoFactorCodeHeader: spentCode})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with the code the verification door accepted", crossDoor.response, http.StatusUnauthorized)
+    crossDoor := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: spentCode})
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with the code the verification door accepted", crossDoor.response, http.StatusUnauthorized)
     requireTwoFactorCodeStillValid(enrollment.Secret, spentCode, "after")
-    assertTwoFactorReplayKeyHeld(redisAddress, spentCode)
+    assertTwoFactorReplayKeyHeld(target, redisAddress, spentCode)
     pass("the code the verification door had accepted was refused at the login door while still valid, one memory of burned codes behind both")
 
     code := twoFactorFreshCode(enrollment.Secret, spentCode)
 
-    accepted := twoFactorSignIn(baseUrl, map[string]string{twoFactorCodeHeader: code})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with a fresh code", accepted.response, http.StatusOK)
+    accepted := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: code})
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with a fresh code", accepted.response, http.StatusOK)
 
     signedIn := accepted.client.call(twoFactorLabel, liveExampleRequest{method: "POST", path: twoFactorVerifyRoute})
     requireLiveExampleStatus(twoFactorLabel, twoFactorVerifyRoute+" with no factor on the session the code opened", signedIn, http.StatusBadRequest)
 
-    assertTwoFactorSessionNames(accepted.client, enrollment.UserIdentifier)
+    assertTwoFactorSessionNames(target, redisAddress, accepted.client, enrollment.UserIdentifier)
     pass("a fresh code opened a session the firewall reads as signed in, stored under its cookie as %q", enrollment.UserIdentifier)
 
-    replay := twoFactorSignIn(baseUrl, map[string]string{twoFactorCodeHeader: code})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with the same code again", replay.response, http.StatusUnauthorized)
+    replay := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: code})
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with the same code again", replay.response, http.StatusUnauthorized)
     if true == strings.Contains(replay.response.bodyText(), "second factor") {
         fail("%s: the refused replay names the factor it failed: %s", twoFactorLabel, exampleTruncate(replay.response.bodyText()))
     }
     pass("the same code presented again was refused 401 invalid credentials")
 
-    assertTwoFactorReplayKeyHeld(redisAddress, code)
+    assertTwoFactorReplayKeyHeld(target, redisAddress, code)
 
     recoveryHeader := map[string]string{twoFactorRecoveryHeader: enrollment.RecoveryCodes[1]}
 
-    firstRecovery := twoFactorSignIn(baseUrl, recoveryHeader)
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with an unused recovery code", firstRecovery.response, http.StatusOK)
+    firstRecovery := twoFactorSignIn(target, recoveryHeader)
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with an unused recovery code", firstRecovery.response, http.StatusOK)
 
-    secondRecovery := twoFactorSignIn(baseUrl, recoveryHeader)
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with the spent recovery code", secondRecovery.response, http.StatusUnauthorized)
+    secondRecovery := twoFactorSignIn(target, recoveryHeader)
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with the spent recovery code", secondRecovery.response, http.StatusUnauthorized)
     pass("a recovery code signed the editor in once at the login door and was refused the second time")
 
     retypedRecovery := strings.ToUpper(strings.ReplaceAll(enrollment.RecoveryCodes[2], "-", ""))
-    retyped := twoFactorSignIn(baseUrl, map[string]string{twoFactorRecoveryHeader: retypedRecovery})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with a recovery code retyped in upper case without its hyphen", retyped.response, http.StatusOK)
+    retyped := twoFactorSignIn(target, map[string]string{twoFactorRecoveryHeader: retypedRecovery})
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with a recovery code retyped in upper case without its hyphen", retyped.response, http.StatusOK)
     pass("a recovery code retyped in upper case and without its hyphen signed the editor in, compared in its canonical form")
 
-    assertTwoFactorSignInJournal(challenge.requestId(), replay.requestId())
+    assertTwoFactorSignInJournal(target, challenge.requestId(), replay.requestId())
 
-    assertTwoFactorBudget(baseUrl, redisAddress, enrollment)
+    assertTwoFactorBudget(target, redisAddress, enrollment)
 }
 
 type twoFactorSignInAnswer struct {
@@ -96,7 +84,9 @@ func (instance twoFactorSignInAnswer) requestId() string {
 }
 
 /* twoFactorSignIn signs the editor in on a fresh client, carrying the second-factor headers given, as the login form posts */
-func twoFactorSignIn(baseUrl string, headerList map[string]string) twoFactorSignInAnswer {
+func twoFactorSignIn(target supervisedExample, headerList map[string]string) twoFactorSignInAnswer {
+    baseUrl := target.baseUrl
+
     jar, jarErr := cookiejar.New(nil)
     if nil != jarErr {
         fail("%s: build a cookie jar: %v", twoFactorLabel, jarErr)
@@ -104,7 +94,7 @@ func twoFactorSignIn(baseUrl string, headerList map[string]string) twoFactorSign
 
     client := &liveExampleClient{
         baseUrl: strings.TrimRight(baseUrl, "/"),
-        client:  &http.Client{Jar: jar, Timeout: 15 * time.Second},
+        client:  &http.Client{Jar: jar, Timeout: 15 * time.Second, Transport: newOriginStatingTransport()},
     }
 
     requestHeaders := map[string]string{"Accept": "application/json"}
@@ -114,7 +104,7 @@ func twoFactorSignIn(baseUrl string, headerList map[string]string) twoFactorSign
 
     response := client.call(twoFactorLabel, liveExampleRequest{
         method:      "POST",
-        path:        twoFactorLoginRoute,
+        path:        target.signInRoute(),
         contentType: "application/json",
         headerList:  requestHeaders,
         body:        []byte(exampleCredentialBody(exampleHttpEditorUsername, exampleHttpEditorPassword)),
@@ -158,11 +148,11 @@ func requireTwoFactorCodeStillValid(secret string, code string, moment string) {
 }
 
 /* assertTwoFactorReplayKeyHeld reads the burned code in redis under the example's prefix: the replay is refused by the shared memory, not by a guard held in one process */
-func assertTwoFactorReplayKeyHeld(redisAddress string, code string) {
+func assertTwoFactorReplayKeyHeld(target supervisedExample, redisAddress string, code string) {
     client := openRedis(redisAddress)
     defer client.Close()
 
-    keys, keysErr := client.Do(context.Background(), client.B().Keys().Pattern(twoFactorReplayKeyPrefix+"*").Build()).AsStrSlice()
+    keys, keysErr := client.Do(context.Background(), client.B().Keys().Pattern(target.twoFactorReplayKeyPrefix()+"*").Build()).AsStrSlice()
     if nil != keysErr {
         fail("%s: list the burned codes: %v", twoFactorLabel, keysErr)
     }
@@ -175,11 +165,11 @@ func assertTwoFactorReplayKeyHeld(redisAddress string, code string) {
         }
     }
 
-    fail("%s: no key under %s names the accepted code %s (found %v), so the replay was not refused by the shared memory", twoFactorLabel, twoFactorReplayKeyPrefix, code, keys)
+    fail("%s: no key under %s names the accepted code %s (found %v), so the replay was not refused by the shared memory", twoFactorLabel, target.twoFactorReplayKeyPrefix(), code, keys)
 }
 
 /* assertTwoFactorSignInJournal reads the supervised example's journal: each request's access line proves the journal is the live one, the challenge must have written no login failure under its request id and the refused replay exactly one */
-func assertTwoFactorSignInJournal(challengeRequestId string, replayRequestId string) {
+func assertTwoFactorSignInJournal(target supervisedExample, challengeRequestId string, replayRequestId string) {
     if "" == challengeRequestId || "" == replayRequestId {
         fail("%s: a sign-in answered no X-Request-Id (challenge %q, replay %q)", twoFactorLabel, challengeRequestId, replayRequestId)
     }
@@ -187,7 +177,7 @@ func assertTwoFactorSignInJournal(challengeRequestId string, replayRequestId str
     deadline := time.Now().Add(5 * time.Second)
 
     for {
-        accessLines, failureLines := twoFactorJournalCounts(challengeRequestId, replayRequestId)
+        accessLines, failureLines := twoFactorJournalCounts(target, challengeRequestId, replayRequestId)
 
         if 2 == accessLines {
             if 0 != failureLines[challengeRequestId] {
@@ -204,15 +194,15 @@ func assertTwoFactorSignInJournal(challengeRequestId string, replayRequestId str
         }
 
         if time.Now().After(deadline) {
-            fail("%s: the journal %s holds %d of the two access lines, so it is not the supervised example's live journal", twoFactorLabel, twoFactorJournalPath, accessLines)
+            fail("%s: the journal %s holds %d of the two access lines, so it is not the supervised example's live journal", twoFactorLabel, target.journalPath(), accessLines)
         }
 
         time.Sleep(250 * time.Millisecond)
     }
 }
 
-func twoFactorJournalCounts(challengeRequestId string, replayRequestId string) (int, map[string]int) {
-    journal, openErr := os.Open(twoFactorJournalPath)
+func twoFactorJournalCounts(target supervisedExample, challengeRequestId string, replayRequestId string) (int, map[string]int) {
+    journal, openErr := os.Open(target.journalPath())
     if nil != openErr {
         fail("%s: open the supervised example's journal: %v", twoFactorLabel, openErr)
     }
@@ -250,12 +240,12 @@ func twoFactorJournalCounts(challengeRequestId string, replayRequestId string) (
 }
 
 /* assertTwoFactorBudget spends the editor's budget with wrong codes and then presents a right one, which must be refused 429 before it is read; the budget key is read in redis and removed, so the account signs in again after the section */
-func assertTwoFactorBudget(baseUrl string, redisAddress string, enrollment twoFactorEnrollPayload) {
-    resetExampleRateLimitCounters(twoFactorLabel, redisAddress, twoFactorBudgetKeyPrefix)
+func assertTwoFactorBudget(target supervisedExample, redisAddress string, enrollment twoFactorEnrollPayload) {
+    resetExampleRateLimitCounters(twoFactorLabel, redisAddress, target.twoFactorBudgetKeyPrefix())
 
     for attempt := 0; attempt < twoFactorBudgetAllowance; attempt++ {
-        refused := twoFactorSignIn(baseUrl, map[string]string{twoFactorCodeHeader: "000000"})
-        requireLiveExampleStatus(twoFactorLabel, fmt.Sprintf("%s with a wrong code, attempt %d", twoFactorLoginRoute, attempt+1), refused.response, http.StatusUnauthorized)
+        refused := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: "000000"})
+        requireLiveExampleStatus(twoFactorLabel, fmt.Sprintf("%s with a wrong code, attempt %d", target.signInRoute(), attempt+1), refused.response, http.StatusUnauthorized)
     }
 
     code, codeErr := totp.GenerateCodeAt(enrollment.Secret, time.Now(), totp.Config{})
@@ -263,25 +253,25 @@ func assertTwoFactorBudget(baseUrl string, redisAddress string, enrollment twoFa
         fail("%s: compute a code for the enrolled secret: %v", twoFactorLabel, codeErr)
     }
 
-    spent := twoFactorSignIn(baseUrl, map[string]string{twoFactorCodeHeader: code})
-    requireLiveExampleStatus(twoFactorLabel, twoFactorLoginRoute+" with a right code past the budget", spent.response, http.StatusTooManyRequests)
+    spent := twoFactorSignIn(target, map[string]string{twoFactorCodeHeader: code})
+    requireLiveExampleStatus(twoFactorLabel, target.signInRoute()+" with a right code past the budget", spent.response, http.StatusTooManyRequests)
 
     client := openRedis(redisAddress)
     defer client.Close()
 
-    budgetKey := twoFactorBudgetKeyPrefix + "account:" + enrollment.UserIdentifier
+    budgetKey := target.twoFactorBudgetKeyPrefix() + "account:" + enrollment.UserIdentifier
     exists, existsErr := client.Do(context.Background(), client.B().Exists().Key(budgetKey).Build()).AsInt64()
     if nil != existsErr || 1 != exists {
         fail("%s: the budget key %s is absent from redis (%v), so the 429 was not the per-account budget's", twoFactorLabel, budgetKey, existsErr)
     }
 
-    resetExampleRateLimitCounters(twoFactorLabel, redisAddress, twoFactorBudgetKeyPrefix)
+    resetExampleRateLimitCounters(twoFactorLabel, redisAddress, target.twoFactorBudgetKeyPrefix())
 
     pass("after %d wrong codes the editor's right code was refused 429 before it was read; the budget is held in redis under %s", twoFactorBudgetAllowance, budgetKey)
 }
 
-/* assertTwoFactorSessionNames reads the session the client's cookie names out of the example's session file: the sign-in wrote the enrolled account's identity under the id the response emitted. The file is saved as the response completes, so it is polled briefly. */
-func assertTwoFactorSessionNames(client *liveExampleClient, userIdentifier string) {
+/* assertTwoFactorSessionNames polls briefly, since the session is saved as the response completes */
+func assertTwoFactorSessionNames(target supervisedExample, redisAddress string, client *liveExampleClient, userIdentifier string) {
     baseUrl, parseErr := url.Parse(client.baseUrl)
     if nil != parseErr {
         fail("%s: parse the base url: %v", twoFactorLabel, parseErr)
@@ -300,16 +290,13 @@ func assertTwoFactorSessionNames(client *liveExampleClient, userIdentifier strin
     deadline := time.Now().Add(5 * time.Second)
 
     for {
-        content, readErr := os.ReadFile(twoFactorSessionPath)
-        if nil != readErr {
-            fail("%s: read the example's session file: %v", twoFactorLabel, readErr)
-        }
-
-        sessions := map[string]struct {
-            Data map[string]any `json:"data"`
-        }{}
-        if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
-            fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
+        sessions := map[string]supervisedStoredSession{}
+        if true == target.sessionsInRedis {
+            if stored, held := readRedisSession(target, redisAddress, sessionId); true == held {
+                sessions[sessionId] = stored
+            }
+        } else {
+            sessions = readSupervisedSessions(target)
         }
 
         if stored, exists := sessions[sessionId]; true == exists {
@@ -321,9 +308,97 @@ func assertTwoFactorSessionNames(client *liveExampleClient, userIdentifier strin
         }
 
         if time.Now().After(deadline) {
-            fail("%s: the example's session file holds no session %s", twoFactorLabel, sessionId)
+            fail("%s: the example's session storage holds no session %s", twoFactorLabel, sessionId)
         }
 
         time.Sleep(250 * time.Millisecond)
     }
+}
+
+func readRedisSession(target supervisedExample, redisAddress string, sessionId string) (supervisedStoredSession, bool) {
+    client := openRedis(redisAddress)
+    defer client.Close()
+
+    encoded, getErr := client.Do(context.Background(), client.B().Hget().Key(target.redisSessionKey(sessionId)).Field("values").Build()).ToString()
+    if nil != getErr {
+        return supervisedStoredSession{}, false
+    }
+
+    document := struct {
+        Marker int            `json:"_melody"`
+        Values map[string]any `json:"values"`
+    }{}
+    if decodeErr := json.Unmarshal([]byte(encoded), &document); nil != decodeErr || target.formatVersion != document.Marker {
+        fail("%s: the session %s in redis is not a marked values document: %s", twoFactorLabel, sessionId, encoded)
+    }
+
+    return supervisedStoredSession{Data: document.Values}, true
+}
+
+/* supervisedStoredSession is one session's entry in the example's file storage */
+type supervisedStoredSession struct {
+    Data map[string]any `json:"data"`
+}
+
+/* readSupervisedSessions answers the sessions the example's file storage holds: the snapshot, then, where the target keeps one beside it, the journal's saves and deletes replayed over it in order */
+func readSupervisedSessions(target supervisedExample) map[string]supervisedStoredSession {
+    content, readErr := os.ReadFile(target.sessionPath())
+    if nil != readErr {
+        fail("%s: read the example's session file: %v", twoFactorLabel, readErr)
+    }
+
+    sessions := map[string]supervisedStoredSession{}
+    if 0 == target.formatVersion {
+        if decodeErr := json.Unmarshal(content, &sessions); nil != decodeErr {
+            fail("%s: decode the example's session file: %v", twoFactorLabel, decodeErr)
+        }
+    } else {
+        /* a marked snapshot keeps the sessions by id under one key, beside the format marker */
+        snapshot := struct {
+            FormatVersion int                                `json:"_melody"`
+            Sessions      map[string]supervisedStoredSession `json:"sessions"`
+        }{}
+        if decodeErr := json.Unmarshal(content, &snapshot); nil != decodeErr || target.formatVersion != snapshot.FormatVersion || nil == snapshot.Sessions {
+            fail("%s: decode the example's marked session file (format %d, wanted %d): %v", twoFactorLabel, snapshot.FormatVersion, target.formatVersion, decodeErr)
+        }
+        sessions = snapshot.Sessions
+    }
+
+    if false == target.sessionJournal {
+        return sessions
+    }
+
+    journal, journalErr := os.ReadFile(target.sessionPath() + ".journal")
+    if nil != journalErr {
+        if true == os.IsNotExist(journalErr) {
+            return sessions
+        }
+
+        fail("%s: read the example's session journal: %v", twoFactorLabel, journalErr)
+    }
+
+    for _, line := range strings.Split(string(journal), "\n") {
+        if "" == strings.TrimSpace(line) {
+            continue
+        }
+
+        entry := struct {
+            Operation string         `json:"operation"`
+            Id        string         `json:"id"`
+            Data      map[string]any `json:"data"`
+        }{}
+        /* the last line may be mid-write; what it would add is read on the next poll */
+        if decodeErr := json.Unmarshal([]byte(line), &entry); nil != decodeErr {
+            continue
+        }
+
+        switch entry.Operation {
+        case "save":
+            sessions[entry.Id] = supervisedStoredSession{Data: entry.Data}
+        case "delete":
+            delete(sessions, entry.Id)
+        }
+    }
+
+    return sessions
 }
