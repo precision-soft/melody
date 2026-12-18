@@ -39,34 +39,52 @@ func NormalizeResultToResponse(
     request httpcontract.Request,
     value any,
 ) (httpcontract.Response, error) {
+    response, negotiated, err := normalizeResultToResponse(runtimeInstance, request, value)
+    if true == negotiated && nil == err {
+        addVary(response, "Accept")
+    }
+
+    return response, err
+}
+
+/* the second answer reports a body chosen on Accept: the serializer manager's, its 406 or the default it fell back to */
+func normalizeResultToResponse(
+    runtimeInstance runtimecontract.Runtime,
+    request httpcontract.Request,
+    value any,
+) (httpcontract.Response, bool, error) {
     if nil == value {
-        return nil, nil
+        return nil, false, nil
     }
 
     /* the assertion is against the contract, the question the controller registration door asks: a caller's own Response implementation is served with its status and headers, not handed to the serializer as a value. The typed nil is read through the interface. */
     responseInstance, ok := value.(httpcontract.Response)
     if true == ok {
         if true == internal.IsNilInterface(responseInstance) {
-            return nil, nil
+            return nil, false, nil
         }
 
-        return responseInstance, nil
+        return responseInstance, false, nil
     }
 
     stringValue, ok := value.(string)
     if true == ok {
-        return TextResponse(nethttp.StatusOK, stringValue), nil
+        return TextResponse(nethttp.StatusOK, stringValue), false, nil
     }
 
     bytesValue, ok := value.([]byte)
     if true == ok {
-        return NewResponse(nethttp.StatusOK, bytesValue), nil
+        return NewResponse(nethttp.StatusOK, bytesValue), false, nil
     }
+
+    negotiated := false
 
     if nil != runtimeInstance {
         serializerManager := serializer.SerializerManagerFromRuntime(runtimeInstance)
 
         if nil != serializerManager {
+            negotiated = true
+
             /* every Accept line is joined before parsing: Get answers only the first line of a repeated field, and the accept header is list-typed, so a refusal the client sent on a second line would otherwise vanish */
             acceptHeader := joinedAcceptHeader(request)
 
@@ -74,7 +92,7 @@ func NormalizeResultToResponse(
 
             /* a header that refuses every available media type is answered as not acceptable rather than served the very type it rejected; a header that simply matches nothing still falls through to the default representation */
             if true == errors.Is(err, serializer.ErrNotAcceptable) {
-                return EmptyResponse(nethttp.StatusNotAcceptable), nil
+                return EmptyResponse(nethttp.StatusNotAcceptable), true, nil
             }
 
             /* a resolution failure that is not the not-acceptable refusal is recorded before the fallback serves the default representation, so a client that named an available type and received another leaves a diagnostic */
@@ -96,7 +114,7 @@ func NormalizeResultToResponse(
             if nil == err && nil != serializerInstance {
                 serializedBytes, err := serializerInstance.Serialize(value)
                 if nil != err {
-                    return nil, exception.NewError("failed to serialize controller result", map[string]any{}, err)
+                    return nil, negotiated, exception.NewError("failed to serialize controller result", map[string]any{}, err)
                 }
 
                 response := NewResponse(nethttp.StatusOK, serializedBytes)
@@ -105,7 +123,7 @@ func NormalizeResultToResponse(
                 }
                 response.headers.Set("Content-Type", serializerInstance.ContentType())
 
-                return response, nil
+                return response, negotiated, nil
             }
         }
 
@@ -113,7 +131,7 @@ func NormalizeResultToResponse(
         if nil != serializerInstance {
             serializedBytes, err := serializerInstance.Serialize(value)
             if nil != err {
-                return nil, exception.NewError("failed to serialize controller result", map[string]any{}, err)
+                return nil, negotiated, exception.NewError("failed to serialize controller result", map[string]any{}, err)
             }
 
             response := NewResponse(nethttp.StatusOK, serializedBytes)
@@ -122,14 +140,14 @@ func NormalizeResultToResponse(
             }
             response.headers.Set("Content-Type", serializerInstance.ContentType())
 
-            return response, nil
+            return response, negotiated, nil
         }
     }
 
     response, jsonResponseErr := JsonResponse(nethttp.StatusOK, value)
     if nil != jsonResponseErr {
-        return nil, exception.NewError("failed to normalize controller result", map[string]any{}, jsonResponseErr)
+        return nil, negotiated, exception.NewError("failed to normalize controller result", map[string]any{}, jsonResponseErr)
     }
 
-    return response, nil
+    return response, negotiated, nil
 }

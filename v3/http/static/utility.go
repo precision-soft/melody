@@ -128,6 +128,15 @@ func hasDotPrefixedPathElement(cleanedPath string, allowedDotPrefixList []string
     return false
 }
 
+/* stripPrefixClaims answers whether the prefix ends at a segment boundary of the path, so "/static" claims "/static/app.js" and never "/staticfiles/app.js" */
+func stripPrefixClaims(requestPath string, stripPrefix string) bool {
+    if false == strings.HasPrefix(requestPath, stripPrefix) {
+        return false
+    }
+
+    return len(requestPath) == len(stripPrefix) || true == strings.HasSuffix(stripPrefix, "/") || '/' == requestPath[len(stripPrefix)]
+}
+
 /* hasExcludedPathPrefix reports a path the application claims, so the request reaches the chain it registered. The test is the plain prefix test security.NewPathPrefixMatcher makes against the path as it arrived, before the strip prefix and any fold, so one spelling selects the same requests in both; an entry with a trailing slash also claims its bare spelling. */
 func hasExcludedPathPrefix(requestPath string, excludedPathList []string) bool {
     for _, excludedPath := range excludedPathList {

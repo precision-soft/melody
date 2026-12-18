@@ -264,3 +264,31 @@ func TestNormalizeResultToResponse_AFailedResolutionIsRecordedBeforeTheFallback(
         t.Fatalf("expected the refused resolution to be recorded at warning, got %d", capture.warningCalls)
     }
 }
+
+func TestNormalizeResultToResponse_ANegotiatedResultVariesOnAccept(t *testing.T) {
+    runtimeInstance := newNegotiationTestRuntime(t)
+
+    for _, accept := range []string{"application/json", "", "application/json;q=0"} {
+        response, err := NormalizeResultToResponse(runtimeInstance, newNegotiationTestRequest(runtimeInstance, accept), map[string]any{"a": "b"})
+        if nil != err || nil == response {
+            t.Fatalf("accept %q: expected a response, got %v", accept, err)
+        }
+
+        if "Accept" != response.Headers().Get("Vary") {
+            t.Fatalf("accept %q: expected Vary: Accept on status %d, got %q", accept, response.StatusCode(), response.Headers().Values("Vary"))
+        }
+    }
+}
+
+func TestNormalizeResultToResponse_AResultNotNegotiatedDoesNotVaryOnAccept(t *testing.T) {
+    runtimeInstance := newNegotiationTestRuntime(t)
+
+    response, err := NormalizeResultToResponse(runtimeInstance, newNegotiationTestRequest(runtimeInstance, "application/json"), "plain")
+    if nil != err || nil == response {
+        t.Fatalf("expected a response, got %v", err)
+    }
+
+    if 0 != len(response.Headers().Values("Vary")) {
+        t.Fatalf("expected no Vary on a string result, got %q", response.Headers().Values("Vary"))
+    }
+}

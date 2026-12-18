@@ -356,3 +356,24 @@ func TestDirFileSystem_OpenServesASymlinkWithAnAbsoluteTargetInsideARelativeBase
         _ = file.Close()
     }
 }
+
+func TestStripPrefixClaims_ClaimsOnlyWholeSegments(t *testing.T) {
+    cases := []struct {
+        requestPath string
+        stripPrefix string
+        expected    bool
+    }{
+        {"/static", "/static", true},
+        {"/static/app.js", "/static", true},
+        {"/static/app.js", "/static/", true},
+        {"/staticfiles/app.js", "/static", false},
+        {"/static.css", "/static", false},
+        {"/other/app.js", "/static", false},
+    }
+
+    for _, testCase := range cases {
+        if testCase.expected != stripPrefixClaims(testCase.requestPath, testCase.stripPrefix) {
+            t.Fatalf("expected stripPrefixClaims(%q, %q) to answer %v", testCase.requestPath, testCase.stripPrefix, testCase.expected)
+        }
+    }
+}

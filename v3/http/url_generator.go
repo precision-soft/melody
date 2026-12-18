@@ -2,11 +2,13 @@ package http
 
 import (
     "net/url"
+    "sort"
     "strings"
 
     "github.com/precision-soft/melody/v3/exception"
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
+    "github.com/precision-soft/melody/v3/internal"
 )
 
 func NewUrlGenerator(routeRegistry httpcontract.RouteRegistry) *UrlGenerator {
@@ -75,7 +77,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                     exceptioncontract.Context{
                         "routeName":           routeName,
                         "parameterName":       paramName,
-                        "availableParameters": parameters,
+                        "availableParameters": diagnosticParameterNames(parameters),
                     },
                     nil,
                 )
@@ -104,7 +106,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                     exceptioncontract.Context{
                         "routeName":     routeName,
                         "parameterName": paramName,
-                        "value":         value,
+                        "value":         internal.BoundDiagnosticText(value),
                     },
                     nil,
                 )
@@ -117,7 +119,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": paramName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
@@ -178,7 +180,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                         exceptioncontract.Context{
                             "routeName":           routeName,
                             "parameterName":       wildcardName,
-                            "availableParameters": parameters,
+                            "availableParameters": diagnosticParameterNames(parameters),
                         },
                         nil,
                     )
@@ -202,7 +204,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": wildcardName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
@@ -215,7 +217,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                             exceptioncontract.Context{
                                 "routeName":     routeName,
                                 "parameterName": wildcardName,
-                                "value":         value,
+                                "value":         internal.BoundDiagnosticText(value),
                             },
                             nil,
                         )
@@ -253,7 +255,7 @@ func (instance *UrlGenerator) GeneratePath(routeName string, parameters map[stri
                         exceptioncontract.Context{
                             "routeName":     routeName,
                             "parameterName": wildcardName,
-                            "value":         value,
+                            "value":         internal.BoundDiagnosticText(value),
                         },
                         nil,
                     )
@@ -302,3 +304,15 @@ func (instance *UrlGenerator) GenerateUrl(routeName string, params map[string]st
 }
 
 var _ httpcontract.UrlGenerator = (*UrlGenerator)(nil)
+
+/* diagnosticParameterNames names the supplied parameters without their values, which may carry a secret such as a reset token */
+func diagnosticParameterNames(parameters map[string]string) []string {
+    names := make([]string, 0, len(parameters))
+    for name := range parameters {
+        names = append(names, internal.BoundDiagnosticText(name))
+    }
+
+    sort.Strings(names)
+
+    return names
+}

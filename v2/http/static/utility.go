@@ -105,6 +105,15 @@ func hasDotPrefixedPathElement(cleanedPath string, allowedDotPrefixList []string
     return false
 }
 
+/* stripPrefixClaims answers whether the prefix ends at a segment boundary of the path, so "/static" claims "/static/app.js" and never "/staticfiles/app.js" */
+func stripPrefixClaims(requestPath string, stripPrefix string) bool {
+    if false == strings.HasPrefix(requestPath, stripPrefix) {
+        return false
+    }
+
+    return len(requestPath) == len(stripPrefix) || true == strings.HasSuffix(stripPrefix, "/") || '/' == requestPath[len(stripPrefix)]
+}
+
 /* an excluded prefix is the application claiming a part of the url. The file server is the outermost middleware, so what it declines is exactly what reaches the chain the application registered, which is where an authentication check or a policy of its own lives; answering such a request off the disk would step in front of all of it. The comparison is the plain prefix test security.NewPathPrefixMatcher makes against the request path as it arrived — before the strip prefix is removed and before the path is folded — so one spelling written in a firewall rule and here selects the same requests, and an entry that is empty names every path, which is why the configuration refuses one. */
 func hasExcludedPathPrefix(requestPath string, excludedPathList []string) bool {
     for _, excludedPath := range excludedPathList {
