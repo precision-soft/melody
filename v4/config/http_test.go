@@ -647,7 +647,7 @@ func TestConfigurationHttp_SessionCookieSecure_RefusesAnyOtherValueNamingTheKey(
 }
 
 func TestConfigurationHttp_TrustedProxies_AdmitsPrefixesAddressesAndBlankEntries(t *testing.T) {
-    for _, value := range []string{"", "  ", "10.0.0.0/8", "10.0.0.0/8, 192.0.2.1", "fd00::/8,, ::1 ,"} {
+    for _, value := range []string{"", "  ", "10.0.0.0/8", "10.0.0.0/8, 192.0.2.1", "fd00::/8,, ::1 ,", ", 10.0.0.1"} {
         if _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value}); nil != err {
             t.Fatalf("%q: expected the list admitted, got %v", value, err)
         }
@@ -656,6 +656,13 @@ func TestConfigurationHttp_TrustedProxies_AdmitsPrefixesAddressesAndBlankEntries
 
 func TestConfigurationHttp_TrustedProxies_RefusesAnEntryThatIsNeitherAPrefixNorAnAddressNamingTheKey(t *testing.T) {
     for _, value := range []string{"10.0.0.0/33", "proxy.internal", "10.0.0.0/8,10.0.0", "192.0.2.1;10.0.0.1"} {
+        _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value})
+        assertLimitRefusal(t, err, HttpTrustedProxiesKey, "")
+    }
+}
+
+func TestConfigurationHttp_TrustedProxies_RefusesASetValueOfSeparatorsThatNamesNoProxyNamingTheKey(t *testing.T) {
+    for _, value := range []string{",", " , ,", ",,"} {
         _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value})
         assertLimitRefusal(t, err, HttpTrustedProxiesKey, "")
     }

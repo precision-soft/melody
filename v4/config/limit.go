@@ -185,11 +185,15 @@ func checkedTrustedProxies(parameter configcontract.Parameter) error {
     var cause error
     if trustedProxyList, isList := internal.TrustedProxyListOf(value); true == isList {
         validationErr := internal.ValidateTrustedProxyList(trustedProxyList)
-        if nil == validationErr {
+        if nil == validationErr && (0 < len(trustedProxyList) || false == namesOnlySeparators(value)) {
             return nil
         }
 
-        cause = validationErr
+        if nil != validationErr {
+            cause = validationErr
+        } else {
+            cause = exception.NewError("the trusted proxies key is set to separators that name no proxy", nil, nil)
+        }
     }
 
     refusalContext := limitRefusalContext(parameter, HttpTrustedProxiesKey)
@@ -198,6 +202,13 @@ func checkedTrustedProxies(parameter configcontract.Parameter) error {
     }
 
     return exception.NewError("invalid environment value", refusalContext, cause)
+}
+
+/* a set value of commas alone reads as unset, keeping the application's list in silence where the deployment meant to replace it */
+func namesOnlySeparators(value any) bool {
+    text, isString := value.(string)
+
+    return true == isString && "" != strings.TrimSpace(text)
 }
 
 /* an empty value is refused, not read as the default: the key has a default, so an empty line is a typo, and a second spelling of the default would be a second source */

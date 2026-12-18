@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+
+- `README.md`: `RunnerConfig.ClockJumpResetThreshold` of an hour or less re-anchors on a daylight saving change, so the fixed-time entries of the repeated hour run a second time on the fall back and those of the skipped hour are not caught up on the spring forward; the default, 3h, keeps the crond behaviour across both.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

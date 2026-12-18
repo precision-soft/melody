@@ -113,7 +113,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_STATIC_CACHE_MAX_AGE`             | `kernel.static.cache_max_age`             | `3600`                                             |
 | `MELODY_STATIC_EXCLUDED_PATHS`            | `kernel.static.excluded_paths`            | `""`                                               |
 
-A parameter whose default reads `""` followed by what fills it, the application's value or one the session manager derives, holds the key as written, empty when the key is unset, so a provider or a generated binding never reads it for the value: the value is the resolved one, `Kernel().Namespace()` and the other `Kernel()` and `Http()` accessors, or `config.NamespaceFromRuntime(runtimeInstance)`. `wiring:generate` refuses a bind to one of them, naming the constructor, the argument, the parameter and the door to the value the application runs on.
+A parameter whose default reads `""` followed by what fills it, the application's value or one the session manager derives, holds the key as written, empty when the key is unset, so a provider or a generated binding never reads it for the value: the value is the resolved one, `Kernel().Namespace()` and the other `Kernel()` and `Http()` accessors, or `config.NamespaceFromRuntime(runtimeInstance)`. `wiring:generate` refuses a bind to one of them, or to `kernel.secret`, whose missing value is drawn per process in development and never written back, naming the constructor, the argument, the parameter and the door to the value the application runs on. A template that reads one of them, `%kernel.namespace%:cache` in an application parameter, fails the configuration where the key is unset, naming the reading parameter, the parameter it reads and the same door, where it resolved to `:cache` and two applications sharing one store wrote under the same keys; where the key is set the template reads its value.
 
 Project layout defaults that are not env-overridable:
 
@@ -401,7 +401,7 @@ The framework secret keyed derivations read, the initial csrf secret of a sessio
 | `MELODY_SECRET` | `kernel.secret` | none    |
 
 Outside development (`MELODY_ENV` other than `dev`) the boot refuses a missing secret or one under [`SecretMinimumBytes`](../../config/kernel.go), 32 bytes, naming the key and never the value. In development a missing secret is a random 32-byte value drawn once per process, [`KernelConfiguration.SecretGenerated()`](../../config/contract/kernel.go) answers true and an http process's boot writes the `kernel.secretGenerated` warning, a console process deriving nothing from it; a csrf secret already stored in a session keeps verifying across a restart, since it is stored, and only a session's first one is derived. [`ApplicationConfig.WeakSecretAdmitted`](../../application/application_new.go) is the Go-only door that admits a missing or short secret outside development, a missing one then drawn per process with the same warning; there is no environment key that turns the refusal off. A generated secret lives only in the kernel configuration: the `kernel.secret` parameter keeps the empty
-value the environment gave it, so `%kernel.secret%` and `debug:parameters` read that value and never the drawn one, and only `KernelConfiguration.Secret()` answers the secret the derivations use.
+value the environment gave it, so `debug:parameters` reads that value and never the drawn one, a template reading `%kernel.secret%` fails the configuration while the key is missing, and only `KernelConfiguration.Secret()` answers the secret the derivations use.
 
 ### Journal modes
 
@@ -457,7 +457,7 @@ The proxies whose forwarded headers the http kernel believes, for a deployment w
 |-------------------------------|-------------------------------|---------|
 | `MELODY_HTTP_TRUSTED_PROXIES` | `kernel.http.trusted_proxies` | `""`    |
 
-The value is a comma-separated list of CIDR prefixes (`10.0.0.0/8`) and bare addresses (`10.0.0.7`), surrounding whitespace trimmed and blank entries skipped; an entry that is neither fails the boot with `invalid environment value`, naming the key, the entry and its position. `TrustForwardedHeaders` has no key: whether the kernel believes forwarded headers at all is decided in Go, so the key set on a kernel whose field leaves it off refuses `NewApplication`, naming the key and the field, rather than trusting no proxy in silence. The parameter holds the key as written; the kernel's list is read nowhere else.
+The value is a comma-separated list of CIDR prefixes (`10.0.0.0/8`) and bare addresses (`10.0.0.7`), surrounding whitespace trimmed and blank entries skipped; an entry that is neither fails the boot with `invalid environment value`, naming the key, the entry and its position, and so does a value of separators alone (`,`, ` , ,`), which names no proxy and would keep the application's list in silence where the deployment meant to replace it. An empty or blank value is unset. `TrustForwardedHeaders` has no key: whether the kernel believes forwarded headers at all is decided in Go, so the key set on a kernel whose field leaves it off refuses `NewApplication`, naming the key and the field, rather than trusting no proxy in silence. The parameter holds the key as written; the kernel's list is read nowhere else.
 
 ### Static file cache
 

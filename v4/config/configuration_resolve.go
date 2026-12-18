@@ -7,6 +7,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/internal"
 )
 
 /* errUndefinedParameterReference is the cause of the undefined-parameter error, so the constructor's tolerant pass recognizes exactly this failure: the composition root registers its parameters between construction and boot. */
@@ -503,6 +504,18 @@ func (instance *Configuration) resolveParameterReference(
     )
     if nil != resolveErr {
         return "", resolveErr
+    }
+
+    if readThrough, holdsTheKey := internal.KeyAsWrittenKernelParameters[parameterKey]; true == holdsTheKey && "" == resolvedReferencedValue {
+        return "", exception.NewError(
+            "a template references a kernel parameter that holds its key as written, empty where the key is unset, never the value the application resolved",
+            map[string]any{
+                "parameterName": currentKey,
+                "parameterKey":  parameterKey,
+                "readThrough":   readThrough,
+            },
+            nil,
+        )
     }
 
     if false == instance.resolved {

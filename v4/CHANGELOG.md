@@ -16,7 +16,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### wiring
 
-- freeze exception, rc.2: **Behavioural change**: `wiring:generate` refuses a bind whose target is a `kernel.*` parameter that holds its key as written, the eighteen whose empty default is filled elsewhere (`kernel.namespace`, `kernel.http.public_url`, the http server and teardown limits, the session policy keys, `kernel.http.session_touch_interval`, `kernel.http.session_max_ttl` and `kernel.http.trusted_proxies`), naming the constructor, the argument, the parameter and the door to the value the application resolved, where the generated binding handed the constructor an empty value wherever the key was unset and a provider such as `rueidis.NewProvider` or `amqp.NewProvider` panicked at its first resolution. See `UPGRADE.md`, the section on the namespace.
+- freeze exception, rc.2: **Behavioural change**: `wiring:generate` refuses a bind whose target is a `kernel.*` parameter that holds its key as written, the eighteen whose empty default is filled elsewhere (`kernel.namespace`, `kernel.http.public_url`, the http server and teardown limits, the session policy keys, `kernel.http.session_touch_interval`, `kernel.http.session_max_ttl` and `kernel.http.trusted_proxies`) and `kernel.secret`, whose missing value is drawn per process in development and never written back, naming the constructor, the argument, the parameter and the door to the value the application resolved, where the generated binding handed the constructor an empty value wherever the key was unset and a provider such as `rueidis.NewProvider` or `amqp.NewProvider` panicked at its first resolution. See `UPGRADE.md`, the section on the namespace.
+
+#### config
+
+- **Behavioural change**: a template that reads one of the `kernel.*` parameters holding their key as written, `%kernel.namespace%:cache` in an application parameter, or `%kernel.secret%`, fails the configuration where the key is unset, naming the reading parameter, the parameter it reads and the door to the value the application runs on, where it resolved to an empty value in silence (`:cache`, so two applications sharing one store wrote under the same keys); where the key is set the template reads its value. See `CONFIG.md`.
+- **Behavioural change**: `MELODY_HTTP_TRUSTED_PROXIES` set to separators alone (`,`, ` , ,`) fails the boot naming the key, where it was read as unset and the application's list was kept in silence; an empty or blank value stays unset.
 
 #### example
 
@@ -66,6 +71,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### http
 
+- `HTTP.md`: the rate limiter section says that a limiter without a `ClientIpResolver` charges the direct peer, so behind a proxy every client shares the proxy's budget, and names `KernelAttestedClientIp` for a deployment behind its trusted proxy, where it said the limiter charged the client the kernel's forwarded headers policy attests.
 - `UPGRADE.md`: the section on a urlencoded body parsed by its first reader names a handler reading `PostForm` or `Form`, an OAuth `/token` or `/revoke` among them, and gives the search that finds every such reader.
 
 #### validation

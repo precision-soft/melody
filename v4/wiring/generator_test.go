@@ -17,6 +17,7 @@ import (
     "unicode"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -250,6 +251,9 @@ func TestKeyAsWrittenKernelParameters_AreTheParametersTheConfigurationGuideDefau
 
         documented[strings.Trim(strings.TrimSpace(cells[2]), "`")] = true
     }
+
+    /* the guide gives the secret no default, yet a missing one is drawn per process and never written back to the parameter */
+    documented[config.KernelSecret] = true
 
     if len(documented) != len(keyAsWrittenKernelParameters) {
         t.Fatalf("expected the %d parameters the guide defaults to an empty value resolved elsewhere, got %d listed", len(documented), len(keyAsWrittenKernelParameters))

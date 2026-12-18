@@ -520,7 +520,7 @@ func TestNewApplication_HttpTrustedProxiesKey_WinsOverTheField(t *testing.T) {
         "the key listing the peer over a field that does not": {environmentLines: config.HttpTrustedProxiesKey + "=192.0.2.0/24\n", field: []string{"10.0.0.0/8"}, expected: true},
         "the key not listing the peer over a field that does": {environmentLines: config.HttpTrustedProxiesKey + "=10.0.0.0/8\n", field: []string{"192.0.2.0/24"}, expected: false},
         "the field without the key":                           {environmentLines: "", field: []string{"192.0.2.0/24"}, expected: true},
-        "a blank key keeps the field":                         {environmentLines: config.HttpTrustedProxiesKey + "= , \n", field: []string{"192.0.2.0/24"}, expected: true},
+        "an empty key keeps the field":                        {environmentLines: config.HttpTrustedProxiesKey + "=\n", field: []string{"192.0.2.0/24"}, expected: true},
         "the key with blank entries and an address, no field": {environmentLines: config.HttpTrustedProxiesKey + "=10.0.0.0/8, ,192.0.2.1,\n", field: nil, expected: true},
     } {
         var trusted bool
