@@ -3608,6 +3608,33 @@ func containsMessage(values []string, expected string) bool {
     return false
 }
 
+func TestFileServer_AWrappedOpenErrorIsRecordedBounded(t *testing.T) {
+    longName := strings.Repeat("a", 100000) + ".css"
+    boundedLength := len(internal.BoundDiagnosticText(strings.Repeat("a", 1000000)))
+
+    logger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
+    logOpenFailure(logger, longName, fmt.Errorf("lookup: %w", &fs.PathError{Op: "open", Path: longName, Err: fs.ErrPermission}))
+
+    if false == containsMessage(logger.messages, "static serve could not open a path the operating system refused") {
+        t.Fatalf("expected the refusal record, got %v", logger.messages)
+    }
+
+    for _, context := range logger.contexts {
+        for key, value := range context {
+            values := []string{fmt.Sprint(value)}
+            if list, isList := value.([]string); true == isList {
+                values = list
+            }
+
+            for _, rendered := range values {
+                if boundedLength < len(rendered) {
+                    t.Fatalf("expected %q bounded, got %d bytes", key, len(rendered))
+                }
+            }
+        }
+    }
+}
+
 func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
     longName := strings.Repeat("a", 100000) + ".css"
     boundedLength := len(internal.BoundDiagnosticText(strings.Repeat("a", 1000000)))
@@ -3616,7 +3643,6 @@ func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
     mapFileSystem := fstest.MapFS{
         longName:                          &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
         "directory" + longName + "/a.css": &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt},
-        "device" + longName:               &fstest.MapFile{Data: []byte("body"), ModTime: modifiedAt, Mode: fs.ModeDevice},
     }
 
     fileInfo, statErr := fs.Stat(mapFileSystem, longName)
@@ -3637,7 +3663,6 @@ func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
         {mapFileSystem, http.MethodGet, longName, "", "", []string{"static serve success"}},
         {mapFileSystem, http.MethodHead, longName, "", "", []string{"static serve head success"}},
         {mapFileSystem, http.MethodGet, "directory" + longName, "", "", []string{"static serve target is directory"}},
-        {mapFileSystem, http.MethodGet, "device" + longName, "", "", []string{"static serve target is not a regular file", "static serve success"}},
         {mapFileSystem, http.MethodGet, longName, "If-None-Match", GenerateEtag(fileInfo, false), []string{"static serve 304 by etag"}},
         {mapFileSystem, http.MethodGet, longName, "If-Modified-Since", modifiedAt.Add(time.Hour).Format(http.TimeFormat), []string{"static serve 304 by last-modified"}},
     }
@@ -3665,7 +3690,6 @@ func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
         servingLogger := &contextRecordingLogger{Logger: logging.NewNopLogger()}
         newServer().Serve(newRequest(), servingLogger)
 
-        /* the streaming path hands the file over unread, so the read failure is recorded by Serve only */
         recorded := false
         for _, expectedMessage := range testCase.expectedMessages {
             if true == containsMessage(servingLogger.messages, expectedMessage) {

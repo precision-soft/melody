@@ -8,22 +8,23 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
-## [v3.14.9] - 2026-12-16 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
+## [v3.14.9] - 2026-12-18 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
 
 ### Changed
 
 - `.documentation/package/SECURITY.md`: the in-memory token store keeps one revocation boundary per revoked user and per revoked device for the life of the process unless a retention is set.
 - `.documentation/package/CONTAINER.md`: every pointer the teardown walk records stays reachable from the container until its teardown ends, unless an override evicted the service that holds it.
-- `.documentation/package/HTTP.md`: the error renderer and a negotiated controller result carry `Vary: Accept`, the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values and keeps the refused value to 512 bytes, marked as truncated.
+- `.documentation/package/HTTP.md`: the error renderer and a negotiated `WrapResultHandler` result carry `Vary: Accept`, the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values and keeps the refused value to 512 bytes, marked as truncated.
+- `.documentation/package/SERIALIZER.md`: a refusing client's `406` and its JSON error document carry `Vary: Accept`, as does every negotiated `WrapResultHandler` result.
 
 ### Fixed
 
-- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: every response of the error renderer and a controller result the serializer manager negotiated, its `406` included.
+- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: every response of the error renderer and a `WrapResultHandler` result the serializer manager negotiated, its `406` included.
 - http/static: a `StripPrefix` without a trailing slash claims a path only at a segment boundary: `/staticfiles/app.js` under `/static` passes on with the debug `static serve strip prefix mismatch` record, where it was cut and declined with a `static serve non canonical path` warning per request.
 
 ### Security
 
-- http/static: the file server's records keep the request method and every request path they carry, `path`, `canonicalPath`, `cleanedPath`, `relativePath` and the text of an open error, to 512 bytes and mark them as truncated, so a long request line cannot flood the journal.
+- http/static: the file server's records keep the request method and every request path they carry, `path`, `canonicalPath`, `cleanedPath`, `relativePath` and the text of an open error with the causes it wraps, to 512 bytes and mark them as truncated, so a long request line cannot flood the journal.
 - http: the server-sent event hub's negative buffer size refusal and its two records, a subscriber dropping events and a failed backplane publish, keep the topic to 512 bytes and mark it as truncated, so a long topic cannot flood the journal.
 - http: **Behavioural change**: a url generation refusal's `availableParameters` is a sorted list of the supplied parameter names, not the map of names to values, so `route parameter missing` and `wildcard parameter missing` carry no parameter value, a reset token included; the refused `value` is kept to 512 bytes and marked as truncated.
 

@@ -615,9 +615,20 @@ func logOpenFailure(logger loggingcontract.Logger, relativePath string, openErr 
         },
     )
 
-    /* the open error spells the path it was given, so its text is bounded like the field */
-    if errorText, isString := logContext["error"].(string); true == isString {
-        logContext["error"] = internal.BoundDiagnosticText(errorText)
+    /* the open error spells the path it was given, so its text and the causes copied from it are bounded like the field */
+    for _, key := range []string{"error", "cause"} {
+        if text, isString := logContext[key].(string); true == isString {
+            logContext[key] = internal.BoundDiagnosticText(text)
+        }
+    }
+
+    if causeChain, isList := logContext["causeChain"].([]string); true == isList {
+        boundedCauseChain := make([]string, 0, len(causeChain))
+        for _, cause := range causeChain {
+            boundedCauseChain = append(boundedCauseChain, internal.BoundDiagnosticText(cause))
+        }
+
+        logContext["causeChain"] = boundedCauseChain
     }
 
     var notRegularFile *notRegularFileError

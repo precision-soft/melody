@@ -187,7 +187,7 @@ That static middleware is contributed as a default definition ([`defaultDefiniti
 
 Controller functions wired through [`wrapControllerWithContainer`](../../http/router_utility.go) must return a first result that implements [`httpcontract.Response`](../../http/contract/response.go). The first result is not restricted to the concrete [`Response`](../../http/response.go) type; any implementation of the response contract is accepted.
 
-A controller result the serializer manager negotiated, its `406` included, carries `Vary: Accept`, as does every response the error renderer answers, so a shared cache does not serve one client's representation to another.
+A [`WrapResultHandler`](../../http/result_handler.go) result the serializer manager negotiated, its `406` included, carries `Vary: Accept`, as does every response the error renderer answers, so a shared cache does not serve one client's representation to another; a controller's own `httpcontract.Response` is sent as it was returned.
 
 ## Usage
 
