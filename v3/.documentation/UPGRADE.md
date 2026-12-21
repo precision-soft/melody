@@ -16,9 +16,17 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.8]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.9]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
+
+### Http: a url generation refusal names its parameters without their values
+
+**What changed.** The refusals of [`UrlGenerator.GeneratePath`](../http/url_generator.go) for a missing route or wildcard parameter (`route parameter missing`, `wildcard parameter missing`) carry `availableParameters` as the sorted list of the supplied parameter names, where it was the map of names to values, so a parameter value, a reset token for one, no longer reaches the error's context and the log that records it. A refused `value` is kept to 512 bytes and marked as truncated. Shipped in `v3.14.9`.
+
+**Symptom.** An error handler or a log processor that reads `availableParameters` from the refusal's context as a `map[string]string` finds a `[]string` and its type assertion fails; a reader of the log sees the names without the values.
+
+**Remedy.** Read `availableParameters` as a list of names. A caller that needs a value reads it from the parameter map it passed to `GeneratePath`, never from the refusal.
 
 ### Httpclient: a hop back to the origin after a redirect chain left it carries no credential
 
