@@ -48,6 +48,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### general
 
+- `UPGRADE.md` opens with how to upgrade from the third major: the order of the work, the import paths that change by more than the version, the changes that compile and behave differently, and the runtime a test builds.
+- `UPGRADE.md`: every remedy names the function, the arguments and the fields the fourth major carries, where some sections kept the form an earlier build of the major had, the bunorm audit, amqp transport, rueidis, session file storage, rate limit and api key sections among them.
+- `UPGRADE.md`: the sections on the framework secret, the request's session, a key read by its own name, the message catalog's argument order and a firewall's fallback rule quote the refusal, or say that there is none, as an upgrader meets it.
 - `UPGRADE.md`: the sections on the inbound trace context and on the login door's limiter write the trusted proxy list `TrustedProxies`, as the fourth major names the field, where they wrote the third major's `TrustedProxyList`; the trace context's remedy names `MELODY_HTTP_TRUSTED_PROXIES` for a deployment's list.
 - `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
 - `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.

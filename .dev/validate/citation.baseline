@@ -64,6 +64,7 @@ v3 ~ symbol ~ v3/.example/README.md:cron.Metadata ~ never declared; the example 
 v4 ~ symbol ~ v4/.example/README.md:cron.Metadata ~ never declared; the example readme names it to say a scheduled command implements no interface
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:audit.CloseGrace ~ a pre-tag field of audit.AsyncStorageConfig, removed; MELODY_TEARDOWN_TIMEOUT bounds the drain
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:awss3.EnsureBucketConfig ~ the pre-tag name of awss3.EnsureBucketOptions
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:cache.CacheMustFromRuntime ~ the third major's name of cache.MustFromRuntime
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:cache.RememberConfig ~ the pre-tag name of cache.RememberOptions
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:cli.DispatchConfig ~ the pre-tag name of cli.DispatchOptions
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.CliBootWarningsIgnoredKey ~ a pre-tag key of the boot warning switches, removed with BootWarningsIgnored
@@ -84,7 +85,6 @@ v4 ~ symbol ~ v4/.documentation/UPGRADE.md:security.CrossSitePolicy ~ a pre-tag 
 v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameEnvironmentUndeclaredKey ~ the boot warning's name, removed when the undeclared key became a boot refusal
 v4 ~ symbol ~ v4/CHANGELOG.md:internal.BootWarningNameSecretMarkUnmatched ~ the boot warning's name, removed when the unmatched secret marking became a boot refusal
 v4 ~ symbol ~ integrations/cron/v4/CHANGELOG.md:cron.KeyUser ~ the pre-tag name of cron.UserKey
-v4 ~ symbol ~ v4/.documentation/UPGRADE.md:bunorm.ProbeInconclusive ~ the pre-tag name of bunorm.MarkProbeInconclusive
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.DefaultSessionMaxSessions ~ a pre-tag twin removed; session.DefaultMaxSessions is the one declaration
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.DefaultSessionStorageTimeout ~ a pre-tag twin removed; session.DefaultStorageTimeout is the one declaration
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:messagebus.ConsumeCommandFlagTransport ~ the pre-tag name of messagebus.ConsumeCommandTransportFlagName
@@ -95,6 +95,7 @@ v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.EncodingList ~ the pre-tag nam
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.ExcludedPathList ~ the pre-tag name of static.Config.ExcludedPaths
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:lock.DefaultInMemoryLockerPurgeInterval ~ the pre-tag name of lock.DefaultInMemoryLockerPurgeEvery
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:session.SessionMustFromRuntime ~ the pre-tag name of session.SessionManagerMustFromRuntime
+v4 ~ symbol ~ v4/.documentation/UPGRADE.md:storage.StorageMustFromRuntime ~ the third major's name of storage.MustFromRuntime
 v4 ~ symbol ~ v4/CHANGELOG.md:config.DefaultSessionStorageTimeout ~ a pre-tag twin removed; session.DefaultStorageTimeout is the one declaration
 
 v1 ~ symbol ~ integrations/cron/README.md:cron.TemplateNameK8s ~ the k8s template constant; the sentence naming it says "in the v3 binding only"
