@@ -2,7 +2,9 @@ package container
 
 import (
     "context"
+    "errors"
     "reflect"
+    "strings"
     "testing"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -112,7 +114,7 @@ func TestMustRegisterScopedGeneric_PanicNamesTheDeclarationThatFailed(t *testing
             t.Fatalf("expected an error panic value, got %#v", recoveredValue)
         }
 
-        if "failed to register scoped service" != recoveredErr.Error() {
+        if "failed to register scoped service: scoped registrar is nil" != recoveredErr.Error() {
             t.Fatalf("unexpected panic message: %q", recoveredErr.Error())
         }
     }()
@@ -232,7 +234,7 @@ func TestMustRegisterScopedTypeGeneric_PanicNamesTheDeclarationThatFailed(t *tes
             t.Fatalf("expected an error panic value, got %#v", recoveredValue)
         }
 
-        if "failed to register scoped service by type" != recoveredErr.Error() {
+        if false == strings.HasPrefix(recoveredErr.Error(), "failed to register scoped service by type: ") || false == strings.HasSuffix(recoveredErr.Error(), errors.Unwrap(recoveredErr).Error()) {
             t.Fatalf("unexpected panic message: %q", recoveredErr.Error())
         }
     }()

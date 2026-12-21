@@ -1,6 +1,7 @@
 package config
 
 import (
+    "bytes"
     "context"
     "errors"
     "fmt"
@@ -1412,5 +1413,81 @@ func TestNewConfiguration_CleanStartWritesNothingToTheEmergencyLogger(t *testing
 
     if "" != output {
         t.Fatalf("expected no emergency logger record on a clean start, got %q", output)
+    }
+}
+
+func newWarningRecordedConfiguration(t *testing.T, values map[string]string, keys []configcontract.EnvironmentKey) (*Configuration, *bytes.Buffer) {
+    t.Helper()
+
+    configuration, configurationErr := newOverriddenConfiguration(values, keys, nil)
+    if nil != configurationErr {
+        t.Fatalf("unexpected configuration error: %v", configurationErr)
+    }
+
+    journal := &bytes.Buffer{}
+    configuration.logger = logging.NewJsonLogger(journal, logging.JsonLoggerConfig{})
+
+    return configuration, journal
+}
+
+func TestConfiguration_Get_WarnsOnceForALoadedKeyNobodyDeclared(t *testing.T) {
+    configuration, journal := newWarningRecordedConfiguration(t, map[string]string{"APP_BROKER_DSN": "amqp://user:s3cr3t@broker"}, nil)
+
+    for range 3 {
+        if nil != configuration.Get("APP_BROKER_DSN") {
+            t.Fatalf("expected the name of a key to answer nil")
+        }
+    }
+
+    recorded := journal.String()
+    if 1 != strings.Count(recorded, "was asked for by the name of an environment key") {
+        t.Fatalf("expected exactly one warning, got: %s", recorded)
+    }
+
+    if false == strings.Contains(recorded, "APP_BROKER_DSN") || false == strings.Contains(recorded, "ApplicationConfig.EnvironmentKeys") {
+        t.Fatalf("expected the warning to name the key and the remedy, got: %s", recorded)
+    }
+
+    if true == strings.Contains(recorded, "s3cr3t") {
+        t.Fatalf("expected the warning to leave the value out, got: %s", recorded)
+    }
+}
+
+func TestConfiguration_Get_WarnsWithTheParameterADeclaredKeyFeeds(t *testing.T) {
+    configuration, journal := newWarningRecordedConfiguration(
+        t,
+        map[string]string{"APP_X": "one", HttpAddressKey: ":8080"},
+        []configcontract.EnvironmentKey{{Key: "APP_X", Parameter: "app.x", Field: "config.EnvironmentKeys APP_X"}},
+    )
+
+    for key, parameterName := range map[string]string{"APP_X": "app.x", HttpAddressKey: KernelHttpAddress} {
+        journal.Reset()
+
+        if nil != configuration.Get(key) {
+            t.Fatalf("expected the name of the key %s to answer nil", key)
+        }
+
+        recorded := journal.String()
+        if false == strings.Contains(recorded, "read the parameter the key feeds") || false == strings.Contains(recorded, `"`+parameterName+`"`) {
+            t.Fatalf("expected the warning to name the parameter %s, got: %s", parameterName, recorded)
+        }
+    }
+}
+
+func TestConfiguration_Get_StaysSilentForANameThatIsNoLoadedKeyOrIsAParameter(t *testing.T) {
+    configuration, journal := newWarningRecordedConfiguration(t, map[string]string{"APP_X": "one"}, nil)
+
+    configuration.RegisterRuntime("APP_X", "%env(APP_X)%")
+
+    if nil == configuration.Get("APP_X") {
+        t.Fatalf("expected the parameter named as its key to be answered")
+    }
+
+    if nil != configuration.Get("app.absent") || nil != configuration.Get("APP_ABSENT") {
+        t.Fatalf("expected an absent name to answer nil")
+    }
+
+    if true == strings.Contains(journal.String(), "environment key") {
+        t.Fatalf("expected no warning, got: %s", journal.String())
     }
 }

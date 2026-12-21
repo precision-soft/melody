@@ -2143,6 +2143,59 @@ func TestKernel_PanicRecoveryLogsPanicSiteStack(t *testing.T) {
     }
 }
 
+func TestKernel_APanickedCancellationIsFiledAsAReturnedOneIs(t *testing.T) {
+    applicationCause := errors.New("application shutdown")
+
+    for name, scenario := range map[string]struct {
+        cause         error
+        panics        bool
+        expectWarning bool
+    }{
+        "the client left, returned":           {panics: false, expectWarning: true},
+        "the client left, panicked":           {panics: true, expectWarning: true},
+        "the application cancelled, returned": {cause: applicationCause, panics: false, expectWarning: false},
+        "the application cancelled, panicked": {cause: applicationCause, panics: true, expectWarning: false},
+    } {
+        t.Run(name, func(t *testing.T) {
+            requestContext, cancel := context.WithCancelCause(context.Background())
+            defer cancel(nil)
+
+            router := NewRouter()
+            router.Handle(
+                "/slow",
+                func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                    cancel(scenario.cause)
+
+                    queryErr := exception.NewError("query failed", nil, context.Canceled)
+                    if true == scenario.panics {
+                        exception.Panic(queryErr)
+                    }
+
+                    return nil, queryErr
+                },
+                RouteOptions{Methods: []string{nethttp.MethodGet}},
+            )
+
+            capture := &exceptionListenerCaptureLogger{}
+            serviceContainer := newHttpTestContainer()
+            serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, capture, container.OverrideOptions{})
+
+            NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer).ServeHTTP(
+                httptest.NewRecorder(),
+                httptest.NewRequest(nethttp.MethodGet, "/slow", nil).WithContext(requestContext),
+            )
+
+            if true == scenario.expectWarning && (0 != capture.errorCalls || 1 != capture.warningCalls) {
+                t.Fatalf("expected the client's departure as one warning, got %d errors, %d warnings", capture.errorCalls, capture.warningCalls)
+            }
+
+            if false == scenario.expectWarning && 1 != capture.errorCalls {
+                t.Fatalf("expected the application's cancellation as one error, got %d errors", capture.errorCalls)
+            }
+        })
+    }
+}
+
 func newContainerWithPanickingExceptionListener(t *testing.T, serviceContainer containercontract.Container) containercontract.Container {
     t.Helper()
 

@@ -3,6 +3,7 @@ package callbound
 import (
     "context"
     "errors"
+    "fmt"
     "testing"
     "time"
 
@@ -239,6 +240,81 @@ func TestWithinThen_APanickingUndoDoesNotTakeTheProcessDown(t *testing.T) {
     case <-finished:
     case <-time.After(5 * time.Second):
         t.Fatalf("expected the undo to run")
+    }
+}
+
+func TestWithin_AnotherCallersCancellationIsRunAgain(t *testing.T) {
+    liveContext, cancel := context.WithTimeout(context.Background(), time.Minute)
+    defer cancel()
+
+    for name, callContext := range map[string]context.Context{"a context that may end": liveContext, "a context that never ends": context.Background()} {
+        t.Run(name, func(t *testing.T) {
+            calls := 0
+
+            value, withinErr := Within(callContext, func() (int, error) {
+                calls++
+                if 3 > calls {
+                    return 0, fmt.Errorf("dial: %w", context.Canceled)
+                }
+
+                return 7, nil
+            })
+            if 7 != value || nil != withinErr || 3 != calls {
+                t.Fatalf("expected the third call's answer, got %d, %v after %d calls", value, withinErr, calls)
+            }
+        })
+    }
+}
+
+func TestWithin_AnotherCallersCancellationIsRunAgainABoundedNumberOfTimes(t *testing.T) {
+    calls := 0
+
+    _, withinErr := Within(context.Background(), func() (int, error) {
+        calls++
+
+        return 0, context.Canceled
+    })
+    if context.Canceled != withinErr || sharedDialAttempts != calls {
+        t.Fatalf("expected the cancellation after %d calls, got %v after %d", sharedDialAttempts, withinErr, calls)
+    }
+}
+
+func TestWithin_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    for name, scenario := range map[string]struct {
+        callContext context.Context
+        callErr     error
+    }{
+        "the caller's own cancellation": {callContext: cancelledContext, callErr: context.Canceled},
+        "a refusal of the store":        {callContext: context.Background(), callErr: errors.New("store refused")},
+        "a deadline":                    {callContext: context.Background(), callErr: context.DeadlineExceeded},
+    } {
+        t.Run(name, func(t *testing.T) {
+            calls := 0
+
+            _, callErr := pastAnotherCallersCancellation(scenario.callContext, func() (int, error) {
+                calls++
+
+                return 0, scenario.callErr
+            })()
+            if scenario.callErr != callErr || 1 != calls {
+                t.Fatalf("expected the first call's error, got %v after %d calls", callErr, calls)
+            }
+        })
+    }
+}
+
+func TestCanceledAmong_AnswersTheCancellationAlone(t *testing.T) {
+    refusal := errors.New("store refused")
+
+    if canceledErr := CanceledAmong(map[string]error{"one": refusal, "two": context.DeadlineExceeded}); nil != canceledErr {
+        t.Fatalf("expected no cancellation, got %v", canceledErr)
+    }
+
+    if canceledErr := CanceledAmong(map[string]error{"one": refusal, "two": context.Canceled}); context.Canceled != canceledErr {
+        t.Fatalf("expected the cancellation, got %v", canceledErr)
     }
 }
 

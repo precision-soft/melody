@@ -1991,10 +1991,11 @@ type unreachableReplicaNode struct {
 
 func (instance *unreachableReplicaNode) Do(ctx context.Context, command redisclient.Completed) redisclient.RedisResult {
     instance.commands.Add(1)
-    cancelled, cancel := context.WithCancel(ctx)
-    cancel()
+    /* a deadline already passed, as a node that is down answers; a cancellation would read as another caller's and be run again */
+    expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+    defer cancel()
 
-    return instance.Client.Do(cancelled, command)
+    return instance.Client.Do(expired, command)
 }
 
 func TestRedisTokenStore_PurgeExpiredSkipsAReplicaThatIsDown(t *testing.T) {

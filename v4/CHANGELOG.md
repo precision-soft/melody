@@ -29,9 +29,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+#### config
+
+- `Configuration.Get` asked for the name of a loaded environment key, which is not a parameter, warns once per key, naming the key and the parameter it feeds or how to declare it, where it answered nil in silence and an application upgraded from the third major booted with what the key configures switched off; it still answers nil.
+
 #### container
 
+- the panics of the generic `MustRegister`, `MustRegisterType`, `MustRegisterScoped` and `MustRegisterScopedType` say why the registration was refused, `failed to register service: …`, where the reason was in the error's cause alone and a plain panic did not print it.
 - a provider's runtime, `resolver.Runtime()` inside a container provider, opens a child run through `runtime.NewChildRun` over a fresh scope of the container behind it, where its scope refused, so a process service a provider builds can run work of its own under a run of a scope of its own; the boot runtime still opens none.
+
+#### http
+
+- a handler that panics with the cancellation of a request its client left, as a `Must…` door does, is logged `request cancelled by client` at warning, as a handler that returns it is, where it was logged `unhandled http error` at error with the panic's stack; a cancellation the application gave a cause of its own stays an error.
 
 ### Documentation
 

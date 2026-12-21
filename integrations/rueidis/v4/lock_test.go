@@ -553,6 +553,31 @@ func TestRedisLock_AReleaseThatNeverReachedTheStoreKeepsTheLeaseNameable(t *test
     }
 }
 
+/* a fresh client dials its pipeline connection on the first command that reaches it, so in some rounds the live release waits for the dial of the cancelled one */
+func TestRedisLock_AReleaseIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    for round := 0; round < 400; round++ {
+        client := newTokenStoreClient(t)
+        name := lockTestName(t, "release-shared-dial")
+
+        if deleteErr := client.Do(context.Background(), client.B().Del().Key(defaultLockKey(name)).Build()).Error(); nil != deleteErr {
+            t.Fatalf("clearing the key: %v", deleteErr)
+        }
+
+        lock := mustCreateLock(NewLocker(newTestConnection(client), LockerConfig{}).CreateLock(name, lockcontract.CreateLockOptions{Ttl: bound.Of(30 * time.Second)}))
+        if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
+            t.Fatalf("round %d: expected the acquire to succeed: %v %v", round, acquired, acquireErr)
+        }
+
+        _ = lock.Release(newCancelledLockRuntime())
+
+        if releaseErr := lock.Release(newLockRuntime()); nil != releaseErr {
+            t.Fatalf("round %d: expected the live release to succeed: %v", round, errors.Unwrap(releaseErr))
+        }
+
+        client.Close()
+    }
+}
+
 func TestRedisLock_ConcurrentAcquiresOnOneHandleAreBothGranted(t *testing.T) {
     client := newTokenStoreClient(t)
     locker := NewLocker(newTestConnection(client), LockerConfig{})

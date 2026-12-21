@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `internal/callbound`, every service's round trip: a write whose own context is alive no longer fails with `operation was canceled` because another caller was cancelled while it dialed the pipeline connection both waited for, on the first commands after a start or after the store came back; the client hands that dial's failure to every caller waiting for it, before any command is sent, and the call is run again, at most three more times. Reads were run again by the client already.
 - `nonce_guard.go`, `lock.go`, `token_store.go`, `rate_limit.go`, `session_storage.go`, `server_sent_event_backplane.go`, `cache/backend.go`: a call returns when its context ends, the client's call left to finish on its own goroutine, so a store that stops answering no longer holds a call past its deadline for the client's fixed one-second wait on a connection it closes, nor for the dial another caller is running on the same pipeline connection. A write already sent when its caller was answered can still be applied by the store, as one whose reply was lost; a lock acquire left behind is given back once it returns, so a lease it takes after its caller was answered is not held to its ttl. `cache.Backend.Set` and `SetMultiple` copy the value into the command, since a call left behind can still write it after its caller reused the slice.
 
 ### Documentation

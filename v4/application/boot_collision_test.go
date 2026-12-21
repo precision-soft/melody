@@ -5,6 +5,7 @@ import (
     "strings"
     "testing"
 
+    configcontract "github.com/precision-soft/melody/v4/config/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/http"
@@ -163,6 +164,34 @@ func TestRegisterScopedService_RefusesAfterBoot(t *testing.T) {
     testhelper.AssertPanicsWithError(t, func() {
         applicationInstance.RegisterScopedService("test.scoped.value", stringProvider("late"), container.RegisterOptions{})
     }, "may not register scoped services after boot")
+}
+
+type getRecordingConfiguration struct {
+    configcontract.Configuration
+    askedNames []string
+}
+
+func (instance *getRecordingConfiguration) Get(name string) configcontract.Parameter {
+    instance.askedNames = append(instance.askedNames, name)
+
+    return instance.Configuration.Get(name)
+}
+
+/* Get warns on the name of a loaded key, and a parameter may be registered under its key's name */
+func TestBootCollision_RegisteringAParameterDoesNotReadItsNameThroughGet(t *testing.T) {
+    application := newCollisionTestApplication(t)
+    configuration := &getRecordingConfiguration{Configuration: application.configuration}
+    application.configuration = configuration
+
+    application.RegisterParameter("APP_X", "value")
+
+    if 0 != len(configuration.askedNames) {
+        t.Fatalf("expected the registration to leave Get alone, got %v", configuration.askedNames)
+    }
+
+    if 0 != len(application.bootCollisions) || "value" != configuration.MustGet("APP_X").MustString() {
+        t.Fatalf("expected the parameter to be registered without a collision")
+    }
 }
 
 func TestBootCollision_DuplicateParameterIsRecorded(t *testing.T) {

@@ -242,3 +242,50 @@ func TestRegisterGeneric_ATypedNilRegistrarIsRefused(t *testing.T) {
 }
 
 type registerTypedNilProbe struct{}
+
+func TestMustRegisterGeneric_PanicSaysWhyTheRegistrationWasRefused(t *testing.T) {
+    provider := func(resolver containercontract.Resolver) (*testService, error) {
+        return &testService{Value: "typed"}, nil
+    }
+
+    for name, scenario := range map[string]struct {
+        prefix   string
+        register func(registrar containercontract.Registrar)
+    }{
+        "by name": {
+            prefix: "failed to register service: ",
+            register: func(registrar containercontract.Registrar) {
+                MustRegister[*testService](registrar, "service.typed", provider, RegisterOptions{})
+            },
+        },
+        "by type": {
+            prefix: "failed to register service by type: ",
+            register: func(registrar containercontract.Registrar) {
+                MustRegisterType[*testService](registrar, provider, RegisterOptions{})
+            },
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            serviceContainer := NewContainer(ContainerConfig{})
+            scenario.register(serviceContainer)
+
+            defer func() {
+                recoveredErr, isError := recover().(error)
+                if false == isError {
+                    t.Fatalf("expected the duplicate registration to panic with an error")
+                }
+
+                reasonErr := errors.Unwrap(recoveredErr)
+                if nil == reasonErr || "" == reasonErr.Error() {
+                    t.Fatalf("expected the refusal as the cause, got %v", reasonErr)
+                }
+
+                if scenario.prefix+reasonErr.Error() != recoveredErr.Error() {
+                    t.Fatalf("expected the panic to say the reason %q, got %q", reasonErr.Error(), recoveredErr.Error())
+                }
+            }()
+
+            scenario.register(serviceContainer)
+        })
+    }
+}

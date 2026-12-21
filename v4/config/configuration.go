@@ -164,6 +164,9 @@ type Configuration struct {
 
     /* overrides of a parameter no key declared at construction feeds, by parameter name, consumed by the declaration of its key */
     pendingParameterOverrides map[string]string
+
+    /* the environment keys already reported as asked for by a parameter's name */
+    warnedEnvironmentKeys sync.Map
 }
 
 /* MarkServing ends the wiring phase: Resolve is refused from then on, and a parameter registered later resolves on registration. */
@@ -221,10 +224,43 @@ func (instance *Configuration) Get(name string) configcontract.Parameter {
     instance.mutex.RUnlock()
 
     if nil == parameter {
+        instance.warnEnvironmentKeyReadAsParameter(name)
+
         return nil
     }
 
     return parameter
+}
+
+/* a loaded key asked for as a parameter reads as "not configured", so the first such read of a key is told; the value never travels */
+func (instance *Configuration) warnEnvironmentKeyReadAsParameter(name string) {
+    if _, isLoaded := instance.EnvironmentValue(name); false == isLoaded {
+        return
+    }
+
+    if _, isWarned := instance.warnedEnvironmentKeys.LoadOrStore(name, true); true == isWarned {
+        return
+    }
+
+    context := loggingcontract.Context{
+        "environmentKey": name,
+    }
+
+    if parameterName, isDeclared := instance.EnvironmentKeyParameter(name); true == isDeclared {
+        context["parameterName"] = parameterName
+
+        instance.logger.Warning(
+            "a configuration parameter was asked for by the name of an environment key and answered nil; read the parameter the key feeds",
+            context,
+        )
+
+        return
+    }
+
+    instance.logger.Warning(
+        "a configuration parameter was asked for by the name of an environment key and answered nil; declare the key in ApplicationConfig.EnvironmentKeys and read the parameter it feeds, or register a parameter that reads it as %env(KEY)%",
+        context,
+    )
 }
 
 func (instance *Configuration) MustGet(name string) configcontract.Parameter {

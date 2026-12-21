@@ -50,7 +50,7 @@ func MustRegister[T any](
     if nil != registerErr {
         exception.Panic(
             exception.NewError(
-                "failed to register service",
+                "failed to register service: "+registerErr.Error(),
                 map[string]any{
                     "serviceName": serviceName,
                     "type":        reflect.TypeOf((*T)(nil)).Elem().String(),
@@ -92,7 +92,7 @@ func MustRegisterType[T any](
     if nil != registerTypeErr {
         exception.Panic(
             exception.NewError(
-                "failed to register service by type",
+                "failed to register service by type: "+registerTypeErr.Error(),
                 map[string]any{
                     "type": reflect.TypeOf((*T)(nil)).Elem().String(),
                 },

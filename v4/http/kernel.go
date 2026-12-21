@@ -528,22 +528,21 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
                 durationMs := time.Since(requestContext.StartedAt()).Milliseconds()
 
-                /* captured inside the recovering defer, while the panic frames are live */
-                requestLogger.Error(
-                    "unhandled http error",
-                    exception.LogContext(
-                        recoveredErr,
-                        exception.LogContextOptions{
-                            Extra: exceptioncontract.Context{
-                                "method":     internal.BoundDiagnosticText(melodyRequest.HttpRequest().Method),
-                                "path":       internal.BoundDiagnosticText(melodyRequest.HttpRequest().URL.Path),
-                                "routeName":  routeName,
-                                "durationMs": durationMs,
-                                "panicStack": string(debug.Stack()),
-                            },
-                        },
-                    ),
-                )
+                extra := exceptioncontract.Context{
+                    "method":     internal.BoundDiagnosticText(melodyRequest.HttpRequest().Method),
+                    "path":       internal.BoundDiagnosticText(melodyRequest.HttpRequest().URL.Path),
+                    "routeName":  routeName,
+                    "durationMs": durationMs,
+                }
+
+                if true == isClientCancellation(recoveredErr, melodyRequest.HttpRequest()) {
+                    requestLogger.Warning(clientCancellationMessage, exception.LogContext(recoveredErr, exception.LogContextOptions{Extra: extra}))
+                } else {
+                    /* captured inside the recovering defer, while the panic frames are live */
+                    extra["panicStack"] = string(debug.Stack())
+
+                    requestLogger.Error("unhandled http error", exception.LogContext(recoveredErr, exception.LogContextOptions{Extra: extra}))
+                }
 
                 reportedErr = newLoggedOccurrence(recoveredErr)
             }
@@ -1084,6 +1083,14 @@ func (instance *Kernel) logEventDispatchError(
     _ = exception.MarkLogged(dispatchErr)
 }
 
+const clientCancellationMessage = "request cancelled by client"
+
+/* a cancellation the application gave a cause of its own is the application's, not the client's */
+func isClientCancellation(err error, httpRequest *nethttp.Request) bool {
+    return true == exception.ChainIs(err, context.Canceled) &&
+        nil != httpRequest && context.Canceled == context.Cause(httpRequest.Context())
+}
+
 /* marks a carrier of this occurrence, so the next request returning the same value files its own record */
 func logHandlerError(requestLogger loggingcontract.Logger, message string, handlerErr error, httpRequest *nethttp.Request) error {
     if true == exception.IsAlreadyLogged(handlerErr) {
@@ -1110,11 +1117,8 @@ func logHandlerError(requestLogger loggingcontract.Logger, message string, handl
         },
     )
 
-    clientCancelled := true == exception.ChainIs(handlerErr, context.Canceled) &&
-        nil != httpRequest && context.Canceled == context.Cause(httpRequest.Context())
-
-    if true == clientCancelled {
-        requestLogger.Warning("request cancelled by client", logContext)
+    if true == isClientCancellation(handlerErr, httpRequest) {
+        requestLogger.Warning(clientCancellationMessage, logContext)
     } else if true == isDeliberateClientFault(handlerErr) {
         requestLogger.Warning(message, logContext)
     } else {

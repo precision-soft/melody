@@ -51,7 +51,7 @@ func MustRegisterScoped[T any](
     if nil != registerScopedErr {
         exception.Panic(
             exception.NewError(
-                "failed to register scoped service",
+                "failed to register scoped service: "+registerScopedErr.Error(),
                 map[string]any{
                     "serviceName": serviceName,
                     "type":        reflect.TypeOf((*T)(nil)).Elem().String(),
@@ -92,7 +92,7 @@ func MustRegisterScopedType[T any](
     if nil != registerScopedTypeErr {
         exception.Panic(
             exception.NewError(
-                "failed to register scoped service by type",
+                "failed to register scoped service by type: "+registerScopedTypeErr.Error(),
                 map[string]any{
                     "type": reflect.TypeOf((*T)(nil)).Elem().String(),
                 },

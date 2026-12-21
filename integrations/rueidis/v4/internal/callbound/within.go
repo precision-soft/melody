@@ -15,6 +15,9 @@ const (
     stateAbandoned
 )
 
+/* sharedDialAttempts bounds how often one call is run while other callers' cancelled dials keep failing it */
+const sharedDialAttempts = 4
+
 type outcome[T any] struct {
     value T
     err   error
@@ -27,6 +30,8 @@ func Within[T any](callContext context.Context, call func() (T, error)) (T, erro
 
 /* WithinThen is Within that runs afterAbandon on the call's goroutine once a call the caller stopped waiting for has returned, so a side effect it may still land can be undone after it. */
 func WithinThen[T any](callContext context.Context, call func() (T, error), afterAbandon func()) (T, error) {
+    call = pastAnotherCallersCancellation(callContext, call)
+
     if nil == callContext.Done() {
         return call()
     }
@@ -66,6 +71,29 @@ func WithinThen[T any](callContext context.Context, call func() (T, error), afte
     var zero T
 
     return zero, abandonedErr(callContext)
+}
+
+/* pastAnotherCallersCancellation runs call again when it answers a cancellation its own context did not have: the client dials a pipeline connection under the first caller's context and hands that dial's failure to every caller waiting for it, none of whose commands was sent */
+func pastAnotherCallersCancellation[T any](callContext context.Context, call func() (T, error)) func() (T, error) {
+    return func() (T, error) {
+        for attempt := 1; ; attempt++ {
+            value, callErr := call()
+            if sharedDialAttempts == attempt || false == errors.Is(callErr, context.Canceled) || nil != callContext.Err() {
+                return value, callErr
+            }
+        }
+    }
+}
+
+/* CanceledAmong answers a cancellation found among the errors of a call over several keys, nil when none is, so the call can answer it as its own error. */
+func CanceledAmong(keyErrors map[string]error) error {
+    for _, keyErr := range keyErrors {
+        if true == errors.Is(keyErr, context.Canceled) {
+            return keyErr
+        }
+    }
+
+    return nil
 }
 
 /* abandonedErr answers the context's cause, joined with the context's error when the cause does not unwrap to it, so errors.Is matches both the cause and context.Canceled or context.DeadlineExceeded */

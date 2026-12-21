@@ -339,7 +339,8 @@ func (instance *Backend) Set(runtimeInstance containercontract.Runtime, key stri
         return clientErr
     }
 
-    command := setCommand(client, normalizedKey, payload, expiry)
+    /* pinned, since callbound may run the call again and the client recycles a command it has sent */
+    command := setCommand(client, normalizedKey, payload, expiry).Pin()
 
     _, setErr := callbound.Within(commandContext, func() (struct{}, error) {
         return struct{}{}, client.Do(commandContext, command).Error()
@@ -629,7 +630,7 @@ func (instance *Backend) SetMultiple(runtimeInstance containercontract.Runtime, 
     commandKeys := sortedKeys
     commands := make(rueidis.Commands, 0, len(normalizedKeys))
     for index, normalizedKey := range normalizedKeys {
-        commands = append(commands, setCommand(client, normalizedKey, items[sortedKeys[index]], expiry))
+        commands = append(commands, setCommand(client, normalizedKey, items[sortedKeys[index]], expiry).Pin())
     }
 
     /* every failure is collected first, so the report is deterministic */
@@ -641,7 +642,7 @@ func (instance *Backend) SetMultiple(runtimeInstance containercontract.Runtime, 
             }
         }
 
-        return responseErrors, nil
+        return responseErrors, callbound.CanceledAmong(responseErrors)
     })
     if nil != setMultipleErr {
         setErrors = everyKeyFailed(commandKeys, setMultipleErr)
@@ -711,11 +712,13 @@ func (instance *Backend) DeleteMultiple(runtimeInstance containercontract.Runtim
     }
 
     deleteErrors, deleteMultipleErr := callbound.Within(commandContext, func() (map[string]error, error) {
-        return rueidis.MDel(
+        keyErrors := rueidis.MDel(
             client,
             commandContext,
             normalizedKeys,
-        ), nil
+        )
+
+        return keyErrors, callbound.CanceledAmong(keyErrors)
     })
     if nil != deleteMultipleErr {
         deleteErrors = everyKeyFailed(normalizedKeys, deleteMultipleErr)
@@ -1057,7 +1060,9 @@ func (instance *batchDeleter) flush() error {
     ctx, cancel, name := instance.roundTrip()
     pending := instance.pending
     unlinkErrors, unlinkErr := callbound.Within(ctx, func() (map[string]error, error) {
-        return unlinkKeys(instance.client, ctx, pending), nil
+        keyErrors := unlinkKeys(instance.client, ctx, pending)
+
+        return keyErrors, callbound.CanceledAmong(keyErrors)
     })
     if nil != unlinkErr {
         unlinkErrors = everyKeyFailed(pending, unlinkErr)

@@ -525,8 +525,8 @@ func (instance *Application) registerParameter(
         )
     }
 
-    /* a duplicate is recorded for the aggregated boot report; the first registration wins until the report ends the boot */
-    if "" != name && nil != instance.configuration.Get(name) {
+    /* a duplicate is recorded for the aggregated boot report; the first registration wins until the report ends the boot. Names, not Get, which warns on the name of a loaded environment key */
+    if "" != name && true == slices.Contains(instance.configuration.Names(), name) {
         instance.recordBootCollision(bootCollisionKindParameter, name)
         return
     }
@@ -670,7 +670,7 @@ func (instance *Application) RegisterConfiguration(name string, configuration an
 
     _, exists := instance.moduleConfigurations[name]
     if true == exists {
-        /* recorded for the aggregated boot report; the first registration wins until the report ends the boot */
+        /* recorded for the aggregated boot report; the first registration wins until the report ends the boot. Names, not Get, which warns on the name of a loaded environment key */
         instance.recordBootCollision(bootCollisionKindConfiguration, name)
         return
     }
