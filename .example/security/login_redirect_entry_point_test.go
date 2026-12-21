@@ -104,3 +104,16 @@ func TestLoginRedirectEntryPointRefusesANilRequest(t *testing.T) {
         t.Fatalf("expected a refusal, got %d", response.StatusCode())
     }
 }
+
+func TestLoginRedirectEntryPointVariesOnAcceptWhicheverAnswerItGives(t *testing.T) {
+    for _, accept := range []string{"text/html", "application/json"} {
+        response, startErr := NewLoginRedirectEntryPoint("/login").Start(nil, requestAccepting(t, accept))
+        if nil != startErr {
+            t.Fatalf("the entry point failed for %s: %v", accept, startErr)
+        }
+
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept for %s, got %q", accept, varyList)
+        }
+    }
+}

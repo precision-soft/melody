@@ -277,7 +277,23 @@ func normalizeErrors(errors []string) []string {
     return normalizedErrors
 }
 
+/* VaryOnAccept names Accept in the Vary of a response the example has just built and whose form it chose by that header, so a shared cache does not serve one client's representation to another. */
+func VaryOnAccept(response melodyhttpcontract.Response) melodyhttpcontract.Response {
+    response.Headers().Add("Vary", "Accept")
+
+    return response
+}
+
 func buildApiResponse(
+    runtimeInstance melodyruntimecontract.Runtime,
+    request melodyhttpcontract.Request,
+    statusCode int,
+    payload apiResponse,
+) melodyhttpcontract.Response {
+    return VaryOnAccept(negotiateApiResponse(runtimeInstance, request, statusCode, payload))
+}
+
+func negotiateApiResponse(
     runtimeInstance melodyruntimecontract.Runtime,
     request melodyhttpcontract.Request,
     statusCode int,

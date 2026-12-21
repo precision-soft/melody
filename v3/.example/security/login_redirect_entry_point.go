@@ -1,6 +1,7 @@
 package security
 
 import (
+    "github.com/precision-soft/melody/v3/.example/presenter"
     melodyhttp "github.com/precision-soft/melody/v3/http"
     melodyhttpcontract "github.com/precision-soft/melody/v3/http/contract"
     melodyruntimecontract "github.com/precision-soft/melody/v3/runtime/contract"
@@ -19,13 +20,13 @@ type loginRedirectEntryPoint struct {
 
 func (instance *loginRedirectEntryPoint) Start(runtimeInstance melodyruntimecontract.Runtime, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
     if true == melodyhttp.PrefersHtml(request) {
-        return melodyhttp.RedirectFound(instance.loginPath), nil
+        return presenter.VaryOnAccept(melodyhttp.RedirectFound(instance.loginPath)), nil
     }
 
-    return melodyhttp.JsonErrorResponse(
+    return presenter.VaryOnAccept(melodyhttp.JsonErrorResponse(
         401,
         "unauthorized",
-    ), nil
+    )), nil
 }
 
 var _ melodysecuritycontract.EntryPoint = (*loginRedirectEntryPoint)(nil)

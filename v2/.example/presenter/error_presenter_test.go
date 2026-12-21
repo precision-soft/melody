@@ -131,6 +131,10 @@ func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
     if "" != responseBodyOf(t, response) {
         t.Fatalf("expected an empty body, got %q", responseBodyOf(t, response))
     }
+
+    if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+        t.Fatalf("expected one Vary: Accept on the 406, got %q", varyList)
+    }
 }
 
 /* the Accept field is list-typed and a client may spell it over several lines; Header.Get answers only the first, so a blanket refusal sent on line one would hide an available type named on line two. The probe drives the SUCCESS path deliberately: it is the only path where a refused negotiation still shows, because a refusal keeps the status it earned whatever the header says. The first line has to REFUSE rather than merely miss, since an unmatched type falls back to the default serializer and a pair like "application/xml" then "application/json" would pass under either reading. */
@@ -196,6 +200,21 @@ func TestBuildApiResponseKeepsTheStatusOfARefusalTheClientRefusesToRead(t *testi
     body := responseBodyOf(t, response)
     if false == strings.Contains(body, "forbidden") {
         t.Fatalf("expected the refusal to name itself in the body, got %q", body)
+    }
+}
+
+func TestBuildApiResponseVariesOnAccept(t *testing.T) {
+    runtimeInstance := runtimeForEnvironment(t, melodyconfig.EnvProduction)
+
+    request := requestAcceptingLines(t, runtimeInstance, "application/json")
+
+    for name, response := range map[string]melodyhttpcontract.Response{
+        "success": ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{}),
+        "refusal": ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"),
+    } {
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept on the %s, got %q", name, varyList)
+        }
     }
 }
 

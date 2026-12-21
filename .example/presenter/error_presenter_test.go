@@ -202,6 +202,25 @@ func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
     if "" != responseBodyOf(t, response) {
         t.Fatalf("expected an empty body, got %q", responseBodyOf(t, response))
     }
+
+    if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+        t.Fatalf("expected one Vary: Accept on the 406, got %q", varyList)
+    }
+}
+
+func TestBuildApiResponseVariesOnAccept(t *testing.T) {
+    runtimeInstance := runtimeForEnvironment(t, melodyconfig.EnvProduction)
+
+    request := requestAcceptingLines(t, runtimeInstance, "application/json")
+
+    for name, response := range map[string]melodyhttpcontract.Response{
+        "success": ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{}),
+        "refusal": ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"),
+    } {
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept on the %s, got %q", name, varyList)
+        }
+    }
 }
 
 func TestDebugModeFollowsTheKernelEnvironment(t *testing.T) {

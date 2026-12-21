@@ -91,3 +91,16 @@ func TestDefaultAccessDeniedHandlerReadsThePreferenceTheEntryPointReads(t *testi
         }
     }
 }
+
+func TestDefaultAccessDeniedHandlerVariesOnAcceptWhicheverAnswerItGives(t *testing.T) {
+    for _, accept := range []string{"text/html", "application/json"} {
+        response, handleErr := NewDefaultAccessDeniedHandler("/", "/logout/").Handle(nil, requestAccepting(t, accept), errors.New("denied"))
+        if nil != handleErr {
+            t.Fatalf("the handler failed for %s: %v", accept, handleErr)
+        }
+
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept for %s, got %q", accept, varyList)
+        }
+    }
+}

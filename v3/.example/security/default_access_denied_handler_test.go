@@ -55,3 +55,19 @@ func TestDefaultAccessDeniedHandlerAnswersAnApiClientWithAJsonForbidden(t *testi
         t.Fatalf("expected a json body for an api client, got %q", response.Headers().Get("Content-Type"))
     }
 }
+
+func TestDefaultAccessDeniedHandlerVariesOnAcceptWhicheverAnswerItGives(t *testing.T) {
+    for _, accept := range []string{"text/html", "application/json"} {
+        httpRequest := httptest.NewRequest(nethttp.MethodGet, "/admin/", nil)
+        httpRequest.Header.Set("Accept", accept)
+
+        response, handleErr := NewDefaultAccessDeniedHandler("/", "/logout/").Handle(nil, melodyhttp.NewRequest(httpRequest, nil, nil, nil), errors.New("denied"))
+        if nil != handleErr {
+            t.Fatalf("the handler failed for %s: %v", accept, handleErr)
+        }
+
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept for %s, got %q", accept, varyList)
+        }
+    }
+}

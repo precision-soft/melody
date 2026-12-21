@@ -3,6 +3,7 @@ package security
 import (
     "html"
 
+    "github.com/precision-soft/melody/.example/presenter"
     melodyhttp "github.com/precision-soft/melody/http"
     melodyhttpcontract "github.com/precision-soft/melody/http/contract"
     melodyruntimecontract "github.com/precision-soft/melody/runtime/contract"
@@ -24,16 +25,16 @@ type defaultAccessDeniedHandler struct {
 
 func (instance *defaultAccessDeniedHandler) Handle(runtimeInstance melodyruntimecontract.Runtime, request melodyhttpcontract.Request, decisionErr error) (melodyhttpcontract.Response, error) {
     if true == melodyhttp.PrefersHtml(request) {
-        return melodyhttp.HtmlResponse(
+        return presenter.VaryOnAccept(melodyhttp.HtmlResponse(
             403,
             accessDeniedPage(instance.homePath, instance.logoutPath),
-        ), nil
+        )), nil
     }
 
-    return melodyhttp.JsonErrorResponse(
+    return presenter.VaryOnAccept(melodyhttp.JsonErrorResponse(
         403,
         "forbidden",
-    ), nil
+    )), nil
 }
 
 func accessDeniedPage(homePath string, logoutPath string) string {

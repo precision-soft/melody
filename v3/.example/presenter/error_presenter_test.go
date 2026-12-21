@@ -235,6 +235,10 @@ func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
     if "" != responseBodyOf(t, response) {
         t.Fatalf("expected an empty body, got %q", responseBodyOf(t, response))
     }
+
+    if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+        t.Fatalf("expected one Vary: Accept on the 406, got %q", varyList)
+    }
 }
 
 /* ApiRefusal is the door JsonHandler's responder answers through, so the two kinds of refusal it sees are pinned separately: the validator's collection is public by contract and must reach the client field by field, and everything else must keep its cause out of the errors list — the generic message is all an unauthenticated caller is owed. */
@@ -322,6 +326,21 @@ func TestApiRefusalReadsACollectionHandedDirectly(t *testing.T) {
     body := responseBodyOf(t, response)
     if false == strings.Contains(body, "name: must be at least 2 characters") {
         t.Fatalf("expected the violation in the body, got %q", body)
+    }
+}
+
+func TestBuildApiResponseVariesOnAccept(t *testing.T) {
+    runtimeInstance := runtimeForEnvironment(t, melodyconfig.EnvProduction)
+
+    request := requestAcceptingLines(t, runtimeInstance, "application/json")
+
+    for name, response := range map[string]melodyhttpcontract.Response{
+        "success": ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{}),
+        "refusal": ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"),
+    } {
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept on the %s, got %q", name, varyList)
+        }
     }
 }
 
