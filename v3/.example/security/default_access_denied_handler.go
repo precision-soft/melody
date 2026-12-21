@@ -10,7 +10,7 @@ import (
     melodysecuritycontract "github.com/precision-soft/melody/v3/security/contract"
 )
 
-/* NewDefaultAccessDeniedHandler answers a refusal of the session firewall. A browser is answered with a page that says what happened and offers the way out — home, back, and the logout door, since a signed-in account that lands on a page its role cannot open would otherwise be left on a dead end with no way to sign in as another — and an api client with the json refusal. */
+/* NewDefaultAccessDeniedHandler offers the logout door: a signed-in account its role keeps out has no other way to sign in as another. */
 func NewDefaultAccessDeniedHandler(homePath string, logoutPath string) melodysecuritycontract.AccessDeniedHandler {
     return &defaultAccessDeniedHandler{
         homePath:   homePath,
