@@ -37,7 +37,6 @@ func TestLoginRedirectEntryPointRefusesAnApiClientWithoutRedirecting(t *testing.
     }
 }
 
-/* A client that ranks html BELOW json is asking for json, so the entry point reads the weight rather than finding "text/html" anywhere in the header: an api client that merely tolerates html gets a status it can branch on, not a redirect to a login page it cannot render. */
 func TestLoginRedirectEntryPointHonoursTheWeightTheClientGaveHtml(t *testing.T) {
     entryPoint := NewLoginRedirectEntryPoint(route.LoginPagePattern)
 
@@ -51,7 +50,6 @@ func TestLoginRedirectEntryPointHonoursTheWeightTheClientGaveHtml(t *testing.T) 
     }
 }
 
-/* q=0 is an explicit refusal of the type, not a mention of it. */
 func TestLoginRedirectEntryPointHonoursAnExplicitHtmlRefusal(t *testing.T) {
     entryPoint := NewLoginRedirectEntryPoint(route.LoginPagePattern)
 
@@ -65,7 +63,6 @@ func TestLoginRedirectEntryPointHonoursAnExplicitHtmlRefusal(t *testing.T) {
     }
 }
 
-/* The Accept field is list-typed, so a client may send it as several lines, and a browser that puts html on the second one is still redirected. */
 func TestLoginRedirectEntryPointReadsEveryAcceptLine(t *testing.T) {
     entryPoint := NewLoginRedirectEntryPoint(route.LoginPagePattern)
 
@@ -102,5 +99,18 @@ func TestLoginRedirectEntryPointRefusesANilRequest(t *testing.T) {
 
     if nethttp.StatusUnauthorized != response.StatusCode() {
         t.Fatalf("expected a refusal, got %d", response.StatusCode())
+    }
+}
+
+func TestLoginRedirectEntryPointVariesOnAcceptWhicheverAnswerItGives(t *testing.T) {
+    for _, accept := range []string{"text/html", "application/json"} {
+        response, startErr := NewLoginRedirectEntryPoint("/login").Start(nil, requestAccepting(t, accept))
+        if nil != startErr {
+            t.Fatalf("the entry point failed for %s: %v", accept, startErr)
+        }
+
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept for %s, got %q", accept, varyList)
+        }
     }
 }

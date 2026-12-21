@@ -31,7 +31,6 @@ func TestDefaultAccessDeniedHandlerAnswersABrowserWithHtml(t *testing.T) {
         t.Fatalf("the body could not be read: %v", readErr)
     }
 
-    /* a signed-in account refused a page is offered the way out, each exit under its own label: Back, Home to the landing page and Log out, rather than left on a bare refusal */
     for _, expected := range []string{`href="javascript:history.back()">Back<`, `href="/catalogue/">Home<`, `href="/logout/">Log out<`} {
         if false == strings.Contains(string(body), expected) {
             t.Fatalf("expected the refusal page to offer %s, got %q", expected, string(body))
@@ -56,7 +55,6 @@ func TestDefaultAccessDeniedHandlerAnswersAnApiClientWithJson(t *testing.T) {
     }
 }
 
-/* The refusal and the entry point beside it read the client's preference through ONE door, so a request cannot be told it is a browser by the handler that refuses it and an api client by the one that challenges it. */
 func TestDefaultAccessDeniedHandlerReadsThePreferenceTheEntryPointReads(t *testing.T) {
     handler := NewDefaultAccessDeniedHandler("/", "/logout/")
     entryPoint := NewLoginRedirectEntryPoint("/login/")
@@ -88,6 +86,19 @@ func TestDefaultAccessDeniedHandlerReadsThePreferenceTheEntryPointReads(t *testi
                 deniedChoseHtml,
                 startChoseHtml,
             )
+        }
+    }
+}
+
+func TestDefaultAccessDeniedHandlerVariesOnAcceptWhicheverAnswerItGives(t *testing.T) {
+    for _, accept := range []string{"text/html", "application/json"} {
+        response, handleErr := NewDefaultAccessDeniedHandler("/", "/logout/").Handle(nil, requestAccepting(t, accept), errors.New("denied"))
+        if nil != handleErr {
+            t.Fatalf("the handler failed for %s: %v", accept, handleErr)
+        }
+
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept for %s, got %q", accept, varyList)
         }
     }
 }

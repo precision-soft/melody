@@ -12,7 +12,7 @@ import (
 func NotFoundHandler() melodyhttpcontract.Handler {
     return func(runtimeInstance melodyruntimecontract.Runtime, writer nethttp.ResponseWriter, request melodyhttpcontract.Request) (melodyhttpcontract.Response, error) {
         if true == melodyhttp.PrefersHtml(request) {
-            return presenter.HtmlError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil
+            return presenter.VaryOnAccept(presenter.HtmlError(runtimeInstance, request, nethttp.StatusNotFound, "not found")), nil
         }
 
         return presenter.ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"), nil

@@ -73,7 +73,6 @@ func runtimeForEnvironment(t *testing.T, environmentName string) melodyruntimeco
     return melodyruntime.New(context.Background(), containerInstance.NewScope(), containerInstance)
 }
 
-/* runtimeServingJsonAlone hands back a runtime whose serializer manager can answer json and nothing else, which is what lets an assertion tell a refused media type from an accepted one. */
 func runtimeServingJsonAlone(t *testing.T) melodyruntimecontract.Runtime {
     t.Helper()
 
@@ -108,7 +107,6 @@ func requestAcceptingLines(t *testing.T, runtimeInstance melodyruntimecontract.R
     return melodyhttp.NewRequest(httpRequest, nil, runtimeInstance, melodyhttp.NewRequestContext("test", time.Now()))
 }
 
-/* the two paths answer an unreadable Accept header differently on purpose, so each direction carries its own probe. On a SUCCESS there is nothing to say except in a representation the client rejected, and the refusal is honoured. On a REFUSAL the status is the answer, since a 401 or a 404 masked behind an empty 406 leaves the client no way to tell why it was turned away; the framework's own error renderer takes the same side, at the cost of one body rendered in a type the client said it did not want. */
 func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
     runtimeInstance := runtimeServingJsonAlone(t)
 
@@ -131,9 +129,12 @@ func TestBuildApiResponseAnswersNotAcceptableOnTheSuccessPath(t *testing.T) {
     if "" != responseBodyOf(t, response) {
         t.Fatalf("expected an empty body, got %q", responseBodyOf(t, response))
     }
+
+    if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+        t.Fatalf("expected one Vary: Accept on the 406, got %q", varyList)
+    }
 }
 
-/* the Accept field is list-typed and a client may spell it over several lines; Header.Get answers only the first, so a blanket refusal sent on line one would hide an available type named on line two. The probe drives the SUCCESS path deliberately: it is the only path where a refused negotiation still shows, because a refusal keeps the status it earned whatever the header says. The first line has to REFUSE rather than merely miss, since an unmatched type falls back to the default serializer and a pair like "application/xml" then "application/json" would pass under either reading. */
 func TestBuildApiResponseReadsEveryAcceptLine(t *testing.T) {
     runtimeInstance := runtimeServingJsonAlone(t)
 
@@ -196,6 +197,21 @@ func TestBuildApiResponseKeepsTheStatusOfARefusalTheClientRefusesToRead(t *testi
     body := responseBodyOf(t, response)
     if false == strings.Contains(body, "forbidden") {
         t.Fatalf("expected the refusal to name itself in the body, got %q", body)
+    }
+}
+
+func TestBuildApiResponseVariesOnAccept(t *testing.T) {
+    runtimeInstance := runtimeForEnvironment(t, melodyconfig.EnvProduction)
+
+    request := requestAcceptingLines(t, runtimeInstance, "application/json")
+
+    for name, response := range map[string]melodyhttpcontract.Response{
+        "success": ApiSuccess(runtimeInstance, request, nethttp.StatusOK, map[string]any{}),
+        "refusal": ApiError(runtimeInstance, request, nethttp.StatusNotFound, "not found"),
+    } {
+        if varyList := response.Headers().Values("Vary"); 1 != len(varyList) || "Accept" != varyList[0] {
+            t.Fatalf("expected one Vary: Accept on the %s, got %q", name, varyList)
+        }
     }
 }
 
@@ -291,7 +307,6 @@ func TestValidationErrorMessagesSkipANilViolation(t *testing.T) {
     }
 }
 
-/* A plain error can reach the door when the validator refuses for a reason that is not a per-field collection; the answer is its message, not a panic and not silence. */
 func TestValidationErrorMessagesDegradeANonCollectionError(t *testing.T) {
     messages := validationErrorMessages(errors.New("the payload could not be validated"))
 
@@ -312,8 +327,6 @@ func TestBuildErrorTraceIsEmptyWithoutDebug(t *testing.T) {
     }
 }
 
-/* recordingLogger keeps every record a door wrote through the runtime's logger; the records are what the
-   journal would hold */
 type recordingLogger struct {
     melodyloggingcontract.Logger
     mutex   sync.Mutex
@@ -340,7 +353,6 @@ func (instance *recordingLogger) Warning(message string, context melodyloggingco
     instance.records = append(instance.records, recordedLine{level: "warning", message: message, context: context})
 }
 
-/* clientLeftLines answers the records filed for a client that left, the warning half of the journal */
 func (instance *recordingLogger) clientLeftLines() []recordedLine {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
@@ -355,8 +367,6 @@ func (instance *recordingLogger) clientLeftLines() []recordedLine {
     return lines
 }
 
-/* lines answers the records of the server-error journal alone, so a presenter record about its own
-   collaborators — a serializer it could not resolve — is not counted as the cause of a 500 */
 func (instance *recordingLogger) lines() []recordedLine {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
@@ -371,8 +381,6 @@ func (instance *recordingLogger) lines() []recordedLine {
     return serverErrorLines
 }
 
-/* runtimeWithJournal is the presenter's runtime under the PRODUCTION environment, carrying a logger that
-   records, and a request whose route is nameable */
 func runtimeWithJournal(t *testing.T) (melodyruntimecontract.Runtime, melodyhttpcontract.Request, *recordingLogger) {
     t.Helper()
 
@@ -388,8 +396,6 @@ func runtimeWithJournal(t *testing.T) (melodyruntimecontract.Runtime, melodyhttp
         },
     )
 
-    /* the serializer manager is registered so the envelope renders through it and the presenter's own
-       "failed to resolve the serializer" records do not stand beside the one this probe counts */
     melodycontainer.MustRegister(
         registrar,
         melodyserializer.ServiceSerializerManager,
@@ -408,7 +414,6 @@ func runtimeWithJournal(t *testing.T) (melodyruntimecontract.Runtime, melodyhttp
     return runtimeInstance, request, logger
 }
 
-/* the kernel journals a handler's failure only when it is RETURNED, so for a 500 answered as a Response the presenter writes the one record, at error, with the cause and the route, and only for the server's own class */
 func TestApiErrorWithErrJournalsTheCauseOfAServerError(t *testing.T) {
     runtimeInstance, request, logger := runtimeWithJournal(t)
 
@@ -443,9 +448,6 @@ func TestApiErrorWithErrJournalsTheCauseOfAServerError(t *testing.T) {
         t.Fatalf("the record does not name the route: %v", lines[0].context)
     }
 
-    /* a cause that CAN carry the mark — the application's own exception — leaves marked: a reader further up
-       that files marked errors once does not file it again. A plain error has nowhere for the mark to live,
-       and the presenter's journal is what stands for it there. */
     marked := melodyexception.NewError("archive refused", nil, errors.New(causeSecret))
     _ = ApiErrorWithErr(runtimeInstance, request, nethttp.StatusInternalServerError, "could not read the archive", marked)
     if false == melodyexception.IsAlreadyLogged(marked) {
@@ -474,7 +476,6 @@ func TestApiErrorJournalsNothingWithoutACause(t *testing.T) {
     }
 }
 
-/* the kernel installs a logger on the request's SCOPE that stamps every record with the request identifier; the presenter resolves through the runtime, so the record lands there and is tied to the "request completed 500" line of the same request */
 func TestApiErrorWithErrJournalsThroughTheRequestsScopedLogger(t *testing.T) {
     runtimeInstance, request, rootLogger := runtimeWithJournal(t)
 
@@ -498,9 +499,6 @@ func TestApiErrorWithErrJournalsThroughTheRequestsScopedLogger(t *testing.T) {
     }
 }
 
-/* a client that left mid-request is filed at warning, the way the kernel files a returned cancellation, not as
-   an error nobody received: the cause is context.Canceled AND the request's own context has ended; a
-   context.Canceled raised while the request is still alive stays an error */
 func TestApiErrorWithErrFilesAClientThatLeftAtWarning(t *testing.T) {
     runtimeInstance, request, logger := runtimeWithJournal(t)
 
@@ -521,7 +519,6 @@ func TestApiErrorWithErrFilesAClientThatLeftAtWarning(t *testing.T) {
     }
 }
 
-/* the envelope carries the identifier the kernel minted, never the one a client claimed on its request: the response header names the minted one, and the two must agree */
 func TestBuildErrorContextCarriesTheMintedRequestIdNotTheClaimedOne(t *testing.T) {
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/refused", nil)
     httpRequest.Header.Set(melodyhttp.HeaderRequestId, "claimed-by-the-client")
@@ -535,7 +532,6 @@ func TestBuildErrorContextCarriesTheMintedRequestIdNotTheClaimedOne(t *testing.T
     }
 }
 
-/* the html error page names the identifier the kernel minted as its reference, escaped, and never the one a client claimed */
 func TestHtmlErrorNamesTheMintedRequestIdAsItsReference(t *testing.T) {
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/missing", nil)
     httpRequest.Header.Set(melodyhttp.HeaderRequestId, "claimed-by-the-client")
@@ -559,7 +555,6 @@ func TestHtmlErrorNamesTheMintedRequestIdAsItsReference(t *testing.T) {
     }
 }
 
-/* the html error page writes its message escaped, so a message carrying markup is shown as text and never parsed into the page */
 func TestHtmlErrorEscapesItsMessage(t *testing.T) {
     httpRequest := httptest.NewRequest(nethttp.MethodGet, "/missing", nil)
 
@@ -582,7 +577,6 @@ func TestHtmlErrorEscapesItsMessage(t *testing.T) {
     }
 }
 
-/* a refusal below 500 whose cause is a failure of the server keeps its status and leaves one record at error under the name the caller gives, with the cause, the status and the route, and the cause marked logged */
 func TestJournalRefusalCauseWritesOneRecordAndMarksTheCauseLogged(t *testing.T) {
     runtimeInstance, request, logger := runtimeWithJournal(t)
 
@@ -622,7 +616,6 @@ func TestJournalRefusalCauseWritesNothingWithoutACause(t *testing.T) {
     }
 }
 
-/* allLines answers every record, whatever its message */
 func (instance *recordingLogger) allLines() []recordedLine {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
