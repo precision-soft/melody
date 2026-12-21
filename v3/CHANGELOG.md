@@ -8,7 +8,7 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
-## [v3.14.9] - 2026-12-18 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
+## [v3.14.9] - 2026-12-21 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
 
 ### Changed
 
