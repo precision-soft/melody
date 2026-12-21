@@ -6,6 +6,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     "github.com/redis/rueidis"
 )
 
@@ -65,8 +66,8 @@ func TestStoreCouldNotAnswer_AReplyTheStoreGaveIsNoOutage(t *testing.T) {
 }
 
 func TestStoreCouldNotAnswer_TheParseSentinelIsTheLibrarysAndACyclicChainReturns(t *testing.T) {
-    if nil == rueidisParseError || false == rueidis.IsParseErr(rueidisParseError) {
-        t.Fatalf("expected the library's parse sentinel, got %v", rueidisParseError)
+    if nil == storefailure.ParseError || false == rueidis.IsParseErr(storefailure.ParseError) {
+        t.Fatalf("expected the library's parse sentinel, got %v", storefailure.ParseError)
     }
 
     first := &rateLimiterCyclicError{}

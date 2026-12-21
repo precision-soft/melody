@@ -781,8 +781,8 @@ func TestEveryOperation_ReportsAClosedClientInsteadOfAnsweringOverIt(t *testing.
 
     client.Close()
 
-    if _, _, getErr := backend.Get(testRuntime(), "key"); nil == getErr {
-        t.Fatal("Get over a closed client must fail")
+    if _, _, getErr := backend.Get(testRuntime(), "key"); nil == getErr || true == exception.IsInfrastructureFailure(getErr) {
+        t.Fatalf("Get over a closed client must fail, the process's own close left unmarked, got %v", getErr)
     }
 
     if setErr := backend.Set(testRuntime(), "key", []byte("payload"), bound.Of(time.Minute), cachecontract.SetOptions{}); nil == setErr {
@@ -1505,6 +1505,10 @@ func TestBackend_ARoundTripCutByTheCallTimeoutNamesTheField(t *testing.T) {
                 t.Fatalf("%s: expected the call timeout to cut the round trip, got %v", name, operationErr)
             }
 
+            if false == exception.AnswersUnavailable(operationErr) {
+                t.Fatalf("%s: expected a round trip the call timeout cut marked an infrastructure failure, got %v", name, operationErr)
+            }
+
             var melodyErr *exception.Error
             if false == errors.As(operationErr, &melodyErr) {
                 t.Fatalf("%s: expected a melody error, got %T", name, operationErr)
@@ -1608,6 +1612,9 @@ func TestBackend_ACallersOwnDeadlineIsNotNamedTheCallTimeout(t *testing.T) {
         if false == errors.Is(operationErr, context.DeadlineExceeded) || true == errors.Is(operationErr, ErrCallTimeout) {
             t.Fatalf("%s: expected the caller's deadline answered without the call timeout's name, got %v", name, operationErr)
         }
+        if true == exception.IsInfrastructureFailure(operationErr) {
+            t.Fatalf("%s: expected the caller's own end left unmarked, got %v", name, operationErr)
+        }
     })
 }
 
@@ -1620,6 +1627,9 @@ func TestBackend_ACallersCancellationIsNotNamedTheCallTimeout(t *testing.T) {
     }, func(name string, operationErr error) {
         if false == errors.Is(operationErr, context.Canceled) || true == errors.Is(operationErr, ErrCallTimeout) {
             t.Fatalf("%s: expected the caller's cancellation answered without the call timeout's name, got %v", name, operationErr)
+        }
+        if true == exception.IsInfrastructureFailure(operationErr) {
+            t.Fatalf("%s: expected the caller's own end left unmarked, got %v", name, operationErr)
         }
     })
 }
@@ -1656,8 +1666,8 @@ func TestRoundTripError_AnsweredOnlyForADeadlineTheCallTimeoutCaused(t *testing.
     }
 
     redisErr := errors.New("ERR wrong number of arguments")
-    if redisErr != backend.roundTripError(callTimedOut, "Get", redisErr) {
-        t.Fatal("expected an error that is no deadline answered as it came")
+    if answeredErr := backend.roundTripError(callTimedOut, "Get", redisErr); redisErr.Error() != answeredErr.Error() || true == errors.Is(answeredErr, ErrCallTimeout) {
+        t.Fatalf("expected an error that is no deadline left unnamed, got %v", answeredErr)
     }
 
     if namedErr := backend.roundTripError(callerTimedOut, "Get", context.DeadlineExceeded); context.DeadlineExceeded != namedErr {
@@ -1667,6 +1677,59 @@ func TestRoundTripError_AnsweredOnlyForADeadlineTheCallTimeoutCaused(t *testing.
     namedErr := backend.roundTripError(callTimedOut, "Get", context.DeadlineExceeded)
     if false == errors.Is(namedErr, ErrCallTimeout) || false == errors.Is(namedErr, context.DeadlineExceeded) || false == exception.ChainIs(namedErr, ErrCallTimeout) {
         t.Fatalf("expected the call timeout named, got %v", namedErr)
+    }
+}
+
+func TestBackend_AStoreThatRefusesTheDialIsAnInfrastructureFailureOnEveryDoor(t *testing.T) {
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    address := listener.Addr().String()
+    _ = listener.Close()
+
+    connection, openErr := melodyrueidis.NewProvider("melody-test", melodyrueidis.ProviderConfig{Client: melodyrueidis.ClientConfig{LazyDial: true}}).Open(testRuntime(), melodyrueidis.ConnectionParameters{Address: address})
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    t.Cleanup(func() { _ = connection.CloseWithContext(context.Background()) })
+
+    backend, backendErr := NewBackend(connection, BackendConfig{})
+    if nil != backendErr {
+        t.Fatalf("NewBackend: %v", backendErr)
+    }
+
+    for name, operation := range backendContextOperations(backend) {
+        if operationErr := operation(testRuntime(), "key"); false == exception.AnswersUnavailable(operationErr) {
+            t.Fatalf("%s: expected the refused dial marked an infrastructure failure, got %v", name, operationErr)
+        }
+    }
+
+    if closeErr := connection.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    for name, operation := range backendContextOperations(backend) {
+        if operationErr := operation(testRuntime(), "key"); nil == operationErr || true == exception.IsInfrastructureFailure(operationErr) {
+            t.Fatalf("%s: expected the process's own closed connection left unmarked, got %v", name, operationErr)
+        }
+    }
+}
+
+func TestBackend_AReplyTheStoreGaveIsLeftUnmarked(t *testing.T) {
+    backend, client := liveBackend(t)
+
+    if pushErr := client.Do(context.Background(), client.B().Rpush().Key(backend.prefix+"list").Element("value").Build()).Error(); nil != pushErr {
+        t.Fatalf("rpush: %v", pushErr)
+    }
+    t.Cleanup(func() { _ = backend.Clear(testRuntime()) })
+
+    if _, _, getErr := backend.Get(testRuntime(), "list"); nil == getErr || true == exception.IsInfrastructureFailure(getErr) {
+        t.Fatalf("Get: expected the store's refusal left unmarked, got %v", getErr)
+    }
+
+    if _, incrementErr := backend.Increment(testRuntime(), "list", 1, cachecontract.CounterOptions{Ttl: bound.UnlimitedDuration()}); nil == incrementErr || true == exception.IsInfrastructureFailure(incrementErr) {
+        t.Fatalf("Increment: expected the store's refusal left unmarked, got %v", incrementErr)
     }
 }
 

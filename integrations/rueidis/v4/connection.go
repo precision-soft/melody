@@ -5,12 +5,12 @@ import (
     "fmt"
     "sync"
 
-    "github.com/redis/rueidis"
-
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     melodyconfig "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
+    "github.com/redis/rueidis"
 )
 
 /* ConnectionConfig is empty; it keeps the constructor open to a later option. */
@@ -97,7 +97,7 @@ func (instance *Connection) clientWithContext(callerContext context.Context) (ru
     if true == instance.closed {
         instance.mutex.Unlock()
 
-        return nil, exception.NewError("redis connection is closed", nil, nil)
+        return nil, exception.NewError("redis connection is closed", nil, storefailure.ErrConnectionClosed)
     }
 
     if nil != instance.client {
@@ -164,7 +164,7 @@ func (instance *Connection) runDial(attempt *dialAttempt, dialContext context.Co
 
     if true == instance.closed {
         client = nil
-        dialErr = exception.NewError("redis connection closed while it dialled", nil, nil)
+        dialErr = exception.NewError("redis connection closed while it dialled", nil, storefailure.ErrConnectionClosed)
     }
 
     instance.attempt = nil

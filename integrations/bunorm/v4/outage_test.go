@@ -9,6 +9,7 @@ import (
     "io"
     "net"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/exception"
 )
@@ -43,11 +44,18 @@ func newOutageRegistry(t *testing.T) *ManagerRegistry {
 func TestManagerRegistry_IsOutageReadsTheSignsOfADatabaseThatDoesNotAnswerOnEveryConnection(t *testing.T) {
     registry := newOutageRegistry(t)
 
+    _, unansweredDialErr := (&net.Dialer{Deadline: time.Now().Add(-time.Second)}).Dial("tcp", "127.0.0.1:1")
+    if false == errors.Is(unansweredDialErr, context.DeadlineExceeded) {
+        t.Fatalf("expected net to answer its own dial timeout as the deadline, got %v", unansweredDialErr)
+    }
+
     for label, failure := range map[string]error{
         "an open the provider filed unreachable": MarkDatabaseUnreachable(errors.New("dial refused")),
         "a broken connection":                    fmt.Errorf("query: %w", driver.ErrBadConn),
         "a connection cut mid-read":              fmt.Errorf("query: %w", io.ErrUnexpectedEOF),
         "a connection closed by the server":      io.EOF,
+        "a dial its host never answered":         fmt.Errorf("query: %w", unansweredDialErr),
+        "an open whose budget the host used up":  MarkDatabaseUnreachable(fmt.Errorf("ping: %w", context.DeadlineExceeded)),
         "a refused dial":                         &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
     } {
         for _, name := range []string{"classifying", "plain", "unknown"} {
@@ -91,6 +99,8 @@ func TestManagerRegistry_IsOutageLeavesTheCallersOwnEndAndEveryOtherFailureOut(t
         "a caller that left":                   context.Canceled,
         "a caller out of time":                 fmt.Errorf("query: %w", context.DeadlineExceeded),
         "a cancel the provider would classify": fmt.Errorf("query: %w", context.Canceled),
+        "a dial the caller cancelled":          &net.OpError{Op: "dial", Net: "tcp", Err: context.Canceled},
+        "a read cut by the caller's deadline":  &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded},
         "no row":                               sql.ErrNoRows,
         "a refusal of the caller":              errors.New("name is required"),
     } {

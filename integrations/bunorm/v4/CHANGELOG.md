@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `encrypt/encrypttest/encrypttest.go`: freeze exception, rc.2: `Install(t, encrypt.ModuleConfig)` installs the ciphers and seal bindings a config names for a test that runs no application, as the module's `RegisterServices` does, a config the module refuses and a `CipherFactory` panicking, and restores the tables it replaced when the test ends, where only an application could install them since `UseCipher` was removed.
 - `encrypt/module.go`: freeze exception, rc.2: `ModuleConfig.CipherFactory`, exactly one with `Cipher`, builds the default cipher inside `Boot` under the boot runtime, once the configuration is resolved, through `ServiceCipher` built at boot, a failure failing the boot; the cipher it answers is checked as `Cipher` is at registration, the fake outside development and the seal bindings of the default compartment included, before it is installed, and the unsuffixed command runs under the cipher its own module built, never under a default a later registration in the process installed. The module is built before the application boots, so a key a configuration parameter holds had no door but a `KeyProvider` of the application's own; the field is new and changes nothing for a module configured with `Cipher`.
 
+### Fixed
+
+- `outage.go`: `ManagerRegistry.IsOutage` and `MarkOutage` read a dial the host never answered (`i/o timeout`) and an open filed under `ErrDatabaseUnreachable` after its budget ran out as an outage, answered 503; both carry `context.DeadlineExceeded` and were taken for the caller's own deadline, answered 500.
+
 ### Documentation
 
 - `encrypt/README.md`: under `CipherFactory`, a service of the application's own built at boot that reads or writes a column of the default cipher, registered before the encrypt module, resolves `encrypt.ServiceCipher` first in its provider, which builds and installs the cipher.

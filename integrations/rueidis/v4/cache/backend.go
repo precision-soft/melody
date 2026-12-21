@@ -23,6 +23,7 @@ import (
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
 )
 
 const backendPrefixSuffix = "cache:"
@@ -181,7 +182,41 @@ func (instance *Backend) commandContext(ctx context.Context) (context.Context, c
     return context.WithTimeoutCause(ctx, instance.callTimeout, ErrCallTimeout)
 }
 
+/* roundTripError names a round trip the call timeout cut and marks the store's outage, a call timeout included, as an infrastructure failure; the caller's own cancellation or deadline is answered as it is */
 func (instance *Backend) roundTripError(commandContext context.Context, operation string, roundTripErr error) error {
+    namedErr := instance.namedRoundTripError(commandContext, operation, roundTripErr)
+    if nil == namedErr {
+        return nil
+    }
+
+    if true == exception.ChainIs(namedErr, ErrCallTimeout) {
+        return exception.MarkInfrastructureFailure(namedErr)
+    }
+
+    /* the connection does not tell this package it was closed, so the client's own closing answer is read */
+    if true == exception.ChainIs(namedErr, rueidis.ErrClosing) {
+        return namedErr
+    }
+
+    if true == endedByTheCaller(commandContext) || false == storefailure.CouldNotAnswer(namedErr) {
+        return namedErr
+    }
+
+    return exception.MarkInfrastructureFailure(namedErr)
+}
+
+/* endedByTheCaller reads a command context that ended, or whose deadline passed, for another cause than the call timeout */
+func endedByTheCaller(commandContext context.Context) bool {
+    if nil != commandContext.Err() {
+        return ErrCallTimeout != context.Cause(commandContext)
+    }
+
+    deadline, hasDeadline := commandContext.Deadline()
+
+    return true == hasDeadline && false == time.Now().Before(deadline)
+}
+
+func (instance *Backend) namedRoundTripError(commandContext context.Context, operation string, roundTripErr error) error {
     if nil == roundTripErr || false == errors.Is(roundTripErr, context.DeadlineExceeded) {
         return roundTripErr
     }
@@ -785,11 +820,12 @@ func (instance *Backend) addToCounter(runtimeInstance containercontract.Runtime,
     })
     if nil != err {
         /* named before counterError, whose message would bury the call timeout */
-        if namedErr := instance.roundTripError(commandContext, operation, err); true == errors.Is(namedErr, ErrCallTimeout) {
+        namedErr := instance.roundTripError(commandContext, operation, err)
+        if true == errors.Is(namedErr, ErrCallTimeout) {
             return 0, namedErr
         }
 
-        return 0, counterError(key, err)
+        return 0, counterError(key, namedErr)
     }
 
     return value, nil

@@ -236,6 +236,8 @@ if true == errors.Is(err, cache.ErrCallTimeout) {
 }
 ```
 
+A door's error is marked by `exception.MarkInfrastructureFailure` by the same rule as the lock's: a dial or network failure, the call timeout and the replies `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`, `READONLY` and `MASTERDOWN` are marked, so a request that meets one answers 503 with `Retry-After` through the error renderer; any other reply (`WRONGTYPE`, a counter over a value that is no integer), a reply that cannot be read, this process's own closed connection and the caller's cancellation or deadline are not.
+
 ### BackendFromRuntime
 
 Helpers: [`cache.BackendFromRuntime`](./cache/backend_service.go) and `cache.BackendMustFromRuntime`
