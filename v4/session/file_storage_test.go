@@ -62,7 +62,10 @@ func TestFileStorage_Close_ClosesOwnedFile(t *testing.T) {
     _ = fileInstance.Close()
     _ = os.Remove(path)
 
-    storage, err := NewFileStorage(path, FileStorageConfig{})
+    /* the session outlives the test however slow the disk is */
+    frozenClock := clock.NewFrozenClock(time.Now())
+
+    storage, err := NewFileStorage(path, FileStorageConfig{Clock: frozenClock})
     if nil != err {
         t.Fatalf("unexpected storage error: %s", err.Error())
     }
@@ -84,7 +87,7 @@ func TestFileStorage_Close_ClosesOwnedFile(t *testing.T) {
     }
 
     /* what the storage owned is released: a storage that refuses a held lock at once opens the path and reads the session */
-    reopened, reopenErr := NewFileStorage(path, FileStorageConfig{LockWaitTimeout: bound.Of(time.Duration(0))})
+    reopened, reopenErr := NewFileStorage(path, FileStorageConfig{Clock: frozenClock, LockWaitTimeout: bound.Of(time.Duration(0))})
     if nil != reopenErr {
         t.Fatalf("expected the path released by the close, got %v", reopenErr)
     }
