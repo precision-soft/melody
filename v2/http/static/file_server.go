@@ -177,7 +177,7 @@ func (instance *FileServer) Serve(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -190,7 +190,7 @@ func (instance *FileServer) Serve(
         logger.Debug(
             "static serve excluded path",
             loggingcontract.Context{
-                "path": requestPath,
+                "path": internal.BoundDiagnosticText(requestPath),
             },
         )
 
@@ -198,11 +198,11 @@ func (instance *FileServer) Serve(
     }
 
     if "" != instance.config.stripPrefix {
-        if strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{
-                    "path":        requestPath,
+                    "path":        internal.BoundDiagnosticText(requestPath),
                     "stripPrefix": instance.config.stripPrefix,
                 },
             )
@@ -216,7 +216,7 @@ func (instance *FileServer) Serve(
             logger.Debug(
                 "static serve strip prefix mismatch",
                 loggingcontract.Context{
-                    "path":        requestPath,
+                    "path":        internal.BoundDiagnosticText(requestPath),
                     "stripPrefix": instance.config.stripPrefix,
                 },
             )
@@ -227,7 +227,7 @@ func (instance *FileServer) Serve(
         logger.Debug(
             "static serve without strip prefix",
             loggingcontract.Context{
-                "path": requestPath,
+                "path": internal.BoundDiagnosticText(requestPath),
             },
         )
     }
@@ -251,7 +251,7 @@ func (instance *FileServer) Serve(
             logger.Warning(
                 "static serve non canonical path",
                 loggingcontract.Context{
-                    "path":          request.HttpRequest().URL.Path,
+                    "path":          internal.BoundDiagnosticText(request.HttpRequest().URL.Path),
                     "canonicalPath": canonicalRoot + "/",
                 },
             )
@@ -266,7 +266,7 @@ func (instance *FileServer) Serve(
             logger.Debug(
                 "static serve excluded path",
                 loggingcontract.Context{
-                    "path": requestPath,
+                    "path": internal.BoundDiagnosticText(requestPath),
                 },
             )
 
@@ -280,8 +280,8 @@ func (instance *FileServer) Serve(
             logger.Warning(
                 "static serve non canonical path",
                 loggingcontract.Context{
-                    "path":          request.HttpRequest().URL.Path,
-                    "canonicalPath": canonicalPath,
+                    "path":          internal.BoundDiagnosticText(request.HttpRequest().URL.Path),
+                    "canonicalPath": internal.BoundDiagnosticText(canonicalPath),
                 },
             )
 
@@ -292,7 +292,7 @@ func (instance *FileServer) Serve(
             logger.Warning(
                 "static serve dot prefixed path element",
                 loggingcontract.Context{
-                    "cleanedPath": cleanedPath,
+                    "cleanedPath": internal.BoundDiagnosticText(cleanedPath),
                 },
             )
 
@@ -310,8 +310,8 @@ func (instance *FileServer) Serve(
         "static serve path resolved",
         loggingcontract.Context{
             "mode":         instance.config.mode,
-            "cleanedPath":  cleanedPath,
-            "relativePath": relativePath,
+            "cleanedPath":  internal.BoundDiagnosticText(cleanedPath),
+            "relativePath": internal.BoundDiagnosticText(relativePath),
             "publicDir":    instance.config.publicDir,
         },
     )
@@ -320,7 +320,7 @@ func (instance *FileServer) Serve(
         logger.Warning(
             "static serve invalid relative path",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
             },
         )
 
@@ -344,7 +344,7 @@ func (instance *FileServer) Serve(
             exception.LogContext(
                 err,
                 exceptioncontract.Context{
-                    "relativePath": relativePath,
+                    "relativePath": internal.BoundDiagnosticText(relativePath),
                 },
             ),
         )
@@ -356,7 +356,7 @@ func (instance *FileServer) Serve(
         logger.Info(
             "static serve target is directory",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
             },
         )
 
@@ -395,7 +395,7 @@ func (instance *FileServer) Serve(
             logger.Debug(
                 "static serve 304 by etag",
                 loggingcontract.Context{
-                    "relativePath": relativePath,
+                    "relativePath": internal.BoundDiagnosticText(relativePath),
                     "etag":         etag,
                 },
             )
@@ -414,7 +414,7 @@ func (instance *FileServer) Serve(
                         logger.Debug(
                             "static serve 304 by last-modified",
                             loggingcontract.Context{
-                                "relativePath":    relativePath,
+                                "relativePath":    internal.BoundDiagnosticText(relativePath),
                                 "ifModifiedSince": ifModifiedSince,
                             },
                         )
@@ -432,7 +432,7 @@ func (instance *FileServer) Serve(
         logger.Debug(
             "static serve head success",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
                 "size":         fileInfo.Size(),
                 "contentType":  headers.Get("Content-Type"),
             },
@@ -448,7 +448,7 @@ func (instance *FileServer) Serve(
             exception.LogContext(
                 err,
                 exceptioncontract.Context{
-                    "relativePath": relativePath,
+                    "relativePath": internal.BoundDiagnosticText(relativePath),
                 },
             ),
         )
@@ -463,7 +463,7 @@ func (instance *FileServer) Serve(
     logger.Debug(
         "static serve success",
         loggingcontract.Context{
-            "relativePath": relativePath,
+            "relativePath": internal.BoundDiagnosticText(relativePath),
             "size":         len(content),
             "contentType":  headers.Get("Content-Type"),
         },
@@ -489,7 +489,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Debug(
             "static serve method not eligible",
             loggingcontract.Context{
-                "method": method,
+                "method": internal.BoundDiagnosticText(method),
             },
         )
 
@@ -502,7 +502,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Debug(
             "static serve excluded path",
             loggingcontract.Context{
-                "path": requestPath,
+                "path": internal.BoundDiagnosticText(requestPath),
             },
         )
 
@@ -510,11 +510,11 @@ func (instance *FileServer) serveForStreaming(
     }
 
     if "" != instance.config.stripPrefix {
-        if strings.HasPrefix(requestPath, instance.config.stripPrefix) {
+        if true == stripPrefixClaims(requestPath, instance.config.stripPrefix) {
             logger.Debug(
                 "static serve strip prefix match",
                 loggingcontract.Context{
-                    "path":        requestPath,
+                    "path":        internal.BoundDiagnosticText(requestPath),
                     "stripPrefix": instance.config.stripPrefix,
                 },
             )
@@ -528,7 +528,7 @@ func (instance *FileServer) serveForStreaming(
             logger.Debug(
                 "static serve strip prefix mismatch",
                 loggingcontract.Context{
-                    "path":        requestPath,
+                    "path":        internal.BoundDiagnosticText(requestPath),
                     "stripPrefix": instance.config.stripPrefix,
                 },
             )
@@ -539,7 +539,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Debug(
             "static serve without strip prefix",
             loggingcontract.Context{
-                "path": requestPath,
+                "path": internal.BoundDiagnosticText(requestPath),
             },
         )
     }
@@ -563,7 +563,7 @@ func (instance *FileServer) serveForStreaming(
             logger.Warning(
                 "static serve non canonical path",
                 loggingcontract.Context{
-                    "path":          request.HttpRequest().URL.Path,
+                    "path":          internal.BoundDiagnosticText(request.HttpRequest().URL.Path),
                     "canonicalPath": canonicalRoot + "/",
                 },
             )
@@ -578,7 +578,7 @@ func (instance *FileServer) serveForStreaming(
             logger.Debug(
                 "static serve excluded path",
                 loggingcontract.Context{
-                    "path": requestPath,
+                    "path": internal.BoundDiagnosticText(requestPath),
                 },
             )
 
@@ -592,8 +592,8 @@ func (instance *FileServer) serveForStreaming(
             logger.Warning(
                 "static serve non canonical path",
                 loggingcontract.Context{
-                    "path":          request.HttpRequest().URL.Path,
-                    "canonicalPath": canonicalPath,
+                    "path":          internal.BoundDiagnosticText(request.HttpRequest().URL.Path),
+                    "canonicalPath": internal.BoundDiagnosticText(canonicalPath),
                 },
             )
 
@@ -604,7 +604,7 @@ func (instance *FileServer) serveForStreaming(
             logger.Warning(
                 "static serve dot prefixed path element",
                 loggingcontract.Context{
-                    "cleanedPath": cleanedPath,
+                    "cleanedPath": internal.BoundDiagnosticText(cleanedPath),
                 },
             )
 
@@ -622,8 +622,8 @@ func (instance *FileServer) serveForStreaming(
         "static serve path resolved",
         loggingcontract.Context{
             "mode":         instance.config.mode,
-            "cleanedPath":  cleanedPath,
-            "relativePath": relativePath,
+            "cleanedPath":  internal.BoundDiagnosticText(cleanedPath),
+            "relativePath": internal.BoundDiagnosticText(relativePath),
             "publicDir":    instance.config.publicDir,
         },
     )
@@ -632,7 +632,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Warning(
             "static serve invalid relative path",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
             },
         )
 
@@ -655,7 +655,7 @@ func (instance *FileServer) serveForStreaming(
             exception.LogContext(
                 err,
                 exceptioncontract.Context{
-                    "relativePath": relativePath,
+                    "relativePath": internal.BoundDiagnosticText(relativePath),
                 },
             ),
         )
@@ -669,7 +669,7 @@ func (instance *FileServer) serveForStreaming(
         logger.Info(
             "static serve target is directory",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
             },
         )
 
@@ -708,7 +708,7 @@ func (instance *FileServer) serveForStreaming(
             logger.Debug(
                 "static serve 304 by etag",
                 loggingcontract.Context{
-                    "relativePath": relativePath,
+                    "relativePath": internal.BoundDiagnosticText(relativePath),
                     "etag":         etag,
                 },
             )
@@ -728,7 +728,7 @@ func (instance *FileServer) serveForStreaming(
                         logger.Debug(
                             "static serve 304 by last-modified",
                             loggingcontract.Context{
-                                "relativePath":    relativePath,
+                                "relativePath":    internal.BoundDiagnosticText(relativePath),
                                 "ifModifiedSince": ifModifiedSince,
                             },
                         )
@@ -774,9 +774,25 @@ func logOpenFailure(logger loggingcontract.Logger, relativePath string, openErr 
     logContext := exception.LogContext(
         openErr,
         exceptioncontract.Context{
-            "relativePath": relativePath,
+            "relativePath": internal.BoundDiagnosticText(relativePath),
         },
     )
+
+    /* the open error spells the path it was given, so its text and the causes copied from it are bounded like the field */
+    for _, key := range []string{"error", "cause"} {
+        if text, isString := logContext[key].(string); true == isString {
+            logContext[key] = internal.BoundDiagnosticText(text)
+        }
+    }
+
+    if causeChain, isList := logContext["causeChain"].([]string); true == isList {
+        boundedCauseChain := make([]string, 0, len(causeChain))
+        for _, cause := range causeChain {
+            boundedCauseChain = append(boundedCauseChain, internal.BoundDiagnosticText(cause))
+        }
+
+        logContext["causeChain"] = boundedCauseChain
+    }
 
     var pathErr *fs.PathError
     if true == exception.ChainAs(openErr, &pathErr) && true == exception.ChainIs(openErr, fs.ErrPermission) {

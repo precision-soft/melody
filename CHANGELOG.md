@@ -38,8 +38,26 @@ The example application inside this major keeps no changelog: it is not a projec
 
 - tooling: the type checker's module `.dev/validate/typecheck` raises `golang.org/x/mod` from `v0.30.0` to `v0.40.0` (GO-2026-6179, GO-2026-6180), which lifts `golang.org/x/tools` from `v0.39.0` to `v0.49.0` and `golang.org/x/sync` from `v0.18.0` to `v0.22.0`, within its go 1.25.0.
 - tooling: the e2e harness raises `github.com/klauspost/compress` to `v1.20.2` (GO-2026-6865), `golang.org/x/net` to `v0.57.0` (GO-2026-5026, GO-2026-5942), `golang.org/x/crypto` to `v0.55.0` (GO-2026-6303) and `go.opentelemetry.io/otel` to `v1.42.0` (GO-2026-5158), in `.dev/e2e` and `.dev/e2e/v4lib`, and in `.dev/e2e` `golang.org/x/mod` to `v0.40.0` (GO-2026-6179, GO-2026-6180) and `golang.org/x/text` to `v0.41.0` (GO-2026-5970, GO-2026-6629); `.dev/e2e/v4lib` declares go 1.26.0 with the fourth major, raising `go.opentelemetry.io/otel` to `v1.47.0`, `golang.org/x/crypto` to `v0.59.0` and `golang.org/x/net` to `v0.62.0`, and the 32 rows of the fourth major's modules leave the baseline, none of them filed any more.
-- tooling: the dev toolchain is go1.26.12, past [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) (a `net/http` HTTP/1 server crash through a `MaxBytesReader` header race, fixed in go1.26.11), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) (excessive CPU in the IDNA processing of `net/http`) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), which govulncheck reports as reachable from every module built on an earlier toolchain: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.12`, so the ci jobs and the dev image move with them.
-- tooling: the e2e harness modules raise `golang.org/x/net` to `v0.64.0` (GO-2026-7051, GO-2026-7052), which lifts `.dev/e2e` to `go 1.26.0` and `golang.org/x/crypto` to `v0.60.0`; on go 1.26 `.dev/e2e` raises `go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` to `v1.47.0` as `.dev/e2e/v4lib` (GO-2026-6974, GO-2026-6975), and the module vulnerability baseline drops the rows the raises retired, none of the harness's filed any more.
+- tooling: `.dev/e2e/v4lib` raises `golang.org/x/net` to `v0.64.0` (GO-2026-7051, GO-2026-7052), which lifts `golang.org/x/crypto` to `v0.60.0`; on go 1.26 `.dev/e2e` raises `go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` to `v1.47.0` as `.dev/e2e/v4lib` (GO-2026-6974, GO-2026-6975), and the module vulnerability baseline drops the rows the raises retired, none of the harness's filed any more.
+
+## [v1.19.6] - 2026-12-21 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
+
+### Changed
+
+- `.documentation/package/HTTP.md`: a negotiated `WrapResultHandler` result and the error renderer carry `Vary: Accept`, the strip prefix claims a path only at a segment boundary, and a url generation refusal names the supplied parameters without their values and keeps the refused value to 512 bytes, marked as truncated.
+- `.documentation/package/SERIALIZER.md`: the error renderer and a negotiated `WrapResultHandler` result carry `Vary: Accept`.
+
+### Fixed
+
+- http: every response whose body is negotiated on `Accept` carries `Vary: Accept`, added once beside the `Vary` values already present: every response of the error renderer and a `WrapResultHandler` result the serializer manager negotiated, its `406` included.
+- http/static: a `StripPrefix` without a trailing slash claims a path only at a segment boundary: `/staticfiles/app.js` under `/static` passes on with the debug `static serve strip prefix mismatch` record, where it was cut and declined with a `static serve non canonical path` warning per request.
+
+### Security
+
+- tooling: the dev toolchain is go1.26.12, the release that fixes [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859), [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) and [GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) in `net/http` and `net/http/httputil`, which govulncheck reports as reachable from every module built on an earlier go1.26 release: `go.work` and the standalone `go.mod` files of the e2e harness and the typecheck module name `toolchain go1.26.12`.
+- tooling: the e2e harness declares `go 1.26.0` and requires `golang.org/x/net` v0.64.0, past GO-2026-7051 and GO-2026-7052, with `golang.org/x/crypto` v0.60.0, `golang.org/x/mod` v0.42.0, `golang.org/x/sys` v0.50.0 and `golang.org/x/text` v0.44.0.
+- http/static: the file server's records keep the request method and every request path they carry, `path`, `canonicalPath`, `cleanedPath`, `relativePath` and the text of an open error with the causes it wraps, to 512 bytes and mark them as truncated, so a long request line cannot flood the journal.
+- http: **Behavioural change**: a url generation refusal's `availableParameters` is a sorted list of the supplied parameter names, not the map of names to values, so `route parameter missing` and `wildcard parameter missing` carry no parameter value, a reset token included; the refused `value` is kept to 512 bytes and marked as truncated.
 
 ## [v1.19.5] - 2026-12-14 - Redirect Credentials Stay Off a Hop Back to the Origin
 
@@ -1444,7 +1462,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.5...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.6...HEAD
+
+[v1.19.6]: https://github.com/precision-soft/melody/compare/v1.19.5...v1.19.6
 
 [v1.19.5]: https://github.com/precision-soft/melody/compare/v1.19.4...v1.19.5
 
