@@ -64,6 +64,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
 - `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
 - `UPGRADE.md`: the outbox sections run the `sent_at` backfill again once the last relay of the third major has stopped, since a row it sent in between was never pruned; the upgrade order says what replicas of both majors running at once do not share, the session file and the opaque tokens.
+- `UPGRADE.md`: the upgrade order says that replicas of both majors running at once take a session file each, a process of the third major failing on a file the fourth has opened, and that their redis and mysql locks do not exclude each other while their pgsql locks do.
 - `UPGRADE.md`: the opening says how to find the sections of one package by their headings, and that a field left out asks for the default where `bound.Of(0)` is the value zero.
 - `UPGRADE.md`: the section on the S3 client dialing TLS quotes the error a plaintext endpoint gives, and the section on the audit transaction says that a SQL mock meets its table's name unquoted.
 
@@ -102,6 +103,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### messagebus
 
 - `UPGRADE.md`: the consume command section says that several transports of one type, each registered by name for `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`.
+- `UPGRADE.md`: the section on envelope headers says that a consumer of the third major drops a message's headers when it retries it, so it is stopped before a producer sends headers a handler needs.
 
 #### bunorm
 
