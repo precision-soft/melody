@@ -54,6 +54,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### openapi
 
 - a field whose type writes itself with `MarshalText` over a kind that is not a string advertises no value under a rule that kind cannot pass, `min=1` on a `[16]byte` identifier say, where the document advertised a text the validator refuses.
+- a field of a numeric kind that writes itself with `MarshalText` under `greaterThan` or `lessThan` advertises its text and names the rule in the description, and is listed `required` where the validator refuses its zero value, where the document advertised no value though the validator passes one.
 
 ### Documentation
 

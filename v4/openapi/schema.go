@@ -462,8 +462,7 @@ func addFieldProperty(
     depth int,
 ) {
     propertySchema := buildSchemaAtDepth(field.Type, components, names, visited, depth+1)
-    tagRejectsAllValues := applyValidation(propertySchema, field.Tag.Get("validate"), components)
-    tagRejectsAllValues = true == applyTextCodecContradiction(propertySchema, field) || true == tagRejectsAllValues
+    tagRejectsAllValues, judgedSchema := applyFieldValidation(propertySchema, field, components)
 
     /* a fixed-length array never falls below notEmpty's floor, so the floor is dropped, unless another rule's contradiction still needs it */
     if true == fixedArrayNotEmptyIsVacuous(field) && nil == propertySchema.MaxItems {
@@ -481,7 +480,7 @@ func addFieldProperty(
     /* decided on the bare scalar schema, before quoting, since the validator sees the decoded value; a rule set rejecting every value rejects the absent field too, its zero value */
     fieldRequired := true == isRequired(field, propertySchema) ||
         true == pointerBoundRequiresPresence(field) ||
-        true == zeroValueRejectsAbsentProperty(field, propertySchema) ||
+        true == zeroValueRejectsAbsentProperty(field, judgedSchema) ||
         true == tagRejectsAllValues ||
         (reflect.Ptr != field.Type.Kind() && true == referencedComponentRejectsAll(propertySchema, components))
 
@@ -1015,6 +1014,56 @@ func fixedArrayNotEmptyIsVacuous(field reflect.StructField) bool {
 /* byte and date-time mark a non-string value rendered as a string, which the validator's string constraints refuse; email annotates a genuine string and the later string facets still apply to it. */
 func isStructuralStringFormat(format string) bool {
     return "" != format && "email" != format
+}
+
+/* applyFieldValidation reads the field's tag onto its schema and answers whether every value is refused, with the schema of what the validator judges: the number, for a numeric kind whose MarshalText writes a string, the field's own otherwise. */
+func applyFieldValidation(schema *Schema, field reflect.StructField, components map[string]*Schema) (bool, *Schema) {
+    validateTag := field.Tag.Get("validate")
+
+    numericType := numericSchemaType(dereferencedType(field.Type).Kind())
+    if "" == numericType || "string" != schema.Type {
+        rejectsAll := applyValidation(schema, validateTag, components)
+
+        return true == applyTextCodecContradiction(schema, field) || true == rejectsAll, schema
+    }
+
+    judgedSchema := &Schema{Type: numericType, Nullable: schema.Nullable}
+    if true == applyValidation(judgedSchema, validateTag, components) {
+        markFieldUnsatisfiable(schema)
+
+        return true, judgedSchema
+    }
+
+    schema.Nullable = judgedSchema.Nullable
+    if true == tagRefusesNonStringValue(validateTag) {
+        applyEmptyValueSpace(schema)
+
+        return false, judgedSchema
+    }
+
+    /* a bound on the number says nothing of the text written for it, so the rule is named instead */
+    unmodeledRules := []string{}
+    for _, rule := range parsedTagRules(validateTag) {
+        if "" != rule.name && ("greaterThan" == rule.name || "lessThan" == rule.name || false == mirrorModelsRule(rule.name)) {
+            unmodeledRules = append(unmodeledRules, rule.name)
+        }
+    }
+
+    noteUnmodeledRules(schema, unmodeledRules)
+
+    return false, judgedSchema
+}
+
+func numericSchemaType(kind reflect.Kind) string {
+    switch kind {
+    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+        reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+        return "integer"
+    case reflect.Float32, reflect.Float64:
+        return "number"
+    default:
+        return ""
+    }
 }
 
 /* applyTextCodecContradiction corrects a type whose MarshalText writes a string over another Go kind: the validator reads the kind, so a rule that kind cannot pass leaves no value but null. It reports whether every value is refused. */

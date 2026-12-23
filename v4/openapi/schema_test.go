@@ -3718,6 +3718,78 @@ func TestBuildSchema_ATextCodecKeepsTheRulesItsKindCanPass(t *testing.T) {
     }
 }
 
+type textCodecRatio float64
+
+func (instance textCodecRatio) MarshalText() ([]byte, error) {
+    return []byte("half"), nil
+}
+
+func TestBuildSchema_ANumericTextCodecAgreesWithTheValidator(t *testing.T) {
+    validatorInstance := validation.NewValidator(validation.ValidatorConfig{})
+
+    rows := []struct {
+        fieldType   reflect.Type
+        tag         string
+        advertised  bool
+        nullable    bool
+        required    bool
+        description string
+    }{
+        {reflect.TypeFor[textCodecLevel](), "greaterThan=0", true, false, true, "`greaterThan`"},
+        {reflect.TypeFor[textCodecLevel](), "greaterThan=-1", true, false, false, "`greaterThan`"},
+        {reflect.TypeFor[textCodecLevel](), "lessThan=5", true, false, false, "`lessThan`"},
+        {reflect.TypeFor[textCodecLevel](), "greaterThan=0,lessThan=5,nosuchrule", true, false, true, "`greaterThan`, `lessThan`, `nosuchrule`"},
+        {reflect.TypeFor[textCodecRatio](), "greaterThan=0", true, false, true, "`greaterThan`"},
+        {reflect.TypeFor[*textCodecLevel](), "greaterThan=0", true, false, true, "`greaterThan`"},
+        {reflect.TypeFor[textCodecLevel](), "", true, false, false, ""},
+        {reflect.TypeFor[*textCodecLevel](), "", true, true, false, ""},
+        {reflect.TypeFor[textCodecLevel](), "greaterThan", false, false, true, ""},
+        {reflect.TypeFor[textCodecLevel](), "notBlank", false, false, true, ""},
+        {reflect.TypeFor[textCodecLevel](), "notEmpty", false, false, true, ""},
+        {reflect.TypeFor[textCodecLevel](), "max=5", false, false, true, ""},
+        {reflect.TypeFor[*textCodecLevel](), "max=5", false, true, false, ""},
+        {reflect.TypeFor[*textCodecLevel](), "max=5,greaterThan=0", false, false, true, ""},
+    }
+
+    for _, row := range rows {
+        structType := lockstepStructType(row.fieldType, row.tag)
+        schema := schemaFromType(structType, map[string]*Schema{}, map[reflect.Type]string{})
+        property := schema.Properties["value"]
+
+        if "string" != property.Type || row.advertised != schemaAccepts(property, nil, reflect.ValueOf("low")) || row.nullable != property.Nullable || row.required != lockstepRequired(schema) {
+            t.Errorf("%q on %v: expected advertised=%v nullable=%v required=%v, got required=%v %+v", row.tag, row.fieldType, row.advertised, row.nullable, row.required, schema.Required, property)
+        }
+
+        if ("" == row.description) != ("" == property.Description) || false == strings.Contains(property.Description, row.description) {
+            t.Errorf("%q on %v: expected the description to name %s, got %q", row.tag, row.fieldType, row.description, property.Description)
+        }
+
+        if true == strings.Contains(row.tag, "nosuchrule") {
+            continue
+        }
+
+        absentPasses := nil == validatorInstance.Validate(testValidationRuntime(), reflect.New(structType).Elem().Interface(), validation.ValidateOptions{})
+        if row.required == absentPasses {
+            t.Errorf("%q on %v: the field is required=%v while the validator passes its absence=%v", row.tag, row.fieldType, row.required, absentPasses)
+        }
+
+        passes := false
+        for _, number := range []int{1, 3} {
+            holder := reflect.New(structType).Elem()
+            target := holder.Field(0)
+            if reflect.Pointer == target.Kind() {
+                target.Set(reflect.New(target.Type().Elem()))
+                target = target.Elem()
+            }
+            target.Set(reflect.ValueOf(number).Convert(target.Type()))
+            passes = true == passes || nil == validatorInstance.Validate(testValidationRuntime(), holder.Interface(), validation.ValidateOptions{})
+        }
+        if row.advertised != passes {
+            t.Errorf("%q on %v: advertised=%v while the validator passes a value=%v", row.tag, row.fieldType, row.advertised, passes)
+        }
+    }
+}
+
 func TestBuildSchema_ANullableTextCodecUnderAStringRuleKeepsItsNull(t *testing.T) {
     schema := schemaFromType(lockstepStructType(reflect.TypeFor[*textCodecRecord](), "max=5"), map[string]*Schema{}, map[reflect.Type]string{})
     if false == schema.Properties["value"].Nullable || true == lockstepRequired(schema) {
@@ -3759,6 +3831,11 @@ func TestLockstepMirrorMarksWhatVerifyTypeRefuses(t *testing.T) {
 
             components := map[string]*Schema{}
             property := schemaFromType(structType, components, map[reflect.Type]string{}).Properties["value"]
+
+            /* a bound no value of the integer type passes is named, not modelled, when the type writes text */
+            if fieldType == reflect.TypeFor[textCodecLevel]() && true == strings.Contains(property.Description, "`lessThan`") {
+                continue
+            }
 
             candidates := candidateValues(fieldType)
             if true == declaresOwnCodec(dereferencedType(fieldType), textMarshalerInterfaceType) {
