@@ -6,6 +6,7 @@ import (
     "strings"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
     "github.com/precision-soft/melody/v3/logging"
@@ -360,5 +361,7 @@ func (instance *Provider) Ping(client rueidis.Client) error {
     ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
     defer cancel()
 
-    return client.Do(ctx, client.B().Ping().Build()).Error()
+    return shareddial.Result(ctx, func() rueidis.RedisResult {
+        return client.Do(ctx, client.B().Ping().Build())
+    }).Error()
 }

@@ -9,6 +9,7 @@ import (
     "time"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     cachecontract "github.com/precision-soft/melody/v3/cache/contract"
     "github.com/precision-soft/melody/v3/exception"
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
@@ -188,17 +189,9 @@ func (instance *Backend) SetCtx(ctx context.Context, key string, payload []byte,
         return negativeTtlError(ttl)
     }
 
-    var command rueidis.Completed
-    if 0 < ttl {
-        command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Px(floorPositiveExpiry(ttl)).Build()
-    } else {
-        command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Build()
-    }
-
-    return instance.client.Do(
-        ctx,
-        command,
-    ).Error()
+    return shareddial.Result(ctx, func() rueidis.RedisResult {
+        return instance.client.Do(ctx, instance.setCommand(normalizedKey, payload, ttl))
+    }).Error()
 }
 
 /* Deprecated: prefer SetCtx, which takes ctx per call. */
@@ -219,10 +212,9 @@ func (instance *Backend) DeleteCtx(ctx context.Context, key string) error {
         return normalizeErr
     }
 
-    return instance.client.Do(
-        ctx,
-        instance.client.B().Del().Key(normalizedKey).Build(),
-    ).Error()
+    return shareddial.Result(ctx, func() rueidis.RedisResult {
+        return instance.client.Do(ctx, instance.client.B().Del().Key(normalizedKey).Build())
+    }).Error()
 }
 
 /* Deprecated: prefer DeleteCtx, which takes ctx per call. */
@@ -408,33 +400,33 @@ func (instance *Backend) SetMultipleCtx(ctx context.Context, items map[string][]
     sort.Strings(sortedKeys)
 
     commandKeys := make([]string, 0, len(items))
-    cmds := make(rueidis.Commands, 0, len(items))
+    normalizedKeyByKey := make(map[string]string, len(items))
     for _, key := range sortedKeys {
-        payload := items[key]
-
         normalizedKey, normalizeErr := instance.normalizeKey(key)
         if nil != normalizeErr {
             return normalizeErr
         }
 
-        var command rueidis.Completed
-        if 0 < ttl {
-            command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Px(floorPositiveExpiry(ttl)).Build()
-        } else {
-            command = instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload)).Build()
-        }
-
         commandKeys = append(commandKeys, key)
-        cmds = append(cmds, command)
+        normalizedKeyByKey[key] = normalizedKey
     }
 
     /* every failing response is collected before one is reported, as the delete sibling does, so the report is deterministic and shows how much of the batch failed */
-    setErrors := make(map[string]error, len(commandKeys))
-    for index, response := range instance.client.DoMulti(ctx, cmds...) {
-        if err := response.Error(); nil != err {
-            setErrors[commandKeys[index]] = err
+    setErrors := shareddial.KeyErrors(ctx, commandKeys, func(keys []string) map[string]error {
+        commands := make(rueidis.Commands, 0, len(keys))
+        for _, key := range keys {
+            commands = append(commands, instance.setCommand(normalizedKeyByKey[key], items[key], ttl))
         }
-    }
+
+        keyErrors := make(map[string]error, len(keys))
+        for index, response := range instance.client.DoMulti(ctx, commands...) {
+            if err := response.Error(); nil != err {
+                keyErrors[keys[index]] = err
+            }
+        }
+
+        return keyErrors
+    })
 
     return instance.firstSetFailure(setErrors, len(commandKeys))
 }
@@ -471,6 +463,15 @@ func (instance *Backend) SetMultiple(items map[string][]byte, ttl time.Duration)
     return instance.SetMultipleCtx(ctx, items, ttl)
 }
 
+func (instance *Backend) setCommand(normalizedKey string, payload []byte, ttl time.Duration) rueidis.Completed {
+    command := instance.client.B().Set().Key(normalizedKey).Value(rueidis.BinaryString(payload))
+    if 0 < ttl {
+        return command.Px(floorPositiveExpiry(ttl)).Build()
+    }
+
+    return command.Build()
+}
+
 func floorPositiveExpiry(ttl time.Duration) time.Duration {
     if 0 < ttl && ttl < time.Millisecond {
         return time.Millisecond
@@ -498,11 +499,9 @@ func (instance *Backend) DeleteMultipleCtx(ctx context.Context, keys []string) e
         normalizedKeys = append(normalizedKeys, normalizedKey)
     }
 
-    return instance.firstDeleteFailure(rueidis.MDel(
-        instance.client,
-        ctx,
-        normalizedKeys,
-    ))
+    return instance.firstDeleteFailure(shareddial.KeyErrors(ctx, normalizedKeys, func(keys []string) map[string]error {
+        return rueidis.MDel(instance.client, ctx, keys)
+    }))
 }
 
 /* Deprecated: prefer DeleteMultipleCtx, which takes ctx per call. */
@@ -523,10 +522,9 @@ func (instance *Backend) IncrementCtx(ctx context.Context, key string, delta int
         return 0, normalizeErr
     }
 
-    response := instance.client.Do(
-        ctx,
-        instance.client.B().Incrby().Key(normalizedKey).Increment(delta).Build(),
-    )
+    response := shareddial.Result(ctx, func() rueidis.RedisResult {
+        return instance.client.Do(ctx, instance.client.B().Incrby().Key(normalizedKey).Increment(delta).Build())
+    })
     if err := response.Error(); nil != err {
         return 0, counterError(key, err)
     }
@@ -557,10 +555,9 @@ func (instance *Backend) DecrementCtx(ctx context.Context, key string, delta int
         return 0, normalizeErr
     }
 
-    response := instance.client.Do(
-        ctx,
-        instance.client.B().Decrby().Key(normalizedKey).Decrement(delta).Build(),
-    )
+    response := shareddial.Result(ctx, func() rueidis.RedisResult {
+        return instance.client.Do(ctx, instance.client.B().Decrby().Key(normalizedKey).Decrement(delta).Build())
+    })
     if err := response.Error(); nil != err {
         return 0, counterError(key, err)
     }
@@ -793,7 +790,10 @@ func (instance *Backend) deleteKeysInBatches(ctx context.Context, keys []string)
         }
 
         batch := keys[startIndex:endIndex]
-        if batchErr := instance.firstDeleteFailure(rueidis.MDel(instance.client, ctx, batch)); nil != batchErr {
+        batchErr := instance.firstDeleteFailure(shareddial.KeyErrors(ctx, batch, func(keys []string) map[string]error {
+            return rueidis.MDel(instance.client, ctx, keys)
+        }))
+        if nil != batchErr {
             /* a multi-batch wipe that fails part-way is reported at the operation's own extent, since the earlier batches are irreversibly gone and batch-only counts could not say how much was destroyed; a single-batch operation keeps the batch report, which already is the operation's */
             if len(keys) <= instance.deleteBatch {
                 return batchErr

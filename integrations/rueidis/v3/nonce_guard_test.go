@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
     "testing"
@@ -10,6 +11,7 @@ import (
     "github.com/precision-soft/melody/v3/container"
     "github.com/precision-soft/melody/v3/exception"
     "github.com/precision-soft/melody/v3/runtime"
+    redisclient "github.com/redis/rueidis"
 )
 
 func TestRedisNonceGuard_FirstUseThenReplay(t *testing.T) {
@@ -199,4 +201,17 @@ func TestNonceGuard_AStoreFailureNamesNeitherTheNonceNorItsKey(t *testing.T) {
             }
         }
     }
+}
+
+func TestNonceGuard_ARememberIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+
+    writesOverRefusedDials(t, func(client redisclient.Client, index int) error {
+        seen, rememberErr := NewNonceGuardWithPrefix(client, prefix).Remember(newLockRuntime(), fmt.Sprintf("%d", index), time.Minute)
+        if nil == rememberErr && true == seen {
+            return errors.New("a fresh nonce was reported seen")
+        }
+
+        return rememberErr
+    })
 }

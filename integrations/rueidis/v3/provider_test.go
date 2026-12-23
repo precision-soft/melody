@@ -377,3 +377,16 @@ func TestProvider_OpenReturnsOnACyclicChainFromATlsVerifier(t *testing.T) {
         t.Fatal("expected a chain with no transient text not to read as transient")
     }
 }
+
+func TestProvider_APingIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    plain, _ := refusedDialsClient(t)
+    client := &canceledOnceClient{Client: plain}
+
+    if pingErr := NewProvider().Ping(client); nil != pingErr {
+        t.Fatalf("live ping failed: %v", pingErr)
+    }
+
+    if 2 != client.calls {
+        t.Fatalf("expected the ping to be run twice, got %d", client.calls)
+    }
+}

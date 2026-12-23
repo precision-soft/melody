@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "errors"
     "fmt"
     "strconv"
     "strings"
@@ -1331,5 +1332,94 @@ func TestRedisTokenStore_ANonUtf8DeviceIsRefusedBeforeItReachesRedis(t *testing.
     fieldCount, countErr := client.Do(context.Background(), client.B().Hlen().Key(store.epochKey("uma")).Build()).AsInt64()
     if nil != countErr || 0 != fieldCount {
         t.Fatalf("a refused RevokeBefore must publish no boundary in redis, got %d fields err=%v", fieldCount, countErr)
+    }
+}
+
+/* outcomeOf answers the panic of a door that has no error to answer */
+func outcomeOf(call func()) (outcome error) {
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            recoveredErr, isError := recovered.(error)
+            if false == isError {
+                recoveredErr = fmt.Errorf("panic: %v", recovered)
+            }
+
+            outcome = recoveredErr
+        }
+    }()
+
+    call()
+
+    return nil
+}
+
+func TestRedisTokenStore_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+    plain, _ := refusedDialsClient(t)
+
+    storeOver := func(client redisclient.Client, name string) *RedisTokenStore {
+        return NewTokenStore(client, WithTokenStorePrefix(prefix+name), WithRevocationEpochRetention(time.Minute))
+    }
+
+    claimsOf := func(key string) securitycontract.Claims {
+        return securitycontract.Claims{UserIdentifier: "user" + key}
+    }
+
+    for name, write := range map[string]func(client redisclient.Client, key string) error{
+        "put": func(client redisclient.Client, key string) error {
+            storeOver(client, "put").PutWithTtl(key, claimsOf(key), time.Minute)
+
+            return nil
+        },
+        "lookup": func(client redisclient.Client, key string) error {
+            storeOver(plain, "lookup").PutWithTtl(key, claimsOf(key), time.Minute)
+            _, exists, lookupErr := storeOver(client, "lookup").Lookup(newTokenStoreRuntime(), key)
+            if nil == lookupErr && false == exists {
+                return errors.New("the token was not found")
+            }
+
+            return lookupErr
+        },
+        "delete": func(client redisclient.Client, key string) error {
+            storeOver(client, "delete").Delete(key)
+
+            return nil
+        },
+        "delete by user batch": func(client redisclient.Client, key string) error {
+            store := storeOver(client, "user")
+            storeOver(plain, "user").PutWithTtl(key, claimsOf(key), time.Minute)
+            if removed := store.deleteTokenBatch(store.userKey("user"+key), "user"+key, []string{store.tokenKey(key)}); 1 != removed {
+                return fmt.Errorf("removed %d tokens", removed)
+            }
+
+            return nil
+        },
+        "purge batch": func(client redisclient.Client, key string) error {
+            store := storeOver(client, "purge")
+            storeOver(plain, "purge").PutWithTtl(key, claimsOf(key), time.Minute)
+            if deleteErr := plain.Do(context.Background(), plain.B().Del().Key(store.tokenKey(key)).Build()).Error(); nil != deleteErr {
+                return deleteErr
+            }
+
+            if pruned := store.pruneTokenBatch(store.userKey("user"+key), []string{store.tokenKey(key)}); 1 != pruned {
+                return fmt.Errorf("pruned %d entries", pruned)
+            }
+
+            return nil
+        },
+        "revoke": func(client redisclient.Client, key string) error {
+            storeOver(client, "revoke").RevokeBefore("user"+key, "", time.Now())
+
+            return nil
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            writesOverRefusedDials(t, func(client redisclient.Client, index int) error {
+                var writeErr error
+                panicErr := outcomeOf(func() { writeErr = write(client, fmt.Sprintf("%d", index)) })
+
+                return errors.Join(panicErr, writeErr)
+            })
+        })
     }
 }

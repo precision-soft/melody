@@ -8,6 +8,7 @@ import (
     "sync"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     melodyhttp "github.com/precision-soft/melody/v3/http"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
@@ -113,10 +114,12 @@ func (instance *ServerSentEventBackplane) Publish(topic string, event melodyhttp
     callContext, cancel := context.WithTimeout(instance.ctx, instance.callTimeout)
     defer cancel()
 
-    result := instance.client.Do(
-        callContext,
-        instance.client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return instance.client.Do(
+            callContext,
+            instance.client.B().Publish().Channel(instance.channel).Message(string(payload)).Build(),
+        )
+    })
     if resultErr := result.Error(); nil != resultErr {
         return exception.NewError("redis sse backplane publish failed", map[string]any{"topic": topic}, resultErr)
     }
