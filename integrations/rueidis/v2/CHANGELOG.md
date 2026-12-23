@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- cache, rate limit: a redis write that waited for a new connection another caller was dialling no longer fails with `dial tcp …: i/o timeout` when that caller's deadline ends the dial; it is run again as after a cancellation, at most three more times, while its own context stands. The dialler's own timeout reads the same and is run again too. A deadline met outside the dial is answered as before, since the command may have been sent.
+- provider: `Ping` is run again the same way.
+
 ## [v2.2.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
 
 ### Fixed
