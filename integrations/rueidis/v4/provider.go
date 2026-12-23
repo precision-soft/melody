@@ -9,6 +9,7 @@ import (
     "time"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
@@ -361,5 +362,10 @@ func (instance *Provider) Ping(runtimeInstance containercontract.Runtime, connec
         return clientErr
     }
 
-    return client.Do(runtimeInstance.Context(), client.B().Ping().Build()).Error()
+    callContext := runtimeInstance.Context()
+    _, pingErr := callbound.Within(callContext, func() (struct{}, error) {
+        return struct{}{}, client.Do(callContext, client.B().Ping().Build()).Error()
+    })
+
+    return pingErr
 }

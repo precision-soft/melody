@@ -591,6 +591,35 @@ func TestProviderPing_RunsUnderTheCallersContextAlone(t *testing.T) {
     }
 }
 
+type canceledOnceClient struct {
+    redisclient.Client
+    calls int
+}
+
+func (instance *canceledOnceClient) Do(ctx context.Context, command redisclient.Completed) redisclient.RedisResult {
+    instance.calls++
+    if 1 == instance.calls {
+        canceled, cancel := context.WithCancel(ctx)
+        cancel()
+
+        return instance.Client.Do(canceled, command)
+    }
+
+    return instance.Client.Do(ctx, command)
+}
+
+func TestProviderPing_IsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    client := &canceledOnceClient{Client: newTokenStoreClient(t)}
+
+    if pingErr := NewProvider("melody", ProviderConfig{}).Ping(openRuntime(t), NewConnection(client, "melody", ConnectionConfig{})); nil != pingErr {
+        t.Fatalf("ping: %v", pingErr)
+    }
+
+    if 2 != client.calls {
+        t.Fatalf("expected the ping to be run twice, got %d", client.calls)
+    }
+}
+
 func TestProviderOpen_ANilRuntimeIsRefusedNamingTheDoor(t *testing.T) {
     provider := NewProvider("melody", ProviderConfig{})
 
