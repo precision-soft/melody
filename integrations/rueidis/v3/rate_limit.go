@@ -8,6 +8,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
     "github.com/precision-soft/melody/v3/logging"
@@ -145,8 +146,10 @@ func (instance *RateLimiter) Reset(key string) {
     callContext, cancel := context.WithTimeout(context.Background(), instance.callTimeout)
     defer cancel()
 
-    command := instance.client.B().Del().Key(instance.prefix + key).Build()
-    if resultErr := instance.client.Do(callContext, command).Error(); nil != resultErr {
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return instance.client.Do(callContext, instance.client.B().Del().Key(instance.prefix+key).Build())
+    })
+    if resultErr := result.Error(); nil != resultErr {
         instance.reportError(
             nil,
             exception.NewError("redis rate limiter reset failed", map[string]any{"key": key}, resultErr),
@@ -159,7 +162,9 @@ var errCallerDeadline = errors.New("the caller's deadline ended the rate limiter
 func (instance *RateLimiter) allow(parentContext context.Context, callContext context.Context, key string) (bool, error) {
     milliseconds := strconv.FormatInt(floorPositiveMilliseconds(instance.window), 10)
 
-    result := rateLimiterScript.Exec(callContext, instance.client, []string{instance.prefix + key}, []string{milliseconds})
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return rateLimiterScript.Exec(callContext, instance.client, []string{instance.prefix + key}, []string{milliseconds})
+    })
 
     count, resultErr := result.AsInt64()
     if nil != resultErr {

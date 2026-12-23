@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v2.2.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
+
+### Fixed
+
+- cache, rate limit: a redis write that shares a new connection with other callers no longer fails with `context canceled` when the caller whose context the connection was dialled under is cancelled; it is run again on a new connection, up to four times, while its own context stands, and a write over several keys runs again only the keys that failed so.
+
 ## [v2.2.2] - 2026-11-06 - Bounded Error Chain Search
 
 ### Fixed
@@ -103,7 +109,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v2/README.md` — documentation examples wrapped in `package main` / `main()` functions. They read as whole programs but are illustrative fragments: the surrounding declarations and imports are the reader's to supply, and only the end-to-end registration example is complete
 - `Provider.Open()` signature unchanged in v2 (still accepts `containercontract.Resolver`) — contrast with v3 where it changes
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.2...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.3...HEAD
+
+[v2.2.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.2...integrations/rueidis/v2.2.3
 
 [v2.2.2]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.1...integrations/rueidis/v2.2.2
 

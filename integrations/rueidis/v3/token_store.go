@@ -8,6 +8,7 @@ import (
     "time"
     "unicode/utf8"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     melodyclock "github.com/precision-soft/melody/v3/clock"
     clockcontract "github.com/precision-soft/melody/v3/clock/contract"
     "github.com/precision-soft/melody/v3/exception"
@@ -329,12 +330,14 @@ func (instance *RedisTokenStore) Delete(tokenString string) {
     callContext, cancel := instance.callContext()
     defer cancel()
 
-    result := tokenDeleteScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.tokenKey(tokenString)},
-        []string{instance.userKeyPrefix()},
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenDeleteScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.tokenKey(tokenString)},
+            []string{instance.userKeyPrefix()},
+        )
+    })
     if resultErr := result.Error(); nil != resultErr {
         exception.Panic(exception.NewError("redis token store delete failed", nil, resultErr))
     }
@@ -386,7 +389,9 @@ func (instance *RedisTokenStore) deleteTokenBatch(indexKey string, userIdentifie
     callContext, cancel := instance.callContext()
     defer cancel()
 
-    result := tokenDeleteByUserScript.Exec(callContext, instance.client, keys, []string{userIdentifier})
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenDeleteByUserScript.Exec(callContext, instance.client, keys, []string{userIdentifier})
+    })
 
     removed, resultErr := result.AsInt64()
     if nil != resultErr {
@@ -466,7 +471,9 @@ func (instance *RedisTokenStore) pruneTokenBatch(indexKey string, members []stri
     callContext, cancel := instance.callContext()
     defer cancel()
 
-    result := tokenPurgeUserScript.Exec(callContext, instance.client, keys, nil)
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenPurgeUserScript.Exec(callContext, instance.client, keys, nil)
+    })
 
     pruned, resultErr := result.AsInt64()
     if nil != resultErr {
@@ -483,12 +490,14 @@ func (instance *RedisTokenStore) Lookup(
     callContext, cancel := instance.runtimeCallContext(runtimeInstance)
     defer cancel()
 
-    values, lookupErr := tokenLookupScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.tokenKey(tokenString)},
-        []string{instance.epochKeyPrefix(), revocationUserField, revocationDeviceFieldPrefix},
-    ).ToArray()
+    values, lookupErr := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenLookupScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.tokenKey(tokenString)},
+            []string{instance.epochKeyPrefix(), revocationUserField, revocationDeviceFieldPrefix},
+        )
+    }).ToArray()
 
     if nil != lookupErr {
         return securitycontract.Claims{}, false, exception.NewError("redis token store lookup failed", nil, lookupErr)
@@ -541,16 +550,18 @@ func (instance *RedisTokenStore) RevokeBefore(userIdentifier string, deviceIdent
     callContext, cancel := instance.callContext()
     defer cancel()
 
-    result := tokenRevokeEpochScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.epochKey(userIdentifier), instance.userKey(userIdentifier)},
-        []string{
-            revocationField(deviceIdentifier),
-            strconv.FormatInt(instant.UnixNano(), 10),
-            strconv.FormatInt(instance.epochRetentionMilliseconds, 10),
-        },
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenRevokeEpochScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.epochKey(userIdentifier), instance.userKey(userIdentifier)},
+            []string{
+                revocationField(deviceIdentifier),
+                strconv.FormatInt(instant.UnixNano(), 10),
+                strconv.FormatInt(instance.epochRetentionMilliseconds, 10),
+            },
+        )
+    })
     if resultErr := result.Error(); nil != resultErr {
         exception.Panic(exception.NewError("redis token store revoke failed", map[string]any{"user": userIdentifier}, resultErr))
     }
@@ -715,12 +726,14 @@ func (instance *RedisTokenStore) put(tokenString string, claims securitycontract
     callContext, cancel := instance.callContext()
     defer cancel()
 
-    result := tokenPutScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.tokenKey(tokenString)},
-        []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl},
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return tokenPutScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.tokenKey(tokenString)},
+            []string{string(payload), pttl, instance.userKeyPrefix(), claims.UserIdentifier, indexPttl},
+        )
+    })
     if resultErr := result.Error(); nil != resultErr {
         exception.Panic(exception.NewError("redis token store put failed", map[string]any{"user": claims.UserIdentifier}, resultErr))
     }

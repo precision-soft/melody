@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.2.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
+
+### Fixed
+
+- cache, rate limit: a redis write that shares a new connection with other callers no longer fails with `context canceled` when the caller whose context the connection was dialled under is cancelled; it is run again on a new connection, up to four times, while its own context stands, and a write over several keys runs again only the keys that failed so.
+
 ## [v1.2.2] - 2026-11-06 - Bounded Error Chain Search
 
 ### Fixed
@@ -105,7 +111,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cache/backend.go` — `cache.Backend` wrapper around `rueidis.Client` with `Get()`, `Set()`, `Delete()`, `Has()`, `ClearByPrefix()`, `Many()`, `SetMultiple()`, `DeleteMultiple()`, `Increment()`, `Decrement()`
 - `cache/backend_service.go` — `cache.BackendService` wrapper; `WithContext()` binds a backend to a specific context; `BackendFromRuntime()` obtains a backend from the Melody runtime with bound context
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.2...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.3...HEAD
+
+[v1.2.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.2...integrations/rueidis/v1.2.3
 
 [v1.2.2]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.1...integrations/rueidis/v1.2.2
 
