@@ -2106,7 +2106,7 @@ func TestValidateStruct_AnEmbedsOwnTagReportsUnderTheParentsPath(t *testing.T) {
 
     validationErrors := requireValidationErrors(t, validatorInstance.Validate(testValidationRuntime(), nestedEmbedTagPayload{}, ValidateOptions{}))
 
-    if "inner.NestedEmbedTagCore: value must be a string" != validationErrors.Error() {
+    if "inner.NestedEmbedTagCore: the rule cannot pass for the field's type" != validationErrors.Error() {
         t.Fatalf("expected the embed's own tag to report under the parent's path, got %q", validationErrors.Error())
     }
 }
@@ -3592,6 +3592,7 @@ func TestValidatorVerifyType_AgreesWithValidate(t *testing.T) {
         name           string
         value          any
         leftToTheValue bool
+        onlyNullPasses bool
     }{
         {name: "sound", value: testPayload{Email: "a@example.com", Name: "abcd"}},
         {name: "sound pattern", value: verifyTypeSoundPayload{Code: "abc", Name: "abc", Codes: []string{"a"}}},
@@ -3609,6 +3610,12 @@ func TestValidatorVerifyType_AgreesWithValidate(t *testing.T) {
         {name: "interface member", value: verifyTypeInterfacePayload{Held: verifyTypeLeaf{Value: "x"}}, leftToTheValue: true},
         {name: "map key", value: verifyTypeMapKeyPayload{Mapped: map[verifyTypeMapKey]string{{Key: "x"}: "y"}}},
         {name: "self reference", value: verifyTypeNode{Next: &verifyTypeNode{}}},
+        {name: "rule the type cannot pass", value: struct {
+            At *time.Time `validate:"notBlank"`
+        }{At: &time.Time{}}},
+        {name: "rule only null passes", value: struct {
+            Count *int `validate:"max=5"`
+        }{}, onlyNullPasses: true},
     }
 
     for _, row := range rows {
@@ -3625,6 +3632,14 @@ func TestValidatorVerifyType_AgreesWithValidate(t *testing.T) {
             if true == row.leftToTheValue {
                 if true == refused || false == wiringError {
                     t.Fatalf("expected the member to be left to the value, refused=%v wiring=%v", refused, wiringError)
+                }
+
+                return
+            }
+
+            if true == row.onlyNullPasses {
+                if false == refused || true == wiringError {
+                    t.Fatalf("expected the type refused and its null passed, refused=%v wiring=%v", refused, wiringError)
                 }
 
                 return

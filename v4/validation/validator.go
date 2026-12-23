@@ -953,7 +953,7 @@ func (instance *Validator) applyFieldRules(field reflect.StructField, value refl
             break
         }
 
-        validationError := instance.validateRule(validationcontract.ValidationContext{Runtime: walk.runtime, Field: fieldPath, Owner: owner}, value.Interface(), rule)
+        validationError := instance.validateRule(validationcontract.ValidationContext{Runtime: walk.runtime, Field: fieldPath, Owner: owner}, value.Interface(), field.Type, rule)
         if false == exception.IsNil(validationError) {
             errors = append(errors, walk.admit(ValidationErrors{validationError})...)
         }
@@ -1107,23 +1107,23 @@ func (instance *Validator) declarationFaults(field reflect.StructField, path *va
             continue
         }
 
-        reporter, reports := constraint.(validationcontract.DeclarationReporter)
-        if false == reports {
-            continue
+        if reporter, reports := constraint.(validationcontract.DeclarationReporter); true == reports {
+            if declarationErr := reporter.DeclarationError(); false == exception.IsNil(declarationErr) {
+                /* a regex answers invalidPattern at request time, so its boot fault carries the same code */
+                code := ErrorInvalidRuleSyntax
+                if _, isRegex := constraint.(*Regex); true == isRegex {
+                    code = ConstraintRegexErrorInvalidPattern
+                }
+
+                faults = append(faults, declarationFault{field: path.String(), tag: validateTag, rule: rule.name, code: code, cause: declarationErr.Error()})
+
+                continue
+            }
         }
 
-        declarationErr := reporter.DeclarationError()
-        if true == exception.IsNil(declarationErr) {
-            continue
+        if cause := ruleTypeFault(constraint, field.Type); "" != cause {
+            faults = append(faults, declarationFault{field: path.String(), tag: validateTag, rule: rule.name, code: ErrorRuleTypeMismatch, cause: cause})
         }
-
-        /* a regex answers invalidPattern at request time, so its boot fault carries the same code */
-        code := ErrorInvalidRuleSyntax
-        if _, isRegex := constraint.(*Regex); true == isRegex {
-            code = ConstraintRegexErrorInvalidPattern
-        }
-
-        faults = append(faults, declarationFault{field: path.String(), tag: validateTag, rule: rule.name, code: code, cause: declarationErr.Error()})
     }
 
     return faults
@@ -1516,7 +1516,7 @@ func (instance *Validator) ruleConstraint(rule validationRule) (validationcontra
     return constraint, nil
 }
 
-func (instance *Validator) validateRule(validationContext validationcontract.ValidationContext, value any, rule validationRule) validationcontract.ValidationError {
+func (instance *Validator) validateRule(validationContext validationcontract.ValidationContext, value any, fieldType reflect.Type, rule validationRule) validationcontract.ValidationError {
     fieldName := validationContext.Field
 
     constraint, refusal := instance.ruleConstraint(rule)
@@ -1528,6 +1528,19 @@ func (instance *Validator) validateRule(validationContext validationcontract.Val
     /* IsNil, since a custom constraint returning a concrete error variable answers a typed nil on success */
     if true == exception.IsNil(err) {
         return nil
+    }
+
+    /* asked only of a failed rule, so a null the rule passes still passes */
+    if cause := ruleTypeFault(constraint, fieldType); "" != cause {
+        return NewValidationError(
+            fieldName,
+            ruleTypeMismatchMessage,
+            ErrorRuleTypeMismatch,
+            map[string]any{
+                "rule":  rule.name,
+                "cause": cause,
+            },
+        )
     }
 
     if "" != err.Field() {

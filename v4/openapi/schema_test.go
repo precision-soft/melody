@@ -1,6 +1,7 @@
 package openapi
 
 import (
+    "encoding"
     "encoding/base64"
     "encoding/json"
     neturl "net/url"
@@ -3676,6 +3677,105 @@ func TestLockstepMirrorNeverAdvertisesWhatTheValidatorRefuses(t *testing.T) {
                 }
             }
         }
+    }
+}
+
+type textCodecRecord struct {
+    Name string
+}
+
+func (instance textCodecRecord) MarshalText() ([]byte, error) {
+    return []byte(instance.Name), nil
+}
+
+type textCodecLevel uint8
+
+func (instance textCodecLevel) MarshalText() ([]byte, error) {
+    return []byte("low"), nil
+}
+
+type textCodecName string
+
+func (instance textCodecName) MarshalText() ([]byte, error) {
+    return []byte(instance), nil
+}
+
+func TestBuildSchema_ATextCodecKeepsTheRulesItsKindCanPass(t *testing.T) {
+    for label, row := range map[string]struct {
+        fieldType reflect.Type
+        tag       string
+    }{
+        "a string kind under a string rule":     {reflect.TypeFor[textCodecName](), "notBlank,min=2"},
+        "an array under notEmpty":               {reflect.TypeFor[textCodecIdentifier](), "notEmpty"},
+        "an interface under a string rule":      {reflect.TypeFor[encoding.TextMarshaler](), "max=5"},
+        "a kind that is not a string, untagged": {reflect.TypeFor[textCodecRecord](), "-"},
+    } {
+        property := schemaFromType(lockstepStructType(row.fieldType, row.tag), map[string]*Schema{}, map[reflect.Type]string{}).Properties["value"]
+
+        if false == schemaAccepts(property, map[string]*Schema{}, reflect.ValueOf("abc")) {
+            t.Errorf("%s: expected the text advertised, got %+v", label, property)
+        }
+    }
+}
+
+func TestBuildSchema_ANullableTextCodecUnderAStringRuleKeepsItsNull(t *testing.T) {
+    schema := schemaFromType(lockstepStructType(reflect.TypeFor[*textCodecRecord](), "max=5"), map[string]*Schema{}, map[reflect.Type]string{})
+    if false == schema.Properties["value"].Nullable || true == lockstepRequired(schema) {
+        t.Fatalf("expected the null kept and the field optional, got %+v", schema.Properties["value"])
+    }
+
+    refused := schemaFromType(lockstepStructType(reflect.TypeFor[textCodecRecord](), "max=5"), map[string]*Schema{}, map[reflect.Type]string{})
+    if false == lockstepRequired(refused) {
+        t.Fatalf("expected a field whose zero value is refused listed as required, got %+v", refused)
+    }
+}
+
+func TestLockstepMirrorMarksWhatVerifyTypeRefuses(t *testing.T) {
+    validatorInstance := validation.NewValidator(validation.ValidatorConfig{})
+
+    fieldTypes := append(
+        []reflect.Type{
+            reflect.TypeFor[textCodecIdentifier](),
+            reflect.TypeFor[*textCodecIdentifier](),
+            reflect.TypeFor[textCodecRecord](),
+            reflect.TypeFor[*textCodecRecord](),
+            reflect.TypeFor[textCodecLevel](),
+        },
+        lockstepFieldTypes...,
+    )
+
+    refusedCount := 0
+    for _, tag := range lockstepTags {
+        if true == lockstepTagNamesAnUnmodeledRule(tag) {
+            continue
+        }
+
+        for _, fieldType := range fieldTypes {
+            structType := lockstepStructType(fieldType, tag)
+            if nil == validatorInstance.VerifyType(structType) || "regex=*" == tag {
+                continue
+            }
+            refusedCount++
+
+            components := map[string]*Schema{}
+            property := schemaFromType(structType, components, map[reflect.Type]string{}).Properties["value"]
+
+            candidates := candidateValues(fieldType)
+            if true == declaresOwnCodec(dereferencedType(fieldType), textMarshalerInterfaceType) {
+                /* the wire form is text, so the schema is asked about the text */
+                candidates = candidateValues(reflect.TypeFor[string]())
+            }
+
+            for _, candidate := range candidates {
+                if false == isNullCandidate(candidate) && true == schemaAccepts(property, components, candidate) {
+                    t.Errorf("tag %q on %v: VerifyType refuses the type, the spec advertises %#v", tag, fieldType, candidate.Interface())
+                }
+            }
+        }
+    }
+
+    if 0 == refusedCount {
+        t.Fatalf("expected the rows to hold refused types")
     }
 }
 

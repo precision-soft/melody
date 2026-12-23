@@ -463,6 +463,7 @@ func addFieldProperty(
 ) {
     propertySchema := buildSchemaAtDepth(field.Type, components, names, visited, depth+1)
     tagRejectsAllValues := applyValidation(propertySchema, field.Tag.Get("validate"), components)
+    tagRejectsAllValues = true == applyTextCodecContradiction(propertySchema, field) || true == tagRejectsAllValues
 
     /* a fixed-length array never falls below notEmpty's floor, so the floor is dropped, unless another rule's contradiction still needs it */
     if true == fixedArrayNotEmptyIsVacuous(field) && nil == propertySchema.MaxItems {
@@ -1014,6 +1015,47 @@ func fixedArrayNotEmptyIsVacuous(field reflect.StructField) bool {
 /* byte and date-time mark a non-string value rendered as a string, which the validator's string constraints refuse; email annotates a genuine string and the later string facets still apply to it. */
 func isStructuralStringFormat(format string) bool {
     return "" != format && "email" != format
+}
+
+/* applyTextCodecContradiction corrects a type whose MarshalText writes a string over another Go kind: the validator reads the kind, so a rule that kind cannot pass leaves no value but null. It reports whether every value is refused. */
+func applyTextCodecContradiction(schema *Schema, field reflect.StructField) bool {
+    kind := dereferencedType(field.Type).Kind()
+    if "string" != schema.Type || true == isStructuralStringFormat(schema.Format) || reflect.String == kind || reflect.Interface == kind {
+        return false
+    }
+
+    validateTag := field.Tag.Get("validate")
+    holdsElements := reflect.Array == kind || reflect.Slice == kind || reflect.Map == kind
+
+    if true == tagNamesRule(validateTag, "notBlank") || (false == holdsElements && true == tagRequiresNonEmptyValue(validateTag)) {
+        markFieldUnsatisfiable(schema)
+
+        return true
+    }
+
+    if false == tagRefusesNonStringValue(validateTag) {
+        return false
+    }
+
+    if true == schema.Nullable {
+        applyEmptyValueSpace(schema)
+
+        return false
+    }
+
+    markFieldUnsatisfiable(schema)
+
+    return true
+}
+
+func tagNamesRule(validateTag string, name string) bool {
+    for _, rule := range parsedTagRules(validateTag) {
+        if name == rule.name {
+            return true
+        }
+    }
+
+    return false
 }
 
 /* parseBoundStrict must accept exactly the bounds the validator's parseIntStrict accepts, both being strconv.Atoi. Change one only with the other and TestLockstepNumericBoundAgreesWithValidator. */
@@ -1787,14 +1829,7 @@ func tagRefusesNonStringValue(validateTag string) bool {
 }
 
 func tagRequiresNonEmptyValue(validateTag string) bool {
-    for _, rule := range parsedTagRules(validateTag) {
-        name := rule.name
-        if "notEmpty" == name {
-            return true
-        }
-    }
-
-    return false
+    return tagNamesRule(validateTag, "notEmpty")
 }
 
 /* a negative greaterThan/lessThan bound is legitimate */

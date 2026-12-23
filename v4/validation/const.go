@@ -6,4 +6,5 @@ const (
     ErrorInvalidRuleSyntax    = "invalidRuleSyntax"
     ErrorUnknownRule          = "unknownRule"
     ErrorNestingDepthExceeded = "nestingDepthExceeded"
+    ErrorRuleTypeMismatch     = "ruleTypeMismatch"
 )

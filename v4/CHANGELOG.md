@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: the framework key `MELODY_HTTP_TRUSTED_PROXIES` (`kernel.http.trusted_proxies`, `config.HttpTrustedProxiesKey`) lists, comma-separated, the CIDR prefixes and addresses whose forwarded headers the http kernel believes, and replaces `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`, its default, when it holds an entry; an entry that is neither a prefix nor an address fails the boot naming the key, and the key set on a kernel whose `TrustForwardedHeaders` is off refuses `NewApplication` naming the key and the field. A deployment's proxy addresses were reachable only from Go, built before the configuration exists, so an application read them with `os.Getenv` or kept a resolver of its own; the key is new and changes nothing for an application that does not set it.
 
+#### validation
+
+- freeze exception, rc.2: `validation.ErrorRuleTypeMismatch` (`ruleTypeMismatch`), the code of a rule that no value of the field's type but null can pass; `IsRuleWiringErrorCode` counts it among the codes that blame the declaration.
+
 ### Changed
 
 #### wiring
@@ -22,6 +26,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Behavioural change**: a template that reads one of the `kernel.*` parameters holding their key as written, `%kernel.namespace%:cache` in an application parameter, or `%kernel.secret%`, fails the configuration where the key is unset, naming the reading parameter, the parameter it reads and the door to the value the application runs on, where it resolved to an empty value in silence (`:cache`, so two applications sharing one store wrote under the same keys); where the key is set the template reads its value. See `CONFIG.md`.
 - **Behavioural change**: `MELODY_HTTP_TRUSTED_PROXIES` set to separators alone (`,`, ` , ,`) fails the boot naming the key, where it was read as unset and the application's list was kept in silence; an empty or blank value stays unset.
+
+#### validation
+
+- **Behavioural change**: `Validator.VerifyType`, and with it the boot of an application whose route declares its request type, refuses a rule no value of the field's type can pass, where the type booted and every request that sent the field was answered 400: a string rule (`notBlank`, `email`, `min`, `max`, `regex`, `numeric`, `alpha`, `alphanumeric`) on a field that is not a string, `notEmpty` on a field that is neither a string nor a collection, `greaterThan` and `lessThan` on a field that is not a number or with a bound its integer type cannot pass. An interface-typed field and a constraint of the application's own are not judged.
+- **Behavioural change**: `Validator.Validate` answers such a rule with the code `ruleTypeMismatch` and the message `the rule cannot pass for the field's type`, where it answered the constraint's own code and message, so the 400 is recorded at error and names the declaration; a value that passed still passes.
 
 #### example
 
@@ -41,6 +50,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### http
 
 - a handler that panics with the cancellation of a request its client left, as a `Must…` door does, is logged `request cancelled by client` at warning, as a handler that returns it is, where it was logged `unhandled http error` at error with the panic's stack; a cancellation the application gave a cause of its own stays an error.
+
+#### openapi
+
+- a field whose type writes itself with `MarshalText` over a kind that is not a string advertises no value under a rule that kind cannot pass, `min=1` on a `[16]byte` identifier say, where the document advertised a text the validator refuses.
 
 ### Documentation
 

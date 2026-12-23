@@ -1213,6 +1213,10 @@ type requestTypeSoundBody struct {
     Name string `json:"name" validate:"notBlank"`
 }
 
+type requestTypeUnpassableRuleBody struct {
+    At *time.Time `json:"at" validate:"notBlank"`
+}
+
 type requestTypeApplicationRuleBody struct {
     Name string `json:"name" validate:"applicationRule"`
 }
@@ -1272,6 +1276,20 @@ func TestApplicationBoot_RequestTypeWithAnUnknownRule_Refused(t *testing.T) {
 
     routes, _ := refusal.Context()["routes"].(map[string]string)
     if 1 != len(routes) || "application.requestTypeUnknownRuleBody" != routes["items"] {
+        t.Fatalf("expected the refused route named with its type, got %#v", refusal.Context()["routes"])
+    }
+}
+
+func TestApplicationBoot_RequestTypeWithARuleItsFieldCannotPass_Refused(t *testing.T) {
+    applicationInstance := newRequestTypeBootApplication(t)
+    applicationInstance.kernel.HttpRouter().Handle("/items", requestTypeTestHandler, httpcontract.RouteOptions{Name: "items", RequestType: reflect.TypeFor[requestTypeUnpassableRuleBody]()})
+
+    refusal := requestTypeRefusal(t, applicationInstance)
+    if nil == refusal || false == errors.Is(refusal, validation.ErrTypeDeclarationRefused) {
+        t.Fatalf("expected the boot refused over the request type, got %v", refusal)
+    }
+
+    if routes, _ := refusal.Context()["routes"].(map[string]string); "application.requestTypeUnpassableRuleBody" != routes["items"] {
         t.Fatalf("expected the refused route named with its type, got %#v", refusal.Context()["routes"])
     }
 }

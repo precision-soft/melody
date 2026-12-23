@@ -161,7 +161,7 @@ func (instance ValidationErrors) HasErrors() bool {
 /* IsRuleWiringErrorCode reports whether a code names a mistake in the declaration rather than the value. */
 func IsRuleWiringErrorCode(code string) bool {
     switch code {
-    case ErrorUnknownRule, ErrorInvalidRuleSyntax, ConstraintRegexErrorInvalidPattern:
+    case ErrorUnknownRule, ErrorInvalidRuleSyntax, ErrorRuleTypeMismatch, ConstraintRegexErrorInvalidPattern:
         return true
     default:
         return false
