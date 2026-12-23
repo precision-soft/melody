@@ -2,7 +2,6 @@ package cache
 
 import (
     "context"
-    "errors"
     "math"
     "sort"
     "strconv"
@@ -217,7 +216,7 @@ func endedByTheCaller(commandContext context.Context) bool {
 }
 
 func (instance *Backend) namedRoundTripError(commandContext context.Context, operation string, roundTripErr error) error {
-    if nil == roundTripErr || false == errors.Is(roundTripErr, context.DeadlineExceeded) {
+    if nil == roundTripErr || false == exception.ChainIs(roundTripErr, context.DeadlineExceeded) {
         return roundTripErr
     }
 
@@ -663,21 +662,26 @@ func (instance *Backend) SetMultiple(runtimeInstance containercontract.Runtime, 
     }
 
     commandKeys := sortedKeys
-    commands := make(rueidis.Commands, 0, len(normalizedKeys))
+    commandByKey := make(map[string]rueidis.Completed, len(normalizedKeys))
     for index, normalizedKey := range normalizedKeys {
-        commands = append(commands, setCommand(client, normalizedKey, items[sortedKeys[index]], expiry).Pin())
+        commandByKey[sortedKeys[index]] = setCommand(client, normalizedKey, items[sortedKeys[index]], expiry).Pin()
     }
 
     /* every failure is collected first, so the report is deterministic */
-    setErrors, setMultipleErr := callbound.Within(commandContext, func() (map[string]error, error) {
-        responseErrors := make(map[string]error, len(commandKeys))
+    setErrors, setMultipleErr := callbound.WithinKeys(commandContext, commandKeys, func(keys []string) map[string]error {
+        commands := make(rueidis.Commands, 0, len(keys))
+        for _, key := range keys {
+            commands = append(commands, commandByKey[key])
+        }
+
+        responseErrors := make(map[string]error, len(keys))
         for index, response := range client.DoMulti(commandContext, commands...) {
             if err := response.Error(); nil != err {
-                responseErrors[commandKeys[index]] = err
+                responseErrors[keys[index]] = err
             }
         }
 
-        return responseErrors, callbound.CanceledAmong(responseErrors)
+        return responseErrors
     })
     if nil != setMultipleErr {
         setErrors = everyKeyFailed(commandKeys, setMultipleErr)
@@ -746,14 +750,8 @@ func (instance *Backend) DeleteMultiple(runtimeInstance containercontract.Runtim
         return clientErr
     }
 
-    deleteErrors, deleteMultipleErr := callbound.Within(commandContext, func() (map[string]error, error) {
-        keyErrors := rueidis.MDel(
-            client,
-            commandContext,
-            normalizedKeys,
-        )
-
-        return keyErrors, callbound.CanceledAmong(keyErrors)
+    deleteErrors, deleteMultipleErr := callbound.WithinKeys(commandContext, normalizedKeys, func(keys []string) map[string]error {
+        return rueidis.MDel(client, commandContext, keys)
     })
     if nil != deleteMultipleErr {
         deleteErrors = everyKeyFailed(normalizedKeys, deleteMultipleErr)
@@ -821,7 +819,7 @@ func (instance *Backend) addToCounter(runtimeInstance containercontract.Runtime,
     if nil != err {
         /* named before counterError, whose message would bury the call timeout */
         namedErr := instance.roundTripError(commandContext, operation, err)
-        if true == errors.Is(namedErr, ErrCallTimeout) {
+        if true == exception.ChainIs(namedErr, ErrCallTimeout) {
             return 0, namedErr
         }
 
@@ -1095,10 +1093,8 @@ func (instance *batchDeleter) flush() error {
 
     ctx, cancel, name := instance.roundTrip()
     pending := instance.pending
-    unlinkErrors, unlinkErr := callbound.Within(ctx, func() (map[string]error, error) {
-        keyErrors := unlinkKeys(instance.client, ctx, pending)
-
-        return keyErrors, callbound.CanceledAmong(keyErrors)
+    unlinkErrors, unlinkErr := callbound.WithinKeys(ctx, pending, func(keys []string) map[string]error {
+        return unlinkKeys(instance.client, ctx, keys)
     })
     if nil != unlinkErr {
         unlinkErrors = everyKeyFailed(pending, unlinkErr)

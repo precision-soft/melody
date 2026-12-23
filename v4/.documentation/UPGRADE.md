@@ -66,7 +66,7 @@ The sections below are grouped by the change they describe, not by the order an 
     | `github.com/precision-soft/melody/integrations/<name>/v3`  | `github.com/precision-soft/melody/integrations/<name>/v4`                             |
     | `github.com/precision-soft/melody/integrations/awss3/v3`   | `github.com/precision-soft/melody/integrations/aws/s3/v4`, the package still `awss3`  |
 
-2. **Rename and re-shape until it builds.** Search this document for the text of the compiler error, or for the symbol it names: a section's **Symptom** quotes the error. Expect to hand `runtimeInstance containercontract.Runtime` in place of `ctx context.Context` through every layer that reaches the cache, the audit trail, the outbox or a storage; it is the largest part of the work.
+2. **Rename and re-shape until it builds.** Search this document for the text of the compiler error, or for the symbol it names: a section's **Symptom** quotes the error. To read what changed in one package, search the headings for its name, letter case ignored: a heading opens with the packages it touches, before the colon, an integration under its own name (`Rueidis`, `Amqp`, `Bunorm audit`, `Aws s3`). `Config` is also `Configuration`, `Http` also `HTTP kernel`, `Routing`, `Cors` and `Static files`, `Lock` also `Distributed lock`, and `Aws s3` also `Object storage`; the headings that open with `Naming`, `Surface`, `Constructors`, `Signatures`, `Results`, `Bound` and `Behavioural` reach several packages at once. Expect to hand `runtimeInstance containercontract.Runtime` in place of `ctx context.Context` through every layer that reaches the cache, the audit trail, the outbox or a storage; it is the largest part of the work.
 3. **Bring `.env` and the configuration over.** A retired key is refused at boot by a message that names its successor.
 4. **Read the list below before the first boot.** These changes compile, and most of them boot and pass tests, and behave differently:
     - [a `.env` key read by its own name answers nil](#config-a-key-is-read-as-envkey), so what was wired on it stays off;
@@ -76,6 +76,9 @@ The sections below are grouped by the change they describe, not by the order an 
     - [an opaque token stored in redis before the upgrade is refused](#rueidis-a-token-is-stored-under-the-digest-of-the-token-and-the-tokens-stored-before-the-upgrade-die), and its client signs in again;
     - [redis lock, limiter and queue names carry the namespace](#application-one-namespace-names-what-the-stores-share), so a replica of each major does not exclude the other.
 5. **Alter the outbox table before the deploy**, with [one statement per dialect](#outbox-the-third-majors-table-altered-in-one-pass).
+6. **When replicas of both majors run at once**, keep a client on one of them for the length of the deploy: a session file is not shared, each process answering only the sessions it holds, and each major refuses the other's opaque tokens. Once the last relay of the third major has stopped, run the outbox table's `UPDATE` again.
+
+A limit or a timeout is a [`bound`](../bound/doc.go) value, and a field left out is what asks for the default. Where the third major read a written `0` as the default, leave the field out: `bound.Of(0)` is the value zero, refused at construction by a field whose minimum is higher, the refusal naming the field.
 
 A test needs a runtime where it handed a context or nothing: `runtime.NewRequest(ctx, containerInstance.NewScope())` for a handler or a listener and `runtime.NewRun(ctx, containerInstance.NewScope())` for a command, one scope for each. A double of a framework interface embeds the interface and writes only the methods the test calls, so a method the major added does not have to be written. A cache double decodes into the `target` a read hands it. `storagetest` and `tokenstoretest` check a session storage and a token store of the application's own, and `encrypttest` installs a cipher.
 
@@ -834,7 +837,7 @@ future `iat` no longer outlives a revocation.
 
 **Symptom.** `store.RevokeBefore undefined`, `store.RevocationEpoch undefined`, `undefined: securitycontract.EpochRevocableTokenStore`, `unknown field RevocationEpochStore in struct literal of type security.JwtConfig`, `unknown field RevocationEpochRetention` and `unknown field RevocationEpochSkew` no longer compile. A token stored before the upgrade carries no generation and is refused as revoked, and a JSON web token minted without the claim is refused by a validator that holds a store, `jwt has no revocation generation claim and a revocation generation store is configured`.
 
-**Remedy.** `store.RevokeAll(runtimeInstance, user, securitycontract.RevocationOptions{DeviceIdentifier: device})` for `RevokeBefore(runtimeInstance, user, instant, options)`, the instant dropped; `boundStore.RevokeAll(user, options)` on the bound view; `JwtTokenValidatorConfig{RevocationGenerationStore: store}` for `RevocationEpochStore`, and the issuer reads `store.RevocationGeneration(runtimeInstance, user, options)` before it signs and hands it as `JwtIssueOptions.RevocationGeneration`, read first so a revocation between the read and the signature revokes the token. Drop the retention and the epoch skew. The stored tokens of the third major die at the upgrade already, being keyed by their digest; a JSON web token minted before the upgrade carries no generation claim, so run the upgrade past the longest token lifetime or re-issue. A store of the application's own keeps a counter per user and per device of a user that never goes back and stamps it under the same lock or script as the write.
+**Remedy.** `store.RevokeAll(runtimeInstance, user, securitycontract.RevocationOptions{DeviceIdentifier: device})` for `RevokeBefore(runtimeInstance, user, instant, options)`, the instant dropped; `boundStore.RevokeAll(user, options)` on the bound view; `JwtTokenValidatorConfig{RevocationGenerationStore: store}` for `RevocationEpochStore`, and the issuer reads `store.RevocationGeneration(runtimeInstance, user, options)` before it signs and hands it as `JwtIssueOptions.RevocationGeneration`, read first so a revocation between the read and the signature revokes the token. Drop the retention and the epoch skew. Mint a token where the server's store is shared, the rueidis one: a command that builds an in-memory store of its own stamps the token with its own counters, and the server refuses it, as [`SECURITY.md`](package/SECURITY.md#token-authentication-stateless-bearer) says of the validator. The stored tokens of the third major die at the upgrade already, being keyed by their digest; a JSON web token minted before the upgrade carries no generation claim, so run the upgrade past the longest token lifetime or re-issue. A store of the application's own keeps a counter per user and per device of a user that never goes back and stamps it under the same lock or script as the write.
 
 ### Event: a listener running after a failure reads it from its runtime
 
@@ -1758,7 +1761,7 @@ can. Nothing behaves differently; `Exists` over a bound storage takes them too, 
 
 **What changed.** [`audit.BeginTransaction`](../../integrations/bunorm/v4/audit/transaction.go) is `BeginTransaction(ctx, database, options)`, `audit.TransactionOptions` carrying the `Actor` the row is recorded for and the `Extras` encoded as JSON into it, an empty actor and no extras when left out, where both were positional arguments. [`encrypt.Cipher`](../../integrations/bunorm/v4/encrypt/cipher.go) declares `Encrypt(plaintext, options)` and `EncryptDeterministic(plaintext, options)`, `encrypt.EncryptOptions.KeyId` naming the key the value is sealed under, the provider's current key when left out; `EncryptWithKeyId` and `EncryptDeterministicWithKeyId` leave the interface. One reading moves: an empty `KeyId` seals under the current key, where the third major's `EncryptWithKeyId(value, "")` and `EncryptDeterministicWithKeyId(value, "")` refused it with `encryption key id must match`.
 
-**Symptom.** `too many arguments in call to audit.BeginTransaction`; `not enough arguments in call to cipher.Encrypt` and `cipher.EncryptDeterministic`; `cipher.EncryptWithKeyId undefined (type encrypt.Cipher has no field or method EncryptWithKeyId)`; a cipher of the application's own no longer satisfies `encrypt.Cipher`, the compiler saying `wrong type for method Encrypt`; a seal under a key id computed at run time that came out empty succeeds under the current key where it was refused.
+**Symptom.** `too many arguments in call to audit.BeginTransaction`; `not enough arguments in call to cipher.Encrypt` and `cipher.EncryptDeterministic`; `cipher.EncryptWithKeyId undefined (type encrypt.Cipher has no field or method EncryptWithKeyId)`; a cipher of the application's own no longer satisfies `encrypt.Cipher`, the compiler saying `wrong type for method Encrypt`; a seal under a key id computed at run time that came out empty succeeds under the current key where it was refused; a SQL mock that expects the transaction insert with its table name quoted no longer matches, the name being written unquoted, as the audit tables' names are.
 
 **Remedy.** `audit.BeginTransaction(runtimeInstance, database, audit.TransactionOptions{Actor: actor, Extras: extras})`; `cipher.Encrypt(value, encrypt.EncryptOptions{})` and `cipher.EncryptDeterministic(value, encrypt.EncryptOptions{})` for the current key, `encrypt.EncryptOptions{KeyId: keyId}` where `EncryptWithKeyId` or `EncryptDeterministicWithKeyId` stood; a cipher of the application's own takes the options on its two seals, drops the two `…WithKeyId` methods and reads an empty `KeyId` as its current key, since the column types and the migrator seal through the interface with `encrypt.EncryptOptions{}`; a port that hands `options.KeyId` straight to its keyed seal fails every write with its own unknown-key error. Where an empty computed key id must still be refused, check it before the call.
 
@@ -2470,7 +2473,7 @@ The consume command's retry grows exponentially: 1s, 2s, 4s… capped at 1h, whe
 
 **Symptom.** On a table managed by migrations and not altered, `Enqueue` fails first, inside the business transaction that calls it, then `ClaimDueMessages`, each with the database's unknown-column error, since the row model names `sent_at` in the insert and the claim's select.
 
-**Remedy.** Alter the table, whether `EnsureSchema` or a migration created it, BEFORE the new binary is deployed, so no business write meets the missing column: on PostgreSQL `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;` and on MySQL `ALTER TABLE melody_outbox ADD COLUMN sent_at DATETIME NULL;`, the type bun gives the table's other time columns there, then `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`.
+**Remedy.** Alter the table, whether `EnsureSchema` or a migration created it, BEFORE the new binary is deployed, so no business write meets the missing column: on PostgreSQL `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;` and on MySQL `ALTER TABLE melody_outbox ADD COLUMN sent_at DATETIME NULL;`, the type bun gives the table's other time columns there, then `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`. Run the `UPDATE` again once the last relay of the third major has stopped: that relay writes no send time, so a row it sent after the first `UPDATE` is never pruned.
 
 ### Outbox: the third major's table, altered in one pass
 
@@ -2478,7 +2481,7 @@ The consume command's retry grows exponentially: 1s, 2s, 4s… capped at 1h, whe
 
 **Symptom.** Every `Enqueue` fails inside the business transaction that calls it with `could not enqueue outbox message`, and every claim with `could not claim due outbox messages`; under either, and under a failing `EnsureSchema`, `the outbox table lacks the columns the fourth major writes; alter it before the deploy` names the table, the missing columns and this section, the database's unknown-column error further down the cause chain.
 
-**Remedy.** One statement per dialect, under the table's configured name, before the deploy. PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL, ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;`, then `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, id, available_at);`. MySQL, in a maintenance window: `ALTER TABLE melody_outbox ADD COLUMN headers TEXT NULL, ADD COLUMN transport VARCHAR(64) NULL, ADD COLUMN sent_at DATETIME NULL, MODIFY COLUMN payload LONGBLOB NOT NULL, ADD INDEX melody_outbox_claim (transport, status, id, available_at);`. Then, on both, `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`. A table that carries the earlier `melody_outbox_claim` on `(transport, status, available_at)` drops it first, as its section says. Stop every relay of the third major on the table before a producer enqueues with `Transport` or `Headers`.
+**Remedy.** One statement per dialect, under the table's configured name, before the deploy. PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL, ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;`, then `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, id, available_at);`. MySQL, in a maintenance window: `ALTER TABLE melody_outbox ADD COLUMN headers TEXT NULL, ADD COLUMN transport VARCHAR(64) NULL, ADD COLUMN sent_at DATETIME NULL, MODIFY COLUMN payload LONGBLOB NOT NULL, ADD INDEX melody_outbox_claim (transport, status, id, available_at);`. Then, on both, `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`, run again once the last relay of the third major has stopped, since the rows it sends in between carry no send time and are never pruned. A table that carries the earlier `melody_outbox_claim` on `(transport, status, available_at)` drops it first, as its section says. Stop every relay of the third major on the table before a producer enqueues with `Transport` or `Headers`.
 
 ### Outbox: the module takes factories; one relay command constructor
 
@@ -2761,7 +2764,47 @@ coalesce per type, and two types under one key lead two flights, each overwritin
 
 **Symptom.** The third major's `cacheInstance.Get(key)` and a `Serializer` or `Cache` of the application's own no longer compile; a callback whose result is `any` compiles as `Remember[any]`, and once it names its type the `value.(T)` after the call no longer compiles, `value` being no interface; `cachecontract.StoredValueNormalizer` is undefined; at run time, a key two call sites read as two types is recomputed on every alternation when the serializer refuses one type for the other, and under JSON, which refuses a mismatch of kind only, a struct written as another struct reads as a hit with the fields they do not share at zero.
 
-**Remedy.** Read through `value, exists, err := cache.Get[T](boundCache, key)`, and declare the callback's result type of `Remember` and drop the assertion that follows it; `cache.Get[any]` and `Remember[any]` keep the generic answer. A serializer implements `Deserialize(payload, target)` by decoding into the target, `json.Unmarshal(payload, target)` for JSON. A decorator that embeds `cachecontract.Cache` needs nothing; a full implementation adds `RoundTrip` and fills its read targets. Give each type its own key.
+**Remedy.** Read through `value, exists, err := cache.Get[T](boundCache, key)`, and declare the callback's result type of `Remember` and drop the assertion that follows it; `cache.Get[any]` and `Remember[any]` keep the generic answer. A serializer implements `Deserialize(payload, target)` by decoding into the target, `json.Unmarshal(payload, target)` for JSON; one whose format carries its own type, gob, is shown below. A decorator that embeds `cachecontract.Cache` needs nothing; a full implementation adds `RoundTrip` and fills its read targets. Give each type its own key.
+
+A format that records the type of the value, as gob does for an interface, decodes into an `any` and assigns the result to the target, refusing a type the target does not hold. Its `Serialize` turns a typed nil into the nil interface: once the callback of `Remember` names a pointer type, the absence it answers reaches the serializer as a nil pointer inside an interface, which gob refuses to encode, where the third major's callback answered the untyped nil.
+
+```go
+func (instance *gobSerializer) Serialize(value any) ([]byte, error) {
+    if reflected := reflect.ValueOf(value); reflect.Pointer == reflected.Kind() && true == reflected.IsNil() {
+        value = nil
+    }
+
+    buffer := &bytes.Buffer{}
+    if encodeErr := gob.NewEncoder(buffer).Encode(&value); nil != encodeErr {
+        return nil, encodeErr
+    }
+
+    return buffer.Bytes(), nil
+}
+
+func (instance *gobSerializer) Deserialize(payload []byte, target any) error {
+    var value any
+    if decodeErr := gob.NewDecoder(bytes.NewReader(payload)).Decode(&value); nil != decodeErr {
+        return decodeErr
+    }
+
+    element := reflect.ValueOf(target).Elem()
+    if nil == value {
+        element.SetZero()
+
+        return nil
+    }
+
+    decoded := reflect.ValueOf(value)
+    if false == decoded.Type().AssignableTo(element.Type()) {
+        return fmt.Errorf("the gob payload holds %s, which a %s target cannot hold", decoded.Type(), element.Type())
+    }
+
+    element.Set(decoded)
+
+    return nil
+}
+```
 
 ### Http: `GeneratePath` takes a config, `GenerateUrl` is absolute
 
@@ -4575,7 +4618,7 @@ unlimited window refused; `EntryConfig.Instances` is a `bound.Count`, 1 when lef
 
 **What changed.** [`awss3.Config.Secure`](../../integrations/aws/s3/v4/provider.go) is replaced by `Config.Insecure`, so the zero value dials https; the refusals of an empty endpoint or credential name the field. [`EnsureBucket`](../../integrations/aws/s3/v4/provider.go) takes an `EnsureBucketOptions` of `Region` after the bucket, the client's region when empty. [`NewStorage`](../../integrations/aws/s3/v4/storage.go) takes a `StorageConfig` after the bucket, and [`ModuleConfig.Storage`](../../integrations/aws/s3/v4/module.go) carries it: `PutSpoolLimit`, what a `Put` may hold in memory, 16 MiB when left out, at least 1, and `MultipartAbortTimeout`, the bound of the detached abort, 10s when left out, at least 1ms, both refusing unlimited, naming the field.
 
-**Symptom.** `Secure: true`, `EnsureBucket(ctx, client, bucket, region)`, and `NewStorage(client, bucket)` no longer compile. A configuration that named neither `Secure` nor `Insecure` dials https where it dialed plaintext http, so a plaintext endpoint answers the TLS handshake with an error.
+**Symptom.** `Secure: true`, `EnsureBucket(ctx, client, bucket, region)`, and `NewStorage(client, bucket)` no longer compile. A configuration that named neither `Secure` nor `Insecure` dials https where it dialed plaintext http, so a plaintext endpoint answers the TLS handshake with an error, `http: server gave HTTP response to HTTPS client`.
 
 **Remedy.** Drop `Secure: true`; write `Insecure: true` where `Secure` was false on purpose, for a local endpoint. `EnsureBucket(resolver.Runtime(), client, bucket, awss3.EnsureBucketOptions{Region: region})` from a provider registered `RegisterOptions{BuiltAtBoot: true}`, resolved by what writes to the bucket, so a missing bucket is a boot warning and the first use checks it again (`BootFailure: container.BootFailureFailsBoot` keeps it failing `Boot`), or hand the module `ModuleConfig.BucketCheck{Enabled: true, Region: region}`, which has the storage's own provider check it; `EnsureBucket` refuses a nil runtime and bounds its calls by the runtime's context; `NewStorage(client, bucket, awss3.StorageConfig{})`; the module registers the storage from `ModuleConfig{Client, Bucket, Storage}`.
 

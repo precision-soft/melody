@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "reflect"
     "testing"
     "time"
 
@@ -306,15 +307,53 @@ func TestWithin_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
     }
 }
 
-func TestCanceledAmong_AnswersTheCancellationAlone(t *testing.T) {
+func TestWithinKeys_OnlyTheCanceledKeysAreRunAgain(t *testing.T) {
     refusal := errors.New("store refused")
+    runs := make([][]string, 0)
 
-    if canceledErr := CanceledAmong(map[string]error{"one": refusal, "two": context.DeadlineExceeded}); nil != canceledErr {
-        t.Fatalf("expected no cancellation, got %v", canceledErr)
+    keyErrors, withinErr := WithinKeys(context.Background(), []string{"written", "refused", "canceled"}, func(keys []string) map[string]error {
+        runs = append(runs, keys)
+        if 1 < len(runs) {
+            return map[string]error{}
+        }
+
+        return map[string]error{"written": nil, "refused": refusal, "canceled": context.Canceled}
+    })
+
+    if expected := [][]string{{"written", "refused", "canceled"}, {"canceled"}}; false == reflect.DeepEqual(expected, runs) {
+        t.Fatalf("expected the runs %v, got %v", expected, runs)
     }
 
-    if canceledErr := CanceledAmong(map[string]error{"one": refusal, "two": context.Canceled}); context.Canceled != canceledErr {
-        t.Fatalf("expected the cancellation, got %v", canceledErr)
+    if nil != withinErr || refusal != keyErrors["refused"] || nil != keyErrors["written"] || nil != keyErrors["canceled"] {
+        t.Fatalf("expected the refusal alone, got %v, %v", keyErrors, withinErr)
+    }
+}
+
+func TestWithinKeys_ACanceledKeyIsRunABoundedNumberOfTimes(t *testing.T) {
+    calls := 0
+
+    keyErrors, withinErr := WithinKeys(context.Background(), []string{"written", "canceled"}, func(_ []string) map[string]error {
+        calls++
+
+        return map[string]error{"canceled": context.Canceled}
+    })
+    if nil != withinErr || context.Canceled != keyErrors["canceled"] || 1 != len(keyErrors) || sharedDialAttempts != calls {
+        t.Fatalf("expected the key's cancellation after %d calls, got %v, %v after %d", sharedDialAttempts, keyErrors, withinErr, calls)
+    }
+}
+
+func TestWithinKeys_TheCallersOwnCancellationIsNotRunAgain(t *testing.T) {
+    callContext, cancel := context.WithCancel(context.Background())
+    calls := 0
+
+    _, _ = WithinKeys(callContext, []string{"one"}, func(_ []string) map[string]error {
+        calls++
+        cancel()
+
+        return map[string]error{"one": context.Canceled}
+    })
+    if 1 != calls {
+        t.Fatalf("expected one call, got %d", calls)
     }
 }
 
@@ -342,5 +381,59 @@ func BenchmarkWithin_ContextThatNeverEnds(b *testing.B) {
 
     for b.Loop() {
         _, _ = Within(context.Background(), call)
+    }
+}
+
+type selfWrappingError struct{}
+
+func (instance *selfWrappingError) Error() string { return "the store refused" }
+
+func (instance *selfWrappingError) Unwrap() error { return instance }
+
+func TestWithin_AnErrorChainThatReachesItselfIsAnswered(t *testing.T) {
+    selfWrapping := &selfWrappingError{}
+
+    for name, call := range map[string]func() error{
+        "the call's error": func() error {
+            _, withinErr := Within(context.Background(), func() (int, error) { return 0, selfWrapping })
+
+            return withinErr
+        },
+        "a key's error": func() error {
+            keyErrors, _ := WithinKeys(context.Background(), []string{"key"}, func(_ []string) map[string]error {
+                return map[string]error{"key": selfWrapping}
+            })
+
+            return keyErrors["key"]
+        },
+        "the context's cause": func() error {
+            callContext, cancel := context.WithCancelCause(context.Background())
+            cancel(selfWrapping)
+
+            abandoned := abandonedErr(callContext)
+            if false == exception.ChainIs(abandoned, context.Canceled) {
+                return errors.New("the cancellation is missing from the answer")
+            }
+
+            if false == exception.ChainIs(abandoned, selfWrapping) {
+                return errors.New("the cause is missing from the answer")
+            }
+
+            return selfWrapping
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            answered := make(chan error, 1)
+            go func() { answered <- call() }()
+
+            select {
+            case callErr := <-answered:
+                if selfWrapping != callErr {
+                    t.Fatalf("expected the error itself, got %v", callErr)
+                }
+            case <-time.After(time.Second):
+                t.Fatal("expected an answer on an error chain that reaches itself")
+            }
+        })
     }
 }

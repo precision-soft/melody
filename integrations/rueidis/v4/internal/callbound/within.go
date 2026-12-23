@@ -2,8 +2,8 @@ package callbound
 
 import (
     "context"
-    "errors"
     "fmt"
+    "maps"
     "sync/atomic"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -78,29 +78,50 @@ func pastAnotherCallersCancellation[T any](callContext context.Context, call fun
     return func() (T, error) {
         for attempt := 1; ; attempt++ {
             value, callErr := call()
-            if sharedDialAttempts == attempt || false == errors.Is(callErr, context.Canceled) || nil != callContext.Err() {
+            if sharedDialAttempts == attempt || false == exception.ChainIs(callErr, context.Canceled) || nil != callContext.Err() {
                 return value, callErr
             }
         }
     }
 }
 
-/* CanceledAmong answers a cancellation found among the errors of a call over several keys, nil when none is, so the call can answer it as its own error. */
-func CanceledAmong(keyErrors map[string]error) error {
-    for _, keyErr := range keyErrors {
-        if true == errors.Is(keyErr, context.Canceled) {
-            return keyErr
+/* WithinKeys is Within for a call over several keys, which answers one error per failed key; only the keys another caller's cancellation failed are run again, since the others may have been written. The error is the context's end alone. */
+func WithinKeys(callContext context.Context, keys []string, call func(keys []string) map[string]error) (map[string]error, error) {
+    return Within(callContext, func() (map[string]error, error) {
+        keyErrors := call(keys)
+        for attempt := 1; sharedDialAttempts > attempt && nil == callContext.Err(); attempt++ {
+            canceledKeys := keysCanceled(keys, keyErrors)
+            if 0 == len(canceledKeys) {
+                break
+            }
+
+            for _, key := range canceledKeys {
+                delete(keyErrors, key)
+            }
+
+            maps.Copy(keyErrors, call(canceledKeys))
+        }
+
+        return keyErrors, nil
+    })
+}
+
+func keysCanceled(keys []string, keyErrors map[string]error) []string {
+    canceledKeys := make([]string, 0)
+    for _, key := range keys {
+        if true == exception.ChainIs(keyErrors[key], context.Canceled) {
+            canceledKeys = append(canceledKeys, key)
         }
     }
 
-    return nil
+    return canceledKeys
 }
 
 /* abandonedErr answers the context's cause, joined with the context's error when the cause does not unwrap to it, so errors.Is matches both the cause and context.Canceled or context.DeadlineExceeded */
 func abandonedErr(callContext context.Context) error {
     contextErr := callContext.Err()
     cause := context.Cause(callContext)
-    if nil == cause || true == errors.Is(cause, contextErr) {
+    if nil == cause || true == exception.ChainIs(cause, contextErr) {
         if nil == cause {
             return contextErr
         }

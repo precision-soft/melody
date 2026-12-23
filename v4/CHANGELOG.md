@@ -63,6 +63,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `UPGRADE.md`: the sections on the inbound trace context and on the login door's limiter write the trusted proxy list `TrustedProxies`, as the fourth major names the field, where they wrote the third major's `TrustedProxyList`; the trace context's remedy names `MELODY_HTTP_TRUSTED_PROXIES` for a deployment's list.
 - `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
 - `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
+- `UPGRADE.md`: the outbox sections run the `sent_at` backfill again once the last relay of the third major has stopped, since a row it sent in between was never pruned; the upgrade order says what replicas of both majors running at once do not share, the session file and the opaque tokens.
+- `UPGRADE.md`: the opening says how to find the sections of one package by their headings, and that a field left out asks for the default where `bound.Of(0)` is the value zero.
+- `UPGRADE.md`: the section on the S3 client dialing TLS quotes the error a plaintext endpoint gives, and the section on the audit transaction says that a SQL mock meets its table's name unquoted.
+
+#### cache
+
+- `UPGRADE.md`: the section on typed cache reads shows a serializer over a format that records the value's type, gob, which assigns what it decoded to the target and writes a typed nil as the nil interface.
 
 #### translation
 
@@ -80,6 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `UPGRADE.md`: the sections written for the third major's `JwtConfig` name `JwtTokenValidatorConfig` wherever an application writes the fourth major's code or reads its refusals, the rename table and the compile errors of the third major's code keeping the old name.
 - `UPGRADE.md`: the HMAC secret provider section says that a token source built in `RegisterSecurity`, which holds no runtime, reads the signer's service in `Resolve` through `runtime.MustFromRuntime` instead of building or holding the signer.
 - `SECURITY.md` and `UPGRADE.md`: the fallback rule of an access control is written as `PUBLIC_ACCESS` only on a segment prefix rule on `/` or a last `^/` regex rule, since a raw prefix rule, the empty one included, refuses `PUBLIC_ACCESS`, where both named the empty raw prefix as a public catch-all.
+- `UPGRADE.md`: the section on revocation by generation says that a token is minted where the server's store is shared, since a command over an in-memory store of its own stamps counters the server refuses.
 
 #### http
 
