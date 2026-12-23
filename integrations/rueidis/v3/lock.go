@@ -8,6 +8,7 @@ import (
     "sync"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     lockcontract "github.com/precision-soft/melody/v3/lock/contract"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
@@ -130,12 +131,14 @@ func (instance *redisLock) Acquire(runtimeInstance runtimecontract.Runtime) (boo
 
     dispatchContextErr := callContext.Err()
 
-    result := lockAcquireScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.name},
-        []string{acquisitionToken, incumbentToken, milliseconds},
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return lockAcquireScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.name},
+            []string{acquisitionToken, incumbentToken, milliseconds},
+        )
+    })
 
     acquired, resultErr := result.AsInt64()
     if nil != resultErr {
@@ -181,7 +184,9 @@ func (instance *redisLock) releaseAmbiguousAcquire(acquisitionToken string) {
         releaseContext, cancel := context.WithTimeout(context.Background(), instance.callTimeout)
         defer cancel()
 
-        _ = lockReleaseScript.Exec(releaseContext, instance.client, []string{instance.name}, []string{acquisitionToken}).Error()
+        _ = shareddial.Result(releaseContext, func() rueidis.RedisResult {
+            return lockReleaseScript.Exec(releaseContext, instance.client, []string{instance.name}, []string{acquisitionToken})
+        }).Error()
     }()
 }
 
@@ -198,7 +203,9 @@ func (instance *redisLock) Release(runtimeInstance runtimecontract.Runtime) erro
     callContext, cancel := instance.callContext(runtimeInstance)
     defer cancel()
 
-    result := lockReleaseScript.Exec(callContext, instance.client, []string{instance.name}, []string{heldToken})
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return lockReleaseScript.Exec(callContext, instance.client, []string{instance.name}, []string{heldToken})
+    })
     if resultErr := result.Error(); nil != resultErr {
         return exception.NewError("redis lock release failed", map[string]any{"name": instance.name}, resultErr)
     }
@@ -227,7 +234,9 @@ func (instance *redisLock) Refresh(runtimeInstance runtimecontract.Runtime, ttl 
     callContext, cancel := instance.callContext(runtimeInstance)
     defer cancel()
 
-    result := lockRefreshScript.Exec(callContext, instance.client, []string{instance.name}, []string{heldToken, milliseconds})
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return lockRefreshScript.Exec(callContext, instance.client, []string{instance.name}, []string{heldToken, milliseconds})
+    })
 
     refreshed, resultErr := result.AsInt64()
     if nil != resultErr {

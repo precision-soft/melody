@@ -446,3 +446,16 @@ func TestMarkSecretParameters_SkipsANilProviderAndAnEmptyParameterName(t *testin
 
     MarkSecretParameters(resolver, nil, NewProvider(testAddressParameterName, testUserParameterName, ""))
 }
+
+func TestProvider_APingIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    plain, _ := refusedDialsClient(t)
+    client := &canceledOnceClient{Client: plain}
+
+    if pingErr := NewProvider("", "", "").Ping(client); nil != pingErr {
+        t.Fatalf("live ping failed: %v", pingErr)
+    }
+
+    if 2 != client.calls {
+        t.Fatalf("expected the ping to be run twice, got %d", client.calls)
+    }
+}

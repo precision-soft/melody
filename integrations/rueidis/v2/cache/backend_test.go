@@ -1084,3 +1084,71 @@ func TestBackend_CounterRefusalsAreMatchedInsideTheServersOwnWrapping(t *testing
         t.Fatalf("message = %q, want the payload refusal", refusal.Error())
     }
 }
+
+func TestBackend_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+    plain, _ := refusedDialsClient(t)
+    backendOver := func(client rueidis.Client) *Backend {
+        backend, backendErr := NewBackend(client, context.Background(), prefix, 0, 0)
+        if nil != backendErr {
+            t.Fatalf("could not build the backend: %v", backendErr)
+        }
+
+        return backend
+    }
+
+    t.Cleanup(func() { _ = backendOver(plain).Clear() })
+
+    for name, write := range map[string]func(backend *Backend, key string) error{
+        "set": func(backend *Backend, key string) error {
+            return backend.SetCtx(context.Background(), key, []byte("value"), time.Minute)
+        },
+        "set multiple": func(backend *Backend, key string) error {
+            return backend.SetMultipleCtx(context.Background(), map[string][]byte{key: []byte("value"), key + "b": []byte("value")}, time.Minute)
+        },
+        "delete": func(backend *Backend, key string) error {
+            return backend.DeleteCtx(context.Background(), key)
+        },
+        "delete multiple": func(backend *Backend, key string) error {
+            return backend.DeleteMultipleCtx(context.Background(), []string{key, key + "b"})
+        },
+        "increment": func(backend *Backend, key string) error {
+            value, incrementErr := backend.IncrementCtx(context.Background(), "counter"+key, 1)
+            if nil == incrementErr && 1 != value {
+                return fmt.Errorf("incremented %d times", value)
+            }
+
+            return incrementErr
+        },
+        "decrement": func(backend *Backend, key string) error {
+            value, decrementErr := backend.DecrementCtx(context.Background(), "down"+key, 1)
+            if nil == decrementErr && -1 != value {
+                return fmt.Errorf("decremented %d times", -value)
+            }
+
+            return decrementErr
+        },
+        "clear batch": func(backend *Backend, key string) error {
+            if setErr := backendOver(plain).SetCtx(context.Background(), "clear"+key+":one", []byte("value"), time.Minute); nil != setErr {
+                return setErr
+            }
+
+            if clearErr := backend.deleteKeysInBatches(context.Background(), []string{prefix + "clear" + key + ":one"}); nil != clearErr {
+                return clearErr
+            }
+
+            exists, hasErr := backendOver(plain).HasCtx(context.Background(), "clear"+key+":one")
+            if nil == hasErr && true == exists {
+                return errors.New("the key outlived the clear")
+            }
+
+            return hasErr
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            writesOverRefusedDials(t, func(client rueidis.Client, index int) error {
+                return write(backendOver(client), fmt.Sprintf("%d", index))
+            })
+        })
+    }
+}

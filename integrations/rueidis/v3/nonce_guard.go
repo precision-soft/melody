@@ -5,6 +5,7 @@ import (
     "strconv"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
     securitycontract "github.com/precision-soft/melody/v3/security/contract"
@@ -104,12 +105,14 @@ func (instance *NonceGuard) Remember(
 
     milliseconds := strconv.FormatInt(floorPositiveMilliseconds(ttl), 10)
 
-    result := nonceRememberScript.Exec(
-        callContext,
-        instance.client,
-        []string{instance.key(nonce)},
-        []string{milliseconds},
-    )
+    result := shareddial.Result(callContext, func() rueidis.RedisResult {
+        return nonceRememberScript.Exec(
+            callContext,
+            instance.client,
+            []string{instance.key(nonce)},
+            []string{milliseconds},
+        )
+    })
 
     seen, resultErr := result.AsInt64()
     if nil != resultErr {

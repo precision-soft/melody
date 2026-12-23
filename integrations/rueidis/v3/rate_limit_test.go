@@ -3,6 +3,7 @@ package rueidis
 import (
     "context"
     "errors"
+    "fmt"
     "os"
     "strings"
     "testing"
@@ -469,4 +470,36 @@ func (instance *rateLimiterCyclicError) Error() string {
 
 func (instance *rateLimiterCyclicError) Unwrap() error {
     return instance.next
+}
+
+func TestRateLimiter_AnAttemptIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+
+    writesOverRefusedDials(t, func(client rueidis.Client, index int) error {
+        _, allowErr := NewRateLimiter(client, 100, time.Minute, WithRateLimiterKeyPrefix(prefix)).AllowWithRuntime(rateLimiterTestRuntime(), fmt.Sprintf("%d", index))
+
+        return allowErr
+    })
+}
+
+func TestRateLimiter_AResetIsNotLostToTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+    plain, _ := refusedDialsClient(t)
+
+    writesOverRefusedDials(t, func(client rueidis.Client, index int) error {
+        key := fmt.Sprintf("%d", index)
+        spent := NewRateLimiter(plain, 1, time.Minute, WithRateLimiterKeyPrefix(prefix))
+        if _, allowErr := spent.AllowWithRuntime(rateLimiterTestRuntime(), key); nil != allowErr {
+            return allowErr
+        }
+
+        NewRateLimiter(client, 1, time.Minute, WithRateLimiterKeyPrefix(prefix)).Reset(key)
+
+        allowed, allowErr := spent.AllowWithRuntime(rateLimiterTestRuntime(), key)
+        if nil == allowErr && false == allowed {
+            return errors.New("the budget outlived the reset")
+        }
+
+        return allowErr
+    })
 }

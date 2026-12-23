@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
+
+### Fixed
+
+- cache, rate limit, lock, nonce guard, token store, server-sent event backplane: a redis write that shares a new connection with other callers no longer fails with `context canceled` when the caller whose context the connection was dialled under is cancelled; it is run again on a new connection, at most three more times, while its own context stands, and a write over several keys runs again only the keys that failed so.
+- provider: `Ping` no longer answers `context canceled` for another caller's cancelled dial while the store is up; it is run again the same way.
+
 ## [v3.6.2] - 2026-11-29 - Device Identifier UTF-8 Refusal
 
 ### Fixed
@@ -170,7 +177,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v3/connection_params.go` — `ConnectionConfig` renamed to `ConnectionParams` with value semantics
 - Dependencies pinned to `github.com/precision-soft/melody/v3 v3.0.0`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.2...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.3...HEAD
+
+[v3.6.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.2...integrations/rueidis/v3.6.3
 
 [v3.6.2]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.1...integrations/rueidis/v3.6.2
 
