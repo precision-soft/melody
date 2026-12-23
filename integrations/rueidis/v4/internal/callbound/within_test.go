@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "net"
     "reflect"
     "testing"
     "time"
@@ -290,12 +291,15 @@ func TestWithin_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
     }{
         "the caller's own cancellation": {callContext: cancelledContext, callErr: context.Canceled},
         "a refusal of the store":        {callContext: context.Background(), callErr: errors.New("store refused")},
-        "a deadline":                    {callContext: context.Background(), callErr: context.DeadlineExceeded},
+        "a deadline outside a dial":     {callContext: context.Background(), callErr: context.DeadlineExceeded},
+        "a deadline on a read":          {callContext: context.Background(), callErr: &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded}},
+        "a dial the store refused":      {callContext: context.Background(), callErr: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}},
+        "the caller's own dial":         {callContext: cancelledContext, callErr: expiredDialErr(t)},
     } {
         t.Run(name, func(t *testing.T) {
             calls := 0
 
-            _, callErr := pastAnotherCallersCancellation(scenario.callContext, func() (int, error) {
+            _, callErr := pastAnotherCallersDial(scenario.callContext, func() (int, error) {
                 calls++
 
                 return 0, scenario.callErr
@@ -304,6 +308,55 @@ func TestWithin_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
                 t.Fatalf("expected the first call's error, got %v after %d calls", callErr, calls)
             }
         })
+    }
+}
+
+/* expiredDialErr is the error the network answers for a dial whose context's deadline passed. */
+func expiredDialErr(t *testing.T) error {
+    t.Helper()
+
+    expiredContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+    defer cancel()
+
+    _, dialErr := (&net.Dialer{}).DialContext(expiredContext, "tcp", "127.0.0.1:1")
+    if nil == dialErr {
+        t.Fatalf("expected the dial to fail")
+    }
+
+    return dialErr
+}
+
+func TestWithin_AnotherCallersExpiredDialIsRunAgain(t *testing.T) {
+    dialErr := expiredDialErr(t)
+    calls := 0
+
+    value, withinErr := Within(context.Background(), func() (int, error) {
+        calls++
+        if 2 > calls {
+            return 0, fmt.Errorf("set: %w", dialErr)
+        }
+
+        return 7, nil
+    })
+    if 7 != value || nil != withinErr || 2 != calls {
+        t.Fatalf("expected the second call's answer, got %d, %v after %d calls", value, withinErr, calls)
+    }
+
+    runs := make([][]string, 0)
+    keyErrors, keysErr := WithinKeys(context.Background(), []string{"sent", "undialed"}, func(keys []string) map[string]error {
+        runs = append(runs, keys)
+        if 1 < len(runs) {
+            return map[string]error{}
+        }
+
+        return map[string]error{"sent": context.DeadlineExceeded, "undialed": dialErr}
+    })
+    if expected := [][]string{{"sent", "undialed"}, {"undialed"}}; false == reflect.DeepEqual(expected, runs) {
+        t.Fatalf("expected the runs %v, got %v", expected, runs)
+    }
+
+    if nil != keysErr || context.DeadlineExceeded != keyErrors["sent"] || nil != keyErrors["undialed"] {
+        t.Fatalf("expected the sent key's deadline alone, got %v, %v", keyErrors, keysErr)
     }
 }
 

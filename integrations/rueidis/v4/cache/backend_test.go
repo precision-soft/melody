@@ -2,6 +2,7 @@ package cache
 
 import (
     "context"
+    "crypto/tls"
     "errors"
     "fmt"
     "math"
@@ -1528,6 +1529,92 @@ func TestBackend_ARoundTripCutByTheCallTimeoutNamesTheField(t *testing.T) {
             }
         case <-time.After(10 * time.Second):
             t.Fatalf("%s: expected a wedged round trip cut at the call timeout", name)
+        }
+    }
+}
+
+/* the client dials a pipeline connection under the first caller's context, so a dial held past that caller's deadline fails every write waiting for it */
+func TestBackend_AWriteIsNotFailedByTheExpiredDialOfAnother(t *testing.T) {
+    address := os.Getenv("REDIS_ADDRESS")
+    if "" == address {
+        t.Skip("REDIS_ADDRESS not set; skipping the live redis suite")
+    }
+
+    var holding atomic.Bool
+    var held atomic.Int32
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{
+        InitAddress:       []string{address},
+        DisableCache:      true,
+        PipelineMultiplex: 2,
+        DialCtxFn: func(ctx context.Context, addr string, dialer *net.Dialer, _ *tls.Config) (net.Conn, error) {
+            if true == holding.Load() {
+                held.Add(1)
+                <-ctx.Done()
+            }
+
+            return dialer.DialContext(ctx, "tcp", addr)
+        },
+    })
+    if nil != clientErr {
+        t.Fatalf("could not reach redis at %s: %v", address, clientErr)
+    }
+    t.Cleanup(client.Close)
+
+    prefix := "melody:test:" + t.Name() + ":"
+    backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
+    if nil != backendErr {
+        t.Fatalf("NewBackend: %v", backendErr)
+    }
+    t.Cleanup(func() { _ = backend.Clear(testRuntime()) })
+
+    holding.Store(true)
+
+    expiring, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+    defer cancel()
+
+    var waitGroup sync.WaitGroup
+    for caller := 0; caller < 24; caller++ {
+        waitGroup.Add(1)
+        go func() {
+            defer waitGroup.Done()
+
+            _ = client.Do(expiring, client.B().Set().Key(prefix+"first"+strconv.Itoa(caller)).Value("1").Build()).Error()
+        }()
+    }
+
+    for deadline := time.Now().Add(5 * time.Second); 0 == held.Load() && time.Now().Before(deadline); {
+        time.Sleep(time.Millisecond)
+    }
+    time.Sleep(50 * time.Millisecond)
+    holding.Store(false)
+
+    if 0 == held.Load() || nil != expiring.Err() {
+        t.Fatalf("expected a dial held before the deadline, got %d held, %v", held.Load(), expiring.Err())
+    }
+
+    failures := make(chan error, 41)
+    for writer := 0; writer < 40; writer++ {
+        waitGroup.Add(1)
+        go func() {
+            defer waitGroup.Done()
+
+            failures <- backend.Set(testRuntime(), "key"+strconv.Itoa(writer), []byte("x"), bound.Of(time.Minute), cachecontract.SetOptions{})
+        }()
+    }
+
+    items := make(map[string][]byte, 40)
+    for key := 0; key < 40; key++ {
+        items["many"+strconv.Itoa(key)] = []byte("x")
+    }
+    failures <- backend.SetMultiple(testRuntime(), items, bound.Of(time.Minute), cachecontract.SetOptions{})
+
+    waitGroup.Wait()
+    close(failures)
+
+    for setErr := range failures {
+        if nil != setErr {
+            t.Errorf("expected the write to outlive another caller's dial, got %v", setErr)
         }
     }
 }
