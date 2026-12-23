@@ -6,6 +6,7 @@ import (
     "reflect"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v2/internal/shareddial"
     "github.com/precision-soft/melody/v2/config"
     configcontract "github.com/precision-soft/melody/v2/config/contract"
     "github.com/precision-soft/melody/v2/container"
@@ -242,7 +243,9 @@ func (instance *Provider) Ping(client rueidis.Client) error {
     ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
     defer cancel()
 
-    return client.Do(ctx, client.B().Ping().Build()).Error()
+    return shareddial.Result(ctx, func() rueidis.RedisResult {
+        return client.Do(ctx, client.B().Ping().Build())
+    }).Error()
 }
 
 /* isNilInterface answers whether the interface value is nil or holds a nil pointer, map, slice, channel or function, since a typed nil passes a plain nil comparison and panics on first use; it duplicates the framework's internal helper, which a separate module cannot import. */

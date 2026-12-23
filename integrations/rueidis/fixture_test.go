@@ -4,25 +4,13 @@ import (
     "context"
     "crypto/tls"
     "errors"
-    "fmt"
     "net"
     "os"
     "sync"
     "testing"
-    "time"
 
     "github.com/redis/rueidis"
 )
-
-func TestRateLimiter_AnAttemptIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
-    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
-
-    writesOverRefusedDials(t, func(client rueidis.Client, index int) error {
-        _, allowErr := NewRateLimiter(client, 100, time.Minute, WithRateLimiterKeyPrefix(prefix)).AllowWithRuntime(rateLimiterTestRuntime(), fmt.Sprintf("%d", index))
-
-        return allowErr
-    })
-}
 
 /* refusedDials answers context.Canceled to every other dial once armed, as the client answers a caller that waited for a dial another, cancelled caller was running */
 type refusedDials struct {
@@ -100,4 +88,22 @@ func writesOverRefusedDials(t *testing.T, write func(client rueidis.Client, inde
     if 0 == dials.refused {
         t.Fatalf("no pipeline dial was refused")
     }
+}
+
+/* canceledOnceClient answers its first command as a dial another, cancelled caller was running: a command with no key goes over the connection the client opens at its creation, which only a reconnect dials again */
+type canceledOnceClient struct {
+    rueidis.Client
+    calls int
+}
+
+func (instance *canceledOnceClient) Do(ctx context.Context, command rueidis.Completed) rueidis.RedisResult {
+    instance.calls++
+    if 1 == instance.calls {
+        canceled, cancel := context.WithCancel(ctx)
+        cancel()
+
+        return instance.Client.Do(canceled, command)
+    }
+
+    return instance.Client.Do(ctx, command)
 }

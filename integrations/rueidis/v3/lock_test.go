@@ -2,6 +2,8 @@ package rueidis
 
 import (
     "context"
+    "errors"
+    "fmt"
     "os"
     "strconv"
     "sync"
@@ -13,6 +15,7 @@ import (
     lockcontract "github.com/precision-soft/melody/v3/lock/contract"
     "github.com/precision-soft/melody/v3/runtime"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
+    redisclient "github.com/redis/rueidis"
 )
 
 func newLockRuntime() runtimecontract.Runtime {
@@ -781,4 +784,66 @@ func TestRedisLock_AFailedDetachedGiveBackLocksTheSameHandleOutUntilTheTtlExpire
     }
 
     requireStoredToken(t, name, lock.(*redisLock).heldToken())
+}
+
+func TestRedisLock_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    prefix := fmt.Sprintf("melody:test:%s:%d:", t.Name(), time.Now().UnixNano())
+    plain, _ := refusedDialsClient(t)
+
+    heldOver := func(client redisclient.Client, name string) (*redisLock, error) {
+        lock := NewLocker(plain).CreateLock(prefix+name, time.Minute).(*redisLock)
+        if acquired, acquireErr := lock.Acquire(newLockRuntime()); nil != acquireErr || false == acquired {
+            return nil, fmt.Errorf("acquire: %v %w", acquired, acquireErr)
+        }
+
+        lock.client = client
+
+        return lock, nil
+    }
+
+    for name, write := range map[string]func(client redisclient.Client, key string) error{
+        "acquire": func(client redisclient.Client, key string) error {
+            acquired, acquireErr := NewLocker(client).CreateLock(prefix+"acquire"+key, time.Minute).Acquire(newLockRuntime())
+            if nil == acquireErr && false == acquired {
+                return errors.New("the lock was not acquired")
+            }
+
+            return acquireErr
+        },
+        "refresh and release": func(client redisclient.Client, key string) error {
+            lock, heldErr := heldOver(client, "release"+key)
+            if nil != heldErr {
+                return heldErr
+            }
+
+            if refreshErr := lock.Refresh(newLockRuntime(), time.Minute); nil != refreshErr {
+                return refreshErr
+            }
+
+            return lock.Release(newLockRuntime())
+        },
+        "give back of an ambiguous acquire": func(client redisclient.Client, key string) error {
+            lock, heldErr := heldOver(client, "ambiguous"+key)
+            if nil != heldErr {
+                return heldErr
+            }
+
+            lock.releaseAmbiguousAcquire(lock.held)
+
+            for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+                standing, existsErr := plain.Do(context.Background(), plain.B().Exists().Key(lock.name).Build()).AsInt64()
+                if nil != existsErr || 0 == standing {
+                    return existsErr
+                }
+            }
+
+            return errors.New("the lease outlived its give back")
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            writesOverRefusedDials(t, func(client redisclient.Client, index int) error {
+                return write(client, fmt.Sprintf("%d", index))
+            })
+        })
+    }
 }

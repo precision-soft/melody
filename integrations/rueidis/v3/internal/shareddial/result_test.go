@@ -1,12 +1,20 @@
 package shareddial
 
 import (
+    "bufio"
     "context"
+    "crypto/tls"
     "errors"
     "fmt"
+    "net"
     "reflect"
+    "strconv"
+    "strings"
+    "sync/atomic"
     "testing"
     "time"
+
+    "github.com/redis/rueidis"
 )
 
 func keyErrorsOf(callErr error) map[string]error {
@@ -112,5 +120,170 @@ func TestKeyErrors_OnlyTheCancelledKeysAreRunAgain(t *testing.T) {
 
     if refusal != keyErrors["refused"] || nil != keyErrors["written"] || nil != keyErrors["cancelled"] {
         t.Fatalf("expected the refusal alone, got %v", keyErrors)
+    }
+}
+
+/* pipedStoreClient is a client over in-memory connections to a store that answers OK to every command, and an error to one on the key "refused"; dial runs before each connection is opened */
+func pipedStoreClient(t *testing.T, dial func(ctx context.Context) error) rueidis.Client {
+    t.Helper()
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{
+        InitAddress:       []string{"127.0.0.1:1"},
+        ForceSingleClient: true,
+        DisableCache:      true,
+        ClientSetInfo:     rueidis.DisableClientSetInfo,
+        PipelineMultiplex: 2,
+        DialCtxFn: func(ctx context.Context, _ string, _ *net.Dialer, _ *tls.Config) (net.Conn, error) {
+            if dialErr := dial(ctx); nil != dialErr {
+                return nil, dialErr
+            }
+
+            clientSide, storeSide := net.Pipe()
+            go answerCommands(storeSide)
+
+            return clientSide, nil
+        },
+    })
+    if nil != clientErr {
+        t.Fatalf("could not build the client: %v", clientErr)
+    }
+
+    t.Cleanup(client.Close)
+
+    return client
+}
+
+func answerCommands(connection net.Conn) {
+    defer func() { _ = connection.Close() }()
+
+    lines := bufio.NewScanner(connection)
+    for true == lines.Scan() {
+        count, _ := strconv.Atoi(strings.TrimPrefix(lines.Text(), "*"))
+        parts := make([]string, 0, count)
+        for len(parts) < count && true == lines.Scan() && true == lines.Scan() {
+            parts = append(parts, lines.Text())
+        }
+
+        reply := "+OK\r\n"
+        if 0 < len(parts) && "HELLO" == parts[0] {
+            reply = "-ERR unknown command 'HELLO'\r\n"
+        }
+
+        if 1 < len(parts) && "refused" == parts[1] {
+            reply = "-ERR refused\r\n"
+        }
+
+        if _, writeErr := connection.Write([]byte(reply)); nil != writeErr {
+            return
+        }
+    }
+}
+
+func TestResult_AWriteOutlivesTheCancelledDialItWaitedFor(t *testing.T) {
+    const waiters = 64
+
+    var hold atomic.Bool
+    dialing := make(chan struct{}, 1)
+    client := pipedStoreClient(t, func(ctx context.Context) error {
+        if false == hold.CompareAndSwap(true, false) {
+            return nil
+        }
+
+        dialing <- struct{}{}
+        <-ctx.Done()
+        _, dialErr := (&net.Dialer{}).DialContext(ctx, "tcp", "127.0.0.1:1")
+
+        return dialErr
+    })
+
+    set := func(ctx context.Context) rueidis.RedisResult {
+        return client.Do(ctx, client.B().Set().Key("key").Value("value").Build())
+    }
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    hold.Store(true)
+    cancelled := make(chan error, 1)
+    for held := false; false == held; {
+        go func() { cancelled <- set(cancelledContext).Error() }()
+
+        select {
+        case <-dialing:
+            held = true
+        case setErr := <-cancelled:
+            if nil != setErr {
+                t.Fatalf("a write over an open connection failed: %v", setErr)
+            }
+        }
+    }
+
+    var runs atomic.Int64
+    outcomes := make(chan error, waiters)
+    for index := 0; index < waiters; index++ {
+        go func() {
+            outcomes <- Result(context.Background(), func() rueidis.RedisResult {
+                runs.Add(1)
+
+                return set(context.Background())
+            }).Error()
+        }()
+    }
+
+    for deadline := time.Now().Add(5 * time.Second); waiters > runs.Load() && time.Now().Before(deadline); {
+        time.Sleep(time.Millisecond)
+    }
+    time.Sleep(50 * time.Millisecond)
+    cancel()
+
+    for index := 0; index < waiters; index++ {
+        if waiterErr := <-outcomes; nil != waiterErr {
+            t.Fatalf("a caller that never cancelled failed: %v", waiterErr)
+        }
+    }
+
+    if cancelledErr := <-cancelled; nil == cancelledErr {
+        t.Fatal("expected the cancelled caller to fail")
+    }
+
+    if waiters >= runs.Load() {
+        t.Fatal("no caller waited for the cancelled dial")
+    }
+}
+
+func TestResult_OnlyAnotherCallersCancellationIsRunAgainABoundedNumberOfTimes(t *testing.T) {
+    client := pipedStoreClient(t, func(_ context.Context) error { return nil })
+
+    cancelledContext, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    expiredContext, cancelExpired := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+    defer cancelExpired()
+
+    for name, scenario := range map[string]struct {
+        callContext    context.Context
+        commandContext context.Context
+        key            string
+        expectedCalls  int
+        expectedFailed bool
+    }{
+        "another caller's cancellation": {callContext: context.Background(), commandContext: cancelledContext, key: "key", expectedCalls: attempts, expectedFailed: true},
+        "the caller's own cancellation": {callContext: cancelledContext, commandContext: cancelledContext, key: "key", expectedCalls: 1, expectedFailed: true},
+        "a deadline":                    {callContext: context.Background(), commandContext: expiredContext, key: "key", expectedCalls: 1, expectedFailed: true},
+        "a refusal of the store":        {callContext: context.Background(), commandContext: context.Background(), key: "refused", expectedCalls: 1, expectedFailed: true},
+        "a success":                     {callContext: context.Background(), commandContext: context.Background(), key: "key", expectedCalls: 1},
+    } {
+        t.Run(name, func(t *testing.T) {
+            calls := 0
+
+            result := Result(scenario.callContext, func() rueidis.RedisResult {
+                calls++
+
+                return client.Do(scenario.commandContext, client.B().Set().Key(scenario.key).Value("value").Build())
+            })
+            if scenario.expectedCalls != calls || scenario.expectedFailed != (nil != result.Error()) {
+                t.Fatalf("expected %d calls and failed %v, got %d and %v", scenario.expectedCalls, scenario.expectedFailed, calls, result.Error())
+            }
+        })
     }
 }

@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- cache, rate limit: a redis write that shares a new connection with other callers no longer fails with `context canceled` when the caller whose context the connection was dialled under is cancelled; it is run again on a new connection, up to four times, while its own context stands, and a write over several keys runs again only the keys that failed so.
+- cache, rate limit: a redis write that shares a new connection with other callers no longer fails with `context canceled` when the caller whose context the connection was dialled under is cancelled; it is run again on a new connection, at most three more times, while its own context stands, and a write over several keys runs again only the keys that failed so.
+- provider: `Ping` no longer answers `context canceled` for another caller's cancelled dial while the store is up; it is run again the same way.
 
 ## [v2.2.2] - 2026-11-06 - Bounded Error Chain Search
 

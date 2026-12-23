@@ -2,6 +2,8 @@ package rueidis
 
 import (
     "context"
+    "errors"
+    "fmt"
     "math"
     "testing"
     "time"
@@ -159,5 +161,25 @@ func TestShouldResetBackplaneBackoff(t *testing.T) {
 
     if false == instance.shouldResetBackplaneBackoff(5*time.Second) {
         t.Fatalf("a healthy long-lived subscription must reset backoff for a fast reconnect")
+    }
+}
+
+func TestServerSentEventBackplane_APublishIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    plain, _ := refusedDialsClient(t)
+    client := &canceledOnceClient{Client: plain}
+
+    backplane := NewServerSentEventBackplane(
+        client,
+        melodyhttp.NewServerSentEventHub(),
+        WithServerSentEventBackplaneChannel(fmt.Sprintf("melody:test:%s:%d", t.Name(), time.Now().UnixNano())),
+    )
+    defer func() { _ = backplane.Close() }()
+
+    if publishErr := backplane.Publish("topic", melodyhttp.ServerSentEvent{Data: "event"}); nil != publishErr {
+        t.Fatalf("live publish failed: %v: %v", publishErr, errors.Unwrap(publishErr))
+    }
+
+    if 2 != client.calls {
+        t.Fatalf("expected the publish to be run twice, got %d", client.calls)
     }
 }
