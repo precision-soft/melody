@@ -2192,7 +2192,7 @@ naming the field.
 
 **Symptom.** The boot ends with `a route's request type declares a validate tag no value can pass`, naming each route and its type, every field, tag and rule under the cause. A client or a test that matched the code `isBlank` or the message `value must be a string` of such a field reads `ruleTypeMismatch` and `the rule cannot pass for the field's type`.
 
-**Remedy.** Fix the tag; register a custom constraint where the validator is built (its provider), not after boot; put `validate:"-"` on a field that must carry none; check that a `*time.Time` is present in the handler, or by a constraint of the application's own. There is no switch: the route could never have served that body. A type bound without a declaration is still found by its first request, at the same status in every environment.
+**Remedy.** Fix the tag; register a custom constraint where the validator is built (its provider), not after boot; put `validate:"-"` on a field that must carry none; check that a `*time.Time` is present in the handler, or by a constraint of the application's own. There is no switch: such a field accepted null at most, or an empty string under a pattern that does not compile. A type bound without a declaration is still found by its first request, at the same status in every environment.
 
 ### Http: a route definition answers its request type
 
@@ -4871,7 +4871,7 @@ Two spellings inside an entry are bounded too. A map key past 128 bytes is spell
 
 **What changed.** `LessThan` and `GreaterThan` (the `lessThan` and `greaterThan` rules) answer a non-nil value whose kind, behind its pointers, is not numeric — a string, a slice, a struct — with the code `notNumeric` (`ConstraintLessThanErrorNotNumeric`, `ConstraintGreaterThanErrorNotNumeric`), where they answered it with the bound's own code, `greaterThanMax` or `smallerThan`. A nil value still passes, and a nil pointer and a NaN keep the bound's code.
 
-**Symptom.** A validation answer for a non-numeric value under a bound carries `notNumeric` where it carried `greaterThanMax` or `smallerThan`; a numeric value past the bound keeps its code.
+**Symptom.** A validation answer for a non-numeric value under a bound carries `notNumeric` where it carried `greaterThanMax` or `smallerThan`; a numeric value past the bound keeps its code. In this major only an interface-typed field answers `notNumeric`: a field whose own type is not a number answers `ruleTypeMismatch`, and a declared request type refuses the boot, see [the section on a wrong validate tag](#validation-a-declared-request-type-with-a-wrong-validate-tag-refuses-the-boot).
 
 **Remedy.** A client, a translation catalogue or a test keyed on the code maps `notNumeric` for these rules, the code the `numeric` rule already answers. `greaterThanMax` and `smallerThan` still cover a numeric value past the bound, a nil pointer and a NaN.
 
@@ -7304,7 +7304,7 @@ v3 is a separate import path, so an application moves onto it by rewriting its i
 
 ### Compile-level: `validation` does not carry the twelve deprecated constants
 
-**What changed.** [`validation/const.go`](../validation/const.go) declares `ServiceValidator`, `ErrorInvalidRuleSyntax`, `ErrorUnknownRule` and `ErrorNestingDepthExceeded` and nothing else. The twelve deprecated aliases that v1 and v2 still declare are absent. Each one was defined as the constant that replaces it, so every replacement carries the identical string and the rewrite is a rename:
+**What changed.** [`validation/const.go`](../validation/const.go) declares `ServiceValidator`, `ErrorInvalidRuleSyntax`, `ErrorUnknownRule`, `ErrorNestingDepthExceeded` and, in the fourth major, `ErrorRuleTypeMismatch`, and nothing else. The twelve deprecated aliases that v1 and v2 still declare are absent. Each one was defined as the constant that replaces it, so every replacement carries the identical string and the rewrite is a rename:
 
 | Absent in v3           | Replacement                                                                              | Value                |
 |------------------------|------------------------------------------------------------------------------------------|----------------------|

@@ -35,6 +35,11 @@ func ruleTypeFault(constraint validationcontract.Constraint, fieldType reflect.T
         return ""
     }
 
+    /* a pattern that does not compile is the fault to name, whatever the type */
+    if regex, isRegex := constraint.(*Regex); true == isRegex && nil != regex.err {
+        return ""
+    }
+
     kind := valueType.Kind()
 
     switch typedConstraint := constraint.(type) {

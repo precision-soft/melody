@@ -5,6 +5,7 @@ import (
     "fmt"
     "maps"
     "net"
+    "os"
     "sync/atomic"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -86,7 +87,7 @@ func pastAnotherCallersDial[T any](callContext context.Context, call func() (T, 
     }
 }
 
-/* endedByADialsContext answers a cancellation, or a deadline that passed while the connection was dialed; a deadline outside a dial is left alone, since the client answers a command it already sent with the same bare error. The dialer's own timeout reads the same and is run again too. */
+/* endedByADialsContext answers a cancellation, or a deadline that passed while the connection was dialed; a deadline outside a dial is left alone, since the client answers a command it already sent with the same bare error. The dial answers os.ErrDeadlineExceeded when the socket's timer fires before the context's. The dialer's own timeout reads the same and is run again too. */
 func endedByADialsContext(callErr error) bool {
     if true == exception.ChainIs(callErr, context.Canceled) {
         return true
@@ -94,7 +95,11 @@ func endedByADialsContext(callErr error) bool {
 
     var networkErr *net.OpError
 
-    return true == exception.ChainAs(callErr, &networkErr) && "dial" == networkErr.Op && true == exception.ChainIs(networkErr, context.DeadlineExceeded)
+    if false == exception.ChainAs(callErr, &networkErr) || "dial" != networkErr.Op {
+        return false
+    }
+
+    return true == exception.ChainIs(networkErr, context.DeadlineExceeded) || true == exception.ChainIs(networkErr, os.ErrDeadlineExceeded)
 }
 
 /* WithinKeys is Within for a call over several keys, which answers one error per failed key; only the keys another caller's dial failed are run again, since the others may have been written. The error is the context's end alone. */

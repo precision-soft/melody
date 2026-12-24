@@ -546,6 +546,11 @@ func jsonStringOptionKind(field reflect.StructField) (reflect.Kind, bool) {
         fieldType = fieldType.Elem()
     }
 
+    /* encoding/json writes a type with its own codec through it, the option unread, and the schema of such a type follows what is written; the option still binds a decoded body */
+    if true == declaresOwnCodec(fieldType, jsonMarshalerInterfaceType) || true == declaresOwnCodec(fieldType, textMarshalerInterfaceType) {
+        return 0, false
+    }
+
     switch fieldType.Kind() {
     case reflect.Bool,
         reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,

@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Behavioural change**: `Validator.VerifyType`, and with it the boot of an application whose route declares its request type, refuses a rule no value of the field's type can pass, where the type booted and every request that sent the field was answered 400: a string rule (`notBlank`, `email`, `min`, `max`, `regex`, `numeric`, `alpha`, `alphanumeric`) on a field that is not a string, `notEmpty` on a field that is neither a string nor a collection, `greaterThan` and `lessThan` on a field that is not a number or with a bound its integer type cannot pass. An interface-typed field and a constraint of the application's own are not judged.
 - **Behavioural change**: `Validator.Validate` answers such a rule with the code `ruleTypeMismatch` and the message `the rule cannot pass for the field's type`, where it answered the constraint's own code and message, so the 400 is recorded at error and names the declaration; a value that passed still passes.
+- **Behavioural change**: a `regex` whose pattern does not compile answers `invalidPattern` for a value that is not a string too, the code the boot names, where it answered `regexMismatch`.
 
 #### example
 
@@ -55,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - a field whose type writes itself with `MarshalText` over a kind that is not a string advertises no value under a rule that kind cannot pass, `min=1` on a `[16]byte` identifier say, where the document advertised a text the validator refuses.
 - a field of a numeric kind that writes itself with `MarshalText` under `greaterThan` or `lessThan` advertises its text and names the rule in the description, and is listed `required` where the validator refuses its zero value, where the document advertised no value though the validator passes one.
+- a field whose type writes itself with `MarshalJSON` or `MarshalText` keeps the schema of its codec under the json option `,string`, which `encoding/json` ignores when it writes such a type, where a numeric or boolean kind was advertised as the quoted number or boolean.
 
 ### Documentation
 

@@ -3790,6 +3790,45 @@ func TestBuildSchema_ANumericTextCodecAgreesWithTheValidator(t *testing.T) {
     }
 }
 
+type jsonCodecLevel uint8
+
+func (instance jsonCodecLevel) MarshalJSON() ([]byte, error) {
+    return []byte(`{"level":"low"}`), nil
+}
+
+func TestBuildSchema_TheStringOptionLeavesATypeWithItsOwnCodecAlone(t *testing.T) {
+    var quotedCodecs struct {
+        Text     textCodecLevel  `json:"text,string" validate:"greaterThan=0"`
+        Pointer  *textCodecLevel `json:"pointer,string"`
+        Refused  textCodecLevel  `json:"refused,string" validate:"max=5"`
+        Document jsonCodecLevel  `json:"document,string"`
+    }
+
+    level := textCodecLevel(5)
+    quotedCodecs.Pointer = &level
+
+    encoded, encodeErr := json.Marshal(quotedCodecs)
+    if nil != encodeErr || `{"text":"low","pointer":"low","refused":"low","document":{"level":"low"}}` != string(encoded) {
+        t.Fatalf("expected the codecs to write the values, got %s, %v", encoded, encodeErr)
+    }
+
+    properties := schemaFromType(reflect.TypeOf(quotedCodecs), map[string]*Schema{}, map[reflect.Type]string{}).Properties
+
+    for name, advertised := range map[string]bool{"text": true, "pointer": true, "refused": false} {
+        if property := properties[name]; "string" != property.Type || "" != property.Pattern || advertised != schemaAccepts(property, nil, reflect.ValueOf("low")) {
+            t.Errorf("%s: expected the text advertised=%v without a pattern, got %+v", name, advertised, property)
+        }
+    }
+
+    if false == strings.Contains(properties["text"].Description, "`greaterThan`") {
+        t.Errorf("expected the rule named, got %q", properties["text"].Description)
+    }
+
+    if document := properties["document"]; "" != document.Type || "" != document.Pattern {
+        t.Errorf("expected a document of any shape, got %+v", document)
+    }
+}
+
 func TestBuildSchema_ANullableTextCodecUnderAStringRuleKeepsItsNull(t *testing.T) {
     schema := schemaFromType(lockstepStructType(reflect.TypeFor[*textCodecRecord](), "max=5"), map[string]*Schema{}, map[reflect.Type]string{})
     if false == schema.Properties["value"].Nullable || true == lockstepRequired(schema) {

@@ -227,6 +227,16 @@ func TestValidatorVerifyType_RuleAlreadyRefused_KeepsItsOwnFault(t *testing.T) {
     }
 }
 
+func TestValidatorValidate_ABrokenPatternOnANonStringField_IsCodedAsTheBootCodesIt(t *testing.T) {
+    validatorInstance := NewValidator(ValidatorConfig{})
+
+    requireSingleFault(t, validatorInstance.VerifyType(ruleTypeStruct(reflect.TypeFor[int](), "regex=^[a$")), "value", "regex", ConstraintRegexErrorInvalidPattern)
+
+    if answer := ruleTypeAnswer(t, validatorInstance, "regex=^[a$", reflect.ValueOf(5)); nil == answer || ConstraintRegexErrorInvalidPattern != answer.Code() {
+        t.Fatalf("expected the broken pattern blamed, got %#v", answer)
+    }
+}
+
 type ruleTypeLeaf struct {
     At time.Time `json:"at" validate:"notBlank"`
 }

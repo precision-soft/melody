@@ -54,6 +54,10 @@ func (instance *Regex) Validate(validationContext validationcontract.ValidationC
 
     stringValue, isString := resolved.(string)
     if false == isString {
+        if nil != instance.err {
+            return NewValidationError(validationContext.Field, "invalid validation pattern", ConstraintRegexErrorInvalidPattern, nil)
+        }
+
         return NewValidationError(validationContext.Field, "value must be a string", ConstraintRegexErrorMismatch, nil)
     }
 
