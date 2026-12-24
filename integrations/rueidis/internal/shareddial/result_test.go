@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "net"
+    "os"
     "reflect"
     "strconv"
     "strings"
@@ -62,6 +63,7 @@ func TestKeyErrors_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
         "a refusal of the store":        {callContext: context.Background(), callErr: errors.New("wrong type")},
         "a deadline outside a dial":     {callContext: context.Background(), callErr: context.DeadlineExceeded},
         "a deadline on a read":          {callContext: context.Background(), callErr: &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded}},
+        "a socket deadline on a read":   {callContext: context.Background(), callErr: &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}},
         "a dial the store refused":      {callContext: context.Background(), callErr: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}},
         "the caller's own dial":         {callContext: cancelledContext, callErr: expiredDialErr(t)},
     } {
@@ -95,25 +97,36 @@ func expiredDialErr(t *testing.T) error {
     return dialErr
 }
 
+/* socketExpiredDialErr is the error the network answers instead when the socket's timer fires before the context's */
+func socketExpiredDialErr() error {
+    return &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+}
+
 func TestKeyErrors_AnotherCallersExpiredDialIsRunAgain(t *testing.T) {
-    dialErr := expiredDialErr(t)
-    runs := make([][]string, 0)
+    for name, dialErr := range map[string]error{
+        "noticed by the context": expiredDialErr(t),
+        "noticed by the socket":  socketExpiredDialErr(),
+    } {
+        t.Run(name, func(t *testing.T) {
+            runs := make([][]string, 0)
 
-    keyErrors := KeyErrors(context.Background(), []string{"sent", "undialed"}, func(keys []string) map[string]error {
-        runs = append(runs, keys)
-        if 1 < len(runs) {
-            return map[string]error{}
-        }
+            keyErrors := KeyErrors(context.Background(), []string{"sent", "undialed"}, func(keys []string) map[string]error {
+                runs = append(runs, keys)
+                if 1 < len(runs) {
+                    return map[string]error{}
+                }
 
-        return map[string]error{"sent": context.DeadlineExceeded, "undialed": dialErr}
-    })
+                return map[string]error{"sent": context.DeadlineExceeded, "undialed": dialErr}
+            })
 
-    if expected := [][]string{{"sent", "undialed"}, {"undialed"}}; false == reflect.DeepEqual(expected, runs) {
-        t.Fatalf("expected the runs %v, got %v", expected, runs)
-    }
+            if expected := [][]string{{"sent", "undialed"}, {"undialed"}}; false == reflect.DeepEqual(expected, runs) {
+                t.Fatalf("expected the runs %v, got %v", expected, runs)
+            }
 
-    if context.DeadlineExceeded != keyErrors["sent"] || nil != keyErrors["undialed"] {
-        t.Fatalf("expected the sent key's deadline alone, got %v", keyErrors)
+            if context.DeadlineExceeded != keyErrors["sent"] || nil != keyErrors["undialed"] {
+                t.Fatalf("expected the sent key's deadline alone, got %v", keyErrors)
+            }
+        })
     }
 }
 

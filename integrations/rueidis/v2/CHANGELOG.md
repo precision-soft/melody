@@ -6,9 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v2.2.4] - 2026-12-24 - Writes Outlive Another Caller's Expired Dial
+
 ### Fixed
 
-- cache, rate limit: a redis write that waited for a new connection another caller was dialling no longer fails with `dial tcp …: i/o timeout` when that caller's deadline ends the dial; it is run again as after a cancellation, at most three more times, while its own context stands. The dialler's own timeout reads the same and is run again too. A deadline met outside the dial is answered as before, since the command may have been sent.
+- cache, rate limit: a redis write waiting for a connection another caller was dialling no longer fails with `dial tcp …: i/o timeout` when that caller's deadline ends the dial; it is run again, at most three more times, while its own context stands. The dialler's own timeout is run again too.
 - provider: `Ping` is run again the same way.
 
 ## [v2.2.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
@@ -115,7 +117,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v2/README.md` — documentation examples wrapped in `package main` / `main()` functions. They read as whole programs but are illustrative fragments: the surrounding declarations and imports are the reader's to supply, and only the end-to-end registration example is complete
 - `Provider.Open()` signature unchanged in v2 (still accepts `containercontract.Resolver`) — contrast with v3 where it changes
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.3...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.4...HEAD
+
+[v2.2.4]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.3...integrations/rueidis/v2.2.4
 
 [v2.2.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v2.2.2...integrations/rueidis/v2.2.3
 
