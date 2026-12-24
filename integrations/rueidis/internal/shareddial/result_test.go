@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "net"
+    "os"
     "reflect"
     "strconv"
     "strings"
@@ -60,7 +61,11 @@ func TestKeyErrors_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
     }{
         "the caller's own cancellation": {callContext: cancelledContext, callErr: context.Canceled},
         "a refusal of the store":        {callContext: context.Background(), callErr: errors.New("wrong type")},
-        "a deadline":                    {callContext: context.Background(), callErr: context.DeadlineExceeded},
+        "a deadline outside a dial":     {callContext: context.Background(), callErr: context.DeadlineExceeded},
+        "a deadline on a read":          {callContext: context.Background(), callErr: &net.OpError{Op: "read", Net: "tcp", Err: context.DeadlineExceeded}},
+        "a socket deadline on a read":   {callContext: context.Background(), callErr: &net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}},
+        "a dial the store refused":      {callContext: context.Background(), callErr: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}},
+        "the caller's own dial":         {callContext: cancelledContext, callErr: expiredDialErr(t)},
     } {
         t.Run(name, func(t *testing.T) {
             calls := 0
@@ -72,6 +77,54 @@ func TestKeyErrors_OnlyAnotherCallersCancellationIsRunAgain(t *testing.T) {
             })
             if scenario.callErr != keyErrors["two"] || 1 != calls {
                 t.Fatalf("expected the first call's errors, got %v after %d calls", keyErrors, calls)
+            }
+        })
+    }
+}
+
+/* expiredDialErr is the error the network answers for a dial whose context's deadline passed */
+func expiredDialErr(t *testing.T) error {
+    t.Helper()
+
+    expiredContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+    defer cancel()
+
+    _, dialErr := (&net.Dialer{}).DialContext(expiredContext, "tcp", "127.0.0.1:1")
+    if nil == dialErr {
+        t.Fatal("expected the dial to fail")
+    }
+
+    return dialErr
+}
+
+/* socketExpiredDialErr is the error the network answers instead when the socket's timer fires before the context's */
+func socketExpiredDialErr() error {
+    return &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
+}
+
+func TestKeyErrors_AnotherCallersExpiredDialIsRunAgain(t *testing.T) {
+    for name, dialErr := range map[string]error{
+        "noticed by the context": expiredDialErr(t),
+        "noticed by the socket":  socketExpiredDialErr(),
+    } {
+        t.Run(name, func(t *testing.T) {
+            runs := make([][]string, 0)
+
+            keyErrors := KeyErrors(context.Background(), []string{"sent", "undialed"}, func(keys []string) map[string]error {
+                runs = append(runs, keys)
+                if 1 < len(runs) {
+                    return map[string]error{}
+                }
+
+                return map[string]error{"sent": context.DeadlineExceeded, "undialed": dialErr}
+            })
+
+            if expected := [][]string{{"sent", "undialed"}, {"undialed"}}; false == reflect.DeepEqual(expected, runs) {
+                t.Fatalf("expected the runs %v, got %v", expected, runs)
+            }
+
+            if context.DeadlineExceeded != keyErrors["sent"] || nil != keyErrors["undialed"] {
+                t.Fatalf("expected the sent key's deadline alone, got %v", keyErrors)
             }
         })
     }
@@ -180,6 +233,21 @@ func answerCommands(connection net.Conn) {
 }
 
 func TestResult_AWriteOutlivesTheCancelledDialItWaitedFor(t *testing.T) {
+    assertWritesOutliveTheDial(t, func() (context.Context, context.CancelFunc) {
+        return context.WithCancel(context.Background())
+    }, func(cancel context.CancelFunc) { cancel() })
+}
+
+func TestResult_AWriteOutlivesTheExpiredDialItWaitedFor(t *testing.T) {
+    assertWritesOutliveTheDial(t, func() (context.Context, context.CancelFunc) {
+        return context.WithTimeout(context.Background(), time.Second)
+    }, func(_ context.CancelFunc) {})
+}
+
+/* assertWritesOutliveTheDial holds one dial until the context of the caller that started it ends, with the other callers waiting for it */
+func assertWritesOutliveTheDial(t *testing.T, dialerContext func() (context.Context, context.CancelFunc), end func(cancel context.CancelFunc)) {
+    t.Helper()
+
     const waiters = 64
 
     var hold atomic.Bool
@@ -200,18 +268,18 @@ func TestResult_AWriteOutlivesTheCancelledDialItWaitedFor(t *testing.T) {
         return client.Do(ctx, client.B().Set().Key("key").Value("value").Build())
     }
 
-    cancelledContext, cancel := context.WithCancel(context.Background())
+    endedContext, cancel := dialerContext()
     defer cancel()
 
     hold.Store(true)
-    cancelled := make(chan error, 1)
+    ended := make(chan error, 1)
     for held := false; false == held; {
-        go func() { cancelled <- set(cancelledContext).Error() }()
+        go func() { ended <- set(endedContext).Error() }()
 
         select {
         case <-dialing:
             held = true
-        case setErr := <-cancelled:
+        case setErr := <-ended:
             if nil != setErr {
                 t.Fatalf("a write over an open connection failed: %v", setErr)
             }
@@ -234,20 +302,20 @@ func TestResult_AWriteOutlivesTheCancelledDialItWaitedFor(t *testing.T) {
         time.Sleep(time.Millisecond)
     }
     time.Sleep(50 * time.Millisecond)
-    cancel()
+    end(cancel)
 
     for index := 0; index < waiters; index++ {
         if waiterErr := <-outcomes; nil != waiterErr {
-            t.Fatalf("a caller that never cancelled failed: %v", waiterErr)
+            t.Fatalf("a caller whose context stands failed: %v", waiterErr)
         }
     }
 
-    if cancelledErr := <-cancelled; nil == cancelledErr {
-        t.Fatal("expected the cancelled caller to fail")
+    if endedErr := <-ended; nil == endedErr {
+        t.Fatal("expected the caller that dialled to fail")
     }
 
     if waiters >= runs.Load() {
-        t.Fatal("no caller waited for the cancelled dial")
+        t.Fatal("no caller waited for the held dial")
     }
 }
 
