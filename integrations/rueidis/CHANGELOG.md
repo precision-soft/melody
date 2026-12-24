@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.2.4] - 2026-12-24 - Writes Outlive Another Caller's Expired Dial
+
+### Fixed
+
+- cache, rate limit: a redis write waiting for a connection another caller was dialling no longer fails with `dial tcp …: i/o timeout` when that caller's deadline ends the dial; it is run again, at most three more times, while its own context stands. The dialler's own timeout is run again too.
+- provider: `Ping` is run again the same way.
+
 ## [v1.2.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
 
 ### Fixed
@@ -112,7 +119,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cache/backend.go` — `cache.Backend` wrapper around `rueidis.Client` with `Get()`, `Set()`, `Delete()`, `Has()`, `ClearByPrefix()`, `Many()`, `SetMultiple()`, `DeleteMultiple()`, `Increment()`, `Decrement()`
 - `cache/backend_service.go` — `cache.BackendService` wrapper; `WithContext()` binds a backend to a specific context; `BackendFromRuntime()` obtains a backend from the Melody runtime with bound context
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.3...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.4...HEAD
+
+[v1.2.4]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.3...integrations/rueidis/v1.2.4
 
 [v1.2.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v1.2.2...integrations/rueidis/v1.2.3
 

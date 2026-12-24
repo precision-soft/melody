@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.4] - 2026-12-24 - Writes Outlive Another Caller's Expired Dial
+
+### Fixed
+
+- cache, rate limit, lock, nonce guard, token store, server-sent event backplane: a write waiting for another caller's dial no longer fails with `dial tcp …: i/o timeout` when that caller's deadline or the dialler's timeout ends it; it is run again, up to three more times, while its context stands.
+- provider: `Ping` is run again the same way.
+
 ## [v3.6.3] - 2026-12-23 - Writes Outlive Another Caller's Cancelled Dial
 
 ### Fixed
@@ -177,7 +184,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v3/connection_params.go` — `ConnectionConfig` renamed to `ConnectionParams` with value semantics
 - Dependencies pinned to `github.com/precision-soft/melody/v3 v3.0.0`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.3...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.4...HEAD
+
+[v3.6.4]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.3...integrations/rueidis/v3.6.4
 
 [v3.6.3]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.2...integrations/rueidis/v3.6.3
 
