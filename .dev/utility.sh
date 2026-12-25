@@ -7,10 +7,6 @@ fi
 MELODY_UTILITY_SOURCED="1"
 readonly MELODY_UTILITY_SOURCED
 
-# byte order for every sort, comm and join the bands run: their set comparisons hold only while both sides are
-# ordered the same way, and a coreutils whose sort collates by the locale while its comm compares bytes (the Rust
-# coreutils a host can ship) reported every name of a list as missing from both sides at once. Only the ordering is
-# pinned; the rest of the locale is the caller's
 export LC_COLLATE=C
 if [[ -n "${LC_ALL:-}" ]]; then
     export LC_ALL=C
@@ -77,6 +73,9 @@ else
 fi
 
 UTILITY_LAST_LINE_WAS_BLANK="false"
+
+UTILITY_SECTION_START_SECONDS_LIST=()
+UTILITY_LAST_SECTION_DURATION_SECONDS_INTEGER="0"
 
 utility_to_lower() {
     local INPUT_STRING="${1:-}"
@@ -231,6 +230,8 @@ section_start() {
     local PART_LIST=("$@")
     utility_print_section_line "${LEVEL_INTEGER}" "${TITLE_STRING}" "start" "${PART_LIST[@]}"
 
+    UTILITY_SECTION_START_SECONDS_LIST+=("$(date +%s)")
+
     UTILITY_SECTION_LEVEL_INTEGER="$((LEVEL_INTEGER + 1))"
     export UTILITY_SECTION_LEVEL_INTEGER
 }
@@ -279,6 +280,14 @@ section_end() {
 
     printf '[ %b%s%b ]' "${COLOR_BLUE}" "$(utility_to_upper "${TITLE_STRING}")" "${COLOR_DIM}"
     printf '[ end ]'
+
+    local START_SECONDS_COUNT_INTEGER="${#UTILITY_SECTION_START_SECONDS_LIST[@]}"
+    if [[ 0 -lt ${START_SECONDS_COUNT_INTEGER} ]]; then
+        local LAST_INDEX_INTEGER="$((START_SECONDS_COUNT_INTEGER - 1))"
+        UTILITY_LAST_SECTION_DURATION_SECONDS_INTEGER="$(($(date +%s) - UTILITY_SECTION_START_SECONDS_LIST[LAST_INDEX_INTEGER]))"
+        unset "UTILITY_SECTION_START_SECONDS_LIST[${LAST_INDEX_INTEGER}]"
+        printf '[ %ss ]' "${UTILITY_LAST_SECTION_DURATION_SECONDS_INTEGER}"
+    fi
 
     if [[ "failure" = "${STATUS_STRING}" ]]; then
         printf '[ %bfailure%b ]%b\n' "${COLOR_RED}" "${COLOR_DIM}" "${COLOR_RESET}"
@@ -447,9 +456,6 @@ docker_compose_service_exists() {
         return 1
     fi
 
-    # the service list is captured whole before it is searched: under the callers' pipefail a reader that stops at
-    # the first match leaves compose writing into a closed pipe, and its SIGPIPE answered "missing" for a service
-    # that was listed. A failing compose names its own cause instead of being read as an empty list.
     local SERVICE_LIST_STRING
     if ! SERVICE_LIST_STRING="$(docker_compose_no_log config --services 2>&1)"; then
         warning "docker compose config --services failed: ${SERVICE_LIST_STRING}"
@@ -525,20 +531,70 @@ staged_files() {
     section_end "${TITLE_STRING}" "success" "${TAG_GIT}"
 }
 
-# one hash for the CONTENT of the whole worktree — every tracked file as it stands plus every untracked
-# non-ignored file — computed by staging everything into a throwaway index and asking git for the tree.
-# The index path must not exist yet: git refuses an existing empty file as an index. Two worktrees answer
-# the same hash exactly when their content is byte-identical, which is what lets a validation run stamp
-# the state it proved and a later hook recognise that state instead of trusting the clock.
-# every all.sh run shares the dev service with every other: its module cache, its /tmp scratch (the apidiff exports
-# among them) and the e2e stack, so two runs at once read each other's half-written files and fail on what is no
-# finding — a pre-commit run started under a full gate, or `./dc push` starting its gate beside one already running. A
-# run holds this lock for its whole length and a second one waits for it, whoever started either. The descriptor is
-# inherited by the run's own children, so the lock lasts as long as the run does. Every band and script that uses the dev service
-# takes it as well, so one started by hand beside a run waits for it; a band all.sh starts finds the marker its parent
-# exported and takes nothing, since the lock is already held on the descriptor it inherited, and opening the file again
-# would make a second open file description that waits on its own parent for good.
 VALIDATION_LOCK_FILE_PATH="${ROOT_DIR}/.temp/validate.lock"
+
+checkout_gate_pid_list() {
+    local CHECKOUT_DIRECTORY_STRING
+    CHECKOUT_DIRECTORY_STRING="$(readlink -f "${1:?}")"
+
+    local GATE_PID_STRING
+    for GATE_PID_STRING in $(pgrep -f '\.dev/validate/all\.sh' 2>/dev/null); do
+        local GATE_DIRECTORY_STRING
+        GATE_DIRECTORY_STRING="$(readlink -f "/proc/${GATE_PID_STRING}/cwd" 2>/dev/null)" || continue
+
+        local ARGUMENT_LIST=()
+        local ARGUMENT_STRING
+        while IFS= read -r -d '' ARGUMENT_STRING; do
+            ARGUMENT_LIST+=("${ARGUMENT_STRING}")
+        done < "/proc/${GATE_PID_STRING}/cmdline" 2>/dev/null
+
+        if [[ 0 -eq "${#ARGUMENT_LIST[@]}" ]]; then
+            continue
+        fi
+
+        local SCRIPT_INDEX_NUMBER=0
+        case "$(basename "${ARGUMENT_LIST[0]}")" in
+            bash | sh | dash)
+                SCRIPT_INDEX_NUMBER=1
+                while [[ "${SCRIPT_INDEX_NUMBER}" -lt "${#ARGUMENT_LIST[@]}" ]]; do
+                    case "${ARGUMENT_LIST[${SCRIPT_INDEX_NUMBER}]}" in
+                        -o | +o | -O | +O)
+                            SCRIPT_INDEX_NUMBER=$((SCRIPT_INDEX_NUMBER + 2))
+                            ;;
+                        -* | +*)
+                            SCRIPT_INDEX_NUMBER=$((SCRIPT_INDEX_NUMBER + 1))
+                            ;;
+                        *)
+                            break
+                            ;;
+                    esac
+                done
+                ;;
+        esac
+
+        local SCRIPT_STRING="${ARGUMENT_LIST[${SCRIPT_INDEX_NUMBER}]-}"
+        if [[ "${SCRIPT_STRING}" != *".dev/validate/all.sh" ]]; then
+            continue
+        fi
+
+        local FLAG_STRING
+        for FLAG_STRING in "${ARGUMENT_LIST[@]:$((SCRIPT_INDEX_NUMBER + 1))}"; do
+            case "${FLAG_STRING}" in
+                -h | --staged | --live | --e2e | --vulncheck | --compatibility | --apidiff | --defaults | --skip-live)
+                    continue 2
+                    ;;
+            esac
+        done
+
+        if [[ "${SCRIPT_STRING}" != /* ]]; then
+            SCRIPT_STRING="${GATE_DIRECTORY_STRING}/${SCRIPT_STRING}"
+        fi
+
+        if [[ "$(readlink -f "${SCRIPT_STRING}" 2>/dev/null)" = "${CHECKOUT_DIRECTORY_STRING}/.dev/validate/all.sh" ]]; then
+            printf '%s\n' "${GATE_PID_STRING}"
+        fi
+    done
+}
 
 acquire_validation_lock() {
     if [[ "${VALIDATION_LOCK_FILE_PATH}" = "${MELODY_VALIDATION_LOCK_HELD-}" ]]; then
@@ -560,8 +616,6 @@ acquire_validation_lock() {
     export MELODY_VALIDATION_LOCK_HELD="${VALIDATION_LOCK_FILE_PATH}"
 }
 
-# waits for a validation run in progress to end without holding the lock afterwards, for a caller that decides what to
-# run only once the run in progress has written, or not written, its stamp
 wait_for_validation_lock() {
     if ! command -v flock >/dev/null 2>&1; then
         return 0
@@ -598,13 +652,9 @@ compute_worktree_tree_hash() {
     printf '%s' "${WORKTREE_TREE_HASH_STRING}"
 }
 
-# the go files git ignores inside the module trees (a zz_*_test.go probe, say): the lanes compile them while
-# compute_worktree_tree_hash, which stages through .gitignore, does not see them, so a stamp written over one
-# would certify a tree the gate never ran. The module cache and the session scratch are not packages, and the files
-# .dev/generate.sh writes are not probes: they are derived from the tree the stamp sees, and all.sh writes them again
-# before its lanes, so the gate compiles what the tree generates.
 GENERATED_GO_FILE_PATH_LIST=(
     "v3/.example/generated/wiring_gen.go"
+    "v4/.example/generated/wiring_gen.go"
 )
 
 ignored_go_files_in_packages() {
@@ -615,4 +665,64 @@ ignored_go_files_in_packages() {
     fi
 
     (cd "${REPOSITORY_ROOT_PATH_STRING}" && git ls-files -o -i --exclude-standard -- '*.go' | grep -vE '^(\.dev-data|\.temp)/|/vendor/' | grep -vxF -f <(printf '%s\n' "${GENERATED_GO_FILE_PATH_LIST[@]}") || true)
+}
+
+released_melody_module_path_list() {
+    local REPOSITORY_ROOT_PATH_STRING="${1:?}"
+
+    git -C "${REPOSITORY_ROOT_PATH_STRING}" tag --list |
+        awk '
+            match($0, /v[0-9]+\.[0-9]+\.[0-9]+/) {
+                prefix = substr($0, 1, RSTART - 1)
+                major = substr($0, RSTART + 1)
+                sub(/\..*$/, "", major)
+                path = "github.com/precision-soft/melody"
+                if ("" != prefix) { path = path "/" substr(prefix, 1, length(prefix) - 1) }
+                if (1 < major + 0) { path = path "/v" major }
+                print path
+            }
+        ' |
+        sort -u
+}
+
+unreleased_melody_requirement_list() {
+    local GO_MOD_PATH_STRING="${1:?}"
+    local RELEASED_MODULE_PATH_LIST_STRING="${2:?}"
+
+    awk -v released="${RELEASED_MODULE_PATH_LIST_STRING}" '
+        BEGIN { count = split(released, list, "\n"); for (i = 1; i <= count; i++) { known[list[i]] = 1 } }
+        /^require[ \t]*\(/ { block = "require"; next }
+        /^replace[ \t]*\(/ { block = "replace"; next }
+        /^\)/ { block = ""; next }
+        /^require[ \t]+github\.com\/precision-soft\/melody/ { required[$2] = 1; next }
+        /^replace[ \t]+github\.com\/precision-soft\/melody/ { replaced[$2] = 1; next }
+        "require" == block && $1 ~ /^github\.com\/precision-soft\/melody/ { required[$1] = 1; next }
+        "replace" == block && $1 ~ /^github\.com\/precision-soft\/melody/ { replaced[$1] = 1; next }
+        END { for (path in required) { if (!(path in known) && !(path in replaced)) { print path } } }
+    ' "${GO_MOD_PATH_STRING}" | sort -u
+}
+
+select_requested_module_list() {
+    local REQUESTED_MODULE_LIST_STRING="${1:?}"
+
+    local DISCOVERED_MODULE_LIST_STRING
+    DISCOVERED_MODULE_LIST_STRING="$(cat)"
+
+    local REQUESTED_MODULE_STRING
+    while IFS= read -r REQUESTED_MODULE_STRING; do
+        if [[ "" = "${REQUESTED_MODULE_STRING}" ]]; then
+            continue
+        fi
+        if ! grep -Fxq -- "${REQUESTED_MODULE_STRING}" <<<"${DISCOVERED_MODULE_LIST_STRING}"; then
+            fail "--module ${REQUESTED_MODULE_STRING} is not a module this band discovers — a run over it would report a pass for a module nothing measured"
+        fi
+    done <<<"${REQUESTED_MODULE_LIST_STRING}"
+
+    local SELECTED_MODULE_LIST_STRING
+    SELECTED_MODULE_LIST_STRING="$(grep -Fx -f <(grep -v '^$' <<<"${REQUESTED_MODULE_LIST_STRING}") <<<"${DISCOVERED_MODULE_LIST_STRING}" || true)"
+    if [[ "" = "${SELECTED_MODULE_LIST_STRING}" ]]; then
+        fail "--module named no module — a run over none would report a pass over nothing"
+    fi
+
+    printf '%s\n' "${SELECTED_MODULE_LIST_STRING}"
 }

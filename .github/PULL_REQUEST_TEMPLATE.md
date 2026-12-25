@@ -4,6 +4,7 @@ What does this change do, and why?
 
 # Version line
 
+- [ ] v4 (release candidate since the 2026-12-15 freeze: defect repairs only until `v4.0.0`)
 - [ ] v3 (new features up to v3.14.0, fixes)
 - [ ] v2 (patch-level defect / security fix only)
 - [ ] v1 (patch-level defect / security fix only)
@@ -17,4 +18,4 @@ New features go to **v3 only**, up to v3.14.0, its last feature release; after i
 - [ ] Verified under the full build-tag matrix (see [`CONTRIBUTING.md`](../CONTRIBUTING.md#build-tags-and-verification-matrix)).
 - [ ] Documentation updated where behavior, invariants, or public APIs changed.
 - [ ] `CHANGELOG.md` updated for each affected version line.
-- [ ] I did not attempt to consolidate or de-duplicate the v1/v2/v3 module lines.
+- [ ] I did not attempt to consolidate or de-duplicate the v1/v2/v3/v4 module lines.

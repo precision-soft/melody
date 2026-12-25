@@ -13,10 +13,10 @@ import (
 /* exampleHmacEnvelopeLifetime mirrors defaultHmacSignerTtl in v3/security/hmac_signer.go: an envelope minted by internal:sign is valid for thirty seconds. It is the reason this file exists at all — see below. */
 const exampleHmacEnvelopeLifetime = 30 * time.Second
 
-/* exampleMintWorkspaceName is the workspace the mint binary is built into, under the temporary directory and therefore outside the repository bind mount: the file watcher that supervises the v3 example on :8080 never sees it and never restarts the application mid-section. */
+/* exampleMintWorkspaceName is the workspace the mint binary is built into, under the temporary directory and therefore outside the repository bind mount: the file watchers that supervise the examples never see it and never restarts the application mid-section. */
 const exampleMintWorkspaceName = "melody-e2e-example-mint"
 
-/* the credential-minting sections drive the v3 example's own commands (auth:token, internal:sign, totp:code) to produce the exact credentials the running application accepts, so the harness never has to hold a copy of a demo secret. The binary is built ONCE and re-executed for each mint, and that is load-bearing rather than an optimisation:
+/* the credential-minting sections drive the target example's own commands (auth:token, internal:sign, totp:code) to produce the exact credentials the running application accepts, so the harness never has to hold a copy of a demo secret. The binary is built ONCE and re-executed for each mint, and that is load-bearing rather than an optimisation:
 
    - internal:sign produces an envelope that expires after exampleHmacEnvelopeLifetime (thirty seconds);
    - `go run .` on a cold build cache compiles the whole framework, which takes minutes.
@@ -24,24 +24,34 @@ const exampleMintWorkspaceName = "melody-e2e-example-mint"
    Mint through `go run` and the envelope is stale before the http call is issued, so the firewall answers 401 and the section blames the code under test for a build delay. Building once moves the compile out of every mint, and runExampleMintCommand still returns the elapsed time so a caller can say which of the two happened.
 
    The workspace mirrors prepareExampleWorkspace (example.go) with one deliberate difference: NO .env.local is written. That file exists there only to move the http address off an occupied port, and a command binds no port — writing one here would hand the mint a configuration the serving application does not share. */
-var exampleMintWorkspacePath string
+type exampleMintWorkspace struct {
+    path                  string
+    buildDuration         time.Duration
+    releaseFailureCleanup func()
+}
 
-var exampleMintBuildDuration time.Duration
+/* exampleMintWorkspaces holds one built workspace per supervised target, by its label */
+var exampleMintWorkspaces = map[string]*exampleMintWorkspace{}
 
-var exampleMintReleaseFailureCleanup func()
+/* exampleMintWorkspacePath answers where the target's mint binary runs, building it on first use */
+func exampleMintWorkspacePath(target supervisedExample) string {
+    exampleMintBinary(target)
 
-/* exampleMintBinary builds the v3 example on first use and returns the path to the built binary. It is lazy so a run whose sections are all skipped never pays for the build. */
-func exampleMintBinary() string {
-    if "" != exampleMintWorkspacePath {
-        return filepath.Join(exampleMintWorkspacePath, "application")
+    return exampleMintWorkspaces[target.label].path
+}
+
+/* exampleMintBinary builds the target's example on first use and returns the path to the built binary. It is lazy so a run whose sections are all skipped never pays for the build. */
+func exampleMintBinary(target supervisedExample) string {
+    if built, exists := exampleMintWorkspaces[target.label]; true == exists {
+        return filepath.Join(built.path, "application")
     }
 
-    major, exists := exampleMajorByNumber(3)
+    major, exists := exampleMajorByNumber(target.major)
     if false == exists {
-        fail("example mint: melody has no major 3, so the v3 example commands cannot be built")
+        fail("example mint: melody has no major %d, so the %s example commands cannot be built", target.major, target.label)
     }
 
-    workspace := filepath.Join(os.TempDir(), exampleMintWorkspaceName)
+    workspace := filepath.Join(os.TempDir(), exampleMintWorkspaceName+"-"+target.label)
 
     if removeErr := os.RemoveAll(workspace); nil != removeErr {
         fail("example mint: clear the workspace %s: %v", workspace, removeErr)
@@ -50,7 +60,8 @@ func exampleMintBinary() string {
         fail("example mint: create the workspace %s: %v", workspace, makeErr)
     }
 
-    exampleMintReleaseFailureCleanup = pushFailureCleanup(func() {
+    built := &exampleMintWorkspace{path: workspace}
+    built.releaseFailureCleanup = pushFailureCleanup(func() {
         _ = os.RemoveAll(workspace)
     })
 
@@ -66,7 +77,7 @@ func exampleMintBinary() string {
         fail("example mint: build %s: %v\n%s", directory, buildErr, buildOutput)
     }
 
-    exampleMintBuildDuration = time.Since(startedAt)
+    built.buildDuration = time.Since(startedAt)
 
     /* melody derives the project directory from the location of the EXECUTABLE, so the .env has to sit beside the binary or every mint boots with no configuration at all and fails resolving the first parameter */
     environmentFile, readErr := os.ReadFile(filepath.Join(directory, ".env"))
@@ -77,37 +88,42 @@ func exampleMintBinary() string {
         fail("example mint: write the workspace .env: %v", writeErr)
     }
 
-    exampleMintWorkspacePath = workspace
+    /* a major that refuses to boot without its public directory gets an empty one: a command serves no static file, so nothing of the bundle is copied */
+    if makeErr := os.MkdirAll(filepath.Join(workspace, "public"), 0o755); nil != makeErr {
+        fail("example mint: create the workspace public directory: %v", makeErr)
+    }
 
-    pass("built the v3 example command binary once for the credential mints (%s)", exampleMintBuildDuration.Round(time.Millisecond))
+    exampleMintWorkspaces[target.label] = built
+
+    pass("built the %s example command binary once for the credential mints (%s)", target.label, built.buildDuration.Round(time.Millisecond))
 
     return filepath.Join(workspace, "application")
 }
 
 /* releaseExampleMintWorkspace removes the mint workspace and unregisters its failure cleanup. The sections share one workspace, so it cannot be torn down by whichever section happens to finish first; main.go releases it once the whole example-over-http group is done. */
-func releaseExampleMintWorkspace() {
-    if "" == exampleMintWorkspacePath {
+func releaseExampleMintWorkspace(target supervisedExample) {
+    built, exists := exampleMintWorkspaces[target.label]
+    if false == exists {
         return
     }
 
-    if nil != exampleMintReleaseFailureCleanup {
-        exampleMintReleaseFailureCleanup()
-        exampleMintReleaseFailureCleanup = nil
+    if nil != built.releaseFailureCleanup {
+        built.releaseFailureCleanup()
     }
 
-    _ = os.RemoveAll(exampleMintWorkspacePath)
+    _ = os.RemoveAll(built.path)
 
-    exampleMintWorkspacePath = ""
+    delete(exampleMintWorkspaces, target.label)
 }
 
 /* runExampleMintCommand executes one command of the built example and returns its ANSI-stripped output together with how long the execution took. The elapsed time is the second return value on purpose: an http call made with a credential whose mint took longer than the credential's own lifetime is not evidence about the firewall, and the caller uses exampleMintDelayDiagnostic to say so. */
-func runExampleMintCommand(label string, arguments ...string) (string, time.Duration) {
-    binary := exampleMintBinary()
+func runExampleMintCommand(target supervisedExample, label string, arguments ...string) (string, time.Duration) {
+    binary := exampleMintBinary(target)
 
     startedAt := time.Now()
 
     command := exec.Command(binary, arguments...)
-    command.Dir = exampleMintWorkspacePath
+    command.Dir = exampleMintWorkspacePath(target)
     command.Env = exampleMintEnvironment()
 
     output, runErr := command.CombinedOutput()
@@ -123,9 +139,9 @@ func runExampleMintCommand(label string, arguments ...string) (string, time.Dura
 }
 
 /* runExampleMintCommandWithInput is runExampleMintCommand for a command that reads its standard input — example:user:create takes the password there, never as an argument */
-func runExampleMintCommandWithInput(label string, input string, arguments ...string) string {
-    command := exec.Command(exampleMintBinary(), arguments...)
-    command.Dir = exampleMintWorkspacePath
+func runExampleMintCommandWithInput(target supervisedExample, label string, input string, arguments ...string) string {
+    command := exec.Command(exampleMintBinary(target), arguments...)
+    command.Dir = exampleMintWorkspacePath(target)
     command.Env = exampleMintEnvironment()
     command.Stdin = strings.NewReader(input)
 
@@ -140,9 +156,9 @@ func runExampleMintCommandWithInput(label string, input string, arguments ...str
 }
 
 /* runExampleMintCommandExpectingRefusal runs a command that must refuse, answering what it printed; a command that exits zero fails the section */
-func runExampleMintCommandExpectingRefusal(label string, input string, arguments ...string) string {
-    command := exec.Command(exampleMintBinary(), arguments...)
-    command.Dir = exampleMintWorkspacePath
+func runExampleMintCommandExpectingRefusal(target supervisedExample, label string, input string, arguments ...string) string {
+    command := exec.Command(exampleMintBinary(target), arguments...)
+    command.Dir = exampleMintWorkspacePath(target)
     command.Env = exampleMintEnvironment()
     command.Stdin = strings.NewReader(input)
 
@@ -161,7 +177,7 @@ func exampleMintEnvironment() []string {
     return exampleRunEnvironment()
 }
 
-/* exampleMintDelayDiagnostic returns the sentence a caller appends to a 401 diagnostic when the mint itself took long enough to explain the refusal. Empty when it did not, so a genuine refusal is never softened by a caveat that does not apply. This is the same class of diagnostic as stack.sh's holder-marker timeout: say the check could not be exercised rather than blame the property under test. */
+/* exampleMintDelayDiagnostic returns the sentence a caller appends to a 401 diagnostic when the mint itself took long enough to explain the refusal. Empty when it did not, so a genuine refusal is never softened by a caveat that does not apply. This is the same class of diagnostic as stack-v3.sh's holder-marker timeout: say the check could not be exercised rather than blame the property under test. */
 func exampleMintDelayDiagnostic(elapsed time.Duration) string {
     if elapsed < exampleHmacEnvelopeLifetime {
         return ""
@@ -235,4 +251,42 @@ func exampleLastLineMatching(output string, pattern *regexp.Regexp) string {
     }
 
     return found
+}
+
+const exampleAmqpClosedPortDsn = "amqp://guest:e2e-closed-port-secret@127.0.0.1:1/"
+
+/* assertExampleAmqpCheck runs example:amqp:check against the dev broker, which answers its product and a line per queue and dead-letter queue, then against a closed port through a .env.local written beside the mint binary for that run alone, which exits non-zero naming the unreachable broker without printing the password */
+func assertExampleAmqpCheck(target supervisedExample) {
+    const label = "example amqp check"
+
+    if 4 != target.major {
+        return
+    }
+
+    output, _ := runExampleMintCommand(target, label, "example:amqp:check")
+    for _, expected := range []string{"connected in", "queue welcome_email ", "queue welcome_email.dlq ", "queue outbox_notice ", "queue outbox_notice.dlq "} {
+        if false == strings.Contains(output, expected) {
+            fail("%s: the report against the dev broker carries no %q:\n%s", label, expected, exampleTail(output, 10))
+        }
+    }
+
+    localPath := filepath.Join(exampleMintWorkspacePath(target), ".env.local")
+    if writeErr := os.WriteFile(localPath, []byte("AMQP_DSN="+exampleAmqpClosedPortDsn+"\n"), 0o644); nil != writeErr {
+        fail("%s: write the closed-port .env.local: %v", label, writeErr)
+    }
+    removeLocal := pushFailureCleanup(func() {
+        _ = os.Remove(localPath)
+    })
+    refused := runExampleMintCommandExpectingRefusal(target, label, "", "example:amqp:check")
+    _ = os.Remove(localPath)
+    removeLocal()
+
+    if false == strings.Contains(refused, "could not be reached") {
+        fail("%s: a closed port did not refuse naming the unreachable broker:\n%s", label, exampleTail(refused, 10))
+    }
+    if true == strings.Contains(refused, "e2e-closed-port-secret") {
+        fail("%s: the closed-port refusal printed the dsn password:\n%s", label, exampleTail(refused, 10))
+    }
+
+    pass("example:amqp:check reported the dev broker with every queue and dead-letter queue, and a closed port exited non-zero naming the unreachable broker without the password")
 }

@@ -1,31 +1,4 @@
-# The divergences between two majors that are there on purpose, one line per fact.
-#
-#   pair ~ dimension ~ module ~ key ~ reason
-#
-# Read by .dev/validate/parity.sh. This is not a suppression list: every line is a claim the run has to
-# satisfy. A divergence with no line here fails the check, and a line here that matched nothing fails it
-# just as loudly — the divergence it excuses has been repaired, so the line has to go. Without that second
-# half the list accumulates dead entries and eventually excuses a real defect that happens to land on a
-# site something else already repaired.
-#
-# Wildcards are refused rather than supported. An entry written as a pattern grows silently to cover the
-# next divergence, which is the whole failure it exists to prevent.
-#
-# Fields are trimmed, so the columns may be aligned. The reason is mandatory: a line whose reason is empty
-# is a line nobody can review.
-#
-# ------------------------------------------------------------------------------------------------------
-# the framework
-# ------------------------------------------------------------------------------------------------------
-
 v1:v2 ~ text ~ . ~ version/version.go ~ each major names and stamps its own version
-
-# ------------------------------------------------------------------------------------------------------
-# bunorm: the deliberate major boundary, announced by `v2.0.0 - Introduce v2 Module Path and Provider.Open
-# Signature Change`. v1 hands the provider a container resolver and lets it resolve the connection
-# parameters itself; v2 and v3 agree on handing it the parameters and a logger. Everything below follows
-# from that one decision, and nothing below is a gap waiting to be closed.
-# ------------------------------------------------------------------------------------------------------
 
 v1:v2 ~ file-target   ~ integrations/bunorm ~ connection_parameters.go      ~ the type the v2 Open signature takes; v1 has the resolver in its place
 v1:v2 ~ file-target   ~ integrations/bunorm ~ connection_parameters_test.go ~ the mirror of the file above; v1 has no source for it to mirror
@@ -66,22 +39,10 @@ v1:v2 ~ test-target ~ integrations/bunorm ~ .TestManagerRegistry_MarkSecretParam
 v1:v2 ~ test-target ~ integrations/bunorm ~ .TestManagerRegistry_MarkSecretParametersToleratesAnAbsentConfiguration           ~ the setter's own guard, which v1 reaches at construction instead
 v1:v2 ~ test-target ~ integrations/bunorm ~ .TestManagerRegistry_MarkSecretParametersSkipsAnEmptyParameterName                ~ the setter's own guard, which v1 reaches at construction instead
 
-# ------------------------------------------------------------------------------------------------------
-# bunorm/migrate: the commands are a copy, and the two files that are not carry the provider doubles the
-# core's signature forces on them.
-# ------------------------------------------------------------------------------------------------------
-
 v1:v2 ~ text ~ integrations/bunorm/migrate ~ base_command.go      ~ each major keeps its import block alphabetical under its own paths, and the path rewrite changes the sort keys — the bunorm import sorts mid-block on v1 and first on v2, so the two orders cannot mirror
 v1:v2 ~ text ~ integrations/bunorm/migrate ~ base_command_test.go ~ the provider double implements the v2 Open signature and is constructed with a logger
 v1:v2 ~ text ~ integrations/bunorm/migrate ~ command_create_test.go ~ the refusing provider double of the no-open pin implements the v2 Open signature and its registry is built with a logger, where v1 builds it with a resolver
 v1:v2 ~ text ~ integrations/bunorm/migrate ~ fixture_test.go      ~ the provider double implements the v2 Open signature and is constructed with a logger
-
-# ------------------------------------------------------------------------------------------------------
-# bunorm/mysql and bunorm/pgsql: the same boundary reaching the two drivers. The v1-only surface is two
-# symbols per module and both stay v1-only by verdict — NewProviderWithConfig duplicates the builder chain
-# v2 already carries, and SecretParameterNames cannot mean anything on a major that is handed values
-# rather than parameter names, where the door is ManagerRegistry.MarkSecretParameters.
-# ------------------------------------------------------------------------------------------------------
 
 v1:v2 ~ text ~ integrations/bunorm/mysql ~ provider.go             ~ the provider is built from connection parameters and a logger
 v1:v2 ~ text ~ integrations/bunorm/mysql ~ post_build_hook.go      ~ the hook signature carries no resolver on v2
@@ -119,14 +80,5 @@ v1:v2 ~ test-target ~ integrations/bunorm/pgsql ~ .TestNewProviderAppliesOptions
 v1:v2 ~ test-target ~ integrations/bunorm/pgsql ~ .TestProviderOpenBuildsConnectorAndAbortsOnPostBuildHookError  ~ the v2 spelling: the connector is built from the values handed in
 v1:v2 ~ test-target ~ integrations/bunorm/pgsql ~ .TestProviderOpenWithRetryAndNilLoggerDoesNotPanic             ~ the v2 spelling: a nil logger argument rather than an absent logger service
 
-# ------------------------------------------------------------------------------------------------------
-# open residue, recorded so it is visible rather than invisible. Each of these goes when the work it
-# belongs to lands, and the staleness rule is what will force the line to be deleted then.
-# ------------------------------------------------------------------------------------------------------
-
-# E4-06. The two modules declare different melody floors, and the indirect set is a consequence of the
-# floor rather than of the code: their sources are identical outside the boundary above, nothing imports
-# godotenv directly, and no code difference could produce a dependency difference. The floors go up at the
-# release train, and these two lines go with them.
 v1:v2 ~ dependency-source ~ integrations/bunorm/mysql ~ github.com/joho/godotenv // indirect ~ recorded against the older melody floor this module declares; E4-06
 v1:v2 ~ dependency-source ~ integrations/bunorm/pgsql ~ github.com/joho/godotenv // indirect ~ recorded against the older melody floor this module declares; E4-06

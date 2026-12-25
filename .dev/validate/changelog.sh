@@ -1,106 +1,9 @@
 #!/usr/bin/env bash
 
-# Checks the SHAPE of every changelog block in the tree: which sections a release block opens, in which
-# order, and whether the two published majors file the same entry under the same one.
-#
-#   .dev/validate/changelog.sh [--report]
-#
-# The band exists because a misfiled entry is invisible to every other check here. The documentation band
-# asks whether a symbol a major ships is documented; the citation band asks whether what a document names
-# exists; the parity band compares one major's sources with the next major's. None of them reads a heading.
-# Measured on the tree that prompted this: ten of the fourteen `[Unreleased]` blocks of the two published
-# majors carried the SAME section twice, because a session wrote its entries into a new section opened at
-# the head of the block instead of into the one already there, and a reader looking for the fixes of a
-# cycle found the half that was written last.
-#
-# Seven dimensions are asserted:
-#
-#   duplicate    — the same `### <section>` opened twice inside one `## ` block. A reader who finds the
-#                  first one has no way to know a second exists, so half the block is written for nobody.
-#   vocabulary   — a `### <section>` outside the list every changelog of this organisation is written
-#                  against. An unrecognised heading is a section that no release tooling will carry.
-#   order        — the sections of a block in an order other than the declared one, so that a section a
-#                  reader looks for is where the previous block did not put it.
-#   cross-major  — an entry common to v1 and v2 word for word, filed under different sections. This one is
-#                  never excused: the two published majors carry the same framework, so the same sentence
-#                  cannot be a fix on one and a feature on the other. Paired within a FAMILY — the root
-#                  changelog of one major against the root changelog of the other, an integration's against
-#                  the same integration's — because a sentence repeated across two different modules is two
-#                  facts about two modules, not one entry filed twice.
-#   orphan       — a section opened outside any release block, or an entry standing under no section at
-#                  all. Neither can be judged by the three dimensions above, so each is reported rather
-#                  than skipped: an entry under no section is an entry no reader of that block will find.
-#   cut-marker   — a `C→v4` marker outside the one place it means something. The marker tracks a v3 entry
-#                  whose change ships on v3 in a compatible form while v4 carries the incompatible one,
-#                  written after the area prefix as the other markers are (`- area: … **C→v4**: <the v4
-#                  form>`). It describes the v3-to-v4 cut, so it is refused on a changelog of any other
-#                  major, and it describes a change still to be moved, so it is refused inside a released
-#                  block. The marked entries are counted and the count is printed on every run, so the
-#                  compression of the changelogs can carry the same number through every merge; the count
-#                  is information, not a verdict — none left once v4 has absorbed them is the expected end.
-#   build-version— the `buildVersion` of a module carrying `version/version.go` against the newest released
-#                  block of its changelog. A release that forgets it answers the previous version from
-#                  `BuildVersion()` on a tag no later commit can change. Never excused, as cross-major is not.
-#
-# What this band deliberately does NOT do, written here rather than left to be read as coverage: it does
-# not decide which section an entry BELONGS under. That judgement needs the code behind the entry — whether
-# the door it describes existed before the cycle, whether the sentence repairs a defect or announces a
-# surface — and no reader of markdown can make it. Reading for that is session work, and the cross-major
-# dimension is what proves such a reading was applied to both majors rather than to one.
-#
-# The section vocabulary is NOT invented here. It is the list the release auditor (precision-soft/git-audit)
-# already judges published release bodies against — `standardSections` in its audit command — narrowed to
-# the eight the melody tree actually writes. The three it also accepts and this tree does not use (`Notes`,
-# `Upgrade Notes`, `Bug Fixes`) are left out on purpose: a vocabulary wider than the tree lets the next
-# spelling in without anyone deciding to admit it. Two sources of truth for the same list is how they drift,
-# so when a section is added to one it belongs in the other.
-#
-# The declared order is derived from the tree rather than chosen:
-#
-#   Breaking Changes > Added > Changed > Deprecated > Removed > Fixed > Security > Documentation
-#
-# `Breaking Changes` opens its block in 10 of 10 blocks that have one, `Documentation` closes it in 3 of 3,
-# and the middle is the Keep a Changelog order that the header of every one of these files names as the
-# format it follows. One judgement is made rather than measured, and is written here with its count:
-# `Security` appears three times, twice ahead of `Added` and once in the Keep a Changelog slot, and this
-# band takes the Keep a Changelog slot. Three occurrences are too few to call a convention, and the format
-# the files declare is the tie-breaker.
-#
-# Division of labour with the release auditor, so neither grows into the other: that tool reads a RELEASED
-# `## [vX.Y.Z]` block and judges it against the GitHub release it was published as — heading grammar,
-# compare link, title agreement, body overlap, section whitelist. It needs the network and the tags. This
-# band reads the tree alone, judges the internal shape of ANY block including `[Unreleased]`, and never
-# looks at a release. They meet on the section vocabulary, which is why this one adopts that one's list
-# instead of writing a second. Note for whoever reorders a released block: the auditor's body comparison
-# is a token SET (`overlapRatio` over `tokenizeForOverlap`), so it is blind to section order and reordering
-# does not move it — what changes is only that the body published on GitHub keeps the old order.
-#
-# The baseline is a set of claims, not a filter: an entry that stops matching fails the run exactly as
-# loudly as an unrecorded finding, so the list cannot rot into a suppression list, and wildcards are
-# refused because a pattern grows on its own to cover the next divergence. It carries the v3 residue, which
-# is the next stage's work, for the reason the neighbouring bands give for theirs: a lane that is red for a
-# known reason teaches a team to ignore the lane.
-#
-# A cross-major finding is the one thing the baseline cannot hold, and the refusal is deliberate. There is
-# no state of the tree in which the same sentence belongs under two different sections on two majors that
-# ship the same framework, so a row excusing one would excuse the exact defect the dimension was built to
-# catch.
-#
-# This script has no Go mutants, being shell. Its proof is deliberate breakage, and the experiments are
-# written down rather than left implicit: open a second `### Fixed` in a block and the run must report it;
-# invent a `### Notes` and the vocabulary dimension must fail; swap two sections of one block and the order
-# dimension must fail; move one shared entry on one major alone and the cross-major dimension must fail;
-# add a baseline row for a block that is clean and the run must call it stale; write `C→v4` into an entry
-# of a released v3 block, or of a v2 changelog, and the cut-marker dimension must fail; write it into an
-# entry of v3's `[Unreleased]` and the run must stay green with the count one higher; change one
-# `buildVersion` and the build-version dimension must fail.
-#
-# Needs no container: it reads the tree.
-
 set -euo pipefail
 IFS=$'\n\t'
 
-REPOSITORY_ROOT_DIRECTORY_STRING="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+REPOSITORY_ROOT_DIRECTORY_STRING="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-parse --show-toplevel 2>/dev/null || true)"
 if [[ "" = "${REPOSITORY_ROOT_DIRECTORY_STRING}" ]]; then
     SCRIPT_DIRECTORY_STRING="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     DEV_DIRECTORY_STRING="$(cd -P "${SCRIPT_DIRECTORY_STRING}/.." && pwd)"
@@ -113,9 +16,6 @@ cd "${REPOSITORY_ROOT_DIRECTORY_STRING}"
 
 BASELINE_PATH_STRING=".dev/validate/changelog.baseline"
 
-# the majors this run gates. All three are gated: v3's changelogs were brought to the same bar during the
-# stabilization sweep, so a finding there is as actionable as one on the published majors. The cross-major
-# dimension stays a v1/v2 affair by construction — it is the proof of their mirroring.
 GATED_SCOPE_STRING_LIST=(
     "v1"
     "v2"
@@ -123,7 +23,6 @@ GATED_SCOPE_STRING_LIST=(
     "v3"
 )
 
-# the sections this tree writes, adopted from the release auditor's list rather than written afresh.
 SECTION_ORDER_STRING_LIST=(
     "Breaking Changes"
     "Added"
@@ -155,31 +54,10 @@ done
 TEMPORARY_DIRECTORY_STRING="$(mktemp -d)"
 trap 'rm -rf "${TEMPORARY_DIRECTORY_STRING}"' EXIT
 
-# every path the tree would carry into a commit: what git tracks, plus what it does not yet track and does
-# not ignore either. `git ls-files` alone answers with the index, and the index belongs to whoever is
-# committing, so a changelog a session ADDS would be invisible to every dimension below until someone
-# staged it — the shape of blindness the parity band was measured to have and had to be repaired for.
 list_repository_path() {
     git ls-files --cached --others --exclude-standard -- "$@" | sort -u
 }
 
-# ------------------------------------------------------------------------------------------------------
-# the corpus, and the major each file belongs to
-# ------------------------------------------------------------------------------------------------------
-
-# a changelog belongs to the module it sits in, and the module names its major: the bare melody path and a
-# bare integration path are v1, and a `vN` path segment is vN. Discovered rather than listed, for the reason
-# the citation band discovers its majors — the list kept by hand is the one forgotten when the next major is
-# cut.
-#
-# The version segment is read wherever it stands rather than at the end alone, because a module can sit
-# INSIDE a major: `.../melody/v2/<module>` is a module of the v2 line, and reading only a trailing `/vN`
-# called it v1 — which is worse than not classifying it, since the cross-major dimension would then compare
-# an entry of one major against an entry of another and could report a divergence between two majors that
-# never met. The first segment wins, which is the outer major for a nested module and the only one for
-# every other. The example applications were the nested modules this rule was written for; they keep no
-# changelog any more, so nothing exercises it today and it stays for the next module that sits inside a
-# major.
 major_of_changelog() {
     local CHANGELOG_PATH_STRING="${1:?}"
 
@@ -212,10 +90,6 @@ major_of_changelog() {
     printf 'v1'
 }
 
-# the family a changelog belongs to: the same module of every major shares one. It is what the cross-major
-# dimension pairs within, so that the root changelog of v1 is asked about against the root changelog of v2
-# and an integration's against the same integration's, rather than every entry of the tree against every
-# other entry that happens to read the same.
 family_of_changelog() {
     local CHANGELOG_PATH_STRING="${1:?}"
 
@@ -234,14 +108,6 @@ family_of_changelog() {
         return 0
     fi
 
-    # the two layouts a version segment appears in are mirror images, and both have to fold onto one family
-    # or the dimension goes quiet exactly where it is needed. An integration carries its major at the END
-    # (`integrations/bunorm/v3`), handled above; a module nested inside a major carries it at the FRONT
-    # (`v2/<module>`), and without this the nested module of v1 and the nested module of v2 sit in two
-    # families of one member each — the pairing that asks whether the two published majors file the same
-    # sentence alike then has nothing to pair, and says so with the same silence as a clean tree. The
-    # example applications were the pair this was written for, and they keep no changelog any more; the
-    # fold stays for the next module that sits inside a major.
     if [[ "${DIRECTORY_STRING}" =~ ^v[0-9]+/(.*)$ ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
 
@@ -264,18 +130,12 @@ if [[ 0 -eq ${#CHANGELOG_PATH_STRING_LIST[@]} ]]; then
     fail "the reader found no changelog to check, which is the reader being broken rather than the tree being clean — NO VERDICT was produced"
 fi
 
-# ------------------------------------------------------------------------------------------------------
-# the reader
-# ------------------------------------------------------------------------------------------------------
-
 FINDING_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/finding"
 : > "${FINDING_PATH_STRING}"
 
 CROSS_MAJOR_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/cross-major"
 : > "${CROSS_MAJOR_PATH_STRING}"
 
-# every entry of the two published majors, as `<major> <TAB> <section> <TAB> <entry text>`, which is what
-# the cross-major dimension pairs on.
 ENTRY_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/entry"
 : > "${ENTRY_PATH_STRING}"
 
@@ -402,7 +262,6 @@ for CHANGELOG_PATH_STRING in "${CHANGELOG_PATH_STRING_LIST[@]}"; do
             FILE_ENTRY_COUNT_INTEGER=$((FILE_ENTRY_COUNT_INTEGER + 1))
             ENTRY_COUNT_INTEGER=$((ENTRY_COUNT_INTEGER + 1))
 
-            # matched without the bold stars, so a marker written plain is counted and judged as well.
             if [[ "${LINE_STRING}" == *"C→v4"* ]]; then
                 CUT_MARKER_COUNT_INTEGER=$((CUT_MARKER_COUNT_INTEGER + 1))
 
@@ -421,12 +280,6 @@ for CHANGELOG_PATH_STRING in "${CHANGELOG_PATH_STRING_LIST[@]}"; do
         fi
     done < "${CHANGELOG_PATH_STRING}"
 
-    # the reader knows one spelling of an entry — a `- ` at the first column — and this is what refuses a
-    # verdict when a file writes another. It is the control the documentation band was measured to be
-    # missing, where half its reader saw 376 of 770 entries and stayed green for months over the other 394:
-    # a reader anchored on one form reports a clean file and a file it cannot read with the same silence.
-    # An indented bullet is deliberately not an entry — it is a list inside the entry above it, which is how
-    # the cron changelog spells out the fields of a type — so only the first column is asked about.
     ALIEN_BULLET_COUNT_INTEGER="$(grep -c '^[*+] ' "${CHANGELOG_PATH_STRING}" || true)"
 
     if [[ 0 -lt ${ALIEN_BULLET_COUNT_INTEGER} ]]; then
@@ -463,17 +316,6 @@ if [[ 0 -eq ${BUILD_VERSION_CHECKED_COUNT_INTEGER} ]]; then
     fail "the reader compared no buildVersion with a changelog, which is the pairing being broken rather than the tree being clean — NO VERDICT was produced"
 fi
 
-# ------------------------------------------------------------------------------------------------------
-# cross-major: the same sentence, filed under two different sections
-# ------------------------------------------------------------------------------------------------------
-
-# paired on the entry text itself rather than on position, because the two blocks diverge by hundreds of
-# lines and neither is a reordering of the other. An entry that only one major carries is not a finding —
-# the two majors legitimately diverge, the example applications most of all — so only the common ones are
-# asked about. The corpus is the `[Unreleased]` block plus the newest released block of each file: a
-# release train empties `[Unreleased]` into a dated block, and a pairing that read only `[Unreleased]`
-# would go empty at that exact commit — the newest released pair carries the same twin proof one commit
-# later, and reading both keeps the non-vacuity control below armed across the whole cycle.
 CROSS_MAJOR_COUNT_INTEGER=0
 COMMON_ENTRY_COUNT_INTEGER=0
 
@@ -522,17 +364,9 @@ if [[ -s "${ENTRY_PATH_STRING}" ]]; then
     done < "${CROSS_MAJOR_PATH_STRING}"
 fi
 
-# the dimension is empty by construction on a tree whose two majors were written from one another, and a
-# green it produces is not coverage. It is built anyway, and this is what it is for: it is the only thing
-# that can prove a session which moved an entry moved it on BOTH majors, which the reading that decides
-# where an entry belongs cannot prove about itself.
 if [[ 0 -eq ${COMMON_ENTRY_COUNT_INTEGER} ]]; then
     fail "the reader paired no entry between v1 and v2, which is the pairing being broken rather than the two majors having nothing in common — NO VERDICT was produced"
 fi
-
-# ------------------------------------------------------------------------------------------------------
-# the verdict
-# ------------------------------------------------------------------------------------------------------
 
 if [[ 0 -eq ${BLOCK_COUNT_INTEGER} || 0 -eq ${SECTION_COUNT_INTEGER} || 0 -eq ${ENTRY_COUNT_INTEGER} ]]; then
     fail "the reader found no block, section or entry to check, which is the reader being broken rather than the tree being clean — NO VERDICT was produced"
@@ -555,10 +389,6 @@ if [[ "true" = "${REPORT_BOOLEAN}" ]]; then
 
     exit 0
 fi
-
-# ------------------------------------------------------------------------------------------------------
-# the baseline, read as a set of claims rather than as a filter
-# ------------------------------------------------------------------------------------------------------
 
 if [[ ! -f "${BASELINE_PATH_STRING}" ]]; then
     fail "the baseline is missing: ${BASELINE_PATH_STRING}. Without it every recorded block reads as new, so restore it rather than let the run invent a verdict"
