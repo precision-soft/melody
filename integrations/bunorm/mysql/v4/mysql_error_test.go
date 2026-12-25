@@ -10,6 +10,7 @@ import (
     "net"
     "os"
     "testing"
+    "time"
 
     driver "github.com/go-sql-driver/mysql"
 )
@@ -79,6 +80,20 @@ func TestProvider_IsConnectionFailureReadsTheInvalidConnectionAndAServerShutting
         if true == provider.IsConnectionFailure(other) {
             t.Fatalf("expected %v read as no connection failure", other)
         }
+    }
+}
+
+func TestProvider_IsConnectionFailureReturnsOnACyclicChain(t *testing.T) {
+    answered := make(chan bool, 1)
+    go func() { answered <- (&Provider{}).IsConnectionFailure(newCyclicChainError()) }()
+
+    select {
+    case isFailure := <-answered:
+        if true == isFailure {
+            t.Fatal("expected a cyclic application error read as no connection failure")
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the classifier to return on an error chain that reaches itself")
     }
 }
 

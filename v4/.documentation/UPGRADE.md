@@ -647,7 +647,7 @@ longer holds, resolves the claim bounds against its own defaults, and folds its 
 
 ### Http and session: the conformance kits pin more of their contracts
 
-**What changed.** [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) runs rows of the claims a stored token resolves, the ttl of a Put and a lapsed token, a delete, an identifier no write accepts and a nil runtime, and its done-context row asks the context's error, marked; `Harness.Elapse` moves the store's expiry time, nil sleeping. [`storagetest`](../session/storagetest/storagetest.go) runs a row of concurrent admissions of one account and, under `Config.WritesFenced`, the rows of a fenced write-back; its absent-runtime row no longer reads the refusal's text.
+**What changed.** [`tokenstoretest`](../security/tokenstoretest/tokenstoretest.go) runs rows of the claims a stored token resolves, the ttl of a Put and a lapsed token, a delete, an identifier no write accepts and a nil runtime, and its done-context row asks the context's error, marked; `Harness.Elapse` moves the store's expiry time, nil sleeping. [`storagetest`](../session/storagetest/storagetest.go) runs a row of concurrent admissions of one account and, under `Config.WritesFenced`, the rows of a fenced write-back and of a fenced id's rotation; its absent-runtime row no longer reads the refusal's text.
 
 **Symptom.** A token store or a session storage of the application's own that passed the kits fails a new row.
 

@@ -1953,3 +1953,11 @@ func TestReadWriteSplitter_AReaderArrivingAsAFailedDialIsFiledLeavesNoReservatio
         t.Fatalf("expected the lapsed intervals to dial the replica again, got %d dials", opened)
     }
 }
+
+func TestIsConnectionFailure_ReturnsOnACyclicChain(t *testing.T) {
+    assertReturnsOnACyclicChain(t, func() {
+        if true == isConnectionFailure(newCyclicChainError(), nil) {
+            t.Error("expected a cyclic error read as no connection failure")
+        }
+    })
+}

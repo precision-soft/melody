@@ -1396,6 +1396,11 @@ func (instance *Manager) removeAndBuryLocked(runtimeInstance containercontract.R
     if nil != deleteErr {
         /* outlives the context that may have cut the removal, and is bounded, since the stripe is held across it */
         removed = instance.entryWentAfterFailedRemoval(runtimeInstance, sessionId)
+
+        /* the storage's fence refused the rotation of an id another instance ended, so the burial takes the fence's cause */
+        if true == exception.ChainIs(deleteErr, ErrSessionDeleted) {
+            rotated = exception.ChainIs(deleteErr, ErrSessionRotated)
+        }
     }
 
     /* every id gone after the removal is buried, a lapsed or evicted one too, so a held copy cannot write the ended session back */

@@ -67,7 +67,7 @@ type Storage interface {
     /* Save keeps the account a stored entry was admitted under, and records an entry held under none, a lapsed one saved again included, under the account session.SavedAccount reads from its values. */
     Save(runtimeInstance containercontract.Runtime, sessionId string, data map[string]any, ttl bound.Duration, options SaveOptions) error
 
-    /* Delete drops the entry and its place in its account's index. */
+    /* Delete drops the entry and its place in its account's index. A storage that fences writes across instances refuses a rotation of an id already gone while its fence stands, with the cause Save answers. */
     Delete(runtimeInstance containercontract.Runtime, sessionId string, options DeleteOptions) error
 
     /* Touch moves the expiry of a live entry to now plus ttl when it is nearer than ttl minus options.Interval, storing session.TouchedValues in the same write, and answers whether it wrote; a missing or lapsed entry is answered false and never created, and an unlimited ttl has nothing to move. */

@@ -81,6 +81,7 @@ func TestPlaintextHostOf_OnlyAnAmqpDsnOffThisMachineIsNamed(t *testing.T) {
         "amqp://127.0.0.1:5672/":                       "",
         "amqp://[::1]:5672/":                           "",
         "not a dsn":                                    "",
+        "amqp://app:p@secret/x@broker.example.com/":    redactedDsnPlaceholder,
     } {
         if expected != plaintextHostOf(dsn) {
             t.Fatalf("%s: expected %q, got %q", dsn, expected, plaintextHostOf(dsn))

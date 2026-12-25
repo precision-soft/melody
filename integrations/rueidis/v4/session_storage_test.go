@@ -1475,6 +1475,52 @@ func TestSessionStorage_TwoInstancesShareTheSessionAndTheSignOutFence(t *testing
     }
 }
 
+func TestSessionStorage_ARotationIsRefusedForASessionAnotherInstanceEnded(t *testing.T) {
+    prefixClient := liveSessionClient(t)
+    prefix := liveSessionPrefix(t, prefixClient)
+
+    managerConfig := session.ManagerConfig{Ttl: bound.Of(time.Hour)}
+    instanceA := session.NewManager(liveSessionStorage(t, liveSessionClient(t), prefix), managerConfig)
+    instanceB := session.NewManager(liveSessionStorage(t, liveSessionClient(t), prefix), managerConfig)
+
+    for _, rotatedOnA := range []bool{false, true} {
+        signedIn, newErr := instanceA.NewSession(sessionStorageRuntime())
+        if nil != newErr {
+            t.Fatalf("unexpected new session error: %v", newErr)
+        }
+
+        signedIn.Set("user", "u1")
+        if saveErr := instanceA.SaveSession(sessionStorageRuntime(), signedIn); nil != saveErr {
+            t.Fatalf("unexpected save error: %v", saveErr)
+        }
+
+        inFlightOnB, readErr := instanceB.Session(sessionStorageRuntime(), signedIn.Id())
+        if nil != readErr || nil == inFlightOnB {
+            t.Fatalf("expected instance B to load the session, got %v %v", inFlightOnB, readErr)
+        }
+
+        if true == rotatedOnA {
+            if _, rotateErr := instanceA.RegenerateSession(sessionStorageRuntime(), signedIn); nil != rotateErr {
+                t.Fatalf("unexpected rotation error: %v", rotateErr)
+            }
+        } else if deleteErr := instanceA.DeleteSession(sessionStorageRuntime(), signedIn.Id()); nil != deleteErr {
+            t.Fatalf("unexpected sign-out error: %v", deleteErr)
+        }
+
+        rotated, rotateErr := instanceB.RegenerateSession(sessionStorageRuntime(), inFlightOnB)
+        if nil != rotated || false == errors.Is(rotateErr, session.ErrSessionDeleted) || rotatedOnA != errors.Is(rotateErr, session.ErrSessionRotated) {
+            t.Fatalf("rotated on A %v: expected the rotation on B refused with the cause of A, got %v %v", rotatedOnA, rotated, rotateErr)
+        }
+
+        inFlightOnB.Set("cart", "written after the refusal")
+
+        saveErr := instanceB.SaveSession(sessionStorageRuntime(), inFlightOnB)
+        if false == errors.Is(saveErr, session.ErrSessionDeleted) || rotatedOnA != errors.Is(saveErr, session.ErrSessionRotated) {
+            t.Fatalf("rotated on A %v: expected the write on B refused with the cause of A, got %v", rotatedOnA, saveErr)
+        }
+    }
+}
+
 func requireSessionKeyExpiry(t *testing.T, client redisclient.Client, storage *SessionStorage, sessionId string, minimum time.Duration, maximum time.Duration, step string) {
     t.Helper()
 

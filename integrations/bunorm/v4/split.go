@@ -3,7 +3,6 @@ package bunorm
 import (
     "context"
     "database/sql/driver"
-    "errors"
     "fmt"
     "io"
     "net"
@@ -591,16 +590,16 @@ func isConnectionFailure(failure error, provider Provider) bool {
         return false
     }
 
-    if true == errors.Is(failure, context.Canceled) && false == errors.Is(failure, context.DeadlineExceeded) {
+    if true == exception.ChainIs(failure, context.Canceled) && false == exception.ChainIs(failure, context.DeadlineExceeded) {
         return false
     }
 
-    if true == errors.Is(failure, driver.ErrBadConn) || true == errors.Is(failure, io.EOF) || true == errors.Is(failure, io.ErrUnexpectedEOF) || true == errors.Is(failure, context.DeadlineExceeded) {
+    if true == exception.ChainIs(failure, driver.ErrBadConn) || true == exception.ChainIs(failure, io.EOF) || true == exception.ChainIs(failure, io.ErrUnexpectedEOF) || true == exception.ChainIs(failure, context.DeadlineExceeded) {
         return true
     }
 
     var networkErr net.Error
-    if true == errors.As(failure, &networkErr) {
+    if true == exception.ChainAs(failure, &networkErr) {
         return true
     }
 

@@ -83,6 +83,7 @@ func (instance *resolverContext) scopedServiceByName(
             },
             clearCreatingState: func() {
                 delete(scopeInstance.creatingByName, serviceName)
+                scopeInstance.releaseFilingAtCloseLocked()
             },
             lookup: func() (any, bool) {
                 value, exists, lookupErr := scopeInstance.lookupInstanceByName(serviceName)
@@ -95,8 +96,9 @@ func (instance *resolverContext) scopedServiceByName(
             create: scopedProviderCreateFunc(provider),
             store: instanceStore{
                 keep: func(value any) (any, bool, error) {
-                    return scopeInstance.storeCreatedInstance(serviceName, canonicalType, value)
+                    return scopeInstance.storeCreatedInstance(serviceName, canonicalType, value, instance.containerInstance.holdsValueLocked(value))
                 },
+                holds: scopeInstance.holdsValue,
             },
             suspendsScope:    false,
             scopeDoneChannel: scopeInstance.doneChannel,

@@ -3,6 +3,7 @@ package session
 import (
     "bytes"
     "context"
+    "encoding/json"
     "errors"
     "fmt"
     "math"
@@ -2667,6 +2668,34 @@ func TestFileStorage_AFailedInPlaceWriteIsAnInfrastructureFailure(t *testing.T) 
     inPlaceErr := writeSessionFileInPlace(readOnly, map[string]fileSessionEntry{})
     if nil == inPlaceErr || false == exception.IsInfrastructureFailure(inPlaceErr) {
         t.Fatalf("expected the failed in-place write marked as an infrastructure failure, got %v", inPlaceErr)
+    }
+}
+
+func TestFileStorage_AValueNestedPastTheSnapshotsDepthIsRefusedAtItsSave(t *testing.T) {
+    /* a value of its own nests up to 9,998 levels in an entry, two fewer in the snapshot */
+    for depth, isKept := range map[int]bool{9_996: true, 9_997: false, 9_998: false} {
+        path := filepath.Join(t.TempDir(), "session.json")
+        storage := newJournalStorage(t, path, FileStorageConfig{})
+
+        var nested any
+        if decodeErr := json.Unmarshal([]byte(strings.Repeat("[", depth)+strings.Repeat("]", depth)), &nested); nil != decodeErr {
+            t.Fatalf("depth %d: unexpected decode error: %v", depth, decodeErr)
+        }
+
+        saveErr := storage.Save(sessionRuntime(), "nested", map[string]any{"value": nested}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
+        if isKept != (nil == saveErr) {
+            t.Fatalf("depth %d: expected kept %v, got %v", depth, isKept, saveErr)
+        }
+
+        if closeErr := storage.CloseWithContext(context.Background()); nil != closeErr {
+            t.Fatalf("depth %d: unexpected close error: %v", depth, closeErr)
+        }
+
+        reopened, reopenErr := NewFileStorage(path, FileStorageConfig{})
+        if nil != reopenErr {
+            t.Fatalf("depth %d: unexpected reopen error: %v", depth, reopenErr)
+        }
+        _ = reopened.CloseWithContext(context.Background())
     }
 }
 

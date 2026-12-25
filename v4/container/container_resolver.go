@@ -34,6 +34,8 @@ type createWithGuardCreateFunc func(resolver containercontract.Resolver) (any, e
 /* an override that landed while the provider ran wins */
 type instanceStore struct {
     keep func(value any) (keptValue any, overrideWins bool, err error)
+    /* holds answers whether the store already files the value under another name, nil for the container's own, which answers through holdsValueLocked */
+    holds func(value any) bool
 }
 
 /* guardedCreation is one creation the guard runs: the lookup, the build, the store and the creation-state map that coalesces concurrent resolutions. */
@@ -399,22 +401,40 @@ func (instance *container) serviceWithCreationGuardLocked(
     /* the closer the registration declared, read under the lock for the best-effort closes below */
     createdCloser := instance.closerByNodeKey[creation.ownerNodeKey]
 
+    /* a refused or discarded value the container or the store holds under another name is that service's, closed by its own teardown */
+    heldElsewhere := func() bool {
+        return true == instance.holdsValueLocked(createdValue) || (nil != creation.store.holds && true == creation.store.holds(createdValue))
+    }
+
     /* behind a provider declaring an interface the type was unknown at the registration, so a value carrying Close alone is refused here, closed once */
     if nil == err && true == closeOnlyValueRefused(createdValue, createdCloser) {
-        unlockCreation()
-        refusal := refuseCloseOnlyValue(strings.TrimPrefix(creatingKey, scopedNameNodeKey("")), createdValue, instance.closeFailureStackBytes)
-        lockCreation()
+        refusedName := strings.TrimPrefix(creatingKey, scopedNameNodeKey(""))
 
-        err = refusal
+        if true == heldElsewhere() {
+            err = newCloseDoorRequiredError("the service's value", refusedName, reflect.TypeOf(createdValue))
+        } else {
+            unlockCreation()
+            refusal := refuseCloseOnlyValue(refusedName, createdValue, instance.closeFailureStackBytes)
+            lockCreation()
+
+            err = refusal
+        }
+    }
+
+    closeDiscardedValue := func() error {
+        if true == heldElsewhere() {
+            return nil
+        }
+
+        unlockCreation()
+        defer lockCreation()
+
+        return closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
     }
 
     /* a value created while Close ran would never be closed, so it is closed best-effort and the resolution fails, carrying the failure of that close */
     if nil == err && true == instance.isClosed {
-        unlockCreation()
-        closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
-        lockCreation()
-
-        err = refusalWithCloseFailure(newContainerClosedError(creatingKey), closeErr)
+        err = refusalWithCloseFailure(newContainerClosedError(creatingKey), closeDiscardedValue())
     }
 
     if nil == err {
@@ -426,16 +446,10 @@ func (instance *container) serviceWithCreationGuardLocked(
 
         if nil != keepErr {
             /* the scope this value was built for closed while the provider ran, so it is closed best-effort and the resolution fails, carrying the failure of that close */
-            unlockCreation()
-            closeErr := closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
-            lockCreation()
-
-            err = refusalWithCloseFailure(keepErr, closeErr)
+            err = refusalWithCloseFailure(keepErr, closeDiscardedValue())
         } else if true == overrideWins {
-            unlockCreation()
             /* the resolution answers the override, so a failure closing the discarded value has no carrier */
-            _ = closeValueAfterContainerClose(creation.waitContext, createdValue, createdCloser, instance.closeFailureStackBytes)
-            lockCreation()
+            _ = closeDiscardedValue()
 
             createdValue = keptValue
         }

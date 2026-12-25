@@ -1,8 +1,6 @@
 package mysql
 
 import (
-    "errors"
-
     driver "github.com/go-sql-driver/mysql"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -23,7 +21,7 @@ func IsDuplicateKey(err error) bool {
 
 /* IsConnectionFailure answers the shape the driver gives a connection it found broken mid-query, ErrInvalidConn, and 1053 ER_SERVER_SHUTDOWN, a server refusing the statement as it stops, for a read/write splitter to verify the replica; the shapes every driver shares are read by the splitter itself. */
 func (instance *Provider) IsConnectionFailure(err error) bool {
-    if true == errors.Is(err, driver.ErrInvalidConn) {
+    if true == exception.ChainIs(err, driver.ErrInvalidConn) {
         return true
     }
 

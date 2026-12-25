@@ -46,6 +46,9 @@ const (
     sessionStorageCauseRotated = "rotated"
     sessionStorageAnswerFull   = "full"
 
+    sessionDeleteAnswerFencedDeleted = 2
+    sessionDeleteAnswerFencedRotated = 3
+
     defaultSessionStorageCallTimeout   = time.Second
     defaultSessionStorageMaxValueBytes = 1 << 20
 )
@@ -279,7 +282,7 @@ liveEnter(liveKey, ARGV[3], redis.call("pttl", KEYS[1]))
 return ""
 `)
 
-/* a rotation's removal reserves the entry's place for the id it names, for the entry's remaining life or, without an expiry, the retention; the removal of an id with no entry hands the place it holds on to that id, or frees it */
+/* a rotation's removal reserves the entry's place for the id it names, for the entry's remaining life or, without an expiry, the retention; the removal of an id with no entry hands the place it holds on to that id, or frees it; a rotation of an absent id under a standing fence changes nothing and answers the fence's cause */
 var sessionDeleteScript = rueidis.NewLuaScript(sessionIndexFunctions + sessionLiveFunctions + `
 local liveKey = ""
 if ARGV[6] ~= "0" then
@@ -287,6 +290,14 @@ if ARGV[6] ~= "0" then
 end
 if ARGV[8] and redis.call("hget", KEYS[1], "values") ~= ARGV[8] then
     return 0
+end
+if ARGV[7] ~= "" and redis.call("exists", KEYS[1]) == 0 then
+    local fence = redis.call("get", KEYS[2])
+    if fence == "rotated" then
+        return 3
+    elseif fence then
+        return 2
+    end
 end
 local previous = redis.call("pttl", KEYS[1])
 local account = redis.call("hget", KEYS[1], "account")
@@ -800,7 +811,7 @@ func (instance *SessionStorage) Save(runtimeInstance containercontract.Runtime, 
     }
 }
 
-/* Delete fences the id for options.Retention: unlimited is refused, absent writes no fence; a deletion of an id a rotation fenced keeps the rotation as the cause. */
+/* Delete fences the id for options.Retention: unlimited is refused, absent writes no fence; a deletion of an id a rotation fenced keeps the rotation as the cause. A rotation of an id already gone under a standing fence is refused with the cause Save answers. */
 func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
     if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "rueidis.SessionStorage.Delete"); nil != nilErr {
         return nilErr
@@ -839,19 +850,26 @@ func (instance *SessionStorage) Delete(runtimeInstance containercontract.Runtime
     }
     defer cancel()
 
-    _, deleteErr := callbound.Within(callContext, func() (struct{}, error) {
-        return struct{}{}, sessionDeleteScript.Exec(
+    answer, deleteErr := callbound.Within(callContext, func() (int64, error) {
+        return sessionDeleteScript.Exec(
             callContext,
             client,
             []string{instance.sessionKey(sessionId), instance.tombstoneKey(sessionId), instance.liveKey()},
             []string{sessionKeyDigest(sessionId), instance.accountKeyPrefix(), cause, retention, instance.keyPrefix, instance.capArgument(), replacedDigest},
-        ).Error()
+        ).AsInt64()
     })
     if nil != deleteErr {
         return instance.failure("delete", runtimeInstance.Context(), callContext, deleteErr)
     }
 
-    return nil
+    switch answer {
+    case sessionDeleteAnswerFencedRotated:
+        return exception.NewError("session was rotated away and cannot be rotated", nil, errors.Join(session.ErrSessionDeleted, session.ErrSessionRotated))
+    case sessionDeleteAnswerFencedDeleted:
+        return exception.NewError("session was deleted and cannot be rotated", nil, session.ErrSessionDeleted)
+    default:
+        return nil
+    }
 }
 
 /* Touch moves the store's own expiry, never giving one to an entry saved without; a save landing mid-touch keeps its values. */

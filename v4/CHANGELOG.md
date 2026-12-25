@@ -45,12 +45,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### container
 
+- a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed either when another service holds it, nor is a container service a provider's value is refused for, `Close` without a closer behind an interface, nor a value installed on the scope for whoever installed it to close. A value neither comparable nor behind a pointer has no identity to tell and is closed as before.
 - the panics of the generic `MustRegister`, `MustRegisterType`, `MustRegisterScoped` and `MustRegisterScopedType` say why the registration was refused, `failed to register service: …`, where the reason was in the error's cause alone and a plain panic did not print it.
 - a provider's runtime, `resolver.Runtime()` inside a container provider, opens a child run through `runtime.NewChildRun` over a fresh scope of the container behind it, where its scope refused, so a process service a provider builds can run work of its own under a run of a scope of its own; the boot runtime still opens none.
 
 #### http
 
 - a handler that panics with the cancellation of a request its client left, as a `Must…` door does, is logged `request cancelled by client` at warning, as a handler that returns it is, where it was logged `unhandled http error` at error with the panic's stack; a cancellation the application gave a cause of its own stays an error.
+
+#### session
+
+- `FileStorage.Save` refuses a value nested past what its snapshot encodes, 9,996 levels, where the save was accepted and the next close and construction of the storage failed.
+- `Manager.RegenerateSession` records an id the storage's fence refused to rotate under the cause the fence gave, a sign-out or a rotation, so a later save of the copy is answered as the storage answers it.
+- session/storagetest: a storage with `Config.WritesFenced` is held to refusing the rotation of an id already gone while its fence stands; without the refusal a request in flight on one instance carries a session another instance ended onto a fresh id.
 
 #### openapi
 

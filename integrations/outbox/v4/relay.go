@@ -467,7 +467,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     }
 
     /* a transport whose close began answered nothing about the message: handed back uncharged, as an outage is */
-    if nil == sendPanic && (true == exception.IsInfrastructureFailure(sendErr) || true == errors.Is(sendErr, messagebus.ErrTransportClosing)) {
+    if nil == sendPanic && (true == exception.IsInfrastructureFailure(sendErr) || true == exception.ChainIs(sendErr, messagebus.ErrTransportClosing)) {
         return false, &failedSend{cause: sendErr, unavailable: &unavailableSend{pending: pending, sendErr: sendErr, storedError: storedError}}, nil
     }
 
@@ -485,7 +485,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
     attempts := pending.Attempts + 1
     if attempts >= instance.config.MaxAttempts {
         markErr := instance.markDead(runtimeInstance, pending, attempts, storedError)
-        if true == errors.Is(markErr, ErrClaimLost) {
+        if true == exception.ChainIs(markErr, ErrClaimLost) {
             return false, nil, nil
         }
 
@@ -504,7 +504,7 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
     writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: attempts, AvailableAt: availableAt, LastError: storedError})
     })
-    if true == errors.Is(writeErr, ErrClaimLost) {
+    if true == exception.ChainIs(writeErr, ErrClaimLost) {
         return false, nil, nil
     }
 
@@ -538,7 +538,7 @@ func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runti
     writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
         return instance.config.Repository.Reschedule(resolutionRuntime, unavailable.pending.Id, unavailable.pending.ClaimToken, RescheduleOptions{AvailableAt: availableAt, LastError: unavailable.storedError, Uncharged: true})
     })
-    if true == errors.Is(writeErr, ErrClaimLost) {
+    if true == exception.ChainIs(writeErr, ErrClaimLost) {
         return nil
     }
 
@@ -693,7 +693,7 @@ func storedLastError(prefix string, err error) string {
 
 /* a write that lost its claim left the row to the instance holding it, which resolves it, so it is no failure of this run */
 func withoutLostClaim(writeErr error) error {
-    if true == errors.Is(writeErr, ErrClaimLost) {
+    if true == exception.ChainIs(writeErr, ErrClaimLost) {
         return nil
     }
 

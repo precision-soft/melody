@@ -1495,6 +1495,22 @@ func TestManager_RegenerateSession_RefusesTheSecondRotationOfOneId(t *testing.T)
     }
 }
 
+func TestManager_RegenerateSession_BuriesAnEntryTheStorageRemovedBeforeFailingAsRotated(t *testing.T) {
+    manager := NewManager(&removingFailingStorage{inner: NewInMemoryStorage(InMemoryStorageConfig{})}, ManagerConfig{Ttl: bound.Of(time.Minute)})
+
+    loaded := mustSession(manager.Session(sessionRuntime(), seededSessionOf(t, manager).Id()))
+
+    if _, rotateErr := manager.RegenerateSession(sessionRuntime(), loaded); nil == rotateErr || true == errors.Is(rotateErr, ErrSessionDeleted) {
+        t.Fatalf("expected the storage's own failure, got %v", rotateErr)
+    }
+
+    loaded.Set("cart", 1)
+
+    if saveErr := manager.SaveSession(sessionRuntime(), loaded); false == errors.Is(saveErr, ErrSessionRotated) {
+        t.Fatalf("expected the retired id refused as rotated, got %v", saveErr)
+    }
+}
+
 func TestManager_DeleteSession_BuriesAnEntryTheStorageRemovedBeforeFailing(t *testing.T) {
     storage := &removingFailingStorage{inner: NewInMemoryStorage(InMemoryStorageConfig{})}
     manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(time.Minute)})
@@ -3580,6 +3596,46 @@ func TestManager_SaveSession_AStorageFenceRefusalIsNoInfrastructureFailure(t *te
 
             if "rotated" == name && false == exception.ChainIs(saveErr, ErrSessionRotated) {
                 t.Fatalf("expected the rotation kept in the chain, got %v", saveErr)
+            }
+        })
+    }
+}
+
+type fencingDeleteStorage struct {
+    *InMemoryStorage
+    refusal error
+}
+
+func (instance *fencingDeleteStorage) Delete(runtimeInstance containercontract.Runtime, sessionId string, options sessioncontract.DeleteOptions) error {
+    _ = instance.InMemoryStorage.Delete(runtimeInstance, sessionId, options)
+
+    return instance.refusal
+}
+
+func TestManager_RegenerateSession_AStorageFenceRefusalIsBuriedUnderTheFencesCause(t *testing.T) {
+    refusals := map[string]error{
+        "deleted": exception.NewError("session was deleted and cannot be rotated", nil, ErrSessionDeleted),
+        "rotated": exception.NewError("session was rotated away and cannot be rotated", nil, errors.Join(ErrSessionDeleted, ErrSessionRotated)),
+    }
+
+    for name, refusal := range refusals {
+        t.Run(name, func(t *testing.T) {
+            storage := &fencingDeleteStorage{InMemoryStorage: NewInMemoryStorage(InMemoryStorageConfig{}), refusal: refusal}
+            defer storage.CloseWithContext(context.Background())
+
+            manager := NewManager(storage, ManagerConfig{})
+            loaded := mustSession(manager.Session(sessionRuntime(), seededSessionOf(t, manager).Id()))
+
+            rotated, rotateErr := manager.RegenerateSession(sessionRuntime(), loaded)
+            if nil != rotated || false == exception.ChainIs(rotateErr, ErrSessionDeleted) || true == exception.AnswersUnavailable(rotateErr) {
+                t.Fatalf("expected the rotation refused as a deletion and no outage, got %v %v", rotated, rotateErr)
+            }
+
+            loaded.Set("cart", 1)
+
+            saveErr := manager.SaveSession(sessionRuntime(), loaded)
+            if false == exception.ChainIs(saveErr, ErrSessionDeleted) || ("rotated" == name) != exception.ChainIs(saveErr, ErrSessionRotated) {
+                t.Fatalf("expected the write-back refused with the fence's cause, got %v", saveErr)
             }
         })
     }

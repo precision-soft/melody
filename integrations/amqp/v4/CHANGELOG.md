@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `connection.go`, `plaintext_dsn.go`: **Security**: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial and the host of the `amqp.plaintextDsn` warning included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged in full.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

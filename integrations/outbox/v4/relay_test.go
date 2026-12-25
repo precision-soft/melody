@@ -2667,3 +2667,33 @@ func TestRelay_AMarkSentWhoseClaimWasLostCountsThePublishAndIsNoFailure(t *testi
         t.Fatalf("expected both rows published with no failure, got %d published, %v, calls %+v", published, runErr, repository.calls)
     }
 }
+
+type cyclicMarkSentRepository struct {
+    fakeRepository
+}
+
+func (instance *cyclicMarkSentRepository) MarkSent(_ containercontract.Runtime, _ int64, _ string, _ MarkSentOptions) error {
+    return newCyclicChainError()
+}
+
+func TestRelay_ReturnsOnACyclicChainFromTheTransportOrTheRepository(t *testing.T) {
+    due := func() []Pending { return []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}} }
+
+    for name, testCase := range map[string]struct {
+        repository Repository
+        transport  messagebuscontract.Transport
+        attempts   int
+    }{
+        "a send":            {repository: &fakeRepository{due: due()}, transport: &failingCauseTransport{cause: newCyclicChainError()}, attempts: 3},
+        "a record of sent":  {repository: &cyclicMarkSentRepository{fakeRepository{due: due()}}, transport: &fakeTransport{}, attempts: 3},
+        "a reschedule":      {repository: &fakeRepository{due: due(), rescheduleErr: newCyclicChainError()}, transport: &fakeTransport{fail: true}, attempts: 3},
+        "an uncharged move": {repository: &fakeRepository{due: due(), rescheduleErr: newCyclicChainError()}, transport: &fakeTransport{unavailable: true}, attempts: 3},
+        "a dead letter":     {repository: &fakeRepository{due: due(), markDeadErr: newCyclicChainError()}, transport: &fakeTransport{fail: true}, attempts: 1},
+    } {
+        t.Run(name, func(t *testing.T) {
+            assertReturnsOnACyclicChain(t, func() {
+                _, _ = NewRelay(testCase.repository, testCase.transport, &stringCodec{}, RelayConfig{MaxAttempts: bound.Of(testCase.attempts)}).RunOnce(relayTestRuntime())
+            })
+        })
+    }
+}

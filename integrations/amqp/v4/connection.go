@@ -285,6 +285,11 @@ func (instance *Provider) dialWithin(boundedContext context.Context, dsn string)
     if nil != dialErr {
         cause := redactDialError(dialErr)
 
+        /* the host a dial of such a dsn names is a piece of its password */
+        if parsed, parseErr := neturl.Parse(dsn); nil == parseErr && true == authorityEndsInsideUserinfo(dsn, parsed) {
+            cause = withheldDialCause(dialErr)
+        }
+
         /* the socket carries the context's deadline, so its timeout can surface before the context's own timer fires, and the client does not always wrap it */
         contextCause := context.Cause(boundedContext)
         deadline, hasDeadline := boundedContext.Deadline()
@@ -337,7 +342,7 @@ func redactDsn(dsn string) string {
         return redactedDsnPlaceholder
     }
 
-    if nil == parsed.User && true == strings.Contains(dsn, "@") {
+    if true == authorityEndsInsideUserinfo(dsn, parsed) {
         return redactedDsnPlaceholder
     }
 
@@ -346,6 +351,35 @@ func redactDsn(dsn string) string {
     }
 
     return parsed.String()
+}
+
+/* withheldDialCause keeps what names no host: the broker's own answer, which only a host read right gives, and the system's */
+func withheldDialCause(dialErr error) error {
+    withheld := errors.New("the dial's cause is withheld, the dsn holding an unescaped reserved character")
+
+    var brokerError *amqp091.Error
+    if true == exception.ChainAs(dialErr, &brokerError) {
+        return errors.Join(withheld, brokerError)
+    }
+
+    var systemError *os.SyscallError
+    if true == exception.ChainAs(dialErr, &systemError) {
+        return errors.Join(withheld, systemError)
+    }
+
+    return withheld
+}
+
+/* authorityEndsInsideUserinfo answers whether an "@" stands where the parser read no userinfo: with none read at all, or past the authority, where the rest of a password holding an unescaped "/", "?" or "#" lands even when an "@" before it made its head read as the host. A virtual host writes an "@" of its own as %40. */
+func authorityEndsInsideUserinfo(dsn string, parsed *neturl.URL) bool {
+    if nil == parsed.User {
+        return strings.Contains(dsn, "@")
+    }
+
+    _, afterScheme, _ := strings.Cut(dsn, "//")
+    authorityEnd := strings.IndexAny(afterScheme, "/?#")
+
+    return 0 <= authorityEnd && true == strings.Contains(afterScheme[authorityEnd:], "@")
 }
 
 /* redactDialError strips any raw dsn embedded in a dial error before it is wrapped as a cause and logged: amqp091.DialConfig surfaces a net/url parse failure as a *url.Error whose Error() quotes the entire dsn, password included. The url is replaced with redactDsn's fail-closed redaction, which yields the placeholder for a dsn that cannot parse. */

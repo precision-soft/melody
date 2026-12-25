@@ -626,11 +626,20 @@ func (instance *FileStorage) Save(runtimeInstance containercontract.Runtime, ses
     return nil
 }
 
-/* encoded under every bound, unlimited too, so a value that does not encode fails alike; the journal and the snapshot encode the entry inside documents of their own */
+/* fileStorageDeepValueBytes is the least a value nested near the depth encoding/json refuses takes, two bytes a level */
+const fileStorageDeepValueBytes = 2 * 9_000
+
+/* encoded under every bound, unlimited too, so a value that does not encode fails alike; the snapshot nests the entry deeper than its own document, so a value long enough to near the depth limit is encoded inside one */
 func (instance *FileStorage) refuseValuePastBound(data map[string]any) error {
     encoded, encodeErr := EncodeValues(data)
     if nil != encodeErr {
         return encodeErr
+    }
+
+    if fileStorageDeepValueBytes <= len(encoded) {
+        if _, snapshotErr := encodeSessionSnapshot(map[string]fileSessionEntry{"": {Data: data}}); nil != snapshotErr {
+            return snapshotErr
+        }
     }
 
     if true == instance.maxValueBytes.Unlimited || len(encoded) <= instance.maxValueBytes.Value {

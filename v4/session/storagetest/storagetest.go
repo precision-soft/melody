@@ -54,7 +54,7 @@ type Config struct {
     /* MaxSessionsUnsupported leaves out the rows of a full storage, for a storage with no cap. */
     MaxSessionsUnsupported bool
 
-    /* WritesFenced runs the rows of a write-back refused for DeleteOptions.Retention and AdmitOptions.Retention, for a storage that fences writes across instances; one that leaves the fence to the manager's own memory keeps it unset. */
+    /* WritesFenced runs the rows of a write-back refused for DeleteOptions.Retention and AdmitOptions.Retention and of a fenced id's rotation refused, for a storage that fences writes across instances; one that leaves the fence to the manager's own memory keeps it unset. */
     WritesFenced bool
 
     /* MaxValueBytesUnsupported leaves out the row of a session past its size bound. */
@@ -361,6 +361,7 @@ func conformanceRows() []conformanceRow {
         {name: "a session past its size bound is refused and the stored one kept", sized: true, run: rowASessionPastItsSizeBoundIsRefused},
         {name: "concurrent admissions of one account keep it at its limit", run: rowConcurrentAdmissionsKeepTheAccountAtItsLimit},
         {name: "a rotated-away id is refused its write-back for the retention", fenced: true, run: rowARotatedAwayIdIsRefusedItsWriteBack},
+        {name: "a rotation of an id already gone is refused while its fence stands", fenced: true, run: rowARotationOfAFencedIdIsRefused},
         {name: "an id an admission evicted is refused its write-back for the retention", fenced: true, run: rowAnEvictedIdIsRefusedItsWriteBack},
     }
 }
@@ -1503,6 +1504,53 @@ func rowARotatedAwayIdIsRefusedItsWriteBack(t *testing.T, table *suite) {
 
     store(t, storage, "fenced-deleted", bound.Of(time.Hour))
     requireHeld(t, storage, map[string]bool{"fenced-deleted": true})
+}
+
+func rowARotationOfAFencedIdIsRefused(t *testing.T, table *suite) {
+    harness := table.fresh(t, FactoryOptions{})
+    storage := harness.Storage
+
+    rotate := func(label string, next string) error {
+        return storage.Delete(liveRuntime(), idOf(label), sessioncontract.DeleteOptions{Rotated: true, Retention: bound.Of(time.Minute), ReplacedBy: idOf(next)})
+    }
+
+    store(t, storage, "ended-rotated", bound.Of(time.Hour))
+    store(t, storage, "ended-deleted", bound.Of(time.Hour))
+
+    if rotateErr := rotate("ended-rotated", "ended-rotated-next"); nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    if deleteErr := storage.Delete(liveRuntime(), idOf("ended-deleted"), sessioncontract.DeleteOptions{Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+
+    if rotatedErr := rotate("ended-rotated", "ended-rotated-again"); false == errors.Is(rotatedErr, session.ErrSessionDeleted) || false == errors.Is(rotatedErr, session.ErrSessionRotated) {
+        t.Fatalf("expected the second rotation refused with ErrSessionDeleted and ErrSessionRotated, got %v", rotatedErr)
+    }
+
+    if deletedErr := rotate("ended-deleted", "ended-deleted-next"); false == errors.Is(deletedErr, session.ErrSessionDeleted) || true == errors.Is(deletedErr, session.ErrSessionRotated) {
+        t.Fatalf("expected the rotation of a deleted id refused with ErrSessionDeleted alone, got %v", deletedErr)
+    }
+
+    /* the refused rotation leaves the fence's cause as it found it */
+    if savedErr := storage.Save(liveRuntime(), idOf("ended-deleted"), map[string]any{"id": "ended-deleted"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); false == errors.Is(savedErr, session.ErrSessionDeleted) || true == errors.Is(savedErr, session.ErrSessionRotated) {
+        t.Fatalf("expected the deleted id's write-back refused as deleted after the refused rotation, got %v", savedErr)
+    }
+
+    if deleteErr := storage.Delete(liveRuntime(), idOf("ended-deleted"), sessioncontract.DeleteOptions{Retention: bound.Of(time.Minute)}); nil != deleteErr {
+        t.Fatalf("expected a plain delete of an absent id accepted, got %v", deleteErr)
+    }
+
+    if rotateErr := rotate("never-stored", "never-stored-next"); nil != rotateErr {
+        t.Fatalf("expected the rotation of an id never stored accepted, got %v", rotateErr)
+    }
+
+    harness.Advance(time.Minute + time.Second)
+
+    if rotateErr := rotate("ended-deleted", "ended-deleted-later"); nil != rotateErr {
+        t.Fatalf("expected the rotation accepted once the fence lapsed, got %v", rotateErr)
+    }
 }
 
 func rowAnEvictedIdIsRefusedItsWriteBack(t *testing.T, table *suite) {

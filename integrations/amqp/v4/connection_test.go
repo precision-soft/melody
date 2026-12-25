@@ -5,8 +5,11 @@ import (
     "crypto/tls"
     "errors"
     "fmt"
+    "net"
     neturl "net/url"
+    "os"
     "strings"
+    "syscall"
     "testing"
     "time"
 
@@ -310,11 +313,40 @@ func TestRedactDsn_APasswordHoldingAReservedCharacterYieldsThePlaceholder(t *tes
         "amqp://app:pa#ss@broker:5672/vh":   redactedDsnPlaceholder,
         "amqp://localhost:1/Pass@broker/":   redactedDsnPlaceholder,
         "amqp://localhost:#secret@broker/":  redactedDsnPlaceholder,
+        "amqp://app:p@HEAD/TAIL@broker:1/vh": redactedDsnPlaceholder,
+        "amqp://app:p@HEAD#TAIL@broker:1/vh": redactedDsnPlaceholder,
+        "amqp://app:p@ss@broker:5672/vh":    "amqp://app@broker:5672/vh",
         "amqp://app:pa%2Fss@broker:5672/vh": "amqp://app@broker:5672/vh",
+        "amqp://app:pass@broker:5672/a%40b": "amqp://app@broker:5672/a%40b",
     } {
         if redacted := redactDsn(dsn); expected != redacted {
             t.Fatalf("expected %q to redact to %q, got %q", dsn, expected, redacted)
         }
+    }
+}
+
+func TestWithheldDialCause_KeepsWhatNamesNoHost(t *testing.T) {
+    systemError := os.NewSyscallError("connect", syscall.ECONNREFUSED)
+
+    for name, testCase := range map[string]struct {
+        dialErr  error
+        expected error
+    }{
+        "the broker's answer": {dialErr: amqp091.ErrCredentials, expected: amqp091.ErrCredentials},
+        "the system's error":  {dialErr: &net.OpError{Op: "dial", Net: "tcp", Err: systemError, Addr: &net.UnixAddr{Name: "secret"}}, expected: syscall.ECONNREFUSED},
+        "a lookup":            {dialErr: &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "secret"}}},
+    } {
+        t.Run(name, func(t *testing.T) {
+            cause := withheldDialCause(testCase.dialErr)
+
+            if true == strings.Contains(cause.Error(), "secret") {
+                t.Fatalf("expected no host in the cause, got %v", cause)
+            }
+
+            if nil != testCase.expected && false == errors.Is(cause, testCase.expected) {
+                t.Fatalf("expected the cause to keep %v, got %v", testCase.expected, cause)
+            }
+        })
     }
 }
 
@@ -348,6 +380,7 @@ func TestProvider_OpenRecordsNeitherTheDsnNorItsHeadOnAMisparsedPassword(t *test
     for dsn, secret := range map[string]string{
         "amqp://localhost:1/Pass@broker/":       "Pass",
         "amqp://melody.invalid:#secret@broker/": "secret",
+        "amqp://app:p@secret.invalid/x@broker/": "secret",
     } {
         _, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
         if nil == openErr {

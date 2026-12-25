@@ -212,6 +212,8 @@ type container struct {
     replacedBuiltClosers []*declaredCloser
     /* closerByNodeKey holds the closer a registration declared in RegisterOptions.Closer, under its name node and its type node */
     closerByNodeKey map[string]*declaredCloser
+    /* heldValues is nil after a filing; holdsValueLocked rebuilds it */
+    heldValues *heldValueIndex
     /* the order the teardown nodes came into being, written wherever a value enters the instance maps and read by the teardown alone */
     creationOrderByNodeKey map[string]int
     creationOrderCounter   int
@@ -556,6 +558,7 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
     delete(instance.builtServiceNames, serviceName)
 
     instance.instances[serviceName] = value
+    instance.heldValues = nil
     instance.recordCreationOrderLocked(containerNameNodeKey(serviceName))
 
     /* what the installed value holds is recorded under the same node, replacing the evicted value's record */

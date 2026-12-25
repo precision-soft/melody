@@ -47,6 +47,11 @@ func plaintextHostOf(dsn string) string {
         return ""
     }
 
+    /* the host read out of such a dsn is a piece of its password */
+    if true == authorityEndsInsideUserinfo(dsn, parsed) {
+        return redactedDsnPlaceholder
+    }
+
     return parsed.Host
 }
 
