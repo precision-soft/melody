@@ -32,11 +32,11 @@ From the move on, that document plays this file's role: it records, per v3 relea
 
 ### Session: the file storage refuses a value it could not read back
 
-**What changed.** [`FileStorage.Save`](../session/file_storage.go) refuses a value nested past 9,997 levels, the depth its file can be read back at. The save was accepted, and the next construction of the storage failed on the whole file, every other session included. Shipped in `v1.19.7`.
+**What changed.** [`FileStorage.Save`](../session/file_storage.go) refuses a value its file could not be read back with: one nested past 9,997 levels, or a `json.Number` outside the range of a `float64`, such as `1e999` from a body decoded with `UseNumber`. The save was accepted, and the next construction of the storage failed on the whole file, every other session included. Shipped in `v1.19.7`.
 
-**Symptom.** A request that stores such a value answers 500, and the journal names `session value is nested too deep to be read back`.
+**Symptom.** A request that stores such a value answers 500, and the journal names `session value is nested too deep to be read back` or `session value holds a number too large to be read back`.
 
-**Remedy.** Keep a deeply nested document outside the session, or store it as an encoded string.
+**Remedy.** Keep a deeply nested document outside the session, or store it as an encoded string; store such a number as a string.
 
 ### Http: a url generation refusal names its parameters without their values
 

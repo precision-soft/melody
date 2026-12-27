@@ -148,9 +148,9 @@ func (instance *FileStorage) Save(sessionId string, data map[string]any, ttl tim
         ExpiresAt: expiresAt,
     }
 
-    depthErr := refuseEntryPastReadableDepth(entry)
-    if nil != depthErr {
-        return depthErr
+    unreadableErr := refuseUnreadableEntry(entry)
+    if nil != unreadableErr {
+        return unreadableErr
     }
 
     instance.mutex.Lock()
@@ -180,16 +180,22 @@ func (instance *FileStorage) Save(sessionId string, data map[string]any, ttl tim
     return nil
 }
 
-/* encoding/json writes any depth and refuses to read past its own, so an entry kept past it would leave a file no later start opens */
-func refuseEntryPastReadableDepth(entry fileSessionEntry) error {
+/* encoding/json writes any depth and any number and refuses to read some back, so an entry holding one would leave a file no later start opens */
+func refuseUnreadableEntry(entry fileSessionEntry) error {
     encoded, encodeErr := json.Marshal(map[string]fileSessionEntry{"": entry})
     if nil != encodeErr {
         /* the flush answers a value that does not encode */
         return nil
     }
 
-    if true == json.Valid(encoded) {
+    var decoded map[string]fileSessionEntry
+    if decodeErr := json.Unmarshal(encoded, &decoded); nil == decodeErr {
         return nil
+    }
+
+    /* the decode error quotes the number, which is session data, so it is not kept as the cause */
+    if true == json.Valid(encoded) {
+        return exception.NewError("session value holds a number too large to be read back", nil, nil)
     }
 
     return exception.NewError("session value is nested too deep to be read back", nil, nil)

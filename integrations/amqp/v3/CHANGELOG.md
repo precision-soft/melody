@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [v3.3.6] - 2026-12-27 - A Misread Password Stays Out of the Log
+## [v3.3.6] - 2026-12-28 - A Misread Password Stays Out of the Log
 
 ### Fixed
 
