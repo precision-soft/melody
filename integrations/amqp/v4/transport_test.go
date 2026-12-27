@@ -1634,6 +1634,36 @@ func TestDrainPublishReturn_DrainsEveryQueuedReturn(t *testing.T) {
     }
 }
 
+func TestTakePublishReturn_AnswersNoReturnOfAnotherPublish(t *testing.T) {
+    returns := make(chan amqp091.Return, 8)
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders.delay.5000ms", MessageId: "second", ReplyText: "late"}
+    returns <- amqp091.Return{Exchange: "events", RoutingKey: "orders", MessageId: "second", ReplyText: "late"}
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders", MessageId: "first", ReplyText: "late"}
+
+    if returned, wasReturned := takePublishReturn(returns, "", "orders", "second"); true == wasReturned || 0 != len(returns) {
+        t.Fatalf("expected another publish's return drained and not answered, got %v and %d left", returned, len(returns))
+    }
+
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders", MessageId: "second", ReplyText: "own"}
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders.delay.5000ms", MessageId: "second", ReplyText: "late"}
+
+    if returned, wasReturned := takePublishReturn(returns, "", "orders", "second"); false == wasReturned || "own" != returned.ReplyText {
+        t.Fatalf("expected the publish's own return, got %v %v", returned, wasReturned)
+    }
+}
+
+func TestNewTransport_ADeadLetterQueueNamedAsADelayBucketsIsRefused(t *testing.T) {
+    expectPanicNamingField(t, "TransportConfig.QueueSuffixes.DeadLetterQueue", func() {
+        newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{QueueSuffixes: QueueSuffixConfig{DeadLetterQueue: ".delay.5000ms"}})
+    })
+
+    expectPanicNamingField(t, "TransportConfig.QueueSuffixes.DeadLetterQueue", func() {
+        newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{DelayBuckets: []time.Duration{time.Second}, QueueSuffixes: QueueSuffixConfig{Delay: ".later", DeadLetterQueue: ".later.1000ms"}})
+    })
+
+    newTestTransport("orders", NewMessageRegistry(), refusingSource(), TransportConfig{DelayBuckets: []time.Duration{time.Second}, QueueSuffixes: QueueSuffixConfig{DeadLetterQueue: ".delay.5000ms"}})
+}
+
 func TestRedeliveryCountFromHeader(t *testing.T) {
     cases := []struct {
         name     string
@@ -5578,9 +5608,7 @@ func TestTransport_AnUnansweredConsumeOrCancelEndsAtTheCallTimeoutAndResetsTheCh
     t.Cleanup(func() { startConsumer, cancelConsumer = previousStart, previousCancel })
 
     for _, call := range []string{"consume", "cancel"} {
-        transport := newTestTransport("melody.amqp.v4.consumer-bound", NewMessageRegistry(), borrowedSource(connectionOwner.Raw()), TransportConfig{
-            CallTimeout: bound.Of(100 * time.Millisecond),
-        })
+        transport := newTestTransport("melody.amqp.v4.consumer-bound", NewMessageRegistry(), borrowedSource(connectionOwner.Raw()), TransportConfig{})
 
         startConsumer, cancelConsumer = previousStart, previousCancel
         if "consume" == call {
@@ -5597,6 +5625,15 @@ func TestTransport_AnUnansweredConsumeOrCancelEndsAtTheCallTimeoutAndResetsTheCh
             }
         }
 
+        /* the calls the broker answers keep the default bound: a loaded broker misses a short one */
+        if _, _, channelErr := transport.ensureConsumeChannel(context.Background()); nil != channelErr {
+            t.Fatalf("open the consume channel: %v", channelErr)
+        }
+
+        if "consume" == call {
+            transport.callTimeout = 100 * time.Millisecond
+        }
+
         startedAt := time.Now()
         channel, _, consumerTag, deliveries, subscribeErr := transport.subscribe(context.Background())
         if "cancel" == call {
@@ -5604,6 +5641,7 @@ func TestTransport_AnUnansweredConsumeOrCancelEndsAtTheCallTimeoutAndResetsTheCh
                 t.Fatalf("subscribe: %v", subscribeErr)
             }
 
+            transport.callTimeout = 100 * time.Millisecond
             startedAt = time.Now()
             transport.releaseConsumer(newReconnectRuntime(context.Background()), channel, consumerTag, deliveries)
         } else if false == errors.Is(subscribeErr, errConsumerCallTimedOut) {

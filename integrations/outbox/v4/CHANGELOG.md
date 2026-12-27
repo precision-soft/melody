@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `relay.go`: an error of the transport or the repository whose `Unwrap` chain reaches itself no longer holds the relay past its cancellation, as the relay command already answers it.
 - `store.go`, `store_schema.go`: a failure of `Enqueue`, of a claim or of `EnsureSchema` against a table of the third major, which lacks `sent_at`, `headers` and `transport`, is answered as that defect, naming the table, the missing columns and the upgrade guide's section that alters the table in one pass, the database's error kept as its cause, where only the database's unknown-column error deep in the cause chain said it; an enqueue, which runs inside the caller's transaction and may hold the pool's last connection, reads the column from the database's own error, a claim and `EnsureSchema`, which hold none once they fail, read the table's columns, and a failure that names no column of the fourth major is answered as it was.
+- `store.go`: a claim, a release, a requeue and a prune name at most 10,000 ids in one statement; past about 35,000, under the documented 100,000, mysql dropped the primary key range and the statement scanned and locked the whole table, every `Enqueue` waiting behind it.
+- `store.go`: on mysql a relay claims only the rows of its own transport name, where the column's collation gave `orders` the rows of `Orders`.
+- `store.go`: **Behavioural change**: `EnsureSchema` refuses a claim index PostgreSQL holds as invalid, under `ErrClaimIndexStale`, where a `CREATE INDEX CONCURRENTLY` that failed left every claim without its index and the boot accepted it.
+- `README.md`: the requirements say that MariaDB is not supported.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

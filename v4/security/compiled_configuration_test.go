@@ -650,3 +650,38 @@ func TestNewCompiledFirewall_ACsrfTokenPathOnAFirewallCheckingNoRequestNamesItsO
         })
     })
 }
+
+type failingWithResponseHandler struct {
+    body *closeCountingBody
+}
+
+func (instance *failingWithResponseHandler) response() httpcontract.Response {
+    response := httpPkg.EmptyResponse(200)
+    response.SetBodyReader(instance.body)
+
+    return response
+}
+
+func (instance *failingWithResponseHandler) Login(containercontract.Runtime, httpcontract.Request, securitycontract.LoginInput) (*securitycontract.LoginResult, error) {
+    return &securitycontract.LoginResult{Response: instance.response()}, errors.New("the session was not saved")
+}
+
+func (instance *failingWithResponseHandler) Logout(containercontract.Runtime, httpcontract.Request, securitycontract.LogoutInput) (*securitycontract.LogoutResult, error) {
+    return &securitycontract.LogoutResult{Response: instance.response()}, errors.New("the token was not revoked")
+}
+
+func TestCompiledFirewall_TheResponseBesideAHandlersFailureIsClosed(t *testing.T) {
+    runtimeInstance, _ := newTokenSourceTestRuntime(t)
+
+    loginBody := &closeCountingBody{}
+    loginFirewall := &CompiledFirewall{name: "main", loginHandler: &failingWithResponseHandler{body: loginBody}}
+    if _, loginErr := loginFirewall.Login(runtimeInstance, nil, securitycontract.LoginInput{}); nil == loginErr || 1 != loginBody.closed {
+        t.Fatalf("expected the login's response closed once, got %d and %v", loginBody.closed, loginErr)
+    }
+
+    logoutBody := &closeCountingBody{}
+    logoutFirewall := &CompiledFirewall{name: "main", logoutHandler: &failingWithResponseHandler{body: logoutBody}}
+    if _, logoutErr := logoutFirewall.Logout(runtimeInstance, nil, securitycontract.LogoutInput{}); nil == logoutErr || 1 != logoutBody.closed {
+        t.Fatalf("expected the logout's response closed once, got %d and %v", logoutBody.closed, logoutErr)
+    }
+}

@@ -209,21 +209,48 @@ func fencedWriteOutcome(result sql.Result, id int64) error {
     return nil
 }
 
-/* ErrClaimIndexStale heads the refusal of an index under the claim index's name on other columns, the (transport, status, available_at) an earlier build of this major created */
-var ErrClaimIndexStale = errors.New("the outbox claim index is on other columns")
+/* ErrClaimIndexStale heads the refusal of an index under the claim index's name on other columns, the (transport, status, available_at) an earlier build of this major created, or of one PostgreSQL holds as invalid */
+var ErrClaimIndexStale = errors.New("the outbox claim index is on other columns or was left unfinished")
 
 const claimIndexColumnList = "transport, status, id, available_at"
 
 /* an index under the claim index's name is never created again, so one on other columns is refused at boot rather than left to slow every claim */
 func (instance *Store) refuseStaleClaimIndex(ctx context.Context, indexName string) error {
     columns, columnsErr := instance.claimIndexColumns(ctx, indexName)
-    if nil != columnsErr || claimIndexColumnList == columns {
+    if nil != columnsErr {
         return columnsErr
+    }
+
+    if claimIndexColumnList == columns {
+        return instance.refuseInvalidClaimIndex(ctx, indexName)
     }
 
     return exception.NewError(
         "the outbox claim index is on other columns; drop it, or build it on the claim's columns in a migration, and run EnsureSchema again",
         exceptioncontract.Context{"table": instance.tableName, "index": indexName, "columns": columns, "expectedColumns": claimIndexColumnList},
+        ErrClaimIndexStale,
+    )
+}
+
+/* a CREATE INDEX CONCURRENTLY that failed leaves its index in place, and the planner never reads it */
+func (instance *Store) refuseInvalidClaimIndex(ctx context.Context, indexName string) error {
+    if dialect.PG != instance.database.Dialect().Name() {
+        return nil
+    }
+
+    valid := false
+    query := "SELECT COALESCE((SELECT indisvalid FROM pg_index JOIN pg_class ON pg_class.oid = pg_index.indexrelid JOIN pg_namespace ON pg_namespace.oid = pg_class.relnamespace WHERE pg_namespace.nspname = current_schema() AND pg_class.relname = ?), false)"
+    if scanErr := instance.database.QueryRowContext(ctx, query, indexName).Scan(&valid); nil != scanErr {
+        return exception.NewError("could not read the outbox claim index", exceptioncontract.Context{"table": instance.tableName, "index": indexName}, scanErr)
+    }
+
+    if true == valid {
+        return nil
+    }
+
+    return exception.NewError(
+        "the outbox claim index is invalid: its CREATE INDEX CONCURRENTLY failed or still runs; wait for it, or REINDEX or drop the index, and run EnsureSchema again",
+        exceptioncontract.Context{"table": instance.tableName, "index": indexName},
         ErrClaimIndexStale,
     )
 }
@@ -310,6 +337,11 @@ func (instance *Store) claimCandidateIds(ctx context.Context, tx bun.Tx, now tim
             candidates = candidates.Where("transport IS NULL")
         } else {
             candidates = candidates.Where("transport = ?", transport)
+
+            /* mysql's default collation reads Orders as orders, and the claim index serves the equality above alone */
+            if dialect.MySQL == instance.database.Dialect().Name() {
+                candidates = candidates.Where("CAST(transport AS BINARY) = CAST(? AS BINARY)", transport)
+            }
         }
 
         if selectErr := candidates.Scan(ctx, &statusIds); nil != selectErr {
@@ -375,15 +407,20 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
 
             /* the rows are locked by primary key alone, since a locking walk of the claim index holds gaps the status update writes into, which deadlocks two claims on mysql; each row is judged again as the lock reads it */
             lockedRows := make([]Message, 0, len(candidateIds))
-            lockErr := tx.NewSelect().
-                Model(&lockedRows).
-                ModelTableExpr(aliasedTableExpression, instance.table).
-                Where("id IN (?)", bun.In(candidateIds)).
-                Order("id ASC").
-                For("UPDATE SKIP LOCKED").
-                Scan(ctx)
-            if nil != lockErr {
-                return lockErr
+            for statementIds := range slices.Chunk(candidateIds, maximumStatementIds) {
+                statementRows := make([]Message, 0, len(statementIds))
+                lockErr := tx.NewSelect().
+                    Model(&statementRows).
+                    ModelTableExpr(aliasedTableExpression, instance.table).
+                    Where("id IN (?)", bun.In(statementIds)).
+                    Order("id ASC").
+                    For("UPDATE SKIP LOCKED").
+                    Scan(ctx)
+                if nil != lockErr {
+                    return lockErr
+                }
+
+                lockedRows = append(lockedRows, statementRows...)
             }
 
             claimedInPass := 0
@@ -413,16 +450,21 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
         }
 
         /* a re-claim overwrites the token, so a stale run's guarded writes match no row */
-        _, updateErr := tx.NewUpdate().
-            Model((*Message)(nil)).
-            ModelTableExpr(aliasedTableExpression, instance.table).
-            Set("status = ?", StatusInFlight).
-            Set("available_at = ?", now.Add(visibility)).
-            Set("claim_token = ?", claimToken).
-            Where("id IN (?)", bun.In(ids)).
-            Exec(ctx)
+        for statementIds := range slices.Chunk(ids, maximumStatementIds) {
+            _, updateErr := tx.NewUpdate().
+                Model((*Message)(nil)).
+                ModelTableExpr(aliasedTableExpression, instance.table).
+                Set("status = ?", StatusInFlight).
+                Set("available_at = ?", now.Add(visibility)).
+                Set("claim_token = ?", claimToken).
+                Where("id IN (?)", bun.In(statementIds)).
+                Exec(ctx)
+            if nil != updateErr {
+                return updateErr
+            }
+        }
 
-        return updateErr
+        return nil
     })
     if nil != claimErr {
         return nil, exception.NewError("could not claim due outbox messages", nil, instance.withSchemaDefect(ctx, claimErr))
@@ -644,20 +686,25 @@ func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, 
         return 0, nil
     }
 
-    result, updateErr := instance.database.NewUpdate().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        Set("status = ?", StatusPending).
-        Set("available_at = ?", time.Now().UTC()).
-        Where("id IN (?)", bun.In(ids)).
-        Where("status = ?", StatusInFlight).
-        Where("claim_token = ?", claimToken).
-        Exec(runtimeInstance.Context())
-    if nil != updateErr {
-        return 0, exception.NewError("could not release outbox claims", nil, updateErr)
-    }
+    ctx := runtimeInstance.Context()
+    availableAt := time.Now().UTC()
 
-    return affectedRows(result)
+    return applyPerStatement(ids, func(statementIds []int64) (int, error) {
+        result, updateErr := instance.database.NewUpdate().
+            Model((*Message)(nil)).
+            ModelTableExpr(aliasedTableExpression, instance.table).
+            Set("status = ?", StatusPending).
+            Set("available_at = ?", availableAt).
+            Where("id IN (?)", bun.In(statementIds)).
+            Where("status = ?", StatusInFlight).
+            Where("claim_token = ?", claimToken).
+            Exec(ctx)
+        if nil != updateErr {
+            return 0, exception.NewError("could not release outbox claims", nil, updateErr)
+        }
+
+        return affectedRows(result)
+    })
 }
 
 func (instance *Store) RequeueDead(runtimeInstance containercontract.Runtime, options RequeueDeadOptions) (int, error) {
@@ -678,17 +725,21 @@ func (instance *Store) RequeueDead(runtimeInstance containercontract.Runtime, op
 
     if 0 < len(options.Ids) {
         ids := make([]int64, 0)
-        selectErr := instance.database.NewSelect().
-            Model((*Message)(nil)).
-            ModelTableExpr(aliasedTableExpression, instance.table).
-            Column("id").
-            Where("status = ?", StatusDead).
-            Where("id IN (?)", bun.In(options.Ids)).
-            Order("id ASC").
-            Limit(limit).
-            Scan(ctx, &ids)
-        if nil != selectErr {
-            return 0, exception.NewError("could not select dead outbox messages", nil, selectErr)
+        for statementIds := range slices.Chunk(options.Ids, maximumStatementIds) {
+            deadIds := make([]int64, 0, len(statementIds))
+            selectErr := instance.database.NewSelect().
+                Model((*Message)(nil)).
+                ModelTableExpr(aliasedTableExpression, instance.table).
+                Column("id").
+                Where("status = ?", StatusDead).
+                Where("id IN (?)", bun.In(statementIds)).
+                Order("id ASC").
+                Scan(ctx, &deadIds)
+            if nil != selectErr {
+                return 0, exception.NewError("could not select dead outbox messages", nil, selectErr)
+            }
+
+            ids = append(ids, deadIds...)
         }
 
         return instance.requeueDeadIds(ctx, ids)
@@ -711,25 +762,25 @@ func (instance *Store) RequeueDead(runtimeInstance containercontract.Runtime, op
 }
 
 func (instance *Store) requeueDeadIds(ctx context.Context, ids []int64) (int, error) {
-    if 0 == len(ids) {
-        return 0, nil
-    }
+    availableAt := time.Now().UTC()
 
-    result, updateErr := instance.database.NewUpdate().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        Set("status = ?", StatusPending).
-        Set("attempts = 0").
-        Set("delivery_attempts = 0").
-        Set("available_at = ?", time.Now().UTC()).
-        Where("id IN (?)", bun.In(ids)).
-        Where("status = ?", StatusDead).
-        Exec(ctx)
-    if nil != updateErr {
-        return 0, exception.NewError("could not requeue dead outbox messages", nil, updateErr)
-    }
+    return applyPerStatement(ids, func(statementIds []int64) (int, error) {
+        result, updateErr := instance.database.NewUpdate().
+            Model((*Message)(nil)).
+            ModelTableExpr(aliasedTableExpression, instance.table).
+            Set("status = ?", StatusPending).
+            Set("attempts = 0").
+            Set("delivery_attempts = 0").
+            Set("available_at = ?", availableAt).
+            Where("id IN (?)", bun.In(statementIds)).
+            Where("status = ?", StatusDead).
+            Exec(ctx)
+        if nil != updateErr {
+            return 0, exception.NewError("could not requeue dead outbox messages", nil, updateErr)
+        }
 
-    return affectedRows(result)
+        return affectedRows(result)
+    })
 }
 
 func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, options PruneSentOptions) (int, error) {
@@ -758,17 +809,35 @@ func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, opti
 }
 
 func (instance *Store) pruneSentIds(ctx context.Context, ids []int64) (int, error) {
-    result, deleteErr := instance.database.NewDelete().
-        Model((*Message)(nil)).
-        ModelTableExpr(aliasedTableExpression, instance.table).
-        Where("id IN (?)", bun.In(ids)).
-        Where("status = ?", StatusSent).
-        Exec(ctx)
-    if nil != deleteErr {
-        return 0, exception.NewError("could not prune sent outbox messages", nil, deleteErr)
+    return applyPerStatement(ids, func(statementIds []int64) (int, error) {
+        result, deleteErr := instance.database.NewDelete().
+            Model((*Message)(nil)).
+            ModelTableExpr(aliasedTableExpression, instance.table).
+            Where("id IN (?)", bun.In(statementIds)).
+            Where("status = ?", StatusSent).
+            Exec(ctx)
+        if nil != deleteErr {
+            return 0, exception.NewError("could not prune sent outbox messages", nil, deleteErr)
+        }
+
+        return affectedRows(result)
+    })
+}
+
+/* maximumStatementIds bounds the ids one statement names: past about 35,000 mysql's default range_optimizer_max_mem_size drops the primary key range, and the statement scans and locks the whole table */
+const maximumStatementIds = 10000
+
+func applyPerStatement(ids []int64, apply func(statementIds []int64) (int, error)) (int, error) {
+    total := 0
+    for statementIds := range slices.Chunk(ids, maximumStatementIds) {
+        touched, applyErr := apply(statementIds)
+        total += touched
+        if nil != applyErr {
+            return total, applyErr
+        }
     }
 
-    return affectedRows(result)
+    return total, nil
 }
 
 /* a begun batch runs without the context's cancellation, bounded by MaintenanceBatchTimeout */

@@ -214,7 +214,7 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         exception.Panic(exception.FromError(exchangeKindErr))
     }
 
-    queueSuffixes, queueSuffixesErr := resolveQueueSuffixes(config.QueueSuffixes)
+    queueSuffixes, queueSuffixesErr := resolveQueueSuffixes(config.QueueSuffixes, delayBuckets)
     if nil != queueSuffixesErr {
         exception.Panic(exception.FromError(queueSuffixesErr))
     }
@@ -302,8 +302,8 @@ type QueueSuffixConfig struct {
     Delay string
 }
 
-/* a dead-letter queue suffix equal to the delay suffix would declare one queue twice with different arguments */
-func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
+/* a dead-letter queue suffix equal to the delay suffix or to a delay bucket's would declare one queue twice with different arguments */
+func resolveQueueSuffixes(config QueueSuffixConfig, delayBuckets []time.Duration) (QueueSuffixConfig, error) {
     resolved := QueueSuffixConfig{
         DeadLetterExchange: DefaultDeadLetterExchangeSuffix,
         DeadLetterQueue:    DefaultDeadLetterQueueSuffix,
@@ -326,6 +326,18 @@ func resolveQueueSuffixes(config QueueSuffixConfig) (QueueSuffixConfig, error) {
         return QueueSuffixConfig{}, exception.NewError(
             "amqp transport dead-letter queue suffix equals the delay suffix",
             exceptioncontract.Context{"field": "TransportConfig.QueueSuffixes.DeadLetterQueue", "value": resolved.DeadLetterQueue},
+            nil,
+        )
+    }
+
+    for _, bucket := range delayBuckets {
+        if resolved.DeadLetterQueue != delayBucketQueueName(resolved.Delay, bucket) {
+            continue
+        }
+
+        return QueueSuffixConfig{}, exception.NewError(
+            "amqp transport dead-letter queue suffix equals the suffix of a delay bucket's queue",
+            exceptioncontract.Context{"field": "TransportConfig.QueueSuffixes.DeadLetterQueue", "value": resolved.DeadLetterQueue, "delayBucket": bucket.String()},
             nil,
         )
     }
@@ -921,8 +933,18 @@ func (instance *Transport) nackChannel(channel *amqp091.Channel, tag uint64, req
     return channel.Nack(tag, false, requeue)
 }
 
-/* drainPublishReturn drains every queued return, so a stale one is never attributed to the next publish. */
 func drainPublishReturn(returns <-chan amqp091.Return) (amqp091.Return, bool) {
+    return drainMatchingReturn(returns, func(amqp091.Return) bool { return true })
+}
+
+/* takePublishReturn drains every queued return and answers the one of this publish: a publish whose confirmation timed out leaves the channel open, and its return may arrive during the next one */
+func takePublishReturn(returns <-chan amqp091.Return, exchange string, routingKey string, messageId string) (amqp091.Return, bool) {
+    return drainMatchingReturn(returns, func(returned amqp091.Return) bool {
+        return exchange == returned.Exchange && routingKey == returned.RoutingKey && messageId == returned.MessageId
+    })
+}
+
+func drainMatchingReturn(returns <-chan amqp091.Return, matches func(returned amqp091.Return) bool) (amqp091.Return, bool) {
     if nil == returns {
         return amqp091.Return{}, false
     }
@@ -937,8 +959,10 @@ func drainPublishReturn(returns <-chan amqp091.Return) (amqp091.Return, bool) {
                 return lastReturned, drained
             }
 
-            lastReturned = returned
-            drained = true
+            if true == matches(returned) {
+                lastReturned = returned
+                drained = true
+            }
         default:
             return lastReturned, drained
         }
@@ -1198,7 +1222,7 @@ func (instance *Transport) publishOnce(
         }
 
         /* an unroutable return is the broker's verdict: a retry would silently re-drop it on a fresh channel */
-        if returned, wasReturned := drainPublishReturn(returns); true == wasReturned {
+        if returned, wasReturned := takePublishReturn(returns, exchange, routingKey, publishing.MessageId); true == wasReturned {
             outcome <- publishOutcome{err: exception.NewError(
                 "amqp publish was returned as unroutable",
                 map[string]any{

@@ -19,14 +19,14 @@ func liveService(t *testing.T) *BackendService {
 
     _, client := liveBackend(t)
 
-    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":"})
+    service, serviceErr := NewBackendService(newTestConnection(client), BackendConfig{KeyPrefix: testRunPrefix + "service:" + t.Name() + ":"})
     if nil != serviceErr {
         t.Fatalf("NewBackendService: %v", serviceErr)
     }
 
     t.Cleanup(func() {
         /* cleared through its own backend: the test may have closed the one under test, and a closed backend refuses */
-        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":"})
+        cleaner, cleanerErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: testRunPrefix + "service:" + t.Name() + ":"})
         if nil != cleanerErr {
             t.Logf("could not build the cleanup backend: %v", cleanerErr)
 
@@ -133,7 +133,7 @@ func TestBackendService_CloseRefusesLaterCallsAndLeavesTheClientOpen(t *testing.
         t.Fatalf("expected the in-memory backend's refusal, got %v", setErr)
     }
 
-    sibling, siblingErr := NewBackend(newTestConnection(backendClient(t, service.backend)), BackendConfig{KeyPrefix: "melody:test:service:" + t.Name() + ":sibling:"})
+    sibling, siblingErr := NewBackend(newTestConnection(backendClient(t, service.backend)), BackendConfig{KeyPrefix: testRunPrefix + "service:" + t.Name() + ":sibling:"})
     if nil != siblingErr {
         t.Fatalf("sibling backend: %v", siblingErr)
     }
@@ -253,7 +253,7 @@ func TestBackendService_ACounterHandsItsOptionsToTheBackend(t *testing.T) {
     backend, client := liveBackend(t)
     service := &BackendService{backend: backend}
     ctx := context.Background()
-    prefix := "melody:test:" + t.Name() + ":"
+    prefix := testRunPrefix + t.Name() + ":"
 
     if _, incrementErr := service.Increment(testRuntimeUnder(ctx), "up", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Hour)}); nil != incrementErr {
         t.Fatal(incrementErr)

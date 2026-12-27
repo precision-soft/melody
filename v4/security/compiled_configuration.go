@@ -521,6 +521,10 @@ func (instance *CompiledFirewall) runLoginHandler(
 
     result, err := instance.loginHandler.Login(runtimeInstance, request, input)
     if nil != err {
+        if nil != result {
+            http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+        }
+
         if false == raisesLoginFailure(err) {
             return nil, err
         }
@@ -610,6 +614,10 @@ func (instance *CompiledFirewall) runLogoutHandler(
 
     result, err := instance.logoutHandler.Logout(runtimeInstance, request, input)
     if nil != err {
+        if nil != result {
+            http.CloseDiscardedResponseBody(result.Response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
+        }
+
         dispatchErr := instance.dispatchLogoutFailure(runtimeInstance, request, err)
         if nil != dispatchErr {
             /* both failures travel as causes: the logout error first, so the client sees its reason, and the dispatch error beside it, so its context survives the render boundary */

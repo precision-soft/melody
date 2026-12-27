@@ -53,6 +53,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - a handler that panics with the cancellation of a request its client left, as a `Must…` door does, is logged `request cancelled by client` at warning, as a handler that returns it is, where it was logged `unhandled http error` at error with the panic's stack; a cancellation the application gave a cause of its own stays an error.
 
+#### security
+
+- a login or logout handler that answers a result beside its error has the result's response closed, where its body, a file or an upstream stream, stayed open.
+
 #### session
 
 - `FileStorage.Save` refuses a value nested past what its snapshot encodes, 9,996 levels, where the save was accepted and the next close and construction of the storage failed.

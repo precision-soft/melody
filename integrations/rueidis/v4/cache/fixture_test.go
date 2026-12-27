@@ -2,8 +2,9 @@ package cache
 
 import (
     "context"
-    "errors"
+    "crypto/rand"
     "crypto/tls"
+    "errors"
     "net"
     "os"
     "reflect"
@@ -18,6 +19,9 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/redis/rueidis"
 )
+
+/* one per process, so two runs against one store never clear each other's keys */
+var testRunPrefix = "melody:test:" + rand.Text() + ":"
 
 func testRuntime() containercontract.Runtime {
     return testRuntimeUnder(context.Background())
@@ -53,7 +57,7 @@ func liveBackend(t *testing.T) (*Backend, rueidis.Client) {
 
     t.Cleanup(client.Close)
 
-    prefix := "melody:test:" + t.Name() + ":"
+    prefix := testRunPrefix + t.Name() + ":"
 
     backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: prefix})
     if nil != backendErr {

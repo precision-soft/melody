@@ -64,7 +64,7 @@ func TestRegisterBackendService_HandsTheConfigToTheBackend(t *testing.T) {
     registrar := &containerRegistrar{target: serviceContainer}
     registerConnectionOver(serviceContainer, client)
     registerBackendService(registrar, BackendConfig{
-        KeyPrefix:    "melody:test:" + t.Name() + ":",
+        KeyPrefix:    testRunPrefix + t.Name() + ":",
         ScanCount:    melodybound.Of(11),
         DeleteBatch:  melodybound.Of(13),
         MaxKeyLength: melodybound.Of(7),
@@ -98,7 +98,7 @@ func TestRegisterBackendService_AnAbsentCallTimeoutRefusesAWedgedReadWithinOneSe
     serviceContainer := container.NewContainer(container.ContainerConfig{})
     registrar := &containerRegistrar{target: serviceContainer}
     registerConnectionOver(serviceContainer, client)
-    registerBackendService(registrar, BackendConfig{KeyPrefix: "melody:test:" + t.Name() + ":"})
+    registerBackendService(registrar, BackendConfig{KeyPrefix: testRunPrefix + t.Name() + ":"})
 
     service := container.MustFromResolver[*BackendService](t.Context(), serviceContainer, melodycache.ServiceCacheBackend)
 

@@ -200,6 +200,10 @@ func (instance *recordingConnection) QueryContext(_ context.Context, query strin
         return nil, errors.New(instance.connector.insertError)
     }
 
+    if true == strings.Contains(query, "indisvalid") {
+        return &versionRows{value: "true"}, nil
+    }
+
     if true == strings.Contains(query, "information_schema.STATISTICS") || true == strings.Contains(query, "pg_indexes") {
         columns := claimIndexColumnList
         if true == instance.connector.claimIndexMissing {

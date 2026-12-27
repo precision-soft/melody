@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `connection.go`, `plaintext_dsn.go`: **Security**: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial and the host of the `amqp.plaintextDsn` warning included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged in full.
+- `transport.go`: a publish is no longer answered as unroutable for the return of an earlier one whose confirmation timed out, which made the outbox send a delivered message again and dead-lettered an original whose requeue had landed; the return is known by its exchange, its routing key and its message id, so two messages without an id to one target still read alike.
+- `transport.go`: **Behavioural change**: `NewTransport` refuses a `QueueSuffixConfig.DeadLetterQueue` that names a delay bucket's queue, `.delay.5000ms` beside the default buckets, where every channel failed on the second declare.
+- `README.md`: a `.dlq` is deleted for a new cap only with the queue's consumers stopped, since a message dead-lettered while the queue is missing is lost.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
