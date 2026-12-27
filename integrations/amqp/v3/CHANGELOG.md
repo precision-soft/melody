@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.3.6] - 2026-12-27 - A Misread Password Stays Out of the Log
+
+### Fixed
+
+- `transport.go`: a publish is no longer answered as unroutable for the return of an earlier one whose confirmation timed out, which made the outbox send a delivered message again and dead-lettered an original whose requeue had landed; the return is known by its exchange, its routing key and its message id, so two messages without an id to one target still read alike.
+
+### Security
+
+- `connection.go`: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged in full.
+
 ## [v3.3.5] - 2026-12-14 - Bounded Channel Open and a Reported Cut Write
 
 ### Changed
@@ -193,7 +203,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `transport.go`, `server_sent_event_backplane.go` — `resetPublishChannel` is now identity-aware: it closes the cached publish channel only when it is still the one the failing caller used. Two publishers that both failed on the same dead channel could otherwise have the second caller's reset close the healthy channel the first caller had just reopened, turning a recoverable single-retry into a spurious publish error on an otherwise-healthy broker. `publishOnce` now returns the channel it used and `resetPublishChannel` compares identity before closing.
 - `transport.go` — `consumeChannelForAck` now applies the same `IsClosed()` guard as `ensureConsumeChannel`/`ensurePublishChannel`. It returned the cached consume channel without checking whether the broker had closed it, so when a channel-level loss occurred between a delivery and its `Ack`/`Nack` — before the consume loop reset the channel — the acknowledgement was attempted on the already-closed channel. It now treats a non-nil but closed channel as absent and returns the clean `"amqp consume channel is not open"` error, letting the still-unacknowledged message redeliver on the next consume generation (at-least-once preserved).
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.5...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.6...HEAD
+
+[v3.3.6]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.5...integrations/amqp/v3.3.6
 
 [v3.3.5]: https://github.com/precision-soft/melody/compare/integrations/amqp/v3.3.4...integrations/amqp/v3.3.5
 

@@ -1,6 +1,7 @@
 package session
 
 import (
+    "encoding/json"
     "errors"
     "math"
     "os"
@@ -1680,4 +1681,43 @@ func TestFileStorage_SaveAndDeleteReturnOnACyclicChainFromAValue(t *testing.T) {
             t.Error("expected the delete to carry the value's failure")
         }
     })
+}
+
+func TestFileStorage_AValueNestedPastTheReadableDepthIsRefusedAtItsSave(t *testing.T) {
+    for depth, isKept := range map[int]bool{9_997: true, 9_998: false, 10_000: false} {
+        path := filepath.Join(t.TempDir(), "session.json")
+        storage, openErr := NewFileStorageFromPath(path)
+        if nil != openErr {
+            t.Fatalf("depth %d: unexpected open error: %v", depth, openErr)
+        }
+
+        if saveErr := storage.Save("kept", map[string]any{"user": "a"}, time.Hour); nil != saveErr {
+            t.Fatalf("depth %d: unexpected save error: %v", depth, saveErr)
+        }
+
+        var nested any
+        if decodeErr := json.Unmarshal([]byte(strings.Repeat("[", depth)+strings.Repeat("]", depth)), &nested); nil != decodeErr {
+            t.Fatalf("depth %d: unexpected decode error: %v", depth, decodeErr)
+        }
+
+        saveErr := storage.Save("nested", map[string]any{"value": nested}, time.Hour)
+        if isKept != (nil == saveErr) {
+            t.Fatalf("depth %d: expected kept %v, got %v", depth, isKept, saveErr)
+        }
+
+        if closeErr := storage.Close(); nil != closeErr {
+            t.Fatalf("depth %d: unexpected close error: %v", depth, closeErr)
+        }
+
+        reopened, reopenErr := NewFileStorageFromPath(path)
+        if nil != reopenErr {
+            t.Fatalf("depth %d: unexpected reopen error: %v", depth, reopenErr)
+        }
+
+        if _, exists, loadErr := reopened.Load("kept"); nil != loadErr || false == exists {
+            t.Fatalf("depth %d: expected the other session kept, got %v %v", depth, exists, loadErr)
+        }
+
+        _ = reopened.Close()
+    }
 }

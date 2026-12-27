@@ -10,6 +10,18 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v2.13.7] - 2026-12-27 - A Scope Leaves Shared Services Open
+
+### Changed
+
+- `.documentation/package/CONTAINER.md`: which values a scope closes, how a value is known as another service's, and why a shared service with a `Close` is registered by its pointer.
+
+### Fixed
+
+- container: **Behavioural change**: a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A value installed on the scope, answered by a scoped provider, is left to whoever installed it.
+- container: a provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed when another service holds it. A value neither comparable nor behind a pointer, or one of no size, has no identity to tell and is closed as before.
+- session: **Behavioural change**: `FileStorage.Save` refuses a value nested past the depth its file can be read back at, 9,997 levels, where the save was accepted and the next construction of the storage failed on the whole file.
+
 ## [v2.13.6] - 2026-12-21 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
 
 ### Changed
@@ -1302,7 +1314,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 - `go.mod` — introduce Melody v2 module (`github.com/precision-soft/melody/v2`)
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.6...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.7...HEAD
+
+[v2.13.7]: https://github.com/precision-soft/melody/compare/v2.13.6...v2.13.7
 
 [v2.13.6]: https://github.com/precision-soft/melody/compare/v2.13.5...v2.13.6
 

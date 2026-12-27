@@ -543,6 +543,17 @@ func (instance *Transport) nackChannel(channel *amqp091.Channel, tag uint64, req
 }
 
 func drainPublishReturn(returns <-chan amqp091.Return) (amqp091.Return, bool) {
+    return drainMatchingReturn(returns, func(amqp091.Return) bool { return true })
+}
+
+/* takePublishReturn drains every queued return and answers the one of this publish: a publish whose confirmation timed out leaves the channel open, and its return may arrive during the next one */
+func takePublishReturn(returns <-chan amqp091.Return, exchange string, routingKey string, messageId string) (amqp091.Return, bool) {
+    return drainMatchingReturn(returns, func(returned amqp091.Return) bool {
+        return exchange == returned.Exchange && routingKey == returned.RoutingKey && messageId == returned.MessageId
+    })
+}
+
+func drainMatchingReturn(returns <-chan amqp091.Return, matches func(returned amqp091.Return) bool) (amqp091.Return, bool) {
     if nil == returns {
         return amqp091.Return{}, false
     }
@@ -557,8 +568,10 @@ func drainPublishReturn(returns <-chan amqp091.Return) (amqp091.Return, bool) {
                 return lastReturned, drained
             }
 
-            lastReturned = returned
-            drained = true
+            if true == matches(returned) {
+                lastReturned = returned
+                drained = true
+            }
         default:
             return lastReturned, drained
         }
@@ -716,7 +729,7 @@ func (instance *Transport) publishOnce(
         }
 
         /* a return or a nack is the broker's verdict, not a channel fault: a retry would silently re-drop it on a fresh channel */
-        if returned, wasReturned := drainPublishReturn(returns); true == wasReturned {
+        if returned, wasReturned := takePublishReturn(returns, exchange, routingKey, publishing.MessageId); true == wasReturned {
             outcome <- publishOutcome{err: exception.NewError(
                 "amqp publish was returned as unroutable",
                 map[string]any{

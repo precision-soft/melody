@@ -1554,6 +1554,24 @@ func TestDrainPublishReturn_DrainsEveryQueuedReturn(t *testing.T) {
     }
 }
 
+func TestTakePublishReturn_AnswersNoReturnOfAnotherPublish(t *testing.T) {
+    returns := make(chan amqp091.Return, 8)
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders.delay.5000ms", MessageId: "second", ReplyText: "late"}
+    returns <- amqp091.Return{Exchange: "events", RoutingKey: "orders", MessageId: "second", ReplyText: "late"}
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders", MessageId: "first", ReplyText: "late"}
+
+    if returned, wasReturned := takePublishReturn(returns, "", "orders", "second"); true == wasReturned || 0 != len(returns) {
+        t.Fatalf("expected another publish's return drained and not answered, got %v and %d left", returned, len(returns))
+    }
+
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders", MessageId: "second", ReplyText: "own"}
+    returns <- amqp091.Return{Exchange: "", RoutingKey: "orders.delay.5000ms", MessageId: "second", ReplyText: "late"}
+
+    if returned, wasReturned := takePublishReturn(returns, "", "orders", "second"); false == wasReturned || "own" != returned.ReplyText {
+        t.Fatalf("expected the publish's own return, got %v %v", returned, wasReturned)
+    }
+}
+
 func TestRedeliveryCountFromHeader(t *testing.T) {
     cases := []struct {
         name     string

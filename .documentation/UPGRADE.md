@@ -22,6 +22,22 @@ From the move on, that document plays this file's role: it records, per v3 relea
 
 ## Unreleased
 
+### Container: a scope no longer closes a value it did not build
+
+**What changed.** A scope closes only what its providers built. A scoped service whose provider answers a service the container holds by then, or a value installed on the scope with an override, leaves it to its holder, where the end of the scope closed it. A provider's value the container discards, because an override won or the scope or the container closed meanwhile, is left open too when another service holds it. Shipped in `v1.19.7`.
+
+**Symptom.** A scoped provider that installs a value of its own on the scope and answers that value finds it still open after the scope ends.
+
+**Remedy.** Answer the value from the provider without installing it, or assert the scope to [`OverrideServiceWithOptions`](../container/contract/override.go) and install the value with [`ClosedWithScope()`](../container/override_option.go).
+
+### Session: the file storage refuses a value it could not read back
+
+**What changed.** [`FileStorage.Save`](../session/file_storage.go) refuses a value nested past 9,997 levels, the depth its file can be read back at. The save was accepted, and the next construction of the storage failed on the whole file, every other session included. Shipped in `v1.19.7`.
+
+**Symptom.** A request that stores such a value answers 500, and the journal names `session value is nested too deep to be read back`.
+
+**Remedy.** Keep a deeply nested document outside the session, or store it as an encoded string.
+
 ### Http: a url generation refusal names its parameters without their values
 
 **What changed.** The refusals of [`UrlGenerator.GeneratePath`](../http/url_generator.go) for a missing route or wildcard parameter (`route parameter missing`, `wildcard parameter missing`) carry `availableParameters` as the sorted list of the supplied parameter names, where it was the map of names to values, so a parameter value, a reset token for one, no longer reaches the error's context and the log that records it. A refused `value` is kept to 512 bytes and marked as truncated. Shipped in `v1.19.6`.

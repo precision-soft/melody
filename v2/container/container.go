@@ -58,6 +58,8 @@ type container struct {
     /* the name-keyed instances the container itself built, as opposed to installed overrides: an override replacing one of them leaves a value only the container holds, so the teardown closes it through replacedBuiltInstances. An evicted installed override belongs to whoever installed it. */
     builtServiceNames      map[string]struct{}
     replacedBuiltInstances []any
+    /* heldValues is nil after a filing; holdsValueLocked rebuilds it */
+    heldValues *heldValueIndex
     /* the order the teardown nodes came into being, written wherever a value enters the instance maps and read only by the teardown, to break the ties the dependency graph leaves open (see closesBefore). */
     creationOrderByNodeKey map[string]int
     creationOrderCounter   int
@@ -284,6 +286,7 @@ func (instance *container) OverrideProtectedInstance(serviceName string, value a
     delete(instance.builtServiceNames, serviceName)
 
     instance.instances[serviceName] = value
+    instance.heldValues = nil
     instance.recordCreationOrderLocked("service:" + serviceName)
 
     /* the override propagates only to the types this name is registered under: a type another service owns must not learn it, and a free type is left out (unlike the scope, which exposes it) because a value-type service filed under a second, uncollapsed node would close twice at teardown. */
