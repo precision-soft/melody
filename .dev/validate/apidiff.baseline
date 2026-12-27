@@ -3,3 +3,11 @@ integrations/bunorm/v4 ~ compatible ~ ./encrypt.ModuleConfig.CipherFactory ~ add
 v4 ~ compatible ~ ./config.HttpTrustedProxiesKey ~ added ~ keep ~ freeze exception, rc.2: a deployment's trusted proxy list was reachable only from Go, built before the configuration exists; the key replaces the field's list
 v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exception, rc.2: the parameter MELODY_HTTP_TRUSTED_PROXIES feeds, as every framework key has one
 v4 ~ compatible ~ ./validation.ErrorRuleTypeMismatch ~ added ~ keep ~ freeze exception, rc.2: the boot reads declared request types only, so a rule the field's type cannot pass needs a code of its own at request time, and an application names it by the constant
+v4 ~ compatible ~ ./messagebus.(*InMemoryTransport).CarriesOutageRetry ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the transport says it hands the state to the next delivery
+v4 ~ compatible ~ ./messagebus.OutageRetryCount ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; a transport of another module reads the count to carry it
+v4 ~ compatible ~ ./messagebus.OutageRetryPolicy ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the window, the backoff and the off switch
+v4 ~ compatible ~ ./messagebus.OutageRetrySince ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; a transport of another module reads the window start to carry it
+v4 ~ compatible ~ ./messagebus.OutageRetryStamp ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the stamp that carries the state between deliveries
+v4 ~ compatible ~ ./messagebus.RetryPolicy.Outage ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the field a policy sets it through
+v4 ~ compatible ~ ./messagebus.StampNameOutageRetry ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the stamp is named, as every framework stamp is
+v4 ~ compatible ~ ./messagebus/contract.OutageRetryCarrier ~ added ~ keep ~ v4.1.0: an infrastructure outage is retried outside RetryPolicy.MaxRetries; an optional interface, so a transport without it keeps the former count

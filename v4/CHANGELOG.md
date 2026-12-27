@@ -16,7 +16,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: `validation.ErrorRuleTypeMismatch` (`ruleTypeMismatch`), the code of a rule that no value of the field's type but null can pass; `IsRuleWiringErrorCode` counts it among the codes that blame the declaration.
 
+#### messagebus
+
+- a message whose handling fails on an infrastructure outage, what `exception.AnswersUnavailable` answers true for, is retried outside `RetryPolicy.MaxRetries`. `RetryPolicy.Outage` (`OutageRetryPolicy{Disabled, Window, Backoff}`) sets it: on by default, for 1h after the message's first outage failure, 5s doubling to 1m between retries.
+- `OutageRetryStamp` with `StampNameOutageRetry`, `OutageRetryCount` and `OutageRetrySince` carry and read the state, and `messagebuscontract.OutageRetryCarrier` is what a transport implements to say it hands the stamp to the next delivery; `InMemoryTransport` does.
+
 ### Changed
+
+#### messagebus
+
+- **Behavioural change**: a failure carrying the infrastructure mark no longer spends `RetryPolicy.MaxRetries` over a transport that carries the outage retry state, and reaches the failure transport up to an hour later; with `MaxRetries` 0 a handler that ran once may run again on an outage. `RetryPolicy.Outage.Disabled` keeps the former count. A failure without the mark is retried as before.
 
 #### wiring
 

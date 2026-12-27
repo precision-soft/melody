@@ -339,6 +339,11 @@ func (instance *InMemoryTransport) Nack(
     return instance.requeue(envelopeInstance)
 }
 
+/* CarriesOutageRetry answers true: a requeue hands the envelope itself over, stamps and all. */
+func (instance *InMemoryTransport) CarriesOutageRetry() bool {
+    return true
+}
+
 func (instance *InMemoryTransport) requeue(envelopeInstance messagebuscontract.Envelope) error {
     /* held across both selects for the reason Send holds it */
     instance.sendMutex.RLock()
@@ -441,4 +446,7 @@ func (instance *InMemoryTransport) resolveLogger(runtimeInstance containercontra
     return instance.logger
 }
 
-var _ messagebuscontract.Transport = (*InMemoryTransport)(nil)
+var (
+    _ messagebuscontract.Transport          = (*InMemoryTransport)(nil)
+    _ messagebuscontract.OutageRetryCarrier = (*InMemoryTransport)(nil)
+)

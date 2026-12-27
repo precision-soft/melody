@@ -204,6 +204,8 @@ func (instance *ProductRepository) All(runtimeInstance containercontract.Runtime
 }
 ```
 
+In a message handler the same mark earns the message the [outage retry](../../../v4/.documentation/package/MESSAGEBUS.md#usage): it is requeued until the database answers, for up to an hour, without spending `RetryPolicy.MaxRetries`.
+
 ### Read/write splitting
 
 ```go

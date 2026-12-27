@@ -33,3 +33,8 @@ type Transport interface {
     /* CloseWithContext takes no runtime: the container's ordered teardown calls it through the closer RegisterTransports registers, handing it the teardown's remaining budget. */
     CloseWithContext(closeContext context.Context) error
 }
+
+/* OutageRetryCarrier is implemented by a transport that hands the outage retry stamp of a requeued envelope to its next delivery; a transport without it has its outage failures counted against RetryPolicy.MaxRetries. */
+type OutageRetryCarrier interface {
+    CarriesOutageRetry() bool
+}
