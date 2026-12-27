@@ -2,6 +2,7 @@ package openapi
 
 import (
     "context"
+    "reflect"
 
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -39,4 +40,36 @@ type genericPage[T any] struct {
 
 type genericPageUser struct {
     Name string `json:"name"`
+}
+
+/* responseBuilderOver answers a builder of the response direction over the caller's maps */
+func responseBuilderOver(components map[string]*Schema, names map[reflect.Type]string) (*schemaBuilder, func()) {
+    keyed := make(map[schemaKey]string, len(names))
+    for schemaType, name := range names {
+        keyed[schemaKey{schemaType: schemaType, direction: directionResponse}] = name
+    }
+
+    builder := newSchemaBuilder(keyed, nil)
+    builder.components = components
+
+    return builder, func() {
+        for key, name := range keyed {
+            names[key.schemaType] = name
+        }
+    }
+}
+
+func schemaFromType(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string) *Schema {
+    builder, keepNames := responseBuilderOver(components, names)
+    defer keepNames()
+
+    return builder.rootSchema(targetType)
+}
+
+func buildSchema(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string, visited map[reflect.Type]bool) *Schema {
+    builder, keepNames := responseBuilderOver(components, names)
+    defer keepNames()
+    builder.visited = visited
+
+    return builder.buildSchemaAtDepth(targetType, 0)
 }

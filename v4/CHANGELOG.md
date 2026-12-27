@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: `validation.ErrorRuleTypeMismatch` (`ruleTypeMismatch`), the code of a rule that no value of the field's type but null can pass; `IsRuleWiringErrorCode` counts it among the codes that blame the declaration.
 
+#### openapi
+
+- `Descriptor.RequestSchemaName` names the component of the request type's request form where it differs from the response form, on every route that takes the type; empty derives the name. `Generate` and, at boot, `VerifyDescriptors` refuse a name no component key admits, a name another component holds or, among types sharing a bare name, could be numbered to, two names of one type, one name of two types and a name with no effect.
+- the boot warning `openapi.unreadableStringOption` (`applicationcontract.BootWarningNameOpenApiUnreadableStringOption`) names, once per type and field, a documented number or boolean under the json string option whose type declares `UnmarshalText` and no codec that writes: it is written as `"5"` and refuses `"5"`.
+
 ### Changed
 
 #### wiring
@@ -32,6 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Behavioural change**: `Validator.VerifyType`, and with it the boot of an application whose route declares its request type, refuses a rule no value of the field's type can pass, where the type booted and every request that sent the field was answered 400: a string rule (`notBlank`, `email`, `min`, `max`, `regex`, `numeric`, `alpha`, `alphanumeric`) on a field that is not a string, `notEmpty` on a field that is neither a string nor a collection, `greaterThan` and `lessThan` on a field that is not a number or with a bound its integer type cannot pass. An interface-typed field and a constraint of the application's own are not judged.
 - **Behavioural change**: `Validator.Validate` answers such a rule with the code `ruleTypeMismatch` and the message `the rule cannot pass for the field's type`, where it answered the constraint's own code and message, so the 400 is recorded at error and names the declaration; a value that passed still passes.
 - **Behavioural change**: a `regex` whose pattern does not compile answers `invalidPattern` for a value that is not a string too, the code the boot names, where it answered `regexMismatch`.
+
+#### openapi
+
+- **Behavioural change**: a type with a codec of its own under the json string option is described per direction, the response as the codec writes it and the request as `encoding/json` reads it: a quoted scalar without a reading codec, any non-empty string under `UnmarshalJSON`, a string inside a string under `UnmarshalText`. A type whose two forms differ, itself or through a type it holds, is published as two components, the response under the name it had and the request under `Descriptor.RequestSchemaName` or the same name with the suffix `Request`, so a client generated for such a request gets another type name; a type of requests alone keeps its name, and a document with no such type is unchanged. See `OPENAPI.md`.
 
 #### example
 

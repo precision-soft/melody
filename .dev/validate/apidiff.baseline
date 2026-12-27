@@ -3,3 +3,5 @@ integrations/bunorm/v4 ~ compatible ~ ./encrypt.ModuleConfig.CipherFactory ~ add
 v4 ~ compatible ~ ./config.HttpTrustedProxiesKey ~ added ~ keep ~ freeze exception, rc.2: a deployment's trusted proxy list was reachable only from Go, built before the configuration exists; the key replaces the field's list
 v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exception, rc.2: the parameter MELODY_HTTP_TRUSTED_PROXIES feeds, as every framework key has one
 v4 ~ compatible ~ ./validation.ErrorRuleTypeMismatch ~ added ~ keep ~ freeze exception, rc.2: the boot reads declared request types only, so a rule the field's type cannot pass needs a code of its own at request time, and an application names it by the constant
+v4 ~ compatible ~ ./openapi.Descriptor.RequestSchemaName ~ added ~ keep ~ v4.1.0: the application names the component of a request form that differs from the response form
+v4 ~ compatible ~ ./application/contract.BootWarningNameOpenApiUnreadableStringOption ~ added ~ keep ~ v4.1.0: the warning of a field that refuses the value it writes is named, so an application can ignore it

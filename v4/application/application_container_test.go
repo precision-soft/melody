@@ -20,6 +20,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
 
+    applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/v4/cache"
     cachecontract "github.com/precision-soft/melody/v4/cache/contract"
     "github.com/precision-soft/melody/v4/clock"
@@ -31,6 +32,7 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -1426,6 +1428,73 @@ func TestApplicationBoot_OpenApiDescriptorOfARoute_Passes(t *testing.T) {
 
     if refusal := openApiDescriptorRefusal(t, applicationInstance); nil != refusal {
         t.Fatalf("expected a descriptor of a carried route to pass, got %v", refusal)
+    }
+}
+
+type unreadableStringOptionLevel int
+
+func (instance *unreadableStringOptionLevel) UnmarshalText(text []byte) error { return nil }
+
+type unreadableStringOptionBody struct {
+    Level unreadableStringOptionLevel `json:"level,string"`
+}
+
+func TestApplicationBoot_AFieldThatRefusesWhatItWritesIsWarnedOfOnce(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        ignored  string
+        body     reflect.Type
+        expected int
+    }{
+        "written":            {"", reflect.TypeFor[unreadableStringOptionBody](), 1},
+        "ignored by its key": {applicationcontract.BootWarningNameOpenApiUnreadableStringOption, reflect.TypeFor[unreadableStringOptionBody](), 0},
+        "a sound body":       {"", reflect.TypeFor[requestTypeSoundBody](), 0},
+    } {
+        t.Run(name, func(t *testing.T) {
+            logger := &warningRecordingLogger{}
+            applicationInstance := newCacheWarningTestApplicationOver(t, config.ModeHttp, map[string]string{config.BootWarningsIgnoredKey: testCase.ignored}, logger)
+            openBootRuntime(t, applicationInstance)
+            applicationInstance.refuseUnknownBootWarningCodes()
+
+            registry := openapi.NewRegistry()
+            for _, routeName := range []string{"items.create", "items.update"} {
+                registry.Describe(routeName, openapi.Descriptor{RequestType: testCase.body, Responses: []openapi.ResponseDescription{{Status: 200, Type: testCase.body}}})
+                applicationInstance.kernel.HttpRouter().Handle("/"+routeName, requestTypeTestHandler, httpcontract.RouteOptions{Name: routeName, Methods: []string{"POST"}})
+            }
+            applicationInstance.RegisterService(
+                openapi.ServiceOpenApiRegistry,
+                func(resolver containercontract.Resolver) (*openapi.Registry, error) {
+                    return registry, nil
+                },
+                container.RegisterOptions{},
+            )
+
+            if refusal := openApiDescriptorRefusal(t, applicationInstance); nil != refusal {
+                t.Fatalf("expected the boot to pass, got %v", refusal)
+            }
+            applicationInstance.writeBootWarnings(logger)
+
+            warnings := logger.warningsContaining("cannot read what it writes")
+            if testCase.expected != len(warnings) {
+                t.Fatalf("expected %d warnings, got %+v", testCase.expected, warnings)
+            }
+            if 0 == testCase.expected {
+                return
+            }
+
+            found := false
+            for _, bootWarning := range applicationInstance.bootWarnings {
+                if internal.BootWarningNameOpenApiUnreadableStringOption != bootWarning.Name {
+                    continue
+                }
+                found = true
+                if "items.create" != bootWarning.Context["route"] || "application.unreadableStringOptionBody" != bootWarning.Context["type"] || "Level" != bootWarning.Context["field"] {
+                    t.Fatalf("expected the route, the type and the field named, got %+v", bootWarning.Context)
+                }
+            }
+            if false == found {
+                t.Fatalf("expected the warning under its code, got %+v", applicationInstance.bootWarnings)
+            }
+        })
     }
 }
 

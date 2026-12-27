@@ -27,6 +27,7 @@ import (
     "github.com/precision-soft/melody/v4/http"
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/openapiseam"
     "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/messagebus"
@@ -823,8 +824,14 @@ func (instance *Application) verifyOpenApiDescriptors(bootRuntime containercontr
         return
     }
 
-    if refusal := openapi.VerifyDescriptors(instance.kernel.HttpRouter().RouteDefinitions(), registry); nil != refusal {
+    routeDefinitions := instance.kernel.HttpRouter().RouteDefinitions()
+
+    if refusal := openapi.VerifyDescriptors(routeDefinitions, registry); nil != refusal {
         exception.Panic(exception.FromError(refusal))
+    }
+
+    for _, option := range openapiseam.UnreadableStringOptions(routeDefinitions, registry) {
+        instance.bootWarnings = append(instance.bootWarnings, unreadableStringOptionWarning(option))
     }
 }
 
