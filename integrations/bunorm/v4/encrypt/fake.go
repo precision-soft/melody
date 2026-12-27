@@ -23,7 +23,7 @@ func init() {
         moduleConfig := config.(ModuleConfig)
         if nil != moduleConfig.CipherFactory {
             exception.Panic(exception.NewError(
-                "encrypttest.Install takes the cipher the test builds; a CipherFactory is called by the boot alone",
+                "encrypttest installs the cipher the test builds; a CipherFactory is called by the boot alone",
                 map[string]any{"field": "ModuleConfig.CipherFactory"},
                 nil,
             ))

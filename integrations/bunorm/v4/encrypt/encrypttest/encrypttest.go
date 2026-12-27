@@ -20,3 +20,8 @@ func Install(t testing.TB, config encrypt.ModuleConfig) {
     restore := fakebridge.Install(config)
     t.Cleanup(restore)
 }
+
+/* InstallForPackage installs what Install does for a TestMain, which holds no testing.TB, and answers the restore of the tables it replaced; the caller calls it after m.Run and before os.Exit, which runs no deferred call. */
+func InstallForPackage(config encrypt.ModuleConfig) func() {
+    return fakebridge.Install(config)
+}

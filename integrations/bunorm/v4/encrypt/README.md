@@ -332,3 +332,15 @@ the plaintext as well, its binding and `UnboundAdmitted` meaning nothing,
 since there is no format to read.
 
 `encrypttest.Install(t, encrypt.ModuleConfig{…})` installs the ciphers and seal bindings a config names for a test that runs no application, as `RegisterServices` does, a config the module refuses panicking as the module does, and restores the tables it replaced when the test ends. A `CipherFactory` is refused: only a boot calls it, so the test builds its cipher and hands it as `Cipher`. The tables are process-wide, so a test that installs them does not run in parallel with another that reads them.
+
+`encrypttest.InstallForPackage(encrypt.ModuleConfig{…})` does the same for every test of a package, from a `TestMain`, which holds no `testing.TB`, and answers the restore:
+
+```go
+func TestMain(m *testing.M) {
+    restore := encrypttest.InstallForPackage(encrypt.ModuleConfig{Cipher: encrypttest.NewFakeCipher()})
+    exitCode := m.Run()
+    restore()
+
+    os.Exit(exitCode)
+}
+```
