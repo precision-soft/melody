@@ -74,9 +74,11 @@ func (instance *RollbackCommand) runRollback(
         return identityErr
     }
 
-    if missing, missingErr := migrator.MissingMigrations(ctx); nil == missingErr {
-        warnUnregisteredMigrations(outputInstance, missing)
+    missing, missingErr := migrator.MissingMigrations(ctx)
+    if nil != missingErr {
+        outputInstance.printWarning("could not check for applied migrations this binary does not register: " + missingErr.Error())
     }
+    warnUnregisteredMigrations(outputInstance, missing)
 
     group, rollbackErr := migrator.Rollback(ctx)
     if nil != rollbackErr {

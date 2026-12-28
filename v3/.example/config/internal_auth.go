@@ -13,7 +13,7 @@ const (
     internalCallerSecret = "melody-example-internal-shared-secret-0001"
     internalCallerRole   = "ROLE_SERVICE"
 
-    /* internalEnvelopeMaxFutureExpiry is how far past this process's clock an envelope's expiry may sit: the nonce guard remembers each nonce until its envelope expires, so an unbounded horizon lets a caller make the replay memory hold a nonce for as long as it likes */
+    /* internalEnvelopeMaxFutureExpiry is how far past this process's clock an envelope's expiry may sit: the nonce guard remembers each nonce until 30 seconds past its envelope's expiry, so an unbounded horizon lets a caller make the replay memory hold a nonce for as long as it likes */
     internalEnvelopeMaxFutureExpiry = 5 * time.Minute
 )
 

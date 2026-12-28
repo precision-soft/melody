@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.5] - 2026-12-28 - A Panicking Logger Leaves the Backplane Running
+
 ### Fixed
 
 - `server_sent_event_backplane.go`: a logger that panics in the listener no longer ends the process.
@@ -188,7 +190,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `v3/connection_params.go` — `ConnectionConfig` renamed to `ConnectionParams` with value semantics
 - Dependencies pinned to `github.com/precision-soft/melody/v3 v3.0.0`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.5...HEAD
+
+[v3.6.5]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.4...integrations/rueidis/v3.6.5
 
 [v3.6.4]: https://github.com/precision-soft/melody/compare/integrations/rueidis/v3.6.3...integrations/rueidis/v3.6.4
 

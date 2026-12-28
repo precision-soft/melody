@@ -337,6 +337,7 @@ func TestDispatchCommandAndRoot_AnArgumentNeverHidesAFlagAfterIt(t *testing.T) {
         "empty before an argument":   {line: []string{"--dry-run", "", "orders"}, refused: true},
         "lone dash":                  {line: []string{"-", "--dry-run"}, refused: true},
         "negative number":            {line: []string{"-5", "--dry-run"}, refused: true},
+        "negative, then a padded flag": {line: []string{"-5", " --dry-run "}, refused: true},
         "negative number, then text": {line: []string{"-5", "orders"}},
         "empty at the end":           {line: []string{"--dry-run", "orders", ""}, dryRun: true},
         "several empty at the end":   {line: []string{"--dry-run", "orders", "", " ", ""}, dryRun: true},

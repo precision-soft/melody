@@ -12,6 +12,7 @@ import (
 
     "github.com/precision-soft/melody/v3/exception"
     bun "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect"
 )
 
 /* Message is the outbox table row. The relay-facing fields (status, attempts, delivery_attempts, available_at) drive retry scheduling; payload + type_name are what the codec needs to rebuild the message. Attempts counts send failures (drives backoff and the MaxAttempts dead-letter); delivery_attempts counts every delivery the relay actually attempts for this row (drives the MaxDeliveryAttempts crash-poison cap) — it is advanced per row at delivery time, not for the whole batch at claim time, so a batch-mate the relay never reached is never charged. claim_token is a fencing token rewritten on every claim: each transition write carries the token of the claim it belongs to, so a stale run whose claim has lapsed and been re-claimed by another instance matches no row and cannot clobber the new owner (guarding on status alone is not enough, because a re-claim returns the row to the in-flight state the stale run also holds). */
@@ -125,14 +126,14 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
             ids = append(ids, row.Id)
         }
 
-        forcesPrimaryKey := true
+        forcedIndex := indexLedByTheId(ctx, tx)
 
         /* stamp this claim's fencing token on every claimed row so the resolution/record writes below can pin themselves to this claim. A later re-claim (after the visibility timeout) overwrites the token, which is what makes a stale run's guarded writes match no row. */
         for statementIds := range slices.Chunk(ids, maximumStatementIds) {
-            _, updateErr := claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcesPrimaryKey).Exec(ctx)
-            if true == forcesPrimaryKey && true == namesNoPrimaryKey(updateErr) {
-                forcesPrimaryKey = false
-                _, updateErr = claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcesPrimaryKey).Exec(ctx)
+            _, updateErr := claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcedIndex).Exec(ctx)
+            if "" != forcedIndex && true == refusesTheIndex(updateErr) {
+                forcedIndex = ""
+                _, updateErr = claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcedIndex).Exec(ctx)
             }
             if nil != updateErr {
                 return updateErr
@@ -163,8 +164,8 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
 /* maximumStatementIds bounds the ids one statement names: past about 35,000 mysql's default range_optimizer_max_mem_size drops the primary key range, and the statement scans and locks the whole table */
 const maximumStatementIds = 10000
 
-/* claimStatement forces the primary key, which bun writes on mysql alone: where the ids are a large part of the table, mysql's planner prefers a scan, which waits for rows the statement does not name */
-func claimStatement(executor bun.IDB, ids []int64, availableAt time.Time, claimToken string, forcesPrimaryKey bool) *bun.UpdateQuery {
+/* claimStatement forces the index named, none when it is empty: where the ids are a large part of the table, mysql's planner prefers a scan, which waits for rows the statement does not name */
+func claimStatement(executor bun.IDB, ids []int64, availableAt time.Time, claimToken string, forcedIndex string) *bun.UpdateQuery {
     statement := executor.NewUpdate().
         Model((*Message)(nil)).
         Set("status = ?", StatusInFlight).
@@ -172,15 +173,34 @@ func claimStatement(executor bun.IDB, ids []int64, availableAt time.Time, claimT
         Set("claim_token = ?", claimToken).
         Where("id IN (?)", bun.In(ids))
 
-    if true == forcesPrimaryKey {
-        return statement.ForceIndex("PRIMARY")
+    if "" != forcedIndex {
+        return statement.ForceIndex(forcedIndex)
     }
 
     return statement
 }
 
-/* namesNoPrimaryKey answers whether mysql refused the forced index of a table declared without a primary key, error 1176, which leaves the transaction open */
-func namesNoPrimaryKey(updateErr error) bool {
+/* indexLedByTheId names the mysql index that begins with the id, the primary key first, since forcing a primary key led by another column scans the table. It answers none on another database, and where the schema cannot be read, which leaves the choice to the planner. */
+func indexLedByTheId(ctx context.Context, tx bun.Tx) string {
+    if dialect.MySQL != tx.Dialect().Name() {
+        return ""
+    }
+
+    var indexName string
+    scanErr := tx.QueryRowContext(
+        ctx,
+        "SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'id' AND SEQ_IN_INDEX = 1 AND INDEX_TYPE = 'BTREE' ORDER BY INDEX_NAME = 'PRIMARY' DESC, NON_UNIQUE, INDEX_NAME LIMIT 1",
+        tx.NewUpdate().Model((*Message)(nil)).GetTableName(),
+    ).Scan(&indexName)
+    if nil != scanErr {
+        return ""
+    }
+
+    return indexName
+}
+
+/* refusesTheIndex answers whether mysql cannot use the forced index, error 1176, an invisible one for example; the transaction stays open */
+func refusesTheIndex(updateErr error) bool {
     return nil != updateErr && true == strings.Contains(updateErr.Error(), "Error 1176")
 }
 

@@ -32,7 +32,7 @@ type HmacTokenSourceConfig struct {
     HeaderName string
     Leeway     time.Duration
 
-    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's ExpiresAt may sit, since the nonce guard remembers each nonce until its envelope expires. Zero leaves the horizon unbounded; a negative value is refused. */
+    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's ExpiresAt may sit, since the nonce guard remembers each nonce until 30 seconds past its envelope's expiry. Zero leaves the horizon unbounded; a negative value is refused. */
     MaxFutureExpiry time.Duration
 
     /* ServiceIdentity, when set, turns on audience enforcement: an envelope whose signed Audience differs is refused. Empty skips the audience check. */
@@ -256,7 +256,7 @@ func (instance *HmacTokenSource) verifyTimeWindow(envelope hmacEnvelope, now tim
 
     expiry := time.Unix(envelope.ExpiresAt, 0)
 
-    /* the nonce guard remembers the nonce until exp+leeway, so an unbounded expiry would pin memory; a zero maxFutureExpiry leaves it unbounded */
+    /* the nonce guard remembers the nonce past exp+leeway, so an unbounded expiry would pin memory; a zero maxFutureExpiry leaves it unbounded */
     if 0 < instance.maxFutureExpiry && true == expiry.After(now.Add(instance.maxFutureExpiry)) {
         return exception.NewError("internal-auth envelope expiry is too far in the future", nil, nil)
     }

@@ -7,6 +7,7 @@ import (
     "errors"
     "io"
     "os"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -26,13 +27,13 @@ func (instance namedDialect) Name() dialect.Name {
     return instance.name
 }
 
-func TestClaimStatement_ForcesThePrimaryKeyOnMysqlAlone(t *testing.T) {
+func TestClaimStatement_WritesTheForcedIndexOnMysqlAlone(t *testing.T) {
     for name, isForced := range map[dialect.Name]bool{dialect.MySQL: true, dialect.PG: false} {
         sqldb := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithAddr("127.0.0.1:1")))
         t.Cleanup(func() { _ = sqldb.Close() })
         database := bun.NewDB(sqldb, namedDialect{Dialect: pgdialect.New(), name: name})
 
-        statement := claimStatement(database, []int64{1, 2}, time.Now(), "token", true).String()
+        statement := claimStatement(database, []int64{1, 2}, time.Now(), "token", "PRIMARY").String()
 
         if isForced != strings.Contains(statement, `FORCE INDEX ("PRIMARY") SET`) || false == strings.Contains(statement, "id IN (1, 2)") {
             t.Fatalf("%s: expected the primary key forced: %v, got %s", name, isForced, statement)
@@ -40,75 +41,91 @@ func TestClaimStatement_ForcesThePrimaryKeyOnMysqlAlone(t *testing.T) {
     }
 }
 
-/* keylessMysql answers one due row and refuses a forced index as mysql does over a table with no primary key */
-type keylessMysql struct {
+type claimMysql struct {
+    index   string
     updates []string
     refusal error
 }
 
-func (instance *keylessMysql) Connect(context.Context) (driver.Conn, error) { return instance, nil }
+func (instance *claimMysql) Connect(context.Context) (driver.Conn, error) { return instance, nil }
 
-func (instance *keylessMysql) Driver() driver.Driver { return nil }
+func (instance *claimMysql) Driver() driver.Driver { return nil }
 
-func (instance *keylessMysql) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (instance *claimMysql) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
 
-func (instance *keylessMysql) Close() error { return nil }
+func (instance *claimMysql) Close() error { return nil }
 
-func (instance *keylessMysql) Begin() (driver.Tx, error) { return instance, nil }
+func (instance *claimMysql) Begin() (driver.Tx, error) { return instance, nil }
 
-func (instance *keylessMysql) Commit() error { return nil }
+func (instance *claimMysql) Commit() error { return nil }
 
-func (instance *keylessMysql) Rollback() error { return nil }
+func (instance *claimMysql) Rollback() error { return nil }
 
-func (instance *keylessMysql) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
-    return &oneDueRow{}, nil
+func (instance *claimMysql) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
+    if true == strings.Contains(query, "information_schema") {
+        return &oneRow{columns: []string{"INDEX_NAME"}, values: []driver.Value{instance.index}, isRead: "" == instance.index}, nil
+    }
+
+    return &oneRow{columns: []string{"id", "type_name"}, values: []driver.Value{int64(7), "string"}}, nil
 }
 
-func (instance *keylessMysql) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
+func (instance *claimMysql) ExecContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
     instance.updates = append(instance.updates, query)
-    if true == strings.Contains(query, "FORCE INDEX") {
+    if nil != instance.refusal && true == strings.Contains(query, "FORCE INDEX") {
         return nil, instance.refusal
     }
 
     return driver.RowsAffected(1), nil
 }
 
-type oneDueRow struct {
-    isRead bool
+type oneRow struct {
+    columns []string
+    values  []driver.Value
+    isRead  bool
 }
 
-func (instance *oneDueRow) Columns() []string { return []string{"id", "type_name"} }
+func (instance *oneRow) Columns() []string { return instance.columns }
 
-func (instance *oneDueRow) Close() error { return nil }
+func (instance *oneRow) Close() error { return nil }
 
-func (instance *oneDueRow) Next(destination []driver.Value) error {
+func (instance *oneRow) Next(destination []driver.Value) error {
     if true == instance.isRead {
         return io.EOF
     }
 
     instance.isRead = true
-    destination[0], destination[1] = int64(7), "string"
+    copy(destination, instance.values)
 
     return nil
 }
 
-func TestStore_ATableWithNoPrimaryKeyIsClaimedWithoutTheForcedIndex(t *testing.T) {
+func TestStore_AClaimForcesTheIndexLedByTheId(t *testing.T) {
+    refusal := errors.New("Error 1176 (42000): Key 'by_id' doesn't exist in table 'm'")
     for name, testCase := range map[string]struct {
+        index   string
         refusal error
-        updates int
+        forced  []bool
         claimed int
     }{
-        "no primary key":  {refusal: errors.New("Error 1176 (42000): Key 'PRIMARY' doesn't exist in table 'm'"), updates: 2, claimed: 1},
-        "another failure": {refusal: errors.New("Error 1205 (HY000): Lock wait timeout exceeded"), updates: 1},
+        "the primary key":      {index: "PRIMARY", forced: []bool{true}, claimed: 1},
+        "an index of its own":  {index: "by_id", forced: []bool{true}, claimed: 1},
+        "no index":             {forced: []bool{false}, claimed: 1},
+        "an index not visible": {index: "by_id", refusal: refusal, forced: []bool{true, false}, claimed: 1},
+        "another failure":      {index: "PRIMARY", refusal: errors.New("Error 1205 (HY000): Lock wait timeout exceeded"), forced: []bool{true}},
     } {
-        server := &keylessMysql{refusal: testCase.refusal}
+        server := &claimMysql{index: testCase.index, refusal: testCase.refusal}
         sqldb := sql.OpenDB(server)
         t.Cleanup(func() { _ = sqldb.Close() })
         store := NewStore(bun.NewDB(sqldb, namedDialect{Dialect: pgdialect.New(), name: dialect.MySQL}), &stringCodec{})
 
         claimed, claimErr := store.ClaimDueMessages(context.Background(), 10, time.Hour)
-        if testCase.claimed != len(claimed) || (0 == testCase.claimed) != (nil != claimErr) || testCase.updates != len(server.updates) {
-            t.Fatalf("%s: expected %d claimed in %d updates, got %d, %q and %v", name, testCase.claimed, testCase.updates, len(claimed), server.updates, claimErr)
+
+        forced := make([]bool, 0, len(server.updates))
+        for _, update := range server.updates {
+            forced = append(forced, strings.Contains(update, `FORCE INDEX ("`+testCase.index+`")`))
+        }
+        if testCase.claimed != len(claimed) || (0 == testCase.claimed) != (nil != claimErr) || false == slices.Equal(testCase.forced, forced) {
+            t.Fatalf("%s: expected %d claimed and the index forced %v, got %d, %q and %v", name, testCase.claimed, testCase.forced, len(claimed), server.updates, claimErr)
         }
     }
 }

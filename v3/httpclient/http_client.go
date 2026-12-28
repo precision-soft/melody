@@ -595,9 +595,9 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
 /* redactedLinksLimit bounds the links one failure is copied from; the rest of a longer chain is left out of the record */
 const redactedLinksLimit = 64
 
-/* absoluteUrlPattern stops at a space or a quote, neither of which net/url leaves in a url it writes */
 var absoluteUrlPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
+/* absoluteUrlPattern stops at a space or a quote, neither of which net/url leaves in a url it writes */
 var absoluteUrlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"]+`)
 
 /* redactedError is a link whose text, or a link's below it, holds a url, said again without the url's secret; Is and As answer for the error itself */

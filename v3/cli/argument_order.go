@@ -39,6 +39,7 @@ func refuseArgumentThatHidesTheRest(arguments []string, flags []clicontract.Flag
 
         if true == strings.HasPrefix(argument, "-") && false == isFlagShaped(argument) {
             for _, following := range arguments[index+1:] {
+                following = strings.TrimSpace(following)
                 if "--" == following {
                     return nil
                 }
@@ -77,7 +78,6 @@ func newHiddenArgumentsError(position int) error {
     )
 }
 
-/* valueTakingFlagNames answers every spelling of the flags that take a value */
 func valueTakingFlagNames(flags []clicontract.Flag) map[string]struct{} {
     names := make(map[string]struct{})
 

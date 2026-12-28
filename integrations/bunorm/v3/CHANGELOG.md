@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.10] - 2026-12-28 - A Bulk Decrypt Keeps Every Rune and the Audit Trail Its Lines
+
 ### Fixed
 
 - `audit`: a typed nil error answered by the delegate of an `AsyncStorage` is an entry stored, where it was also dead-lettered, and a logger that panics in its worker no longer ends the process.
@@ -285,7 +287,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dependencies pinned to `github.com/precision-soft/melody/v3` and other v3 module paths
 - README relative path links updated to reflect v3 directory structure
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.10...HEAD
+
+[v3.6.10]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...integrations/bunorm/v3.6.10
 
 [v3.6.9]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.8...integrations/bunorm/v3.6.9
 

@@ -135,11 +135,11 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
             continue
         }
 
-        /* an embed: struct is walked as one value here, while bun spreads it into prefixed columns that are never the row paths */
         if _, unwritten := unwrittenPaths[indexPathKey(appendIndex(path, index))]; true == unwritten {
             continue
         }
 
+        /* an embed: struct is walked as one value here, while bun spreads it into prefixed columns that are never the row paths */
         if _, spread := parseBunTagOptions(field)["embed"]; 0 < len(path) && false == spread {
             if _, inRow := rowPaths[indexPathKey(appendIndex(path, index))]; false == inRow {
                 continue

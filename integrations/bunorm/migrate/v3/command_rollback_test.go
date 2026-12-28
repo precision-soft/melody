@@ -352,3 +352,26 @@ func TestRollbackCommand_NamesTheAppliedMigrationsTheBinaryDoesNotRegister(t *te
         t.Fatalf("expected the rollback and the warning, got %d Down, %v, %s", downCalls, runErr, rendered)
     }
 }
+
+func TestRollbackCommand_ACheckForUnregisteredMigrationsThatFailedIsSaid(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    applied := appliedMigrationRowsHook("20240101000000")
+    failed := false
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if false == failed && true == strings.Contains(query, "bun_migrations") {
+            failed = true
+
+            return nil, nil, errors.New("connection reset")
+        }
+
+        return applied(query)
+    }
+
+    downCalls := 0
+    migrations := newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls)
+
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(migrations, DefaultOptions()), "--no-color")
+    if nil != runErr || 1 != downCalls || false == strings.Contains(rendered, "could not check for applied migrations") {
+        t.Fatalf("expected the rollback and the warning, got %d Down, %v, %s", downCalls, runErr, rendered)
+    }
+}
