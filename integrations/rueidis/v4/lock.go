@@ -240,7 +240,9 @@ func (instance *redisLock) releaseAmbiguousAcquire(client rueidis.Client, acquis
         releaseContext, cancel := context.WithTimeout(context.Background(), instance.callTimeout)
         defer cancel()
 
-        _ = lockReleaseScript.Exec(releaseContext, client, []string{instance.key}, []string{acquisitionToken}).Error()
+        _, _ = callbound.Within(releaseContext, func() (struct{}, error) {
+            return struct{}{}, lockReleaseScript.Exec(releaseContext, client, []string{instance.key}, []string{acquisitionToken}).Error()
+        })
     }()
 }
 

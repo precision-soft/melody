@@ -177,13 +177,13 @@ func (instance *tracingTypedNilError) Error() string {
     return *instance.message
 }
 
-func TestTracingMiddleware_ATypedNilHandlerErrorIsRecordedWithoutPanicking(t *testing.T) {
+func TestTracingMiddleware_ATypedNilHandlerErrorIsASuccess(t *testing.T) {
     var typedNil *tracingTypedNilError
 
     span := tracedHandlerSpan(t, typedNil)
 
-    if codes.Error != span.Status().Code || 1 != len(span.Events()) {
-        t.Fatalf("expected the typed nil recorded as a server error, got %v with %d events", span.Status(), len(span.Events()))
+    if codes.Error == span.Status().Code || 0 != len(span.Events()) {
+        t.Fatalf("expected the typed nil recorded as no error, got %v with %d events", span.Status(), len(span.Events()))
     }
 }
 
@@ -300,8 +300,9 @@ func TestTracingMiddleware_RecordsTheStatusAHandlerCommitsDirectly(t *testing.T)
                 t.Fatalf("expected the span to carry %d, got %d", scenario.expected, recorded)
             }
 
-            if (nethttp.StatusInternalServerError <= scenario.expected) != (codes.Error == spans[0].Status().Code) {
-                t.Fatalf("expected the span in error only for a server status, got %v for %d", spans[0].Status().Code, scenario.expected)
+            expectsError := nethttp.StatusInternalServerError <= scenario.expected || "an error returned after a committed status" == name
+            if expectsError != (codes.Error == spans[0].Status().Code) {
+                t.Fatalf("expected the span in error only for a server status or an answer cut short, got %v for %d", spans[0].Status().Code, scenario.expected)
             }
         })
     }
@@ -495,5 +496,50 @@ func TestTracingMiddleware_NamesTheRouteByItsMatchedPatternOrUnmatched(t *testin
 
     if 2 != len(routes) || "/orders/:id" != routes[0] || "unmatched" != routes[1] {
         t.Fatalf("expected the spans to carry the matched pattern then unmatched, never the raw path, got %v", routes)
+    }
+}
+
+func TestTracingMiddleware_AClientThatLeftTheStreamLeavesTheStatusUnset(t *testing.T) {
+    spanRecorder := tracetest.NewSpanRecorder()
+    provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spanRecorder))
+    request, runtimeInstance := testRequestAndRuntime()
+    requestContext, leave := context.WithCancel(context.Background())
+    *request.HttpRequest() = *request.HttpRequest().WithContext(requestContext)
+
+    handler := mustTracingMiddleware(provider.Tracer("client-left"))(func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.WriteHeader(nethttp.StatusOK)
+        leave()
+
+        return nil, requestContext.Err()
+    })
+
+    _, _ = handler(runtimeInstance, httptest.NewRecorder(), request)
+
+    if status := spanRecorder.Ended()[0].Status(); codes.Unset != status.Code {
+        t.Fatalf("expected the status unset, got %+v", status)
+    }
+}
+
+func TestTracingMiddleware_AHandlerThatAnswersNothingCarriesTheNoContentItsClientReceives(t *testing.T) {
+    recorder := tracetest.NewSpanRecorder()
+    tracer := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder)).Tracer("melody-empty-test")
+
+    request, runtimeInstance := testRequestAndRuntime()
+    handler := mustTracingMiddleware(tracer)(func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+        return nil, nil
+    })
+    if _, handlerErr := handler(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+        t.Fatalf("handler: %v", handlerErr)
+    }
+
+    statusCode := int64(-1)
+    for _, attribute := range recorder.Ended()[0].Attributes() {
+        if "http.response.status_code" == string(attribute.Key) {
+            statusCode = attribute.Value.AsInt64()
+        }
+    }
+
+    if nethttp.StatusNoContent != statusCode {
+        t.Fatalf("expected the span to carry 204, got %d", statusCode)
     }
 }

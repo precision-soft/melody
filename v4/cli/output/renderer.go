@@ -16,6 +16,8 @@ func Render(
         return selectPrinterErr
     }
 
+    envelope.Error = printableError(envelope.Error, IsJsonFormat(options.Format))
+
     printErr := printer.Print(writer, envelope, options)
     reportedExitErr := envelopeExitError(envelope)
 

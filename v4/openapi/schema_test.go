@@ -1,6 +1,7 @@
 package openapi
 
 import (
+    "slices"
     "encoding"
     "encoding/base64"
     "encoding/json"
@@ -4256,4 +4257,114 @@ func onlyAdvertised(property *Schema, components map[string]*Schema) string {
     }
 
     return advertised
+}
+
+func TestBuildSchema_AJsonNumberIsANumberWhereverItStands(t *testing.T) {
+    type payload struct {
+        Plain   json.Number   `json:"plain"`
+        Ruled   json.Number   `json:"ruled" validate:"notBlank,min(value=2),numeric"`
+        Pointer *json.Number  `json:"pointer"`
+        List    []json.Number `json:"list"`
+        Quoted  json.Number   `json:"quoted,string"`
+        Nothing json.Number   `json:"nothing" validate:"min(value=5),max(value=2)"`
+    }
+
+    components := map[string]*Schema{}
+    schema := schemaFromType(reflect.TypeOf(payload{}), components, map[reflect.Type]string{})
+    if "" != schema.Reference {
+        for _, component := range components {
+            schema = component
+        }
+    }
+
+    for _, name := range []string{"plain", "ruled", "pointer"} {
+        property := schema.Properties[name]
+        if "number" != property.Type || "" != property.Pattern || nil != property.MinLength || ("pointer" == name) != property.Nullable {
+            t.Errorf("%s: expected a number with no text facet, got %+v", name, property)
+        }
+    }
+
+    if quoted := schema.Properties["quoted"]; "string" != quoted.Type {
+        t.Errorf("expected the string option to keep the number quoted, got %+v", quoted)
+    }
+
+    if nothing := schema.Properties["nothing"]; "number" != nothing.Type || false == scalarSchemaRejectsAll(nothing) {
+        t.Errorf("expected rules no value passes to stay contradictory, got %+v", nothing)
+    }
+
+    if "number" != schema.Properties["list"].Items.Type {
+        t.Errorf("expected number items, got %+v", schema.Properties["list"].Items)
+    }
+
+    if false == slices.Contains(schema.Required, "ruled") || true == slices.Contains(schema.Required, "plain") {
+        t.Errorf("expected only the ruled field required, got %v", schema.Required)
+    }
+}
+
+type absentStructAddress struct {
+    City string `json:"city" validate:"notBlank"`
+}
+
+type absentStructNote struct {
+    Text string `json:"text"`
+}
+
+type absentStructOrder struct {
+    Billing  absentStructAddress    `json:"billing"`
+    Pair     [2]absentStructAddress `json:"pair"`
+    Pointer  *absentStructAddress   `json:"pointer"`
+    Slice    []absentStructAddress  `json:"slice"`
+    Note     absentStructNote       `json:"note"`
+    Wrapping struct {
+        Inner absentStructAddress `json:"inner"`
+    } `json:"wrapping"`
+}
+
+func TestSchema_AStructTheValidatorRefusesWhenAbsentIsRequired(t *testing.T) {
+    components := map[string]*Schema{}
+    schemaFromType(reflect.TypeOf(absentStructOrder{}), components, map[reflect.Type]string{})
+
+    validatorInstance := validation.NewValidator(validation.ValidatorConfig{})
+    required := map[string]bool{}
+    for name, component := range components {
+        if true == strings.Contains(name, "Order") {
+            for _, property := range component.Required {
+                required[property] = true
+            }
+        }
+    }
+
+    refused := map[string]bool{}
+    for _, entry := range validatorInstance.Validate(testValidationRuntime(), absentStructOrder{}, validation.ValidateOptions{}).(validation.ValidationErrors) {
+        refused[strings.FieldsFunc(entry.Field(), func(character rune) bool { return '.' == character || '[' == character })[0]] = true
+    }
+
+    if false == reflect.DeepEqual(refused, required) || 3 != len(required) {
+        t.Fatalf("expected the required properties to be the refused absences %v, got %v", refused, required)
+    }
+}
+
+type recursiveRequiredOuter struct {
+    Inner recursiveRequiredInner       `json:"inner"`
+    Pair  [2][1]recursiveRequiredInner `json:"pair"`
+    Many  []recursiveRequiredInner     `json:"many"`
+}
+
+type recursiveRequiredInner struct {
+    Back []recursiveRequiredOuter `json:"back"`
+    City string                   `json:"city" validate:"notBlank"`
+}
+
+func TestSchema_ARequiredStructOfARecursiveTypeDoesNotDependOnTheTypeBuiltFirst(t *testing.T) {
+    for _, root := range []reflect.Type{reflect.TypeOf(recursiveRequiredOuter{}), reflect.TypeOf(recursiveRequiredInner{})} {
+        components := map[string]*Schema{}
+        names := map[reflect.Type]string{}
+        schemaFromType(root, components, names)
+
+        outer := components[names[reflect.TypeOf(recursiveRequiredOuter{})]]
+        inner := components[names[reflect.TypeOf(recursiveRequiredInner{})]]
+        if false == slices.Equal([]string{"inner", "pair"}, slices.Sorted(slices.Values(outer.Required))) || false == slices.Equal([]string{"city"}, inner.Required) {
+            t.Fatalf("from %s: expected inner, pair and city required, got %v and %v", root, outer.Required, inner.Required)
+        }
+    }
 }

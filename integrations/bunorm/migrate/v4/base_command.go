@@ -281,8 +281,42 @@ func recoveringMigrationFunc(function migrationFunc, direction string) migration
             )
         }()
 
+        /* on the way out, so a migration that runs others through the migrator it is handed is the last one, not the last of those */
+        defer func() {
+            if lastRun, isRecorded := ctx.Value(lastRunMigrationContextKey{}).(*string); true == isRecorded {
+                *lastRun = migration.Name
+            }
+        }()
+
         return function(ctx, migrator, migration)
     }
+}
+
+type lastRunMigrationContextKey struct{}
+
+/* withLastRunMigration hands back where the name of the last migration whose Up or Down ran is written: bun answers the walked group whole and does not say where the walk stopped */
+func withLastRunMigration(ctx context.Context) (context.Context, *string) {
+    lastRun := new(string)
+
+    return context.WithValue(ctx, lastRunMigrationContextKey{}, lastRun), lastRun
+}
+
+/* recordedMigrations reads the migrations table past a done command context, since a stop is the commonest cause of the failure it is asked after */
+func recordedMigrations(ctx context.Context, migrator *migrate.Migrator, readTimeout time.Duration) (map[string]struct{}, error) {
+    readContext, cancelRead := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+    defer cancelRead()
+
+    statuses, statusErr := migrator.MigrationsWithStatus(readContext)
+    if nil != statusErr {
+        return nil, statusErr
+    }
+
+    recorded := make(map[string]struct{}, len(statuses))
+    for _, migration := range statuses.Applied() {
+        recorded[migration.Name] = struct{}{}
+    }
+
+    return recorded, nil
 }
 
 /* defaultManagerLabel is what managerLabel answers when neither the flag nor the options name a manager: the registry's default, which is asked for by no name. */

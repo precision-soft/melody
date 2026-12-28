@@ -397,6 +397,10 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, c
             /* IsNil: the handler comes through NewCompiledFirewall unvalidated, and Handle dereferences it on the refusal path */
             if false == exception.IsNil(accessDeniedHandler) {
                 response, handlerErr := accessDeniedHandler.Handle(runtimeInstance, requestEvent.Request(), decisionErr)
+                if true == exception.IsNil(handlerErr) {
+                    handlerErr = nil
+                }
+
                 /* IsNil: SetResponse would normalize a typed nil response to nil and serve the denial as a grant; the nil-response branch below catches the same typed nil */
                 if nil == handlerErr && false == exception.IsNil(response) {
                     _, eventSecurityAuthorizationDeniedErr := eventDispatcher.DispatchName(

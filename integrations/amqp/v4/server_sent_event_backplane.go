@@ -5,6 +5,7 @@ import (
     "crypto/rand"
     "encoding/hex"
     "errors"
+    "fmt"
     "sync"
     "time"
 
@@ -483,6 +484,9 @@ func (instance *ServerSentEventBackplane) forward(deliveries <-chan amqp091.Deli
 }
 
 func (instance *ServerSentEventBackplane) handle(body []byte) {
+    /* the decoding journals a refused version through the same logger */
+    defer containLoggerPanic()
+
     wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage(body, instance.supportedFormatVersions, instance.logger)
     if nil != unmarshalErr {
         /* the decoding journals a refused version at most once a minute */
@@ -855,7 +859,16 @@ func (instance *ServerSentEventBackplane) sleep(backoff time.Duration) bool {
     }
 }
 
+/* containLoggerPanic keeps a logger that panics from ending the process: the listener has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the amqp sse backplane panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}
+
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
+    defer containLoggerPanic()
+
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 

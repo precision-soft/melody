@@ -103,7 +103,7 @@ func newSupervisedExampleV4(baseUrl string) supervisedExample {
         plainTextStructured:            true,
         errorBodyCarriesObject:         true,
         writesNeedCsrf:                 true,
-        nonceLeeway:                    5 * time.Second,
+        nonceLeeway:                    5*time.Second + 30*time.Second,
 
         deviceIdentifierMaxBytes: 64,
         twoFactorConfirm:         true,

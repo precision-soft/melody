@@ -282,8 +282,8 @@ func TestGeneratePath_AnswersAStaticSegmentPercentEncoded(t *testing.T) {
     )
 
     pathValue, err := urlGenerator.GeneratePath("over", httpcontract.PathOptions{Parameters: map[string]string{"id": "a;b"}})
-    if nil != err || "/%C3%BCber/a;b" != pathValue {
-        t.Fatalf("expected the static segment percent-encoded and the parameter escaped by url.URL, got %q, %v", pathValue, err)
+    if nil != err || "/%C3%BCber/a%3Bb" != pathValue {
+        t.Fatalf("expected the static segment and the parameter percent-encoded, got %q, %v", pathValue, err)
     }
 }
 
@@ -667,5 +667,33 @@ func TestGeneratePath_ARefusedNonCanonicalPathNamesNoParameterValue(t *testing.T
     context := fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{}))
     if true == strings.Contains(context, "secret-reset-token") || false == strings.Contains(context, "token") || false == strings.Contains(context, "step") {
         t.Fatalf("expected the parameter names without their values, got %s", context)
+    }
+}
+
+func TestGeneratePath_ACatchAllUnderAnEscapedStaticKeepsItsEncodedSlash(t *testing.T) {
+    routeRegistry := NewRouteRegistry()
+    router := NewRouterWithRouteRegistry(routeRegistry)
+    urlGenerator := NewUrlGenerator(routeRegistry, UrlGeneratorConfig{})
+
+    router.Handle(
+        "/über/*path...",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return EmptyResponse(200), nil
+        },
+        RouteOptions{Name: "over", Methods: []string{nethttp.MethodGet}},
+    )
+
+    matchResult, _ := router.Match(nethttp.MethodGet, "/über/a%2Fb/c", "", "")
+    if nil == matchResult {
+        t.Fatal("expected the catch-all route to match")
+    }
+
+    generated, generateErr := urlGenerator.GeneratePath("over", httpcontract.PathOptions{Parameters: map[string]string{"path": matchResult.Parameters["path"]}})
+    if nil != generateErr {
+        t.Fatalf("generate: %v", generateErr)
+    }
+
+    if "/%C3%BCber/a%2Fb/c" != generated {
+        t.Fatalf("bound %q, generated %q: the encoded slash became a separator", matchResult.Parameters["path"], generated)
     }
 }

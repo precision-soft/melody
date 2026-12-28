@@ -73,7 +73,9 @@ func (instance *RouteManifestCommand) Run(
 
     out := commandContext.String("out")
     if "" == out {
-        fmt.Fprintln(commandContext.Writer, string(payload))
+        if _, writeErr := fmt.Fprintln(commandContext.Writer, string(payload)); nil != writeErr {
+            return exception.NewError("could not write the route manifest", nil, writeErr)
+        }
 
         return nil
     }

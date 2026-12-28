@@ -211,6 +211,8 @@ func runCommandAction(
             nil,
         )
 
+        closeScopeOfPanickedCommand(commandContext, runtimeInstance, resolvedOption.NoColor)
+
         panic(recoveredValue)
     }()
 
@@ -239,6 +241,47 @@ func runCommandAction(
     }
 
     return nil
+}
+
+/* the close of a panicked command's scope is bounded, below the ten seconds a supervisor gives a stopped process, since a service that never returns would hold back the exit code and the record of the panic */
+var panickedScopeCloseTimeout = 5 * time.Second
+
+/* panickedScopeCloseGrace lets a close that honours its context answer for itself */
+const panickedScopeCloseGrace = 100 * time.Millisecond
+
+/* closeScopeOfPanickedCommand closes the scope as a failed command's is closed; the panic stays the verdict, so a close that fails is named on the error stream alone */
+func closeScopeOfPanickedCommand(commandContext *clicontract.CommandContext, runtimeInstance containercontract.Runtime, noColor bool) {
+    closeContext, cancel := context.WithTimeout(context.Background(), panickedScopeCloseTimeout)
+    defer cancel()
+
+    closed := make(chan error, 1)
+    go func() {
+        var closeErr error
+
+        defer func() {
+            if recoveredValue := recover(); nil != recoveredValue {
+                closeErr = exception.NewError("scope close panicked", map[string]any{"recoveredType": fmt.Sprintf("%T", recoveredValue)}, exception.PanicCause(recoveredValue))
+            }
+
+            closed <- closeErr
+        }()
+
+        closeErr = normalizeCliError(runtimeInstance.Scope().CloseWithContext(closeContext))
+    }()
+
+    var closeErr error
+    select {
+    case closeErr = <-closed:
+    case <-time.After(panickedScopeCloseTimeout + panickedScopeCloseGrace):
+        closeErr = exception.NewError("the scope close did not return within "+panickedScopeCloseTimeout.String()+" and is abandoned", nil, nil)
+    }
+
+    if nil == closeErr {
+        return
+    }
+
+    errorBanner := commandBanner{writer: commandErrorWriter(commandContext), noColor: noColor}
+    errorBanner.printStatusLine(AnsiBackgroundRed, "[error] "+internal.BoundDiagnosticText(internal.EscapeDiagnosticText(internal.RedactUrlUserInfoInText("the scope of the panicked command failed to close: "+closeErr.Error()))))
 }
 
 /* errorLineCauseChainDepth answers the causes a failed command's [error] line carries: what NewRoot resolved, the rule's default on a tree NewRoot did not build */

@@ -1,13 +1,17 @@
 package cache
 
 import (
+    "bufio"
     "context"
     "crypto/rand"
     "crypto/tls"
     "errors"
+    "io"
     "net"
     "os"
     "reflect"
+    "strconv"
+    "strings"
     "sync"
     "testing"
     "time"
@@ -371,4 +375,105 @@ func requireAnsweredAtTheDeadlineAsTheRedialConnects(t *testing.T, client rueidi
     }
 
     return callErr
+}
+
+/* a store that answers each command by its name, so a door's second attempt is judged without a live redis */
+func newAnsweringClient(t *testing.T, answers map[string]string) rueidis.Client {
+    t.Helper()
+
+    listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+    if nil != listenErr {
+        t.Fatalf("listen: %v", listenErr)
+    }
+    t.Cleanup(func() { _ = listener.Close() })
+
+    go func() {
+        for {
+            connection, acceptErr := listener.Accept()
+            if nil != acceptErr {
+                return
+            }
+
+            go answerCommands(connection, answers)
+        }
+    }()
+
+    client, clientErr := rueidis.NewClient(rueidis.ClientOption{
+        InitAddress:       []string{listener.Addr().String()},
+        DisableCache:      true,
+        ForceSingleClient: true,
+    })
+    if nil != clientErr {
+        t.Fatalf("could not reach the answering store: %v", clientErr)
+    }
+    t.Cleanup(client.Close)
+
+    return client
+}
+
+func answerCommands(connection net.Conn, answers map[string]string) {
+    defer connection.Close()
+
+    reader := bufio.NewReader(connection)
+    for {
+        header, headerErr := reader.ReadString('\n')
+        if nil != headerErr {
+            return
+        }
+
+        count, _ := strconv.Atoi(strings.TrimSpace(header[1:]))
+        name := ""
+        for index := 0; index < count; index++ {
+            lengthLine, lengthErr := reader.ReadString('\n')
+            if nil != lengthErr {
+                return
+            }
+
+            length, _ := strconv.Atoi(strings.TrimSpace(lengthLine[1:]))
+            word := make([]byte, length+2)
+            if _, readErr := io.ReadFull(reader, word); nil != readErr {
+                return
+            }
+
+            if 0 == index {
+                name = strings.ToUpper(string(word[:length]))
+            }
+        }
+
+        answer, known := answers[name]
+        if "HELLO" == name {
+            answer = "%2\r\n$7\r\nversion\r\n$5\r\n7.2.0\r\n$5\r\nproto\r\n:3\r\n"
+        } else if false == known {
+            answer = "+OK\r\n"
+        }
+
+        if _, writeErr := io.WriteString(connection, answer); nil != writeErr {
+            return
+        }
+    }
+}
+
+type canceledOnceClient struct {
+    rueidis.Client
+    calls int
+}
+
+func (instance *canceledOnceClient) callContext(ctx context.Context) context.Context {
+    instance.calls++
+    if 1 != instance.calls {
+        return ctx
+    }
+
+    canceled, cancel := context.WithCancel(ctx)
+    cancel()
+
+    return canceled
+}
+
+func (instance *canceledOnceClient) Do(ctx context.Context, command rueidis.Completed) rueidis.RedisResult {
+    return instance.Client.Do(instance.callContext(ctx), command)
+}
+
+func (instance *canceledOnceClient) DoMulti(ctx context.Context, commands ...rueidis.Completed) []rueidis.RedisResult {
+    return instance.Client.DoMulti(instance.callContext(ctx), commands...)
 }

@@ -23,7 +23,12 @@ hub := melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{})
 
 handler := melodywebsocket.NewStreamHandler(hub, melodywebsocket.StreamHandlerConfig{
     TopicResolver: func(request httpcontract.Request) string {
-        return request.Header("X-Device-Id")
+        securityContext, found := security.SecurityContextFromRuntime(request.Runtime())
+        if false == found || false == securityContext.Token().IsAuthenticated() {
+            return ""
+        }
+
+        return "user-" + securityContext.Token().UserIdentifier()
     },
     OnMessage: func(runtimeInstance containercontract.Runtime, connection melodywebsocket.StreamConnection, message melodywebsocket.InboundMessage) error {
         /* message.Binary tells a binary frame from a text one; nil keeps the connection */
@@ -39,8 +44,10 @@ handler := melodywebsocket.NewStreamHandler(hub, melodywebsocket.StreamHandlerCo
 
 // register handler on a route, e.g. GET /ws
 // broadcast from anywhere (e.g. a message handler):
-hub.Broadcast(runtimeInstance, "device-42", melodyhttp.ServerSentEvent{Event: "task.cancelled", Data: payloadJson})
+hub.Broadcast(runtimeInstance, "user-42", melodyhttp.ServerSentEvent{Event: "task.cancelled", Data: payloadJson})
 ```
+
+The topic decides whose events the client receives, and nothing but `TopicResolver` checks it. Take it from who is signed in; where the client names it, in a header or the path, check that this account may read it, and answer the empty topic, which refuses the connection, when it may not.
 
 A request asking no upgrade (no `Connection: Upgrade` and `Upgrade: websocket`) is answered `426 Upgrade Required` before the hub is read or a slot taken, and is not journalled. A handshake the library would refuse, a request below HTTP/1.1 (`426`), a method other than `GET`, the kernel's `HEAD` fallback included (`405`), a `Sec-WebSocket-Version` other than 13 or a missing or malformed `Sec-WebSocket-Key` (`400`) or an `Origin` outside `OriginPatterns` and the request's own host (`403`), is answered the same way before the hub is read, takes no slot and is not journalled, so a client repeating it costs nothing. The handler then subscribes before the upgrade: a hub at its subscriber cap answers 429, a hub closed meanwhile 503, with no 101 sent. An upgrade the library still refuses past that is answered by it, recorded at warning, and releases the slot it held. Once subscribed to the resolved topic, the handler upgrades the connection, writes each broadcast `ServerSentEvent`'s data to
 the socket, and reads inbound frames (dispatched to `OnMessage` as an `InboundMessage`, with the `StreamConnection` they arrived on). It returns `(nil, nil)` once the client disconnects, so the kernel writes nothing further.
@@ -66,6 +73,8 @@ app.RegisterModule(melodywebsocket.NewModule(melodywebsocket.ModuleConfig{
 
 ## Footguns & caveats
 
+- Close the hub from [`OnHttpShutdown`](../../../v4/application/application_http.go): `hub.CloseWithContext(shutdownContext)`. The container builds the hub after the hook is registered, so the hub's provider keeps it in a variable the hook reads, nil until then, as [the example application](../../../v4/.example/config/configure.go) does. An open connection ends when its hub closes, and the container closes the hub only after the connections have drained, so without the hook a stop waits the whole `MELODY_HTTP_SHUTDOWN_TIMEOUT`, exits with an error, and cuts the clients.
+- Who may open the socket is decided once, at the upgrade. A sign-out, a changed password or a role taken away later does not end a connection that is already open: it keeps receiving and `OnMessage` keeps running. Where that matters, read the authority again on a timer, or at every message, and end the connection by cancelling the context of its request when it no longer holds, as [the example application](../../../v4/.example/README.md) does in a middleware.
 - The hub is shared with Server-Sent Events: a single `hub.Broadcast(runtimeInstance, topic, event)` reaches both Server-Sent Events and WebSocket subscribers of that topic.
 - Only the event `Data` is written to the socket — the `Event`/`Id`/`Retry` fields of a `ServerSentEvent` are not. Encode structured payloads (for example JSON) into `Data` before broadcasting.
 - Outbound frames are **text** by default; set `StreamHandlerConfig.BinaryWrites = true` to write `websocket.MessageBinary` instead ([`writeMessageType`](./handler.go)). It is an all-or-nothing switch for the whole connection — pick binary when `Data` carries a non-UTF-8 payload (Protobuf, MessagePack, raw bytes), since a text frame's payload must be valid UTF-8. It does not affect `OnMessage`, whose `InboundMessage.Binary` reports whatever the client sent, nor `Send`, whose `OutboundMessage.Binary` chooses the frame type of each reply.

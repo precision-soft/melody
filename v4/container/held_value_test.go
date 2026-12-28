@@ -667,6 +667,32 @@ func TestScope_ClosesWhileTheContainerFilesLeaveTheSharedServicesOpen(t *testing
     requireRecorded(t, recorder, "after the scopes' closes")
 }
 
+func BenchmarkScope_OneLazyServiceBuiltPerScope(b *testing.B) {
+    background := context.Background()
+    const serviceCount = 2000
+
+    b.ReportAllocs()
+    for b.Loop() {
+        containerInstance := NewContainer(ContainerConfig{})
+        recorder := &scopedCloseRecorder{}
+        MustRegisterScoped[*recordingScopedService](containerInstance, "own", func(containercontract.Resolver) (*recordingScopedService, error) {
+            return &recordingScopedService{recorder: recorder}, nil
+        }, RegisterOptions{TypeRegistrationDisabled: true})
+
+        for serviceIndex := 0; serviceIndex < serviceCount; serviceIndex++ {
+            serviceName := fmt.Sprintf("held.%d", serviceIndex)
+            MustRegister[*recordingScopedService](containerInstance, serviceName, func(containercontract.Resolver) (*recordingScopedService, error) {
+                return &recordingScopedService{recorder: recorder}, nil
+            }, RegisterOptions{TypeRegistrationDisabled: true})
+
+            scopeInstance := containerInstance.NewScope()
+            _ = scopeInstance.MustGet(background, serviceName)
+            _ = scopeInstance.MustGet(background, "own")
+            _ = scopeInstance.CloseWithContext(background)
+        }
+    }
+}
+
 func BenchmarkScope_CloseWithOneScopedService(b *testing.B) {
     background := context.Background()
 
@@ -836,6 +862,32 @@ func TestScope_ACloseThatCreatedNothingLeavesTheIndexBuiltForTheNext(t *testing.
     }
 }
 
+func TestScope_AServiceBuiltAfterTheIndexGrowsItInsteadOfDroppingIt(t *testing.T) {
+    background := context.Background()
+    recorder := &scopedCloseRecorder{}
+    containerInstance := NewContainer(ContainerConfig{}).(*container)
+
+    MustRegister[*recordingScopedService](containerInstance, "pool", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return &recordingScopedService{name: "pool", recorder: recorder}, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegisterScoped[*recordingScopedService](containerInstance, "pool.current", func(resolver containercontract.Resolver) (*recordingScopedService, error) {
+        return resolver.MustGet(background, "pool").(*recordingScopedService), nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    requireClosed(t, containerInstance.NewScope())
+    built := containerInstance.heldValues
+
+    scopeInstance := containerInstance.NewScope()
+    _ = scopeInstance.MustGet(background, "pool.current")
+    requireClosed(t, scopeInstance)
+
+    if nil == built || built != containerInstance.heldValues {
+        t.Fatal("expected the build to keep the index")
+    }
+
+    requireRecorded(t, recorder, "the scope's close")
+}
+
 func TestScope_AValueDeclaredLeftOpenAndHandedToTheScopeIsClosedWithIt(t *testing.T) {
     background := context.Background()
 
@@ -955,5 +1007,53 @@ func TestRegisterScoped_ARefusedRegistrationLeavesNoLeftOpenDeclaration(t *testi
             requireClosed(t, scopeInstance)
             requireRecorded(t, recorder, "after the scope's close", "own")
         })
+    }
+}
+
+func TestScope_AServiceKeptUnderItsTypeAloneFollowsTheSameOwnership(t *testing.T) {
+    recorder := &scopedCloseRecorder{}
+    scopeInstance := NewContainer(ContainerConfig{}).NewScope()
+
+    for _, filing := range []struct {
+        serviceType     reflect.Type
+        value           any
+        heldByContainer bool
+    }{
+        {serviceType: reflect.TypeOf((*comparableClosingValue)(nil)), value: comparableClosingValue{name: "own", recorder: recorder}},
+        {serviceType: reflect.TypeOf((*containercontract.ContextCloser)(nil)).Elem(), value: &recordingScopedService{name: "shared", recorder: recorder}, heldByContainer: true},
+    } {
+        if _, _, storeErr := scopeInstance.(*scope).storeCreatedInstance("", filing.serviceType, filing.value, filing.heldByContainer, false); nil != storeErr {
+            t.Fatalf("unexpected filing error of %s: %v", filing.serviceType, storeErr)
+        }
+    }
+
+    requireClosed(t, scopeInstance)
+    requireRecorded(t, recorder, "after the scope's close", "own")
+}
+
+func TestScope_ADiscardedAliasOfAServiceKeptUnderItsTypeAloneIsNotClosed(t *testing.T) {
+    background := context.Background()
+    recorder := &scopedCloseRecorder{}
+    containerInstance := NewContainer(ContainerConfig{})
+    var scopeInstance containercontract.Scope
+
+    live := &recordingScopedService{name: "live", recorder: recorder}
+    MustRegisterScoped[*recordingScopedService](containerInstance, "alias", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return live, scopeInstance.CloseWithContext(background)
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    scopeInstance = containerInstance.NewScope()
+    if _, _, storeErr := scopeInstance.(*scope).storeCreatedInstance("", reflect.TypeOf(live), live, false, false); nil != storeErr {
+        t.Fatalf("unexpected filing error: %v", storeErr)
+    }
+
+    if _, getErr := scopeInstance.Get(background, "alias"); false == errors.Is(getErr, ErrScopeClosed) {
+        t.Fatalf("expected the scope's refusal, got %v", getErr)
+    }
+
+    requireRecorded(t, recorder, "after the scope's close", "live")
+
+    if filing := scopeInstance.(*scope).filingAtClose; nil != filing.installed || nil != filing.createdByType {
+        t.Fatalf("expected nothing kept once the creation settled, got %v", filing)
     }
 }

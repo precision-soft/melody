@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `storage.go`: a `Put` whose body fails with an error whose `Unwrap` chain reaches itself returns, where it never did.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

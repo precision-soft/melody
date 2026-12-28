@@ -1,10 +1,12 @@
 package openapi
 
 import (
+    "maps"
     "encoding"
     "encoding/json"
     "reflect"
     "regexp"
+    "slices"
     "strconv"
     "strings"
     "sync"
@@ -12,6 +14,7 @@ import (
 )
 
 var timeType = reflect.TypeOf(time.Time{})
+var jsonNumberType = reflect.TypeOf(json.Number(""))
 var jsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 var textMarshalerInterfaceType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 
@@ -31,9 +34,74 @@ func depthLimitSchema() *Schema {
 func schemaFromType(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string) *Schema {
     schema := buildSchema(targetType, components, names, make(map[reflect.Type]bool))
 
+    requireStructsOfRecursiveTypes(components, names)
+
     applyUnsignedLowerBound(schema, targetType)
 
     return schema
+}
+
+/* requireStructsOfRecursiveTypes settles what absentStructFailsItsOwnRules could not see, a struct held by value under a type still being built, until no component changes. A held struct is a reference that is not nullable. */
+func requireStructsOfRecursiveTypes(components map[string]*Schema, names map[reflect.Type]string) {
+    componentNames := slices.Sorted(maps.Values(names))
+
+    for changed := true; true == changed; {
+        changed = false
+
+        for _, componentName := range componentNames {
+            component := components[componentName]
+            if nil == component {
+                continue
+            }
+
+            for _, propertyName := range slices.Sorted(maps.Keys(component.Properties)) {
+                property := component.Properties[propertyName]
+                if true == property.Nullable || true == slices.Contains(component.Required, propertyName) {
+                    continue
+                }
+
+                /* the schema of a fixed array reads as a slice's, whose absence holds no struct */
+                if true == property.holdsStructs {
+                    for nil != property.Items {
+                        property = property.Items
+                    }
+                }
+
+                if held := referencedComponent(property, components); nil != held && 0 < len(held.Required) {
+                    component.Required = append(component.Required, propertyName)
+                    changed = true
+                }
+            }
+        }
+    }
+}
+
+func holdsStructsInAnArray(fieldType reflect.Type) bool {
+    if reflect.Array != fieldType.Kind() {
+        return false
+    }
+
+    for reflect.Array == fieldType.Kind() && 0 < fieldType.Len() {
+        fieldType = fieldType.Elem()
+    }
+
+    return reflect.Struct == fieldType.Kind()
+}
+
+/* referencedComponent answers the component a schema refers to, directly or through allOf, nil for an inline one */
+func referencedComponent(schema *Schema, components map[string]*Schema) *Schema {
+    reference := schema.Reference
+    for _, member := range schema.AllOf {
+        if "" == reference {
+            reference = member.Reference
+        }
+    }
+
+    if "" == reference {
+        return nil
+    }
+
+    return components[strings.TrimPrefix(reference, "#/components/schemas/")]
 }
 
 func buildSchema(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string, visited map[reflect.Type]bool) *Schema {
@@ -78,6 +146,11 @@ func buildSchemaAtDepth(
     }
     if true == declaresOwnCodec(targetType, textMarshalerInterfaceType) && false == targetType.Implements(jsonMarshalerInterfaceType) {
         return withNullable(&Schema{Type: "string"}, nullable)
+    }
+
+    /* a string by its Go kind, written and read by encoding/json as a number */
+    if targetType == jsonNumberType {
+        return withNullable(&Schema{Type: "number"}, nullable)
     }
 
     switch targetType.Kind() {
@@ -462,6 +535,14 @@ func addFieldProperty(
     depth int,
 ) {
     propertySchema := buildSchemaAtDepth(field.Type, components, names, visited, depth+1)
+
+    /* the validator reads a json.Number as the text it is in Go, so the rules are judged on a string and the wire type is put back after them */
+    isJsonNumber := dereferencedType(field.Type) == jsonNumberType && "number" == propertySchema.Type
+    writtenQuoted := slices.Contains(strings.Split(field.Tag.Get("json"), ",")[1:], "string")
+    if true == isJsonNumber {
+        propertySchema.Type = "string"
+    }
+
     tagRejectsAllValues, judgedSchema := applyFieldValidation(propertySchema, field, components)
 
     /* a fixed-length array never falls below notEmpty's floor, so the floor is dropped, unless another rule's contradiction still needs it */
@@ -482,6 +563,7 @@ func addFieldProperty(
         true == pointerBoundRequiresPresence(field) ||
         true == zeroValueRejectsAbsentProperty(field, judgedSchema) ||
         true == tagRejectsAllValues ||
+        true == absentStructFailsItsOwnRules(field.Type, propertySchema, components) ||
         (reflect.Ptr != field.Type.Kind() && true == referencedComponentRejectsAll(propertySchema, components))
 
     if quotedKind, isQuoted := jsonStringOptionKind(field); true == isQuoted {
@@ -490,6 +572,22 @@ func addFieldProperty(
     } else {
         applyUnsignedLowerBound(propertySchema, field.Type)
     }
+
+    if true == isJsonNumber && false == writtenQuoted {
+        acceptsNothing := nil != propertySchema.MinLength && nil != propertySchema.MaxLength && *propertySchema.MinLength > *propertySchema.MaxLength
+
+        propertySchema.Type = "number"
+        propertySchema.Format = ""
+        propertySchema.Pattern = ""
+        propertySchema.MinLength = nil
+        propertySchema.MaxLength = nil
+
+        if true == acceptsNothing {
+            applyEmptyValueSpace(propertySchema)
+        }
+    }
+
+    propertySchema.holdsStructs = holdsStructsInAnArray(field.Type)
 
     properties[jsonName] = propertySchema
 
@@ -978,6 +1076,24 @@ func isRequired(field reflect.StructField, schema *Schema) bool {
     }
 
     return false
+}
+
+/* an absent struct held by value decodes to its zero value, which the validator walks into, so a required property inside it requires the struct. A struct met again under its own schema is still being built and answers false; requireStructsOfRecursiveTypes settles it. */
+func absentStructFailsItsOwnRules(fieldType reflect.Type, schema *Schema, components map[string]*Schema) bool {
+    for reflect.Array == fieldType.Kind() && 0 < fieldType.Len() && nil != schema.Items {
+        fieldType = fieldType.Elem()
+        schema = schema.Items
+    }
+
+    if reflect.Struct != fieldType.Kind() {
+        return false
+    }
+
+    if component := referencedComponent(schema, components); nil != component {
+        return 0 < len(component.Required)
+    }
+
+    return 0 < len(schema.Required)
 }
 
 /* fixedArrayNotEmptyIsUnsatisfiable reports whether a field is a zero-length fixed array carrying notEmpty, for which the validator's length check can never pass, so no payload the spec advertises is ever accepted. */

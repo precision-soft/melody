@@ -59,6 +59,11 @@ func StreamHandler(slots *StreamSlots, revision StreamRevisionConfig) melodyhttp
             authority = openedAuthority
         }
 
+        /* the server cannot see the client of a HEAD leave, so a stream opened by one would keep its slot */
+        if nethttp.MethodHead == request.HttpRequest().Method {
+            return melodyhttp.EmptyResponse(nethttp.StatusNoContent), nil
+        }
+
         subscriber, subscribeErr := hub.Subscribe(topic, melodyhttp.SubscribeOptions{})
         if true == errors.Is(subscribeErr, melodyhttp.ErrServerSentEventHubFull) {
             return presenter.ApiError(runtimeInstance, request, nethttp.StatusTooManyRequests, "too many open event streams"), nil

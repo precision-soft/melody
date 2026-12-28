@@ -23,6 +23,14 @@ var retiredEnvironmentKeyNoteMap = map[string]string{
     "MELODY_STATIC_ENABLE_CACHE": "the value inverts: MELODY_STATIC_ENABLE_CACHE=false is MELODY_STATIC_CACHE_DISABLED=true",
 }
 
+/* renamedKernelParameterMap is keyed by the third major's name of a kernel parameter: a name of the framework's own, which a refusal may spell wherever it was read */
+var renamedKernelParameterMap = map[string]string{
+    "kernel.project_dir": KernelProjectDirectory,
+    "kernel.logs_dir":    KernelLogsDirectory,
+    "kernel.cache_dir":   KernelCacheDirectory,
+    "kernel.public_dir":  KernelPublicDirectory,
+}
+
 /* RetiredEnvironmentKeys answers, sorted by key, every retired spelling the .env artifacts set, the framework's and the declared ones; presence counts, an empty line included. */
 func (instance *Configuration) RetiredEnvironmentKeys() []configcontract.RetiredEnvironmentKey {
     instance.mutex.RLock()

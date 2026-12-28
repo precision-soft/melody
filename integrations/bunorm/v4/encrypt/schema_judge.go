@@ -3,6 +3,7 @@ package encrypt
 import (
     "context"
     "database/sql"
+    "slices"
     "sort"
     "strings"
 
@@ -260,47 +261,144 @@ func (instance *Migrator) judgeTheKey(ctx context.Context, table string, key str
     )
 }
 
-/* judgeTheDecryptSession refuses a decrypt into a character column whose charset is not utf8mb4 under a sql_mode that is not strict: MySQL would write the runes it cannot hold as '?' and the row would lose its plaintext, where a strict session refuses the write and the row keeps its seal. The mode is read on the session the writes run on. */
+/* ucs2 holds the basic plane only */
+func holdsEveryRune(charset string) bool {
+    switch charset {
+    case "", "utf8mb4", "binary", "utf16", "utf16le", "utf32", "gb18030":
+        return true
+    }
+
+    return false
+}
+
+/* the server converts each string argument from the client's character set to the connection's before the column sees it, and a rune lost there is lost under a strict mode too */
+func connectionConvertsTheText(clientCharset string, connectionCharset string) bool {
+    client := strings.ToLower(clientCharset)
+    connection := strings.ToLower(connectionCharset)
+
+    return client != connection && ("utf8mb4" != client || "binary" != connection)
+}
+
+/* a binary argument lands in a text column byte for byte, so its UTF-8 reads as other text in a column of another character set, under a strict mode too; utf8mb3 shares the bytes and refuses the rest */
+func judgeABinaryConnection(specification TableSpecification, charsetByColumn map[string]string, connectionCharset string) error {
+    if "binary" != strings.ToLower(connectionCharset) {
+        return nil
+    }
+
+    for _, column := range specification.Columns {
+        charset := strings.ToLower(charsetByColumn[column])
+        if true == slices.Contains([]string{"", "utf8mb4", "utf8mb3", "utf8"}, charset) {
+            continue
+        }
+
+        return exception.NewError(
+            "migrate decrypt would write UTF-8 bytes through a binary connection into the column "+column+" of character set "+charset+", which reads them as other text; connect with charset=utf8mb4",
+            map[string]any{"table": specification.Table, "column": column, "characterSet": charset, "connectionCharacterSet": connectionCharset},
+            nil,
+        )
+    }
+
+    return nil
+}
+
+/* the run writes row by row outside a transaction, so without autocommit it would report rows its connection's close undoes */
+func (instance *Migrator) judgeTheAutocommit(ctx context.Context, specification TableSpecification) error {
+    var autocommit int
+    if scanErr := scanRow(ctx, instance.queries(), "SELECT @@SESSION.autocommit", nil, &autocommit); nil != scanErr {
+        return exception.NewError("migrate autocommit lookup failed", map[string]any{"table": specification.Table}, scanErr)
+    }
+
+    if 0 != autocommit {
+        return nil
+    }
+
+    return exception.NewError("migrate refuses a session with autocommit off: every row it writes would be undone when the connection closes; set autocommit=1 in the DSN", map[string]any{"table": specification.Table}, nil)
+}
+
+/* judgeTheEncryptSession refuses the conversion under which a text read in the client's character set still matches the guard of its row, and is sealed as other bytes than the column held */
+func (instance *Migrator) judgeTheEncryptSession(ctx context.Context, specification TableSpecification) error {
+    var clientCharset string
+    var connectionCharset string
+    if scanErr := scanRow(ctx, instance.queries(), "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection", nil, &clientCharset, &connectionCharset); nil != scanErr {
+        return exception.NewError("migrate character set lookup failed", map[string]any{"table": specification.Table}, scanErr)
+    }
+
+    if false == connectionConvertsTheText(clientCharset, connectionCharset) {
+        return nil
+    }
+
+    charsetByColumn, charsetErr := instance.columnCharsets(ctx, specification.Table)
+    if nil != charsetErr {
+        return charsetErr
+    }
+
+    if false == slices.ContainsFunc(specification.Columns, func(column string) bool { return "" != charsetByColumn[column] }) {
+        return nil
+    }
+
+    return exception.NewError(
+        "migrate encrypt would read through a connection whose character_set_client ("+clientCharset+") the server converts to character_set_connection ("+connectionCharset+"), and could seal other bytes than the column holds; align the two in the DSN",
+        map[string]any{"table": specification.Table, "clientCharacterSet": clientCharset, "connectionCharacterSet": connectionCharset},
+        nil,
+    )
+}
+
+/* a relaxed session writes '?' for a rune the column or the connection cannot hold, over the only copy of the plaintext; the mode and the connection's charset are read on the session the writes run on */
 func (instance *Migrator) judgeTheDecryptSession(ctx context.Context, specification TableSpecification) error {
     charsetByColumn, charsetErr := instance.columnCharsets(ctx, specification.Table)
     if nil != charsetErr {
         return charsetErr
     }
 
-    narrow := ""
-    narrowCharset := ""
-    for _, column := range specification.Columns {
-        charset := strings.ToLower(charsetByColumn[column])
-        if "" == charset || "utf8mb4" == charset || "binary" == charset {
-            continue
-        }
-
-        narrow = column
-        narrowCharset = charset
-
-        break
-    }
-
-    if "" == narrow {
-        return nil
-    }
-
     var sqlMode string
-    if scanErr := scanRow(ctx, instance.queries(), "SELECT @@SESSION.sql_mode", nil, &sqlMode); nil != scanErr {
+    var clientCharset string
+    var connectionCharset string
+    if scanErr := scanRow(ctx, instance.queries(), "SELECT @@SESSION.sql_mode, @@SESSION.character_set_client, @@SESSION.character_set_connection", nil, &sqlMode, &clientCharset, &connectionCharset); nil != scanErr {
         return exception.NewError("migrate sql_mode lookup failed", map[string]any{"table": specification.Table}, scanErr)
     }
 
-    for _, mode := range strings.Split(strings.ToUpper(sqlMode), ",") {
-        if "STRICT_TRANS_TABLES" == mode || "STRICT_ALL_TABLES" == mode {
+    if true == connectionConvertsTheText(clientCharset, connectionCharset) {
+        return exception.NewError(
+            "migrate decrypt would write through a connection whose character_set_client ("+clientCharset+") the server converts to character_set_connection ("+connectionCharset+"), which can change the text under any sql_mode; align the two in the DSN",
+            map[string]any{"table": specification.Table, "clientCharacterSet": clientCharset, "connectionCharacterSet": connectionCharset},
+            nil,
+        )
+    }
+
+    if columnErr := judgeABinaryConnection(specification, charsetByColumn, connectionCharset); nil != columnErr {
+        return columnErr
+    }
+
+    for _, sessionMode := range strings.Split(strings.ToUpper(sqlMode), ",") {
+        if "STRICT_TRANS_TABLES" == sessionMode || "STRICT_ALL_TABLES" == sessionMode {
             return nil
         }
     }
 
-    return exception.NewError(
-        "migrate decrypt would write into the column "+narrow+" of character set "+narrowCharset+", which is not utf8mb4, under a non-strict sql_mode ("+sqlMode+"); set STRICT_TRANS_TABLES or STRICT_ALL_TABLES for the session or convert the column to utf8mb4",
-        map[string]any{"table": specification.Table, "column": narrow, "characterSet": narrowCharset, "sqlMode": sqlMode},
-        nil,
-    )
+    /* a binary column takes the bytes as they are */
+    writesText := slices.ContainsFunc(specification.Columns, func(column string) bool { return "" != charsetByColumn[column] })
+    if true == writesText && "utf8mb4" != strings.ToLower(clientCharset) {
+        return exception.NewError(
+            "migrate decrypt would write through a connection of character set "+clientCharset+", which is not utf8mb4, under a non-strict sql_mode ("+sqlMode+"); set STRICT_TRANS_TABLES or STRICT_ALL_TABLES for the session or connect with charset=utf8mb4",
+            map[string]any{"table": specification.Table, "clientCharacterSet": clientCharset, "sqlMode": sqlMode},
+            nil,
+        )
+    }
+
+    for _, column := range specification.Columns {
+        charset := strings.ToLower(charsetByColumn[column])
+        if true == holdsEveryRune(charset) {
+            continue
+        }
+
+        return exception.NewError(
+            "migrate decrypt would write into the column "+column+" of character set "+charset+", which is not utf8mb4, under a non-strict sql_mode ("+sqlMode+"); set STRICT_TRANS_TABLES or STRICT_ALL_TABLES for the session or convert the column to utf8mb4",
+            map[string]any{"table": specification.Table, "column": column, "characterSet": charset, "sqlMode": sqlMode},
+            nil,
+        )
+    }
+
+    return nil
 }
 
 /* serverMessageWithheld is the message a withheld server refusal carries in place of the server's own */

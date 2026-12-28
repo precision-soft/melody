@@ -2,13 +2,19 @@ package http
 
 import (
     "errors"
+    "io"
+    "net"
     nethttp "net/http"
     "net/http/httptest"
+    "os"
     "strings"
     "sync/atomic"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/exception"
+    "path/filepath"
+    "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
 func TestRecordingResponseWriter_FlushRecordsHeaderCommit(t *testing.T) {
@@ -559,4 +565,81 @@ type closingStringReader struct {
 func (instance *closingStringReader) Close() error {
     instance.closed.Store(true)
     return nil
+}
+
+func TestWriteToHttpResponseWriter_AFileThatGrewIsSentUpToItsDeclaredLength(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "app.log")
+    if writeErr := os.WriteFile(path, []byte(strings.Repeat("a", 4096)+"appended after the length was declared"), 0o600); nil != writeErr {
+        t.Fatalf("write: %v", writeErr)
+    }
+
+    for _, bodyOf := range []func(file *os.File) io.Reader{
+        func(file *os.File) io.Reader { return file },
+        func(file *os.File) io.Reader { return struct{ io.ReadCloser }{file} },
+    } {
+        if length := lengthOfTheBodyServed(t, path, bodyOf); 4096 != length {
+            t.Fatalf("expected the 4096 bytes declared, got %d", length)
+        }
+    }
+}
+
+func lengthOfTheBodyServed(t *testing.T, path string, bodyOf func(file *os.File) io.Reader) int {
+    t.Helper()
+
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        file, openErr := os.Open(path)
+        if nil != openErr {
+            t.Errorf("open: %v", openErr)
+
+            return
+        }
+
+        response := EmptyResponse(nethttp.StatusOK)
+        response.Headers().Set("Content-Length", "4096")
+        response.SetBodyReader(bodyOf(file))
+        if writeErr := writeToHttpResponseWriter(nil, testhelper.NewHttpTestRequestFromHttpRequest(request), newRecordingResponseWriter(writer), response); nil != writeErr {
+            t.Errorf("write: %v", writeErr)
+        }
+    }))
+    defer server.Close()
+
+    connection, dialErr := net.Dial("tcp", server.Listener.Addr().String())
+    if nil != dialErr {
+        t.Fatalf("dial: %v", dialErr)
+    }
+    defer func() { _ = connection.Close() }()
+
+    _ = connection.SetDeadline(time.Now().Add(5 * time.Second))
+    if _, writeErr := io.WriteString(connection, "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); nil != writeErr {
+        t.Fatalf("request: %v", writeErr)
+    }
+
+    answer, readErr := io.ReadAll(connection)
+    if nil != readErr {
+        t.Fatalf("read: %v", readErr)
+    }
+
+    _, body, _ := strings.Cut(string(answer), "\r\n\r\n")
+
+    return len(body)
+}
+
+func TestWriteToHttpResponseWriter_ABodyInMemoryLongerThanItsDeclaredLengthIsAnError(t *testing.T) {
+    writeErrs := make(chan error, 1)
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        response := EmptyResponse(nethttp.StatusOK)
+        response.Headers().Set("Content-Length", "13")
+        response.SetBodyReader(strings.NewReader(`{"total":12345}`))
+        writeErrs <- writeToHttpResponseWriter(nil, testhelper.NewHttpTestRequestFromHttpRequest(request), newRecordingResponseWriter(writer), response)
+    }))
+    defer server.Close()
+
+    answer, getErr := server.Client().Get(server.URL)
+    if nil == getErr {
+        _ = answer.Body.Close()
+    }
+
+    if writeErr := <-writeErrs; nil == writeErr {
+        t.Fatal("expected the length declared below the body refused")
+    }
 }

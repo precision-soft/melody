@@ -172,7 +172,7 @@ run_live_go_suites() {
         local LIVE_MODULE_RELATIVE_PATH_STRING="${LIVE_MODULE_DIRECTORY_STRING#${REPOSITORY_ROOT_DIRECTORY_STRING}/}"
 
         UNIT_MODULE_LIST+=("${LIVE_MODULE_RELATIVE_PATH_STRING}")
-        UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_MODULE_RELATIVE_PATH_STRING} && go test -race -count=1 ./...")
+        UNIT_COMMAND_LIST+=("${LIVE_ENVIRONMENT_EXPORT_STRING} && cd ${CONTAINER_ROOT_PATH}/${LIVE_MODULE_RELATIVE_PATH_STRING} && bash ${CONTAINER_ROOT_PATH}/.dev/validate/live-suite.sh")
     done < <(get_integration_module_directory_list)
 
     for LIVE_EXAMPLE_RELATIVE_PATH_STRING in .example v3/.example v4/.example; do
@@ -194,7 +194,8 @@ run_live_go_suites() {
         local UNIT_KEY_STRING=""
         if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
             UNIT_KEY_STRING="$(validation_cache_module_key "live" "${UNIT_COMMAND_LIST[${UNIT_INDEX_INTEGER}]}" "${UNIT_MODULE_LIST[${UNIT_INDEX_INTEGER}]}")"
-            UNIT_KEY_STRING="$(validation_cache_key "${UNIT_KEY_STRING}" "backend ${VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING}")"
+            UNIT_KEY_STRING="$(validation_cache_key "${UNIT_KEY_STRING}" "backend ${VALIDATION_CACHE_BACKEND_IMAGE_DIGEST_STRING}" \
+                "$(validation_cache_object_list .dev/validate/live-suite.sh .dev/validate/live-skip.baseline .dev/validate/named-test.sh)")"
         fi
         UNIT_KEY_LIST+=("${UNIT_KEY_STRING}")
         if ! validation_cache_has "${UNIT_KEY_STRING}"; then
@@ -261,6 +262,7 @@ run_e2e_harness_checks() {
     if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         HARNESS_KEY_STRING="$(validation_cache_key "lane e2e-harness" "unit .dev/e2e" \
             "$(validation_cache_object_list .github/workflows/ci.yml .dev/validate/all.sh .example/migration v3/.example/migration v4/.example/migration v4/.example/config v4/.example/repository v4/.example/handler/product v4/.documentation/guide)" \
+            "$(validation_cache_object_list .dev/validate/{documentation,parity,citation,changelog}.{sh,baseline} .dev/validate/comment.baseline .dev/validate/comment-frozen.baseline .dev/validate/live-suite.sh)" \
             "$(validation_cache_closure_digest_list .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck v4/.example)")"
     fi
 
@@ -1254,10 +1256,10 @@ main() {
     HARNESS_STAGED_PATH_LIST_STRING="$(git -C "${REPOSITORY_ROOT_DIRECTORY_STRING}" diff --cached --name-only 2>/dev/null || true)"
     if has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/e2e" ||
         has_staged_change_in_component "${ROOT_DIRECTORY_STRING}/.dev/validate/typecheck" ||
-        grep -qE '^(\.github/workflows/ci\.yml|\.dev/validate/all\.sh|(v3/|v4/)?\.example/migration/.*|v4/\.example/(config|repository|handler/product)/.*)$' <<< "${HARNESS_STAGED_PATH_LIST_STRING}"; then
+        grep -qE '^(\.github/workflows/ci\.yml|\.dev/validate/all\.sh|\.dev/validate/((documentation|parity|citation|changelog)\.(sh|baseline)|comment(-frozen)?\.baseline|live-suite\.sh)|(v3/|v4/)?\.example/migration/.*|v4/\.example/(config|repository|handler/product)/.*)$' <<< "${HARNESS_STAGED_PATH_LIST_STRING}"; then
         run_e2e_harness_checks
     else
-        info "skip .dev/e2e harness (no staged change to the harness, the type checker, ci.yml, all.sh or the example paths its mirror test reads)"
+        info "skip .dev/e2e harness (no staged change to the harness, the type checker, ci.yml, all.sh, the documentary bands or the example paths its mirror test reads)"
     fi
 
     run_documentation_checks

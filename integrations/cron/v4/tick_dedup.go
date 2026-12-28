@@ -176,7 +176,7 @@ type resolvedEntryTickDedup struct {
     failureMode TickDedupFailureMode
 }
 
-/* resolveEntryTickDedup resolves one entry's posture over the runner's: its window, plus the catch-up horizon for a fixed-time entry, which reconcileWallClock may evaluate up to the threshold late. */
+/* resolveEntryTickDedup resolves one entry's posture over the runner's; its hold covers how late reconcileWallClock may evaluate it: up to the threshold for a fixed-time entry, up to a short stall for another. */
 func resolveEntryTickDedup(commandName string, config EntryTickDedupConfig, fixedTime bool, runner resolvedRunner) (resolvedEntryTickDedup, error) {
     window := runner.tickDedup.window
 
@@ -194,7 +194,8 @@ func resolveEntryTickDedup(commandName string, config EntryTickDedupConfig, fixe
         return resolvedEntryTickDedup{}, withCommandName(failureModeErr, commandName)
     }
 
-    hold := window
+    /* the armed minute runs until a short stall ends, not the whole window past it: a session locker pins a connection per held tick */
+    hold := max(window, shortStallMinutes*time.Minute)
     if true == fixedTime {
         hold = window + runner.clockJumpResetThreshold
     }

@@ -6,7 +6,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
 )
 
-/* ReconnectConfig is the backoff the backplane re-subscribes with after its subscription drops; its zero value is the default backoff. */
+/* ReconnectConfig is the backoff between the backplane's attempts when its connection cannot be dialled or its subscription ended; a connection that drops is subscribed again by the client library on its own. The zero value is the default backoff. */
 type ReconnectConfig struct {
     /* Backoff is the wait before each re-subscription, 1s doubled up to 30s by default; see the README. */
     Backoff bound.Backoff

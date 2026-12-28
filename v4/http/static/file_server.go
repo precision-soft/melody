@@ -88,6 +88,8 @@ func NewFileServer(config Config) *FileServer {
     if ModeEmbedded == mode {
         embeddedPublicDirectory := strings.TrimSpace(config.PublicDirectory)
         if "" != embeddedPublicDirectory {
+            embeddedPublicDirectory = path.Clean(embeddedPublicDirectory)
+
             publicDirectoryInfo, publicDirectoryErr := fs.Stat(fileSystem, embeddedPublicDirectory)
             if nil != publicDirectoryErr {
                 exception.Panic(
@@ -701,6 +703,22 @@ func logOpenFailure(logger loggingcontract.Logger, relativePath string, openErr 
             },
         },
     )
+
+    /* the open error spells the path it was given, so its text and the causes copied from it are bounded like the field */
+    for _, key := range []string{"error", "cause"} {
+        if text, isString := logContext[key].(string); true == isString {
+            logContext[key] = internal.BoundDiagnosticText(text)
+        }
+    }
+
+    if causeChain, isList := logContext["causeChain"].([]string); true == isList {
+        boundedCauseChain := make([]string, 0, len(causeChain))
+        for _, cause := range causeChain {
+            boundedCauseChain = append(boundedCauseChain, internal.BoundDiagnosticText(cause))
+        }
+
+        logContext["causeChain"] = boundedCauseChain
+    }
 
     var notRegularFile *notRegularFileError
     if true == exception.ChainAs(openErr, &notRegularFile) {

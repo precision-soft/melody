@@ -60,7 +60,7 @@ func serializeByAcceptHeader(acceptHeader string, value any) ([]byte, error) {
 
 ## The plain-text serializer
 
-[`PlainTextSerializer`](../../serializer/plain_text_serializer.go) writes a string and a byte slice as they are, and a scalar, an `error`, an `encoding.TextMarshaler` or a `fmt.Stringer` as its text, whole, with no newline. A map, a struct or a list is written as lines, each ending with a newline, the form the framework's error body takes for a `text/plain` client:
+[`PlainTextSerializer`](../../serializer/plain_text_serializer.go) writes a `string` and a `[]byte` as they are (a named byte slice without a text form of its own, or a pointer to a byte slice, is written as its numbers on one line, `[104 105]`), and a scalar, an `error`, an `encoding.TextMarshaler` or a `fmt.Stringer` as its text, whole, with no newline. A map, a struct or a list is written as lines, each ending with a newline, the form the framework's error body takes for a `text/plain` client:
 
 - a map is one `key: value` line per entry in key order, the key as the map holds it, a pointer key by its address;
 - a struct is written by the fields `encoding/json` writes, under their JSON names and in their order: an unexported field and a `json:"-"` field are left out, `omitempty` and `omitzero` are honoured and the fields of an untagged embedded struct are promoted;

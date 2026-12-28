@@ -145,11 +145,18 @@ func (instance mySqlMigrationDialect) judgeConnection(ctx context.Context, queri
 }
 
 func (instance mySqlMigrationDialect) judgeSession(ctx context.Context, migrator *Migrator, specification TableSpecification, mode string) (bool, error) {
-    if EncryptDatabaseModeDecrypt != mode {
-        return false, nil
+    if commitErr := migrator.judgeTheAutocommit(ctx, specification); nil != commitErr {
+        return false, commitErr
     }
 
-    return false, migrator.judgeTheDecryptSession(ctx, specification)
+    switch mode {
+    case EncryptDatabaseModeDecrypt:
+        return false, migrator.judgeTheDecryptSession(ctx, specification)
+    case EncryptDatabaseModeEncrypt:
+        return false, migrator.judgeTheEncryptSession(ctx, specification)
+    }
+
+    return false, nil
 }
 
 func (instance mySqlMigrationDialect) judgeCapacityColumns(ctx context.Context, migrator *Migrator, specification TableSpecification) (capacityMeasurer, error) {

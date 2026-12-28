@@ -14,28 +14,28 @@ Create `mail/message.go`:
 package mail
 
 import (
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodylogging "github.com/precision-soft/melody/v4/logging"
-    melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
-    melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodylogging "github.com/precision-soft/melody/v4/logging"
+	melodyloggingcontract "github.com/precision-soft/melody/v4/logging/contract"
+	melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
 type OrderPlaced struct {
-    Number int64  `json:"number"`
-    Email  string `json:"email"`
+	Number int64  `json:"number"`
+	Email  string `json:"email"`
 }
 
 func sendConfirmation(
-    runtimeInstance melodycontainercontract.Runtime,
-    message OrderPlaced,
-    envelope melodymessagebuscontract.Envelope,
+	runtimeInstance melodycontainercontract.Runtime,
+	message OrderPlaced,
+	envelope melodymessagebuscontract.Envelope,
 ) error {
-    melodylogging.LoggerMustFromRuntime(runtimeInstance).Info(
-        "confirmation sent",
-        melodyloggingcontract.Context{"order": message.Number},
-    )
+	melodylogging.LoggerMustFromRuntime(runtimeInstance).Info(
+		"confirmation sent",
+		melodyloggingcontract.Context{"order": message.Number},
+	)
 
-    return nil
+	return nil
 }
 ```
 
@@ -55,119 +55,119 @@ Create `mail/module.go`:
 package mail
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodyamqp "github.com/precision-soft/melody/integrations/amqp/v4"
-    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
-    melodycontainer "github.com/precision-soft/melody/v4/container"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
-    melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
-    melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
+	melodyamqp "github.com/precision-soft/melody/integrations/amqp/v4"
+	melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+	melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
+	melodycontainer "github.com/precision-soft/melody/v4/container"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+	melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
+	melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
 const (
-    parameterAmqpDsn = "shop.amqp.dsn"
-    transportName    = "mail"
+	parameterAmqpDsn = "shop.amqp.dsn"
+	transportName    = "mail"
 )
 
 func EnvironmentKeys() []melodyconfigcontract.EnvironmentKey {
-    return []melodyconfigcontract.EnvironmentKey{
-        {
-            Key:       "APP_AMQP_DSN",
-            Parameter: parameterAmqpDsn,
-            Field:     "mail.EnvironmentKeys APP_AMQP_DSN",
-            Secret:    true,
-        },
-    }
+	return []melodyconfigcontract.EnvironmentKey{
+		{
+			Key:       "APP_AMQP_DSN",
+			Parameter: parameterAmqpDsn,
+			Field:     "mail.EnvironmentKeys APP_AMQP_DSN",
+			Secret:    true,
+		},
+	}
 }
 
 type Module struct {
-    configuration melodyconfigcontract.Configuration
+	configuration melodyconfigcontract.Configuration
 }
 
 func NewModule(configuration melodyconfigcontract.Configuration) *Module {
-    return &Module{configuration: configuration}
+	return &Module{configuration: configuration}
 }
 
 func (instance *Module) Name() string {
-    return "mail"
+	return "mail"
 }
 
 func (instance *Module) Description() string {
-    return "the messages of the shop"
+	return "the messages of the shop"
 }
 
 func (instance *Module) RegisterServices(registrar melodyapplicationcontract.ServiceRegistrar) {
-    locator := melodymessagebus.NewHandlerLocator()
-    melodymessagebus.RegisterHandler(locator, sendConfirmation)
-    handle := melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{})
+	locator := melodymessagebus.NewHandlerLocator()
+	melodymessagebus.RegisterHandler(locator, sendConfirmation)
+	handle := melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{})
 
-    routing := melodymessagebus.NewRouting()
-    transports := make(map[string]melodymessagebuscontract.Transport)
+	routing := melodymessagebus.NewRouting()
+	transports := make(map[string]melodymessagebuscontract.Transport)
 
-    if dsn := instance.configuration.MustGet(parameterAmqpDsn).MustString(); "" != dsn {
-        transport := newTransport(instance.configuration.Kernel().Namespace(), dsn)
-        melodymessagebus.RouteType[OrderPlaced](routing, transportName, transport)
-        transports[transportName] = transport
-    }
+	if dsn := instance.configuration.MustGet(parameterAmqpDsn).MustString(); "" != dsn {
+		transport := newTransport(instance.configuration.Kernel().Namespace(), dsn)
+		melodymessagebus.RouteType[OrderPlaced](routing, transportName, transport)
+		transports[transportName] = transport
+	}
 
-    dispatchBus := melodymessagebus.NewManager(
-        "dispatch",
-        []melodymessagebuscontract.Middleware{melodymessagebus.NewSendMessageMiddleware(routing), handle},
-        melodymessagebus.ManagerConfig{},
-    )
-    consumeBus := melodymessagebus.NewManager("consume", []melodymessagebuscontract.Middleware{handle}, melodymessagebus.ManagerConfig{})
+	dispatchBus := melodymessagebus.NewManager(
+		"dispatch",
+		[]melodymessagebuscontract.Middleware{melodymessagebus.NewSendMessageMiddleware(routing), handle},
+		melodymessagebus.ManagerConfig{},
+	)
+	consumeBus := melodymessagebus.NewManager("consume", []melodymessagebuscontract.Middleware{handle}, melodymessagebus.ManagerConfig{})
 
-    registerBus(registrar, melodymessagebus.ServiceBus, dispatchBus, melodycontainer.RegisterOptions{})
-    registerBus(registrar, melodymessagebus.ServiceConsumeBus, consumeBus, melodycontainer.RegisterOptions{TypeRegistrationRelaxed: true})
-    melodymessagebus.RegisterTransports(registrar, transports)
+	registerBus(registrar, melodymessagebus.ServiceBus, dispatchBus, melodycontainer.RegisterOptions{})
+	registerBus(registrar, melodymessagebus.ServiceConsumeBus, consumeBus, melodycontainer.RegisterOptions{TypeRegistrationRelaxed: true})
+	melodymessagebus.RegisterTransports(registrar, transports)
 }
 
 func newTransport(namespace string, dsn string) melodymessagebuscontract.Transport {
-    registry := melodyamqp.NewMessageRegistry()
-    melodyamqp.RegisterMessage[OrderPlaced](registry, "order_placed")
+	registry := melodyamqp.NewMessageRegistry()
+	melodyamqp.RegisterMessage[OrderPlaced](registry, "order_placed")
 
-    provider := melodyamqp.NewProvider(namespace, melodyamqp.ProviderConfig{})
+	provider := melodyamqp.NewProvider(namespace, melodyamqp.ProviderConfig{})
 
-    return provider.NewTransport("shop_mail", registry, melodyamqp.FromDialer(provider.Dialer(dsn)), melodyamqp.TransportConfig{})
+	return provider.NewTransport("shop_mail", registry, melodyamqp.FromDialer(provider.Dialer(dsn)), melodyamqp.TransportConfig{})
 }
 
 func registerBus(
-    registrar melodyapplicationcontract.ServiceRegistrar,
-    serviceName string,
-    bus melodymessagebuscontract.Bus,
-    options melodycontainercontract.RegisterOptions,
+	registrar melodyapplicationcontract.ServiceRegistrar,
+	serviceName string,
+	bus melodymessagebuscontract.Bus,
+	options melodycontainercontract.RegisterOptions,
 ) {
-    registrar.RegisterService(
-        serviceName,
-        func(resolver melodycontainercontract.Resolver) (melodymessagebuscontract.Bus, error) {
-            return bus, nil
-        },
-        options,
-    )
+	registrar.RegisterService(
+		serviceName,
+		func(resolver melodycontainercontract.Resolver) (melodymessagebuscontract.Bus, error) {
+			return bus, nil
+		},
+		options,
+	)
 }
 
 func (instance *Module) RegisterCliCommands(
-    kernelInstance melodykernelcontract.Kernel,
-    registrar melodyapplicationcontract.CliCommandRegistrar,
+	kernelInstance melodykernelcontract.Kernel,
+	registrar melodyapplicationcontract.CliCommandRegistrar,
 ) {
-    registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{
-        Command: melodymessagebus.NewConsumeCommand(melodymessagebus.ConsumeCommandConfig{}),
-    })
+	registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{
+		Command: melodymessagebus.NewConsumeCommand(melodymessagebus.ConsumeCommandConfig{}),
+	})
 }
 
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
-    melodyhttp.HandleJson(
-        kernelInstance.HttpRouter(),
-        "/orders",
-        placeOrder,
-        melodyhttpcontract.RouteOptions{Name: "order.place", Methods: []string{nethttp.MethodPost}},
-        melodyhttp.JsonHandlerConfig{},
-    )
+	melodyhttp.HandleJson(
+		kernelInstance.HttpRouter(),
+		"/orders",
+		placeOrder,
+		melodyhttpcontract.RouteOptions{Name: "order.place", Methods: []string{nethttp.MethodPost}},
+		melodyhttp.JsonHandlerConfig{},
+	)
 }
 ```
 
@@ -177,34 +177,34 @@ Create `mail/order.go`:
 package mail
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
-    melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
+	melodymessagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
 type placeOrderBody struct {
-    Email string `json:"email" validate:"notBlank,email"`
+	Email string `json:"email" validate:"notBlank,email"`
 }
 
 func placeOrder(
-    runtimeInstance melodycontainercontract.Runtime,
-    request melodyhttpcontract.Request,
-    body placeOrderBody,
+	runtimeInstance melodycontainercontract.Runtime,
+	request melodyhttpcontract.Request,
+	body placeOrderBody,
 ) (melodyhttpcontract.Response, error) {
-    _, dispatchErr := melodymessagebus.BusMustFromRuntime(runtimeInstance).Dispatch(
-        runtimeInstance,
-        OrderPlaced{Number: 1, Email: body.Email},
-        melodymessagebuscontract.DispatchOptions{},
-    )
-    if nil != dispatchErr {
-        return nil, dispatchErr
-    }
+	_, dispatchErr := melodymessagebus.BusMustFromRuntime(runtimeInstance).Dispatch(
+		runtimeInstance,
+		OrderPlaced{Number: 1, Email: body.Email},
+		melodymessagebuscontract.DispatchOptions{},
+	)
+	if nil != dispatchErr {
+		return nil, dispatchErr
+	}
 
-    return melodyhttp.JsonResponse(nethttp.StatusAccepted, map[string]int64{"number": 1})
+	return melodyhttp.JsonResponse(nethttp.StatusAccepted, map[string]int64{"number": 1})
 }
 ```
 
@@ -216,44 +216,44 @@ Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "example.com/shop/mail"
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"example.com/shop/mail"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    applicationConfig.EnvironmentKeys = mail.EnvironmentKeys()
-    app := application.NewApplication(ctx, applicationConfig)
+	applicationConfig.EnvironmentKeys = mail.EnvironmentKeys()
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterModule(mail.NewModule(app.Configuration()))
+	app.RegisterModule(mail.NewModule(app.Configuration()))
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -300,20 +300,20 @@ Create `order_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "testing"
+	nethttp "net/http"
+	"testing"
 )
 
 func TestOrder_IsAcceptedAndHandledInOneProcess(t *testing.T) {
-    handler := newTestHandler(t)
+	handler := newTestHandler(t)
 
-    if answer := send(handler, nethttp.MethodPost, "/orders", `{"email":"ana@example.com"}`); nethttp.StatusAccepted != answer.Code {
-        t.Fatalf("expected status 202, got %d: %s", answer.Code, answer.Body.String())
-    }
+	if answer := send(handler, nethttp.MethodPost, "/orders", `{"email":"ana@example.com"}`); nethttp.StatusAccepted != answer.Code {
+		t.Fatalf("expected status 202, got %d: %s", answer.Code, answer.Body.String())
+	}
 
-    if answer := send(handler, nethttp.MethodPost, "/orders", `{"email":"ana"}`); nethttp.StatusBadRequest != answer.Code {
-        t.Fatalf("expected status 400, got %d: %s", answer.Code, answer.Body.String())
-    }
+	if answer := send(handler, nethttp.MethodPost, "/orders", `{"email":"ana"}`); nethttp.StatusBadRequest != answer.Code {
+		t.Fatalf("expected status 400, got %d: %s", answer.Code, answer.Body.String())
+	}
 }
 ```
 

@@ -580,13 +580,19 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
 
         instance.sweepWonTicks(runtimeInstance, now)
 
-        if wallMinuteIndex(nextWake) == dispatchedIndex {
+        /* past a short stall the minute it ended in is judged: the armed one, run that late, would outlive the tick another replica won */
+        target := nextWake
+        if currentMinute := now.Truncate(time.Minute); shortStallMinutes*time.Minute <= currentMinute.Sub(target) {
+            target = currentMinute
+        }
+
+        if wallMinuteIndex(target) == dispatchedIndex {
             continue
         }
 
-        evaluations, nextTarget, note := reconcileWallClock(previousTarget, nextWake, instance.clockJumpResetThreshold)
+        evaluations, nextTarget, note := reconcileWallClock(previousTarget, target, instance.clockJumpResetThreshold)
         previousTarget = nextTarget
-        dispatchedIndex = wallMinuteIndex(nextWake)
+        dispatchedIndex = wallMinuteIndex(target)
 
         if "" != note {
             logger := logging.LoggerFromRuntime(runtimeInstance)
@@ -909,6 +915,9 @@ func wallMinuteTime(index int64, location *time.Location) time.Time {
     return utc
 }
 
+/* shortStallMinutes is vixie crond's: a forward jump of at most this many minutes is a late wake-up, whose every minute runs every entry */
+const shortStallMinutes = 5
+
 /* reconcileWallClock is the vixie-cron virtual-time algorithm; pure, so callers own every side effect. */
 func reconcileWallClock(previousTarget time.Time, current time.Time, resetThreshold time.Duration) ([]minuteEvaluation, time.Time, string) {
     /* a skipped spring-forward minute keeps its utc form, since every minute becomes the document's timestamp */
@@ -938,11 +947,11 @@ func reconcileWallClock(previousTarget time.Time, current time.Time, resetThresh
     }
 
     if difference > 1 {
-        /* the current minute is one evaluation of both classes, so every minute is one document: the skipped minutes catch the fixed-time entries up first, each under its own minute */
+        /* the current minute is one evaluation of both classes, so every minute is one document: the skipped minutes come first, each under its own minute, past a short stall for the fixed-time entries alone */
         evaluations := make([]minuteEvaluation, 0, difference)
 
         for index := previousIndex + 1; index < currentIndex; index++ {
-            evaluations = append(evaluations, minuteEvaluation{at: wallMinuteTime(index, current.Location()), runFixedTime: true})
+            evaluations = append(evaluations, minuteEvaluation{at: wallMinuteTime(index, current.Location()), runFixedTime: true, runWildcard: shortStallMinutes >= difference})
         }
 
         evaluations = append(evaluations, minuteEvaluation{at: currentMinute, runFixedTime: true, runWildcard: true})

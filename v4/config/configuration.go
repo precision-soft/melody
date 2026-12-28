@@ -673,7 +673,7 @@ func (instance *Configuration) applyEnvironmentOverrides() error {
 
     if 0 == len(instance.environment.All()) {
         instance.logger.Warning(
-            "no environment keys were loaded from the .env artifacts; melody derives the project directory from the executable location (the working directory under go run), so a binary run from elsewhere does not find its .env files",
+            "no environment keys were loaded from the .env artifacts; melody derives the project directory from the executable location (the working directory under go run), so a binary run from elsewhere does not find its .env files; a build with the environment files embedded reads them from the root of the embedded file system alone",
             loggingcontract.Context{
                 "projectDirectory": instance.projectDirectoryParameterValue(),
             },
@@ -857,7 +857,7 @@ func (instance *Configuration) resolveNamespace() (string, error) {
         return instance.namespace, nil
     }
 
-    if refusal := namespaceRefusal(namespace, "key", NamespaceKey); nil != refusal {
+    if refusal := namespaceRefusal(namespace, "environmentKey", NamespaceKey); nil != refusal {
         return "", instance.secretRefusal(refusal, KernelNamespace)
     }
 
@@ -1000,7 +1000,7 @@ func (instance *Configuration) buildHttpConfiguration() error {
     if "" != fieldPublicUrlRefusal {
         return exception.NewError(
             "the public url is refused",
-            exceptioncontract.Context{"field": "ApplicationConfig.HttpPublicUrl", "key": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(instance.httpPublicUrl), "reason": fieldPublicUrlRefusal},
+            exceptioncontract.Context{"field": "ApplicationConfig.HttpPublicUrl", "environmentKey": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(instance.httpPublicUrl), "reason": fieldPublicUrlRefusal},
             nil,
         )
     }

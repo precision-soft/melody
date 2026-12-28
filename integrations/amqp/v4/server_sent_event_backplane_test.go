@@ -2383,3 +2383,13 @@ func TestServerSentEventBackplane_ANilCloseContextClosesWithoutADeadline(t *test
         t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
 }
+
+type brokenBackplaneLogger struct{ loggingcontract.Logger }
+
+func (instance brokenBackplaneLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestServerSentEventBackplane_ALoggerThatPanicsDoesNotEndTheListener(t *testing.T) {
+    backplane := &ServerSentEventBackplane{logger: brokenBackplaneLogger{logging.NewNopLogger()}, hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), origin: "own"}
+
+    backplane.handle([]byte("{"))
+}

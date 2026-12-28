@@ -97,6 +97,31 @@ func (instance *Kernel) OpenRequestScopes() int64 {
     return instance.openRequestScopes.Load()
 }
 
+/* a browser drops a __Host- cookie that names a domain or a path under the root, and either prefixed one that is not Secure */
+func refuseSessionCookiePolicyAgainstItsPrefix(policy httpcontract.SessionCookiePolicy) {
+    field := ""
+    switch {
+    case true == hasCookiePrefix(policy.Name, cookiePrefixHost) && "" != policy.Domain:
+        field = "SessionCookiePolicy.Domain"
+    case true == hasCookiePrefix(policy.Name, cookiePrefixHost) && "/" != resolveSessionCookiePath(policy):
+        field = "SessionCookiePolicy.Path"
+    case true == isSecureCookieName(policy.Name) && httpcontract.SessionCookieSecureNever == policy.Secure:
+        field = "SessionCookiePolicy.Secure"
+    }
+
+    if "" == field {
+        return
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "the session cookie's __Host- or __Secure- name asks for what the policy denies, so every current browser drops the cookie and no session sticks: both need Secure, and __Host- the path / and no domain",
+            exceptioncontract.Context{"field": field},
+            nil,
+        ),
+    )
+}
+
 func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
     if validationErr := internal.ValidateTrustedProxyList(kernelConfig.ForwardedHeadersPolicy.TrustedProxies); nil != validationErr {
         exception.Panic(validationErr)
@@ -114,6 +139,8 @@ func (instance *Kernel) applyKernelConfig(kernelConfig KernelConfig) {
             ),
         )
     }
+
+    refuseSessionCookiePolicyAgainstItsPrefix(kernelConfig.SessionCookiePolicy)
 
     if "" != kernelConfig.SessionCookiePolicy.Name {
         if nameErr := (&nethttp.Cookie{Name: kernelConfig.SessionCookiePolicy.Name}).Valid(); nil != nameErr {
@@ -202,7 +229,10 @@ func copyStringList(values []string) []string {
 /* PublishForwardedHeadersPolicy wraps next so every request carries the kernel's forwarded headers policy and method. */
 func (instance *Kernel) PublishForwardedHeadersPolicy(next nethttp.Handler) nethttp.Handler {
     return nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
-        next.ServeHTTP(writer, withUpperCaseMethod(withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)))
+        request = withUpperCaseMethod(withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView))
+        defer removeSpooledMultipartFiles(request)
+
+        next.ServeHTTP(writer, request)
     })
 }
 
@@ -217,6 +247,9 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
     return nethttp.HandlerFunc(func(rawWriter nethttp.ResponseWriter, request *nethttp.Request) {
         request = withForwardedHeadersPolicyView(request, instance.policies.forwardedHeadersView)
         request = withUpperCaseMethod(request)
+
+        /* deferred first, so the files outlive the scope's close */
+        defer removeSpooledMultipartFiles(request)
 
         writer := newRecordingResponseWriter(rawWriter)
 
@@ -403,6 +436,14 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         melodyRequest.Attributes().Set(RequestAttributeScheme, scheme)
         melodyRequest.Attributes().Set(RequestAttributeForwardedHeadersPolicy, instance.policies.forwardedHeadersView)
 
+        /* published ahead of kernel.request, so a refusal's page reads it too */
+        routeLocale := parameters[RouteAttributeLocale]
+        if "" != routeLocale {
+            melodyRequest.Attributes().Set(RouteAttributeLocale, routeLocale)
+        } else if "" != defaultLocale {
+            melodyRequest.Attributes().Set(RouteAttributeLocale, defaultLocale)
+        }
+
         /* the kernel-wide door reads as every request's route protection, an unmatched path's and a firewall door's included */
         if true == instance.policies.jsonMediaTypeUnchecked {
             protection, _ := routeAttributes[RouteAttributeProtection].(httpcontract.RouteProtectionConfig)
@@ -419,6 +460,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
         /* recorded when the kernel answers its 404, so a path a middleware serves leaves no warning */
         noRouteMatched := false
+        notFoundHandlerFailed := false
 
         if nil != handler {
             requestLogger.Info(
@@ -472,6 +514,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
         /* the recovery defer reads this before finalResponse is assigned */
         chainResponse := (httpcontract.Response)(nil)
+        responsesClosed := false
 
         eventDispatcher := event.EventDispatcherMustFromRuntime(runtimeInstance)
 
@@ -494,6 +537,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
             /* re-raised, matched by identity as net/http matches it; an error wrapping it is unaffected */
             if nethttp.ErrAbortHandler == recoveredValue {
+                if true == responsesClosed {
+                    panic(recoveredValue)
+                }
+
                 /* the abort suppresses the response, not its ownership, so both responses are closed first */
                 closeDiscardedResponseBody(finalResponse, requestLogger)
 
@@ -510,6 +557,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
             }
 
             panickedResponse := finalResponse
+            cutShort := true == committedSuccess(writer) && false == isClientCancellation(recoveredErr, request)
 
             /* a typed nil reads as unmarked */
             alreadyLogged := exception.IsAlreadyLogged(recoveredErr)
@@ -547,6 +595,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                 reportedErr = newLoggedOccurrence(recoveredErr)
             }
 
+            dropHeadersOfTheFailedAnswer(writer, reportedErr)
             exceptionResponse := instance.raiseException(runtimeInstance, melodyRequest, reportedErr, requestLogger, eventDispatcher, debugMode)
 
             /* handed to the write step, which closes it only once it knows what is written */
@@ -559,6 +608,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
             finalResponse = exceptionResponse
 
             instance.dispatchResponseAndWrite(runtimeInstance, melodyRequest, writer, &finalResponse, panickedResponse, sessionManager, requestLogger, eventDispatcher, debugMode)
+
+            if true == cutShort {
+                panic(nethttp.ErrAbortHandler)
+            }
         }()
 
         /* resolved below the recovery defer, since a replaceable container may panic */
@@ -598,6 +651,13 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         eventKernelRequestErr := instance.dispatchGuarded(runtimeInstance, eventDispatcher, requestLogger, kernelcontract.EventKernelRequest, kernelRequestEvent, &kernelRequestEvent.afterFailureDoor, "kernel request error", func() httpcontract.Response {
             return kernelRequestEvent.Response()
         })
+
+        /* a listener may choose the locale only where the route names none, and a blank one is no choice */
+        if "" != routeLocale {
+            melodyRequest.Attributes().Set(RouteAttributeLocale, routeLocale)
+        } else if "" == melodyRequest.Locale() && "" != defaultLocale {
+            melodyRequest.Attributes().Set(RouteAttributeLocale, defaultLocale)
+        }
 
         /* fails closed: the listeners behind the failure, access control among them, did not run */
         _, requiredListenerSkipped := eventKernelRequestErr.(*event.RequiredListenerSkippedError)
@@ -651,17 +711,6 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
             instance.dispatchResponseAndWrite(runtimeInstance, melodyRequest, writer, &finalResponse, nil, sessionManager, requestLogger, eventDispatcher, debugMode)
 
             return
-        }
-
-        localeValue := ""
-        if value, exists := parameters[RouteAttributeLocale]; true == exists {
-            localeValue = value
-        }
-        if "" == localeValue {
-            localeValue = defaultLocale
-        }
-        if "" != localeValue {
-            melodyRequest.Attributes().Set(RouteAttributeLocale, localeValue)
         }
 
         baseHandler := handler
@@ -734,9 +783,12 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
                 if nil != instance.notFoundHandler {
                     response, err := instance.notFoundHandler(runtimeInstance, writer, request)
-                    if nil != err {
+                    if false == exception.IsNil(err) {
+                        notFoundHandlerFailed = false == isClientCancellation(err, request.HttpRequest())
+
                         reportedErr := logHandlerError(requestLogger, "not found handler error", err, request.HttpRequest())
 
+                        dropHeadersOfTheFailedAnswer(writer, reportedErr)
                         exceptionResponse := instance.raiseException(runtimeInstance, request, reportedErr, requestLogger, eventDispatcher, debugMode)
 
                         if nil != response && response != exceptionResponse {
@@ -802,6 +854,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         })
 
         response, finalHandlerErr := finalHandler(runtimeInstance, writer, melodyRequest)
+        /* a typed nil is a request handled */
+        if true == exception.IsNil(finalHandlerErr) {
+            finalHandlerErr = nil
+        }
 
         finalHandlerErr = normalizeBodyLimitError(finalHandlerErr, melodyRequest.MaxBodyBytes())
 
@@ -824,9 +880,13 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         /* published to the recovery defer first: everything until the assignment below can panic */
         finalResponse = response
 
+        handlerFailed := nil != finalHandlerErr && false == isClientCancellation(finalHandlerErr, request)
+        cutShort := (true == handlerFailed || true == notFoundHandlerFailed) && true == committedSuccess(writer)
+
         if nil != finalHandlerErr {
             reportedErr := logHandlerError(requestLogger, "controller handler error", finalHandlerErr, request)
 
+            dropHeadersOfTheFailedAnswer(writer, reportedErr)
             exceptionResponse := instance.raiseException(runtimeInstance, melodyRequest, reportedErr, requestLogger, eventDispatcher, debugMode)
 
             if nil != response && response != exceptionResponse {
@@ -843,7 +903,25 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
         finalResponse = response
         instance.dispatchResponseAndWrite(runtimeInstance, melodyRequest, writer, &finalResponse, nil, sessionManager, requestLogger, eventDispatcher, debugMode)
+
+        if true == cutShort {
+            responsesClosed = true
+
+            panic(nethttp.ErrAbortHandler)
+        }
     })
+}
+
+/* committedSuccess answers whether a status below 400 is already on the connection: a failure after it leaves a body cut short that reads as whole, and only a broken connection tells the client. */
+func committedSuccess(writer nethttp.ResponseWriter) bool {
+    recorder, isRecorder := writer.(committedStatusRecorder)
+    if false == isRecorder {
+        return false
+    }
+
+    statusCode := recorder.CommittedStatusCode()
+
+    return nethttp.StatusOK <= statusCode && nethttp.StatusBadRequest > statusCode
 }
 
 /* the response is written back through the pointer at every step, since the recovery reads the caller's variable when the write panics */
@@ -920,6 +998,8 @@ func (instance *Kernel) dispatchResponseAndWrite(
         instance.unavailableRetryAfter,
         func(callbackErr error) httpcontract.Response {
             reportedErr := logHandlerError(requestLogger, "session persisted callback error", callbackErr, melodyRequest.HttpRequest())
+
+            dropHeadersOfTheFailedAnswer(writer, reportedErr)
 
             return instance.raiseException(runtimeInstance, melodyRequest, reportedErr, requestLogger, eventDispatcher, debugMode)
         },

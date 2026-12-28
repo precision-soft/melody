@@ -995,6 +995,7 @@ func withDecisionRetryAfterError(limitErr error, decision httpcontract.RateLimit
             Parameters: httpException.Parameters(),
             Cause:      httpException.CauseErr(),
             RetryAfter: decision.RetryAfter,
+            Challenge:  httpException.Challenge(),
         },
     )
     rebuilt.SetContext(httpException.Context())

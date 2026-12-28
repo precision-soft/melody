@@ -185,3 +185,17 @@ func TestDispatch_RefusesANilRuntimeNamingTheDoor(t *testing.T) {
         t.Fatalf("expected a nil runtime refused naming the door, got %v", dispatchErr)
     }
 }
+
+func TestDispatch_ATypedNilErrorOfAMiddlewareIsASuccess(t *testing.T) {
+    answersATypedNil := func(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope, next messagebuscontract.StackNext) (messagebuscontract.Envelope, error) {
+        var failure *typedNilHandlerError
+
+        return envelope, failure
+    }
+    manager := NewManager("default", []messagebuscontract.Middleware{answersATypedNil}, ManagerConfig{})
+
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+    if _, dispatchErr := manager.Dispatch(runtimeInstance, consumeTestMessage{Value: 1}, messagebuscontract.DispatchOptions{}); nil != dispatchErr {
+        t.Fatalf("expected no error, got %#v", dispatchErr)
+    }
+}

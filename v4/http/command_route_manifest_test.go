@@ -1,6 +1,7 @@
 package http
 
 import (
+    "errors"
     "bytes"
     "context"
     "encoding/json"
@@ -205,5 +206,20 @@ func TestRouteManifestCommand_PrintsTheManifestToTheCommandWriterWhenOutIsEmpty(
 
     if false == strings.Contains(output, `"products.list"`) {
         t.Fatalf("expected the manifest on the command writer, got %q", output)
+    }
+}
+
+type refusingWriter struct{}
+
+func (instance refusingWriter) Write(_ []byte) (int, error) {
+    return 0, errors.New("no space left on device")
+}
+
+func TestRouteManifestCommand_AnswersAWriteItsOutputRefused(t *testing.T) {
+    command := NewRouteManifestCommand()
+
+    runErr := melodycli.DispatchCommand(newManifestCommandRuntime(t, t.TempDir()), command, []string{command.Name()}, melodycli.DispatchOptions{Writer: refusingWriter{}})
+    if nil == runErr {
+        t.Fatal("expected the lost manifest answered as an error")
     }
 }

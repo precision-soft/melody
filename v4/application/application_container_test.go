@@ -366,7 +366,9 @@ func TestApplicationRegisterHttpSession_HandsTheConfiguredTombstoneRetentionAndT
 
     inFlightView.Set("lastSeen", "an hour and a minute later")
 
-    if saveErr := manager.SaveSession(sessionRuntime(), inFlightView); nil != saveErr {
+    /* past the window the refusal comes from the storage, not from the remembered deletion */
+    saveErr := manager.SaveSession(sessionRuntime(), inFlightView)
+    if false == errors.Is(saveErr, session.ErrSessionDeleted) || false == strings.Contains(saveErr.Error(), "no longer stored") {
         t.Fatalf("expected the configured window to have lapsed on the kernel's clock, got %v", saveErr)
     }
 }

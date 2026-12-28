@@ -263,7 +263,7 @@ func TestStatusCodeForError_MapsHttpExceptionsAtTheirOwnStatusABodyLimitTo413And
     }
 }
 
-func TestCompletedStatusCode_ACommittedStatusDecidesThenTheErrorThenTheResponseThenTheWriter(t *testing.T) {
+func TestCompletedStatusCode_ACommittedStatusDecidesThenTheErrorThenTheResponseThenNoContent(t *testing.T) {
     uncommittedRecorder := &statusRecordingResponseWriter{statusCode: nethttp.StatusAccepted}
 
     cases := map[string]struct {
@@ -291,7 +291,8 @@ func TestCompletedStatusCode_ACommittedStatusDecidesThenTheErrorThenTheResponseT
             expected:   nethttp.StatusNotFound,
         },
         "response over the writer": {response: &typedNilProneResponse{statusCode: nethttp.StatusCreated}, recorder: uncommittedRecorder, expected: nethttp.StatusCreated},
-        "typed-nil response":       {response: (*typedNilProneResponse)(nil), recorder: uncommittedRecorder, expected: nethttp.StatusAccepted},
+        "typed-nil response":       {response: (*typedNilProneResponse)(nil), recorder: uncommittedRecorder, expected: nethttp.StatusNoContent},
+        "nothing at all":           {recorder: uncommittedRecorder, expected: nethttp.StatusNoContent},
     }
 
     for name, testCase := range cases {
@@ -600,7 +601,36 @@ func TestMetricsMiddleware_ATypedNilResponseIsReadAsAbsentInsteadOfPanicking(t *
         t.Fatalf("handler: %v", handlerErr)
     }
 
-    if false == gatheredStatusLabels(t, registry)["200"] {
-        t.Fatalf("expected the typed-nil response to be read as absent and the committed 200 recorded, got %v", gatheredStatusLabels(t, registry))
+    if false == gatheredStatusLabels(t, registry)["204"] {
+        t.Fatalf("expected the typed-nil response to be read as absent, which the kernel answers 204, got %v", gatheredStatusLabels(t, registry))
+    }
+}
+
+func TestMetricsMiddleware_ATypedNilErrorIsASuccess(t *testing.T) {
+    prometheusMetrics, meterErr := NewPrometheusMetrics(PrometheusConfig{MeterName: "melody-typed-nil-error-test"})
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+    meter, registry := prometheusMetrics.Meter(), prometheusMetrics.registry
+
+    middleware, middlewareErr := NewMetricsMiddleware(meter, MetricsMiddlewareConfig{})
+    if nil != middlewareErr {
+        t.Fatalf("middleware: %v", middlewareErr)
+    }
+
+    typedNilHandler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        var failure *tracingTypedNilError
+
+        return nil, failure
+    }
+
+    request, runtimeInstance := testRequestAndRuntime()
+
+    if _, handlerErr := middleware(typedNilHandler)(runtimeInstance, httptest.NewRecorder(), request); nil != handlerErr {
+        t.Fatalf("handler: %v", handlerErr)
+    }
+
+    if false == gatheredStatusLabels(t, registry)["204"] {
+        t.Fatalf("expected the 204 the kernel answers, got %v", gatheredStatusLabels(t, registry))
     }
 }

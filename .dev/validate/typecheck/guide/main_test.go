@@ -83,6 +83,8 @@ func TestParseGuide_Refuses(t *testing.T) {
         "no title":                      {"Title\n\nDescription.\n", "opens with its title"},
         "no description":                {"# Title\n\n## Section\n", "description"},
         "a path outside the application": {"# Title\n\nDescription.\n\nCreate `../a.go`:\n\n```go\npackage a\n```\n", "outside the application"},
+        "a block gofmt would rewrite":   {"# Title\n\nDescription.\n\nCreate `a.go`:\n\n```go\npackage a\n\nfunc a() {\n    return\n}\n```\n", "gofmt"},
+        "a block that is no go":         {"# Title\n\nDescription.\n\nCreate `a.go`:\n\n```go\nfunc {\n```\n", "expected"},
         "a block left open":             {"# Title\n\nDescription.\n\nCreate `a.go`:\n\n```go\npackage a\n", "not closed"},
     }
 

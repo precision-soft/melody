@@ -1,6 +1,7 @@
 package config
 
 import (
+    "testing/fstest"
     "context"
     "errors"
     "fmt"
@@ -66,7 +67,7 @@ func TestPreprocessDotEnvContent_KeepsBackslashEscapedQuotesInsideValues(t *test
         t.Fatalf("preprocess: %v", err)
     }
 
-    expected := `CONFIG="prefix \"section # note\" suffix"`
+    expected := `CONFIG="prefix \` + escapedDoubleQuoteMarker + `section # note\` + escapedDoubleQuoteMarker + ` suffix"`
     if expected != processed {
         t.Fatalf("an escaped quote must not terminate the value, so the '#' inside it is data: expected %q, got %q", expected, processed)
     }
@@ -294,7 +295,7 @@ func TestLoad_RefusesAnUnquotedValueThatIsNotUtf8(t *testing.T) {
         _, loadErr := writeDotEnvFiles(t, files).Load(context.Background())
 
         refusal := findEnvironmentSourceError(loadErr, "an unquoted env value is not valid UTF-8")
-        if nil == refusal || "["+testCase.key+"]" != fmt.Sprint(refusal.Context()["keys"]) {
+        if nil == refusal || "["+testCase.key+"]" != fmt.Sprint(refusal.Context()["environmentKeys"]) {
             t.Fatalf("%q: expected the refusal naming %s, got %v", testCase.content, testCase.key, loadErr)
         }
 
@@ -977,8 +978,48 @@ func TestLoad_ARefusalOfAnUnquotedValueNamesOnlyTheKeyGodotenvRewrote(t *testing
         _, loadErr := writeDotEnvFiles(t, map[string]string{".env": "MELODY_ENV=dev\n" + content}).Load(context.Background())
 
         refusal := findEnvironmentSourceError(loadErr, "an unquoted env value is not valid UTF-8")
-        if nil == refusal || "[DB_PASSWORD]" != fmt.Sprint(refusal.Context()["keys"]) {
+        if nil == refusal || "[DB_PASSWORD]" != fmt.Sprint(refusal.Context()["environmentKeys"]) {
             t.Fatalf("%q: expected the refusal naming DB_PASSWORD alone, got %v %v", content, loadErr, refusal)
+        }
+    }
+}
+
+func TestEnvironmentSource_ReadsCommentsAndEscapedQuotes(t *testing.T) {
+    for line, expected := range map[string]string{
+        `KEY=shop # dev only, see issue #12`:   "shop # dev only, see issue",
+        `KEY=pa#ss#word`:                       "pa#ss#word",
+        `KEY="a # b #c" # note #d`:             "a # b #c",
+        `KEY="she said \"hi\""`:                `she said "hi"`,
+        `KEY="\"hi\" she said" # note "x\""`:   `"hi" she said`,
+        `KEY='it\'s'`:                          `it\'s`,
+        `KEY='it\''`:                           `it\'`,
+        `KEY="it\\"s"`:                         `it\"s`,
+        `KEY="CORP\radu"`:                      "CORP\radu",
+        `KEY='CORP\radu'`:                      `CORP\radu`,
+        "KEY=\"first \\\"line\\\"\nsecond\\\"\"": "first \"line\"\nsecond\"",
+    } {
+        source := NewEnvironmentSource(fstest.MapFS{".env": &fstest.MapFile{Data: []byte(line + "\n")}}, EnvironmentSourceConfig{})
+
+        values, loadErr := source.Load(context.Background())
+        if nil != loadErr || expected != values["KEY"] {
+            t.Errorf("%s: expected %q, got %q, %v", line, expected, values["KEY"], loadErr)
+        }
+    }
+}
+
+func TestEnvironmentSource_AnUndefinedReferenceWithoutBracesIsNotSpelled(t *testing.T) {
+    for content, expected := range map[string]string{
+        "DB_PASSWORD=s3cr$TOPSECRET99\n": "",
+        "DSN=postgres://${DB_USER}@db\n": "DB_USER",
+    } {
+        _, loadErr := writeDotEnvFiles(t, map[string]string{".env": content}).Load(context.Background())
+        if nil == loadErr {
+            t.Fatalf("expected %q refused", content)
+        }
+
+        record := fmt.Sprint(exception.LogContext(loadErr, exception.LogContextOptions{}))
+        if true == strings.Contains(record, "TOPSECRET99") || false == strings.Contains(record, expected) {
+            t.Fatalf("expected only a braced name in the record, got %s", record)
         }
     }
 }

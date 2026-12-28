@@ -1080,7 +1080,41 @@ func collectImports(fileNode *ast.File) map[string]string {
         }
     }
 
+    claimVersionedParentNames(fileNode, fileImports, func(name string) bool {
+        return 0 < baseCountByName[name] || 0 < candidateCountByName[name]
+    })
+
     return fileImports
+}
+
+/* claimVersionedParentNames reads "redis" in ".../go-redis/v9"; the weakest guess, it takes only a name no other rule named */
+func claimVersionedParentNames(fileNode *ast.File, fileImports map[string]string, isNamed func(name string) bool) {
+    pathByName := make(map[string]string)
+    countByName := make(map[string]int)
+
+    for _, importSpec := range fileNode.Imports {
+        if nil != importSpec.Name {
+            continue
+        }
+
+        importPath, unquoteErr := strconv.Unquote(importSpec.Path.Value)
+        if nil != unquoteErr || false == isMajorVersionSegment(path.Base(importPath)) {
+            continue
+        }
+
+        for _, candidate := range packageNameCandidates(path.Dir(importPath)) {
+            pathByName[candidate] = importPath
+            countByName[candidate] = countByName[candidate] + 1
+        }
+    }
+
+    for candidate, count := range countByName {
+        if _, exists := fileImports[candidate]; true == exists || 1 != count || true == isNamed(candidate) {
+            continue
+        }
+
+        fileImports[candidate] = pathByName[candidate]
+    }
 }
 
 func packageNameCandidates(importPath string) []string {

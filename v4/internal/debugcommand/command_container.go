@@ -19,6 +19,7 @@ import (
     "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
 )
 
 /* ContainerCommand describes the container it was built over: the application hands it its own at registration, since a runtime reaches no container. */
@@ -594,7 +595,7 @@ func emptyErrorContextJsonForFormat(options output.Options) string {
 
 /* unrepresentableErrorContextForFormat answers a context json.Marshal refuses in the format's grammar: in json an object carrying the rendering under a key, so the field always parses; in the table the bare rendering. */
 func unrepresentableErrorContextForFormat(contextValue any, options output.Options) string {
-    rendered := internal.RedactUrlUserInfoInText(fmt.Sprintf("%v", contextValue))
+    rendered := internal.RedactUrlUserInfoInText(textvalue.Render(contextValue))
 
     if output.FormatTable == options.Format {
         return truncateErrorContextForFormat(rendered, options)
@@ -619,7 +620,7 @@ func redactErrorContextStringLeaves(value any) any {
     case map[string]any:
         redacted := make(map[string]any, len(typed))
         for key, itemValue := range typed {
-            redacted[key] = redactErrorContextStringLeaves(itemValue)
+            redacted[internal.RedactUrlUserInfoInText(key)] = redactErrorContextStringLeaves(itemValue)
         }
 
         return redacted
@@ -1000,6 +1001,26 @@ func sanitizeErrorContextValueTracked(value any, seen map[errorContextVisitKey]s
         return errorContextDepthMarker
     }
 
+    /* most error types hold no exported field, so the encoder would write an empty object */
+    if errorValue, isError := value.(error); true == isError {
+        if true == exception.IsNil(errorValue) {
+            return nil
+        }
+
+        if _, isMarshaler := value.(json.Marshaler); false == isMarshaler {
+            return containedErrorText(errorValue)
+        }
+    }
+
+    if errorList, isErrorList := value.([]error); true == isErrorList {
+        texts := make([]any, 0, len(errorList))
+        for _, errorValue := range errorList {
+            texts = append(texts, sanitizeErrorContextValueTracked(errorValue, seen, depth+1, keepNoiseKeys))
+        }
+
+        return texts
+    }
+
     /* a map or slice type that renders itself is rendered through its own method and the result walked, since the conversion below strips that method */
     if rendered, isRendered := renderedThroughItsOwnJson(value); true == isRendered {
         value = rendered
@@ -1049,6 +1070,16 @@ func sanitizeErrorContextValueTracked(value any, seen map[errorContextVisitKey]s
     }
 
     return value
+}
+
+func containedErrorText(errorValue error) (text any) {
+    defer func() {
+        if nil != recover() {
+            text = errorContextMarshalFailureMarker
+        }
+    }()
+
+    return errorValue.Error()
 }
 
 /* a failing or panicking method renders as the failure marker, never as the plain shape its method masks */

@@ -1,6 +1,7 @@
 package mailer
 
 import (
+    "net/mail"
     "bufio"
     "bytes"
     "encoding/base64"
@@ -1265,5 +1266,28 @@ func TestRenderMessage_RefusesAnAttachmentContentTypeOutsidePrintableAsciiOrTooL
     message.Attachments = []mailercontract.Attachment{{Filename: "a.txt", ContentType: "text/plain; charset=\"utf-8\"", Content: []byte("x")}}
     if _, renderErr := RenderMessage(message); nil != renderErr {
         t.Fatalf("expected a printable media type kept, got %v", renderErr)
+    }
+}
+
+func TestRenderMessage_AnAsciiDisplayNameKeepsItsQuotesAndBackslashes(t *testing.T) {
+    const name = `Ion "Nelu" Pop \ Co`
+
+    payload, renderErr := RenderMessage(mailercontract.Message{
+        From: mailercontract.Address{Name: name, Email: "from@example.com"},
+        To:   []mailercontract.Address{{Email: "to@example.com"}},
+        Text: "body",
+    })
+    if nil != renderErr {
+        t.Fatal(renderErr)
+    }
+
+    parsed, parseErr := mail.ReadMessage(bytes.NewReader(payload))
+    if nil != parseErr {
+        t.Fatal(parseErr)
+    }
+
+    from, fromErr := mail.ParseAddress(parsed.Header.Get("From"))
+    if nil != fromErr || name != from.Name || "from@example.com" != from.Address {
+        t.Fatalf("expected the name to round-trip, got %+v, %v from %q", from, fromErr, parsed.Header.Get("From"))
     }
 }

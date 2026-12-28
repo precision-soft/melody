@@ -1247,3 +1247,17 @@ func TestResolve_AnEscapedPercentResolvesToOne(t *testing.T) {
         t.Fatalf("unexpected resolved value %q", configuration.getInternalParameter("app.progress").MustString())
     }
 }
+
+func TestResolveTemplate_AKernelParameterUnderItsThirdMajorNameIsRefusedWithTheNewOne(t *testing.T) {
+    for retired, successor := range renamedKernelParameterMap {
+        configuration := &Configuration{
+            environment: &Environment{values: map[string]string{}},
+            parameters:  ParameterMap{},
+        }
+
+        _, resolveErr := configuration.resolveTemplate("%"+retired+"%/app.log", "app.log_path", make(map[string]bool), make(map[string]bool))
+        if nil == resolveErr || false == strings.Contains(resolveErr.Error(), "%"+successor+"%") || false == errors.Is(resolveErr, errUndefinedParameterReference) {
+            t.Fatalf("expected %s refused with %s, got %v", retired, successor, resolveErr)
+        }
+    }
+}

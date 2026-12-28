@@ -383,7 +383,10 @@ func containerNameStore(
             }
 
             containerInstance.instances[serviceName] = value
-            containerInstance.heldValues = nil
+            /* a build takes no value away, so the index grows instead of being built again for every lazy service */
+            if nil != containerInstance.heldValues {
+                containerInstance.heldValues.add(value)
+            }
             containerInstance.builtServiceNames[serviceName] = struct{}{}
             containerInstance.recordCreationOrderLocked(containerNameNodeKey(serviceName))
             containerInstance.recordHeldIdentitiesLocked(containerNameNodeKey(serviceName), value)

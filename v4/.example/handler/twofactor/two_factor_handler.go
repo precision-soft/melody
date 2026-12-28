@@ -518,12 +518,12 @@ func unavailableStore(runtimeInstance melodycontainercontract.Runtime, request m
     return presenter.ApiErrorWithErr(runtimeInstance, request, nethttp.StatusServiceUnavailable, "the second factor is unavailable", storeErr)
 }
 
-/* totpCodeValidityWindow is how long an accepted code stays verifiable, (2*skew+1) periods, and so how long a spent code stays burned; it resolves through the totp package, so it matches what Verify honours. */
+/* totpCodeValidityWindow is how long a spent code stays burned: the (2*skew+1) periods it verifies in and one more, for an instance whose clock is behind; it resolves through the totp package, so it matches what Verify honours. */
 func totpCodeValidityWindow() (time.Duration, error) {
     resolved, resolveErr := totp.Options{}.Resolve()
     if nil != resolveErr {
         return 0, resolveErr
     }
 
-    return time.Duration(2*resolved.Skew+1) * resolved.Period, nil
+    return time.Duration(2*resolved.Skew+2) * resolved.Period, nil
 }

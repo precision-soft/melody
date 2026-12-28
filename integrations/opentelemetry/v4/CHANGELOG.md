@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- `tracing_middleware.go`: a span is in error when the handler answered an error after it wrote a status below 400 itself, since the kernel now cuts that connection; the error of a client that left the stream is recorded and leaves the span's status unset.
+
+### Fixed
+
+- `tracing_middleware.go`, `metrics_middleware.go`: a typed nil error beside an answer is no error, as the kernel reads it: the span and the metric said `500` over a `200`.
+- `tracing_middleware.go`: the span of a handler that answers nothing carries the status `204` the client receives, as the metric does.
+- `metrics_middleware.go`: a handler that answers neither a response nor an error and writes nothing is recorded as `204`, the status the client receives, where the metric said `200`.
+
+### Documentation
+
+- `README.md`: the status a `kernel.exception` listener answers is not the one the metric and the span carry; and a collector that is down loses spans with no line in the journal.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

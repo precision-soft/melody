@@ -17,6 +17,8 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 type switchableRefreshLock struct {
@@ -2065,4 +2067,73 @@ func TestLeaderGate_AStopArrivingDuringASuccessfulAcquireOpensNoTermAndReleases(
     if acquired, acquireErr := lock.Acquire(testRuntime()); nil != acquireErr || false == acquired {
         t.Fatalf("expected the lock released after the stop, got %v %v", acquired, acquireErr)
     }
+}
+
+type panickingWarningLogger struct {
+    loggingcontract.Logger
+    warned chan struct{}
+}
+
+func (instance panickingWarningLogger) Warning(string, loggingcontract.Context) {
+    select {
+    case instance.warned <- struct{}{}:
+    default:
+    }
+
+    panic("logger broke")
+}
+
+type unreachableLock struct{ lockcontract.Lock }
+
+func (instance unreachableLock) Acquire(containercontract.Runtime) (bool, error) {
+    return false, errors.New("store down")
+}
+
+func (instance unreachableLock) Release(containercontract.Runtime) error { return nil }
+
+type unreachableLocker struct{}
+
+func (instance unreachableLocker) CreateLock(string, lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return unreachableLock{}, nil
+}
+
+func TestLeaderGate_ALoggerThatPanicsDoesNotEndTheGate(t *testing.T) {
+    logger := panickingWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    }, container.RegisterOptions{})
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    panicked := make(chan any, 1)
+    go func() {
+        defer func() { panicked <- recover() }()
+
+        _ = NewLeaderGate(unreachableLocker{}, "name", LeaderGateConfig{}).Run(runtime.NewRun(ctx, serviceContainer.NewScope()))
+    }()
+
+    select {
+    case <-logger.warned:
+        cancel()
+    case recovered := <-panicked:
+        t.Fatalf("expected a campaign recorded, got %v", recovered)
+    }
+
+    if recovered := <-panicked; nil != recovered {
+        t.Fatalf("expected the logger's panic contained, got %v", recovered)
+    }
+}
+
+type unreleasableLock struct{ lockcontract.Lock }
+
+func (instance unreleasableLock) Release(containercontract.Runtime) error { return errors.New("store down") }
+
+func TestReleaseDetached_ALoggerThatPanicsIsContained(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+        return panickingWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}, nil
+    }, container.RegisterOptions{})
+
+    releaseDetached(runtime.NewRun(context.Background(), serviceContainer.NewScope()), unreleasableLock{}, "name")
 }

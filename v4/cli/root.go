@@ -78,11 +78,20 @@ func (instance *Root) Register(command clicontract.Command, runtimeInstance cont
 
 /* Run dispatches one command line, arguments[0] being the program name as the process received it. The error a command returned is answered rather than acted on: the caller owns what happens to the process. */
 func (instance *Root) Run(ctx context.Context, arguments []string) error {
+    if refusedErr := refuseArgumentThatHidesTheRest(arguments, instance.flagsOfLine(arguments)); nil != refusedErr {
+        return refusedErr
+    }
+
     return instance.command.Run(ctx, arguments)
 }
 
 /* NormalizeVerbosityArguments runs cli.NormalizeVerbosityArguments over a command line of this tree. */
 func (instance *Root) NormalizeVerbosityArguments(arguments []string) []string {
+    return NormalizeVerbosityArguments(arguments, instance.flagsOfLine(arguments))
+}
+
+/* flagsOfLine answers the flags of the tree and of the registered command the line names */
+func (instance *Root) flagsOfLine(arguments []string) []clicontract.Flag {
     flags := append([]clicontract.Flag(nil), instance.command.Flags...)
 
     for index := 1; index < len(arguments); index = index + 1 {
@@ -107,7 +116,7 @@ func (instance *Root) NormalizeVerbosityArguments(arguments []string) []string {
         break
     }
 
-    return NormalizeVerbosityArguments(arguments, flags)
+    return flags
 }
 
 /* CommandNames answers the names registered on the tree, in registration order. */

@@ -8,7 +8,7 @@ import (
 
 /* TimeoutConfig names every deadline the driver applies, so none governs invisibly; its zero value is the default. */
 type TimeoutConfig struct {
-    /* ConnectTimeout bounds the dial, the handshake, the post-build hook and the boot ping: 10s by default, at least 1ms, unlimited refused, since a down database must fail the open. */
+    /* ConnectTimeout bounds the dial, and at the open also the handshake, the post-build hook and the boot ping: 10s by default, at least 1ms, unlimited refused, since a down database must fail the open. */
     ConnectTimeout bound.Duration
 
     /* ReadTimeout is the per-connection read deadline of request traffic: 30s by default, at least 1ms, unlimited admitted as no deadline, which OpenForMigration writes for its own connections. */

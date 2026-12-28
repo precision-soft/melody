@@ -1,6 +1,7 @@
 package http
 
 import (
+    "fmt"
     "net/url"
     "slices"
     "strings"
@@ -69,6 +70,26 @@ func (instance *UrlGenerator) GenerateUrl(routeName string, pathOptions httpcont
     }
 
     return composeReference(url.URL{Scheme: instance.publicBase.Scheme, Host: instance.publicBase.Host}, instance.publicBase.EscapedPath()+generatedPath, pathOptions), nil
+}
+
+/* escapeStaticSegment escapes the bytes a path may not carry raw: one of them left raw makes url.URL drop the whole escaped path, and with it a parameter's encoded slash. A static carries no %XX escape, so its percent signs are literal. */
+func escapeStaticSegment(segment string) string {
+    var builder strings.Builder
+
+    for index := 0; index < len(segment); index++ {
+        character := segment[index]
+
+        if ('a' <= character && 'z' >= character) || ('A' <= character && 'Z' >= character) || ('0' <= character && '9' >= character) ||
+            0 <= strings.IndexByte("-._~!$&'()*+,;=:@[]", character) {
+            builder.WriteByte(character)
+
+            continue
+        }
+
+        _, _ = fmt.Fprintf(&builder, "%%%02X", character)
+    }
+
+    return builder.String()
 }
 
 /* composeReference writes the escaped path, the query without its empty key and the fragment through url.URL, so each part is escaped where it stands. */
@@ -357,8 +378,7 @@ func (instance *UrlGenerator) generateRoutePath(routeName string, parameters map
             break
         }
 
-        /* a static is matched against the decoded segment and carries no %XX escape, so each percent sign is a literal one */
-        resultParts = append(resultParts, strings.ReplaceAll(part, "%", "%25"))
+        resultParts = append(resultParts, escapeStaticSegment(part))
     }
 
     if false == localeGenerated {

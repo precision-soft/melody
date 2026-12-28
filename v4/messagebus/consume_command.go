@@ -324,7 +324,7 @@ func (instance *consumeSession) consumeFrom(
     handlerRuntime := runtime.WithContext(runtimeInstance, handlerContext)
 
     subscription, receiveErr := transport.Receive(signalRuntime)
-    if nil != receiveErr {
+    if false == exception.IsNil(receiveErr) {
         return receiveErr
     }
 
@@ -333,6 +333,9 @@ func (instance *consumeSession) consumeFrom(
     }
 
     queue := subscription.Envelopes()
+    if nil == queue {
+        return exception.NewError("the transport's subscription answered no envelopes channel", nil, nil)
+    }
 
     workerContext, cancelWorkers := context.WithCancel(signalContext)
     defer cancelWorkers()
@@ -412,7 +415,7 @@ func closedStreamError(signalContext context.Context, subscription messagebuscon
     }
 
     streamErr := subscription.Err()
-    if nil == streamErr {
+    if true == exception.IsNil(streamErr) {
         return exception.NewError("transport delivery channel closed unexpectedly", nil, nil)
     }
 
@@ -495,12 +498,13 @@ func (instance *consumeSession) consumeSettling(
     messageRuntime, closeMessageScope := instance.messageRuntime(runtimeInstance, envelopeInstance)
     defer closeMessageScope()
 
+    runRuntime := runtimeInstance
     runtimeInstance = messageRuntime
 
     /* a message carrying a dead-letter attempt is routed again, not dispatched: its handlers spent their retries already */
     if deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance); 0 < deadLetterAttempts {
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        logger.Warning(
+        logWarning(
+            runtimeInstance,
             "the message carries a dead-letter attempt stamp; it is routed to the failure transport without running its handlers",
             loggingcontract.Context{"deadLetterAttempts": deadLetterAttempts},
         )
@@ -513,9 +517,22 @@ func (instance *consumeSession) consumeSettling(
 
     dispatchErr := instance.dispatchSafely(runtimeInstance, envelopeInstance)
     if nil == dispatchErr {
+        /* closed before the ack: a scoped service that writes at its close and fails there leaves the message undone */
+        closeErr := closeMessageScope()
+
+        /* a scope of its own, so a settlement resolves and logs as the delivery did */
+        settlementRuntime, closeSettlementScope := instance.messageRuntime(runRuntime, envelopeInstance)
+        defer closeSettlementScope()
+
+        if nil != closeErr {
+            instance.failDelivery(settlementRuntime, transport, envelopeInstance, closeErr, settlement)
+
+            return
+        }
+
         settlement.attempted = true
-        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
-            instance.logError(runtimeInstance, "message ack failed", ackErr)
+        if ackErr := transport.Ack(settlementRuntime, envelopeInstance); false == exception.IsNil(ackErr) {
+            instance.logError(settlementRuntime, "message ack failed", ackErr)
         }
 
         return
@@ -541,7 +558,7 @@ func (instance *consumeSession) failDelivery(
         }
 
         settlement.attempted = true
-        if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); false == exception.IsNil(nackErr) {
             instance.logError(runtimeInstance, "message requeue failed", nackErr)
         }
 
@@ -562,13 +579,13 @@ func (instance *consumeSession) deadLetter(
 ) {
     /* a message dead-lettered on the failure transport itself is not sent back to it: it would be received and dead-lettered again, without end */
     if true == instance.consumesTheFailureTransport(transport) {
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        logger.Warning(
-            "the message is dead-lettered on the failure transport it was consumed from; it is discarded unless the transport dead-letters it",
+        logWarning(
+            runtimeInstance,
+            "the message is dead-lettered on the failure transport it was consumed from: it goes to that transport's own dead-letter queue, and is discarded where the transport has none",
             nil,
         )
 
-        if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); nil != nackErr {
+        if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); false == exception.IsNil(nackErr) {
             instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
         }
 
@@ -578,14 +595,14 @@ func (instance *consumeSession) deadLetter(
     if false == exception.IsNil(instance.failureTransport) {
         /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent, and is dispatched */
         routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay, StampNameDeadLetterAttempt)
-        if sendErr := instance.failureTransport.Send(runtimeInstance, routed); nil != sendErr {
+        if sendErr := instance.failureTransport.Send(runtimeInstance, routed); false == exception.IsNil(sendErr) {
             instance.logError(runtimeInstance, "could not route the exhausted message to the failure transport", sendErr)
 
             deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance)
             if false == instance.retryPolicy.MaxDeadLetterAttemptsUnlimited && deadLetterAttempts+1 >= instance.retryPolicy.MaxDeadLetterAttempts {
                 instance.logError(runtimeInstance, "exhausted message dead-letter attempts; giving up requeue", sendErr)
 
-                if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); nil != nackErr {
+                if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); false == exception.IsNil(nackErr) {
                     instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
                 }
 
@@ -596,27 +613,27 @@ func (instance *consumeSession) deadLetter(
                 withReplacedStamp(envelopeInstance, DeadLetterAttemptStamp{Count: deadLetterAttempts + 1}),
                 DelayStamp{Delay: instance.failureRequeueDelay()},
             )
-            if nackErr := transport.Nack(runtimeInstance, requeued, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+            if nackErr := transport.Nack(runtimeInstance, requeued, messagebuscontract.NackOptions{Requeue: true}); false == exception.IsNil(nackErr) {
                 instance.logError(runtimeInstance, "message requeue failed after failure transport rejection", nackErr)
             }
 
             return
         }
 
-        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
+        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); false == exception.IsNil(ackErr) {
             instance.logError(runtimeInstance, "message ack failed", ackErr)
         }
 
         return
     }
 
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-    logger.Warning(
-        "no failure transport configured; the dead-lettered message is discarded unless the transport dead-letters it",
+    logWarning(
+        runtimeInstance,
+        "no failure transport configured; the dead-lettered message goes to its transport's own dead-letter queue, and is discarded where the transport has none",
         nil,
     )
 
-    if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); nil != nackErr {
+    if nackErr := transport.Nack(runtimeInstance, envelopeInstance, messagebuscontract.NackOptions{}); false == exception.IsNil(nackErr) {
         instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
     }
 }
@@ -649,8 +666,8 @@ func isSameTransport(first messagebuscontract.Transport, second messagebuscontra
 func (instance *consumeSession) messageRuntime(
     runtimeInstance containercontract.Runtime,
     envelopeInstance messagebuscontract.Envelope,
-) (containercontract.Runtime, func()) {
-    noopClose := func() {}
+) (containercontract.Runtime, func() error) {
+    noopClose := func() error { return nil }
 
     messageRuntime, childErr := runtime.NewChildRun(runtimeInstance.Context(), runtimeInstance)
     if nil != childErr {
@@ -669,10 +686,14 @@ func (instance *consumeSession) messageRuntime(
         if nil != loggerErr || true == exception.IsNil(logger) {
             logger = logging.EmergencyLogger()
         }
-        logger.Error(
-            "failed to open message scope; the delivery runs on the run scope",
-            exception.LogContext(childErr, exception.LogContextOptions{}),
-        )
+        func() {
+            defer containLoggerPanic()
+
+            logger.Error(
+                "failed to open message scope; the delivery runs on the run scope",
+                exception.LogContext(childErr, exception.LogContextOptions{}),
+            )
+        }()
 
         return runtimeInstance, noopClose
     }
@@ -681,22 +702,30 @@ func (instance *consumeSession) messageRuntime(
 
     baseLogger := logging.LoggerFromRuntime(runtimeInstance)
 
-    closeScope := func() {
+    messageId, hasMessageId := MessageId(envelopeInstance)
+    if false == hasMessageId || "" == messageId {
+        messageId = "-"
+    }
+
+    closed := false
+    closeScope := func() error {
+        if true == closed {
+            return nil
+        }
+        closed = true
+
         scopeCloseErr := messageScope.CloseWithContext(context.Background())
         if nil != scopeCloseErr && false == exception.IsNil(baseLogger) {
             baseLogger.Error(
                 "failed to close message scope",
-                exception.LogContext(scopeCloseErr, exception.LogContextOptions{}),
+                exception.LogContext(scopeCloseErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"messageId": messageId}}),
             )
         }
+
+        return scopeCloseErr
     }
 
     if false == exception.IsNil(baseLogger) {
-        messageId, hasMessageId := MessageId(envelopeInstance)
-        if false == hasMessageId || "" == messageId {
-            messageId = "-"
-        }
-
         messageLogger := logging.NewRequestLogger(baseLogger, messageId, "messageId")
 
         overrideErr := messageScope.OverrideProtectedInstance(logging.ServiceLogger, messageLogger, containercontract.OverrideOptions{})
@@ -762,6 +791,14 @@ func (instance *consumeSession) failureRequeueDelay() time.Duration {
     return instance.retryPolicy.FailureRequeueDelay
 }
 
+/* logWarning is contained, since the settlement of the delivery follows the record */
+func logWarning(runtimeInstance containercontract.Runtime, message string, context loggingcontract.Context) {
+    defer containLoggerPanic()
+
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+    logger.Warning(message, context)
+}
+
 func (instance *consumeSession) logError(
     runtimeInstance containercontract.Runtime,
     message string,
@@ -772,6 +809,8 @@ func (instance *consumeSession) logError(
         /* these records include the only trace of a recovered panic outside the handler, so a runtime without a logger falls back rather than dropping them */
         logger = logging.EmergencyLogger()
     }
+
+    defer containLoggerPanic()
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }

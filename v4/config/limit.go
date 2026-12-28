@@ -2,6 +2,7 @@ package config
 
 import (
     "fmt"
+    "math"
     "os"
     "strconv"
     "strings"
@@ -559,6 +560,8 @@ func HttpMaxHeaderBytesRule() bound.Rule[int] {
         Name:    "ApplicationConfig.HttpServer.MaxHeaderBytes",
         Default: DefaultHttpMaxHeaderBytes,
         Minimum: 4 << 10,
+        /* net/http adds 4 KiB of its own, and a sum past the largest int refuses every request */
+        Maximum: math.MaxInt - 4<<10,
     }
 }
 

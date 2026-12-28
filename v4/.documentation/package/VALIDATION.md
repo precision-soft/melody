@@ -90,8 +90,23 @@ func validateInput(runtimeInstance containercontract.Runtime, input CreateUserIn
   an error type of its own, is kept verbatim under every path — "under the walked path" is read in the walk's own grammar (the path, a member `.x` or an element `[i]` of it), so an own field that merely begins with the path's text is verbatim too. The node an own-typed error was raised under is not memoized, since such an error can only be answered under a later path by being re-spelled into the package's type: that node is walked again per path, and the 2^N cost the memo removed returns for exactly that shape — a constraint answering its own error type on a pointer many fields share.
 - `NewRegex("")` fails closed the way a pattern that does not compile does: the constraint's `Error` names the empty pattern and `Validate` refuses every non-empty value with `invalidPattern`, so a rule declared with an empty pattern never validates everything in silence; the tag door refuses `regex=` before construction.
 - A `validate` tag next to `json:"-"` is never enforced: `encoding/json` cannot populate the field, so enforcing its zero value would reject every request. On the direct `Validate` path — a handler-built DTO — that field is skipped all the same; use a field the payload can spell, or validate it in the handler.
-- **Where a custom constraint is registered.** `RegisterConstraint` is a method on the resolved `*Validator`, and no module hook can reach a framework service: the container is built after the module phases, so a hook body that resolves the validator finds an empty container ([`application/contract.Module`](../../application/contract/module.go) says so at the door). The two places that work are the **composition root between `Boot()` and `Run()`** — resolve the validator through `ValidatorMustFromResolver(ctx, kernel.ServiceContainer())`, with the context `main` handed `NewApplication`, and register there — and a **service provider** the module registers, which resolves the validator at resolution time and registers the constraint then. The provider door only fires if something resolves that service, so a module whose only contribution is a constraint should say so and be resolved, or leave the registration to the application. Registering after `Boot()` is safe for concurrency — the
-  registry is guarded by a mutex — but it is not safe *after serving starts*: a request validating against a rule name that is registered mid-flight sees one answer before and another after. Register everything during boot, in one of the two places above.
+- **Where a custom constraint is registered.** `RegisterConstraint` is a method on the resolved `*Validator`, and no module hook can reach a framework service: the container is built after the module phases, so a hook body that resolves the validator finds an empty container ([`application/contract.Module`](../../application/contract/module.go) says so at the door). Register it where the validator is built: register a validator of the application's own under `validation.ServiceValidator`, from a module's `RegisterServices` or on the application before `Boot()`; the framework then registers none. `CurrencyCode` stands for your own type, which implements [`Constraint`](../../validation/contract/constraint.go):
+
+  ```go
+  registrar.RegisterService(
+      validation.ServiceValidator,
+      func(resolver containercontract.Resolver) (*validation.Validator, error) {
+          validator := validation.NewValidator(validation.ValidatorConfig{})
+          validator.RegisterConstraint("currencyCode", &CurrencyCode{})
+
+          return validator, nil
+      },
+      container.RegisterOptions{},
+  )
+  ```
+
+  `Boot()` reads the tags of every declared request type against that validator, so a constraint registered after `Boot()`, or by another service's provider, is an unknown rule there and refuses the boot. Registering between `Boot()` and `Run()` serves only types no route declares. Registering after `Boot()` is safe for concurrency — the
+  registry is guarded by a mutex — but it is not safe *after serving starts*: a request validating against a rule name that is registered mid-flight sees one answer before and another after. Register everything where the validator is built.
 
 ## Userland API
 

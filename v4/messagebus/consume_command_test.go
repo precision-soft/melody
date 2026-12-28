@@ -1691,3 +1691,276 @@ func TestConsumeCommand_ANilOrTypedNilTransportUnderTheConsumedNameIsRefusedAsUn
         }
     }
 }
+
+type closeWritingUnit struct {
+    pending  int
+    written  *int
+    failures *int
+}
+
+func (instance *closeWritingUnit) CloseWithContext(context.Context) error {
+    if 0 < *instance.failures {
+        *instance.failures--
+
+        return errors.New("the database went away")
+    }
+
+    *instance.written += instance.pending
+
+    return nil
+}
+
+type ackObservingTransport struct {
+    *InMemoryTransport
+    written      *int
+    writtenAtAck []int
+}
+
+func (instance *ackObservingTransport) Ack(runtimeInstance containercontract.Runtime, envelopeInstance messagebuscontract.Envelope) error {
+    instance.writtenAtAck = append(instance.writtenAtAck, *instance.written)
+
+    return instance.InMemoryTransport.Ack(runtimeInstance, envelopeInstance)
+}
+
+func TestConsume_TheMessageIsAcknowledgedOnlyOnceItsScopeClosed(t *testing.T) {
+    written, failures := 0, 1
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegisterScoped("unit", func(resolver containercontract.Resolver) (*closeWritingUnit, error) {
+        return &closeWritingUnit{written: &written, failures: &failures}, nil
+    }, container.RegisterOptions{})
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
+
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(handlerRuntime containercontract.Runtime, message consumeTestMessage, envelopeInstance messagebuscontract.Envelope) error {
+        runtime.MustFromRuntime[*closeWritingUnit](handlerRuntime, "unit").pending = message.Value
+
+        return nil
+    })
+
+    transport := &ackObservingTransport{InMemoryTransport: NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4)}), written: &written}
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 7}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}}})
+    if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 2, 1); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    if 7 != written || 1 != len(transport.writtenAtAck) || 7 != transport.writtenAtAck[0] {
+        t.Fatalf("expected the failed close retried and one ack after the write, got written=%d at the acks %v", written, transport.writtenAtAck)
+    }
+}
+
+type ackLoggingTransport struct {
+    *InMemoryTransport
+}
+
+func (instance *ackLoggingTransport) Ack(runtimeInstance containercontract.Runtime, envelopeInstance messagebuscontract.Envelope) error {
+    logging.LoggerFromRuntime(runtimeInstance).Info("acknowledged", nil)
+
+    return instance.InMemoryTransport.Ack(runtimeInstance, envelopeInstance)
+}
+
+func TestConsume_TheAckLogsTheMessageIdAfterTheMessageScopeClosed(t *testing.T) {
+    capturing := &contextCapturingLogger{}
+
+    baseScope := container.NewContainer(container.ContainerConfig{}).NewScope()
+    baseScope.MustOverrideProtectedInstance(logging.ServiceLogger, capturing, container.OverrideOptions{})
+    runtimeInstance := runtime.NewRun(context.Background(), baseScope)
+
+    transport := &ackLoggingTransport{InMemoryTransport: NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})}
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 9}, []messagebuscontract.Stamp{MessageIdStamp{MessageId: "msg-ack-1"}})); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(containercontract.Runtime, consumeTestMessage, messagebuscontract.Envelope) error {
+        return nil
+    })
+
+    command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{})
+    if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 1, 1); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    capturing.mutex.Lock()
+    defer capturing.mutex.Unlock()
+
+    if 1 != len(capturing.contexts) || "msg-ack-1" != capturing.contexts[0]["messageId"] {
+        t.Fatalf("expected the ack's one log line to carry the message id, got %v", capturing.contexts)
+    }
+}
+
+type typedNilHandlerError struct{}
+
+func (instance *typedNilHandlerError) Error() string { return "typed nil" }
+
+func TestConsume_ATypedNilHandlerErrorIsAMessageHandled(t *testing.T) {
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 7}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    runs := 0
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(containercontract.Runtime, consumeTestMessage, messagebuscontract.Envelope) error {
+        runs++
+        var failure *typedNilHandlerError
+
+        return failure
+    })
+
+    command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{})
+    if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 1, 1); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    if 1 != runs || 0 != len(transport.queue) || 0 != transport.pendingRequeues.Load() {
+        t.Fatalf("expected one run and no retry, got %d runs, %d queued", runs, len(transport.queue))
+    }
+}
+
+type brokenErrorLogger struct{ loggingcontract.Logger }
+
+func (instance brokenErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestConsume_ALoggerThatPanicsDoesNotEndTheConsumer(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+        return brokenErrorLogger{logging.NewNopLogger()}, nil
+    }, container.RegisterOptions{})
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
+
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})
+    if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 7}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    runs := 0
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(containercontract.Runtime, consumeTestMessage, messagebuscontract.Envelope) error {
+        runs++
+        if 1 == runs {
+            return errors.New("the first attempt fails")
+        }
+
+        return nil
+    })
+
+    command := newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{Retry: RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}}})
+    if consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtimeInstance, transport, 2, 1); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    if 2 != runs {
+        t.Fatalf("expected the failed message retried, got %d runs", runs)
+    }
+}
+
+type channellessSubscription struct{}
+
+func (instance channellessSubscription) Envelopes() <-chan messagebuscontract.Envelope { return nil }
+
+func (instance channellessSubscription) Err() error { return nil }
+
+type channellessTransport struct{ *InMemoryTransport }
+
+func (instance channellessTransport) Receive(containercontract.Runtime) (messagebuscontract.Subscription, error) {
+    return channellessSubscription{}, nil
+}
+
+func TestConsume_ASubscriptionWithNoChannelIsRefused(t *testing.T) {
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+    ctx, cancel := context.WithTimeout(runtimeInstance.Context(), time.Second)
+    defer cancel()
+
+    command := newConsumeCommandOver(NewManager("default", nil, ManagerConfig{}), ConsumeCommandConfig{})
+    consumeErr := mustConsumeSession(command, runtimeInstance).consumeFrom(runtime.WithContext(runtimeInstance, ctx), channellessTransport{NewInMemoryTransport(InMemoryTransportConfig{})}, 0, 1)
+    if nil == consumeErr || false == strings.Contains(consumeErr.Error(), "no envelopes channel") {
+        t.Fatalf("expected the refusal, got %v", consumeErr)
+    }
+}
+
+type settlementCountingTransport struct {
+    *InMemoryTransport
+    acks       int
+    nacks      int
+    sends      int
+    sendAnswer error
+}
+
+func (instance *settlementCountingTransport) Send(runtimeInstance containercontract.Runtime, envelopeInstance messagebuscontract.Envelope) error {
+    instance.sends++
+    _ = instance.InMemoryTransport.Send(runtimeInstance, envelopeInstance)
+
+    return instance.sendAnswer
+}
+
+func (instance *settlementCountingTransport) Ack(runtimeInstance containercontract.Runtime, envelopeInstance messagebuscontract.Envelope) error {
+    instance.acks++
+
+    return instance.InMemoryTransport.Ack(runtimeInstance, envelopeInstance)
+}
+
+func (instance *settlementCountingTransport) Nack(runtimeInstance containercontract.Runtime, envelopeInstance messagebuscontract.Envelope, options messagebuscontract.NackOptions) error {
+    instance.nacks++
+
+    return instance.InMemoryTransport.Nack(runtimeInstance, envelopeInstance, options)
+}
+
+type brokenWarningLogger struct{ brokenErrorLogger }
+
+func (instance brokenWarningLogger) Warning(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestConsume_AnExhaustedMessageIsSettledOnceUnderABrokenLoggerOrATypedNilFailureTransport(t *testing.T) {
+    var typedNil *typedNilHandlerError
+    failure := &settlementCountingTransport{InMemoryTransport: NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)}), sendAnswer: typedNil}
+
+    for name, testCase := range map[string]struct {
+        logger  loggingcontract.Logger
+        failure messagebuscontract.Transport
+        acks    int
+        nacks   int
+    }{
+        "broken logger":               {logger: brokenWarningLogger{brokenErrorLogger{logging.NewNopLogger()}}, nacks: 1},
+        "typed nil failure transport": {logger: logging.NewNopLogger(), failure: failure, acks: 1},
+    } {
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+            return testCase.logger, nil
+        }, container.RegisterOptions{})
+        runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+        transport := &settlementCountingTransport{InMemoryTransport: NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})}
+        if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 7}, nil)); nil != sendErr {
+            t.Fatalf("send: %v", sendErr)
+        }
+
+        locator := NewHandlerLocator()
+        RegisterHandler(locator, func(containercontract.Runtime, consumeTestMessage, messagebuscontract.Envelope) error {
+            return errors.New("always")
+        })
+
+        session := mustConsumeSession(newConsumeCommandOver(NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{}), ConsumeCommandConfig{}), runtimeInstance)
+        session.retryPolicy.MaxRetries = 0
+        session.failureTransport = testCase.failure
+        if consumeErr := session.consumeFrom(runtimeInstance, transport, 1, 1); nil != consumeErr {
+            t.Fatalf("%s: consume: %v", name, consumeErr)
+        }
+
+        if testCase.acks != transport.acks || testCase.nacks != transport.nacks {
+            t.Fatalf("%s: expected %d acks and %d nacks, got %d and %d", name, testCase.acks, testCase.nacks, transport.acks, transport.nacks)
+        }
+    }
+
+    if 1 != failure.sends {
+        t.Fatalf("expected the message routed once, got %d", failure.sends)
+    }
+}

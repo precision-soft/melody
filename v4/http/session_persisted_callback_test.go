@@ -279,3 +279,19 @@ func TestWriteResponse_ACallbackErrorRaisedAnswerCarryingTheSessionCookieIsPriva
         t.Fatalf("expected the raised answer carrying the session cookie marked private, got %v", writer.Header())
     }
 }
+
+type typedNilCallbackError struct{ text string }
+
+func (instance *typedNilCallbackError) Error() string { return instance.text }
+
+func TestWriteResponse_ATypedNilCallbackErrorKeepsTheAnswer(t *testing.T) {
+    probe := newSessionPersistedProbe(t, &stubSession{id: "session-1", isCleared: true})
+    var typedNil *typedNilCallbackError
+    probe.register(t, typedNil)
+
+    writer := httptest.NewRecorder()
+    probe.write(&stubSessionManager{}, writer, func(error) httpcontract.Response { return EmptyResponse(nethttp.StatusInternalServerError) })
+    if nethttp.StatusOK != writer.Code {
+        t.Fatalf("expected the handler's answer kept, got %d", writer.Code)
+    }
+}

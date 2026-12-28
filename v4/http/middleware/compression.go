@@ -91,7 +91,7 @@ func CompressionMiddleware(config CompressionConfig) httpcontract.Middleware {
     return func(next httpcontract.Handler) httpcontract.Handler {
         return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
             response, nextMiddlewareErr := next(runtimeInstance, writer, request)
-            if nil != nextMiddlewareErr {
+            if false == exception.IsNil(nextMiddlewareErr) {
                 return response, nextMiddlewareErr
             }
 

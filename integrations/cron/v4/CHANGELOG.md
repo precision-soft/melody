@@ -6,8 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `tick_dedup.go`: **Behavioural change**: a tick under a `TickDedup.Window` below five minutes is held five minutes, where a process let go almost five minutes late could run it a second time.
+- `runner_command.go`: a process held five minutes or more past the minute it had armed is judged by the minute it is let go in, as the README says of a stall: the armed minute ran however late, and where another replica had already run it and its tick had lapsed, the job ran twice. An hourly entry due in that minute now waits for its next hour, and after a stall of `ClockJumpResetThreshold` or more, 3h by default, a daily one due in it waits for its next day, on a single replica too.
+- `runner_command.go`, `tick_dedup.go`: **Behavioural change**: after a stall of at most five minutes, or a forward clock step of at most four, the runner evaluates every entry for each minute it missed, as vixie crond does. Only the entries that pin a minute and an hour were caught up, so an hourly or an every-ten-minutes entry due in the stall was lost without a line in the journal. An every-minute entry now runs once for each minute missed, and its tick marker is held at least five minutes, as at the default window before. A locker that keeps a database connection for each lease holds up to five for such an entry, where a `Window` of a minute held one.
+
 ### Documentation
 
+- `README.md`: Kubernetes runs a failed job of the `k8s` template again, and `--prune` over one directory for two templates empties the files of the other.
 - `README.md`: `RunnerConfig.ClockJumpResetThreshold` of an hour or less re-anchors on a daylight saving change, so the fixed-time entries of the repeated hour run a second time on the fall back and those of the skipped hour are not caught up on the spring forward; the default, 3h, keeps the crond behaviour across both.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major

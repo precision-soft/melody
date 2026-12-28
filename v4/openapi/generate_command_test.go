@@ -564,3 +564,18 @@ func TestGenerateCommand_AStdoutJournalDoesNotCarryTheWarningAheadOfTheDocument(
         t.Fatalf("expected the warning on the emergency journal, got %q", string(emergency))
     }
 }
+
+type refusingWriter struct{}
+
+func (instance refusingWriter) Write(_ []byte) (int, error) {
+    return 0, errors.New("no space left on device")
+}
+
+func TestGenerateCommand_AnswersAWriteItsOutputRefused(t *testing.T) {
+    command := NewGenerateCommand()
+
+    runErr := melodycli.DispatchCommand(newCommandFixtureRuntime(t, t.TempDir(), true, true), command, []string{command.Name()}, melodycli.DispatchOptions{Writer: refusingWriter{}})
+    if nil == runErr {
+        t.Fatal("expected the lost document answered as an error")
+    }
+}

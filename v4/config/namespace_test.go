@@ -54,7 +54,7 @@ func TestNamespace_AMalformedValueRefusesTheBootNamingItsSource(t *testing.T) {
 
     for _, value := range malformed {
         _, keyErr := newNamespacedConfiguration(t, map[string]string{NamespaceKey: value}, "")
-        if nil == keyErr || NamespaceKey != exception.FromError(keyErr).Context()["key"] || value != exception.FromError(keyErr).Context()["value"] {
+        if nil == keyErr || NamespaceKey != exception.FromError(keyErr).Context()["environmentKey"] || value != exception.FromError(keyErr).Context()["value"] {
             t.Fatalf("expected the key value %q refused naming the key, got %v", value, keyErr)
         }
 

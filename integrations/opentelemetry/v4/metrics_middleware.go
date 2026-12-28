@@ -78,6 +78,9 @@ func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (h
             }()
 
             handlerResponse, nextErr := next(runtimeInstance, recorder, request)
+            if true == exception.IsNil(nextErr) {
+                nextErr = nil
+            }
             response = handlerResponse
             handlerErr = nextErr
             completed = true
@@ -120,7 +123,7 @@ func urlScheme(httpRequest *nethttp.Request) string {
     return "http"
 }
 
-/* completedStatusCode answers the status of a handler that returned: a status the handler already committed to the writer is the one the connection carries, whatever it returned afterwards; otherwise the handler's error decides first and the response it returned next, in the order the kernel answers them, and a handler that returned neither is read off the writer */
+/* completedStatusCode answers the status of a handler that returned: a status the handler already committed to the writer is the one the connection carries, whatever it returned afterwards; otherwise the handler's error decides first and the response it returned next, in the order the kernel answers them, and a handler that returned neither and wrote nothing is answered 204 by the kernel */
 func completedStatusCode(handlerErr error, response httpcontract.Response, recorder *statusRecordingResponseWriter) int {
     if true == recorder.wroteHeader {
         return recorder.observedStatusCode()
@@ -134,7 +137,7 @@ func completedStatusCode(handlerErr error, response httpcontract.Response, recor
         return response.StatusCode()
     }
 
-    return recorder.observedStatusCode()
+    return nethttp.StatusNoContent
 }
 
 /* statusCodeForError maps a handler error to the status the client receives, as the kernel does: an error answered as an infrastructure failure is a 503, an HttpException is sent at its own status, a 502 as a 502, a body past its limit as 413, and anything else is a server error. */

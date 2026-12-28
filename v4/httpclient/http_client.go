@@ -9,6 +9,8 @@ import (
     "net"
     nethttp "net/http"
     "net/url"
+    "regexp"
+    "strconv"
     "strings"
     "sync"
     "time"
@@ -671,7 +673,7 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
     /* the link is rebuilt whatever its Err holds, so no shape of *url.Error reaches the record unsanitized */
     cause := err
     if urlErr, ok := err.(*url.Error); true == ok {
-        cause = &url.Error{Op: urlErr.Op, URL: sanitizeUrlForDiagnostics(urlErr.URL), Err: urlErr.Err}
+        cause = &url.Error{Op: urlErr.Op, URL: sanitizeUrlForDiagnostics(urlErr.URL), Err: withoutQuotedUrl(urlErr.Err)}
     }
 
     return exception.NewError(
@@ -682,6 +684,163 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
         },
         cause,
     )
+}
+
+/* a relative url may carry an absolute one in its query, so the scheme is looked for at the start alone */
+var absoluteUrlPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+/* redactedLinksLimit bounds the links one failure is copied from; the rest of a longer chain is left out of the record */
+const redactedLinksLimit = 64
+
+/* absoluteUrlPattern stops at a space or a quote, neither of which net/url leaves in a url it writes */
+var absoluteUrlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"]+`)
+
+/* redactedError is a link whose text, or a link's below it, holds a url, said again without the url's secret; Is and As answer for the error itself */
+type redactedError struct {
+    text     string
+    original error
+    causes   []error
+}
+
+func (instance *redactedError) Error() string {
+    return instance.text
+}
+
+func (instance *redactedError) Unwrap() []error {
+    return instance.causes
+}
+
+func (instance *redactedError) Is(target error) bool {
+    return exception.ChainIs(instance.original, target)
+}
+
+func (instance *redactedError) As(target any) bool {
+    return exception.ChainAs(instance.original, target)
+}
+
+func (instance *redactedError) Context() exceptioncontract.Context {
+    provider, isProvider := instance.original.(exceptioncontract.ContextProvider)
+    if false == isProvider {
+        return nil
+    }
+
+    return provider.Context()
+}
+
+/* url.Error reads both off its Err by type assertion */
+func (instance *redactedError) Timeout() bool {
+    timing, isTiming := instance.original.(interface{ Timeout() bool })
+
+    return true == isTiming && true == timing.Timeout()
+}
+
+func (instance *redactedError) Temporary() bool {
+    temporary, isTemporary := instance.original.(interface{ Temporary() bool })
+
+    return true == isTemporary && true == temporary.Temporary()
+}
+
+/* withoutQuotedUrl answers the error itself when no link of it holds a url, and otherwise its links said again without the secrets: a transport's own request leaves its *url.Error inside, and net/http quotes the Location it could not parse */
+func withoutQuotedUrl(err error) error {
+    remaining := redactedLinksLimit
+    quotedUrls := quotedRelativeUrls(err, &remaining)
+
+    remaining = redactedLinksLimit
+
+    return redactLinks(err, &remaining, quotedUrls)
+}
+
+/* a relative url carries no scheme to be found by in the text of the errors around it, so it is read from the link that holds it */
+func quotedRelativeUrls(err error, remaining *int) []string {
+    if true == exception.IsNil(err) || 0 >= *remaining {
+        return nil
+    }
+    *remaining--
+
+    quotedUrls := []string{}
+    if urlErr, isUrlErr := err.(*url.Error); true == isUrlErr && "" != urlErr.URL && false == absoluteUrlPrefix.MatchString(urlErr.URL) {
+        quotedUrls = append(quotedUrls, strconv.Quote(urlErr.URL))
+    }
+
+    for _, link := range linksOf(err) {
+        quotedUrls = append(quotedUrls, quotedRelativeUrls(link, remaining)...)
+    }
+
+    return quotedUrls
+}
+
+func redactLinks(err error, remaining *int, quotedUrls []string) error {
+    if nil == err {
+        return nil
+    }
+    *remaining--
+
+    /* asked for no depth, the chain is the error's own text, read under a recover: a cancellation cause is the application's */
+    text := strings.Join(exception.BuildCauseChain(err, 0), "")
+    redactedText := text
+    for _, quotedUrl := range quotedUrls {
+        redactedText = strings.ReplaceAll(redactedText, quotedUrl, strconv.Quote(internal.RedactedQueryValue))
+    }
+    redactedText = redactUrlsOf(err, redactedText)
+    changed := text != redactedText
+
+    links := linksOf(err)
+    causes := make([]error, 0, len(links))
+    for _, link := range links {
+        if true == exception.IsNil(link) {
+            continue
+        }
+
+        if 0 >= *remaining {
+            changed = true
+
+            break
+        }
+
+        cause := redactLinks(link, remaining, quotedUrls)
+        if redacted, isRedacted := cause.(*redactedError); true == isRedacted && redacted != link {
+            changed = true
+        }
+        causes = append(causes, cause)
+    }
+
+    if false == changed {
+        return err
+    }
+
+    return &redactedError{text: redactedText, original: err, causes: causes}
+}
+
+/* linksOf reads the causes under a recover, answering none for an error whose Unwrap panics */
+func linksOf(err error) (links []error) {
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            links = nil
+        }
+    }()
+
+    switch wrapper := err.(type) {
+    case interface{ Unwrap() error }:
+        return []error{wrapper.Unwrap()}
+    case interface{ Unwrap() []error }:
+        return wrapper.Unwrap()
+    }
+
+    return nil
+}
+
+/* a relative url carries no scheme to be found by, so a text quoting one has every quoted span redacted */
+func redactUrlsOf(err error, text string) string {
+    urlErr, isUrlErr := err.(*url.Error)
+    if (true == isUrlErr && nil != urlErr && false == absoluteUrlPrefix.MatchString(urlErr.URL)) || true == strings.Contains(text, "failed to parse Location header") {
+        return redactQuotedSpans(text)
+    }
+
+    return absoluteUrlPattern.ReplaceAllStringFunc(text, func(match string) string {
+        absoluteUrl := strings.TrimRight(match, ".,:;)]}'")
+
+        return sanitizeUrlForDiagnostics(absoluteUrl) + match[len(absoluteUrl):]
+    })
 }
 
 /* the context is bound here: a later WithContext would drop the credential header names the redirect policy reads from it */

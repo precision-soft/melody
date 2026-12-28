@@ -134,6 +134,7 @@ Include:
 - One `#` heading, and under it one paragraph that says what the reader has at the end
 - Every command the reader types and, where it proves the step, the output it answers
 - Whole files: the line before the block ends with the path in a code span and a colon, as in ``Create `main.go`:``. Every guide starts from the application of [`INSTALLATION.md`](./guide/INSTALLATION.md), or from the guides its "Start from" line links
+- Go code as `gofmt` writes it, tabs included, since the reader's editor formats the file at the first save
 - The version a step needs, where the newest release does not have it yet
 
 Exclude:

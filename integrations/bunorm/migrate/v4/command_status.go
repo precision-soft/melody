@@ -83,6 +83,20 @@ func (instance *StatusCommand) runStatus(
         outputInstance.printMigrationsBlock("pending", "PENDING", pendingNames)
     }
 
+    missing, missingErr := migrator.MissingMigrations(runtimeInstance.Context())
+    if nil != missingErr {
+        return missingErr
+    }
+
+    if 0 < len(missing) {
+        outputInstance.newline()
+        missingNames := make([]string, 0, len(missing))
+        for _, migration := range missing {
+            missingNames = append(missingNames, migration.Name)
+        }
+        outputInstance.printMigrationsBlock("unregistered", "APPLIED BUT NOT REGISTERED", missingNames)
+    }
+
     markers, markersErr := readStandingMarkers(runtimeInstance.Context(), database, tables, managerName)
     if nil != markersErr {
         return markersErr
@@ -102,7 +116,7 @@ func (instance *StatusCommand) runStatus(
         outputInstance.printWarning(markers.remedy(tables.migrations) + ", then clear the marker with --" + MigrateForceFlagName + " on the next migrate or rollback")
     }
 
-    if 0 == len(applied) && 0 == len(unapplied) {
+    if 0 == len(applied) && 0 == len(unapplied) && 0 == len(missing) {
         outputInstance.newline()
         outputInstance.printWarning("no migrations found")
     }

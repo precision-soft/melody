@@ -351,3 +351,13 @@ func TestBootCollision_ADuplicateRouteJoinsTheAggregatedReportWhileTheRecorderIs
         router.Handle("/duplicate", bootCollisionTestHandler(), http.RouteOptions{Methods: []string{nethttp.MethodGet}})
     }, "route already registered")
 }
+
+func TestDescribeCollisions_NamesTheFirstThreeAndCountsTheRest(t *testing.T) {
+    if described := describeCollisions([]string{"a", "b", "c"}); "a; b; c" != described {
+        t.Fatalf("unexpected description %q", described)
+    }
+
+    if described := describeCollisions([]string{"a", "b", "c", "d", "e"}); "a; b; c; and 2 more" != described {
+        t.Fatalf("unexpected description %q", described)
+    }
+}

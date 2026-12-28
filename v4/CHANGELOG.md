@@ -29,7 +29,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### config
 
 - **Behavioural change**: a template that reads one of the `kernel.*` parameters holding their key as written, `%kernel.namespace%:cache` in an application parameter, or `%kernel.secret%`, fails the configuration where the key is unset, naming the reading parameter, the parameter it reads and the door to the value the application runs on, where it resolved to an empty value in silence (`:cache`, so two applications sharing one store wrote under the same keys); where the key is set the template reads its value. See `CONFIG.md`.
-- **Behavioural change**: `MELODY_HTTP_TRUSTED_PROXIES` set to separators alone (`,`, ` , ,`) fails the boot naming the key, where it was read as unset and the application's list was kept in silence; an empty or blank value stays unset.
+- **Behavioural change**: `MELODY_HTTP_TRUSTED_PROXIES` set to separators alone (`,`, ` , ,`) fails the boot naming the key, since a list of nobody would trust no proxy in silence; an empty or blank value is unset.
 
 #### validation
 
@@ -43,17 +43,72 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+#### typed nil errors
+
+- A typed nil error answered by a messagebus middleware, a subscription, an `OnSessionPersisted` callback, an access denied handler or a handler behind `CompressionMiddleware` is no error: the message was handed back after it was handled, the `200` became a `500`, the answer went out uncompressed.
+
+#### boot refusals
+
+- The exit line of a refused `MELODY_HTTP_PUBLIC_URL` or `MELODY_NAMESPACE` names the key; the error's context carries it as `environmentKey`.
+
+#### debug commands
+
+- `debug:router`, `debug:container` and `debug:parameters` no longer end the process on a value that contains itself: the cycle is printed as `<cycle>`. `debug:router` redacts the user information of a URL in a route attribute, at any depth, and prints a structure the json encoder refuses by its type and the reason, where its text showed a field named `password`.
+
+#### static files
+
+- An embedded build accepts `MELODY_PUBLIC_DIRECTORY` written as `./public` or `public/`, as a filesystem build does.
+
+#### httpclient
+
+- a failed exchange no longer writes a url its cause quotes: a redirect whose `Location` does not parse, or a request a transport of the application's made itself, left the query in the log.
+
+#### cache
+
+- in-memory: an entry read after the wall clock stepped back is promoted again, where the most read keys were the first evicted until the clock caught up.
+
+#### cli
+
+- **Behavioural change:** `Root.Run` and `DispatchCommand` refuse a line in which an empty argument, a lone `-`, or an argument such as `-5` hides what follows it. The engine read such a line in part and reported nothing, so `--dry-run` after an empty quoted variable was lost and the command ran for real.
+- the error of a rendered envelope shows no password of a url or a dsn, in its message, its details and its cause, on the output as on the `[error]` line; a detail that has no json form, or that holds itself, is named instead of losing the document or ending the process, and an error in a detail, in a list or in a map is written as its message.
+- a command that panics has its scope closed, as one that fails has: a service of the scope with work left to write lost it. The panic stays the run's verdict, and a close that has not returned after 5 seconds is abandoned, whatever a longer `ScopeTeardownTimeout` says, named on the error output.
+- `debug:container`: an error held in another error's context is shown as its message, not as an empty object.
+
+#### wiring
+
+- `wiring:generate` knows an unnamed import such as `github.com/redis/go-redis/v9` by its package name, `redis`, where a constructor that takes one of its types was skipped.
+
 #### application
 
+- the refusal of duplicate registrations names the first three in its message, which a terminal prints; only the log named them.
+- the header timeout left out follows a shorter `MELODY_HTTP_READ_TIMEOUT`, where a client could still take 5 seconds over its headers.
+- The error of a shutdown that left request scopes open no longer blames a hijacked connection when a plain handler or an event stream is the one still running.
 - **Behavioural change**: a module that has a hook's method, `Modules()` of a module provider included, in another signature, or on the pointer while it is registered by value, is refused where it is registered, naming the module, the method and the signature the boot calls. The hooks are found by type assertion, so such a method was passed over: a third-major module whose `RegisterCliCommands` still answers a list compiled and lost its commands, and a `RegisterSecurity` of another shape left its firewalls out, with no message.
+
+#### messagebus
+
+- a handler or a transport that answers a typed nil error succeeded, as an event listener that does, where the message was handled again and dead-lettered.
+- a logger that panics no longer ends the consumer's process, and a subscription with no envelopes channel is refused, where the consumer waited on it in silence.
+- **Behavioural change**: a message is acknowledged after its scope closed, under a scope of the settlement's own, and a close that fails is retried as a failed handler is: a scoped service that writes at its close lost the work of an acknowledged message.
+- The in-memory transport writes one warning, with the count, for the messages still queued when it closes, where they were lost without a record.
+- the warning the consume command writes for an exhausted message without a failure transport says where it goes, its transport's own dead-letter queue, and that it is discarded only where the transport has none: it read as a loss for every message rabbitmq kept in its `.dlq`.
 
 #### logging
 
-- the line a fatal exit writes on the standard error names the `.env` keys the refusal is about, ` (.env: APP_CURRENCY)` at its end: a mistyped key or a value outside its rule was named in the journal alone, and the terminal said that a declared key is refused without saying which. The names only, never a value.
+- A journal whose generation was started under a clock that ran ahead rotates by `MaxAge` again: while the origin is later than now the age counts, in the memory of the process, from the first record that met it, where it never came until that date. Processes that each live less than `MaxAge` rotate by `MaxBytes` alone until then, and not at all where it is unlimited.
+- the line a fatal exit writes on the standard error names the `.env` keys the refusal is about, ` (.env: APP_CURRENCY)` at its end: a mistyped key or a value outside its rule was named in the journal alone, and the terminal said that a declared key is refused without saying which. An `.env` file that cannot be read or parsed is named the same way, ` (.env.local)`, or ` (.env.local: DB_PASSWORD)` where the key is known. The names only, never a value. The journal carries the key of such a line under `environmentKey`, or `environmentKeys`, where it was `key` and `keys`.
 
 #### config
 
+- a template that reads a kernel parameter by its name of the third major, such as `%kernel.logs_dir%`, is refused with the new name.
+- an undefined key referenced in an `.env` file without braces is refused by its length, not its name: `DB_PASSWORD=s3cr$REST` wrote the rest of the password in the boot record.
+- `MELODY_HTTP_MAX_HEADER_BYTES` has a maximum, 4 KiB under the largest integer: a larger one booted and then answered 431 to every request.
+- a quoted `.env` value that ends in an escaped quote keeps it: `"she said \"hi\""` was read as `she said "hi\`.
 - `Configuration.Get` asked for the name of a loaded environment key, which is not a parameter, warns once per key, naming the key and the parameter it feeds or how to declare it, where it answered nil in silence and an application upgraded from the third major booted with what the key configures switched off; it still answers nil.
+
+#### lock
+
+- a logger that panics no longer ends the process of a leader gate started with `go gate.Run`.
 
 #### container
 
@@ -63,14 +118,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### http
 
+- a file that grows while it is downloaded, a `FileResponse`, a static file, or another reader answered with a declared `Content-Length`, is sent up to that length; the bytes appended meanwhile followed it on the connection, where a client could read them as the next answer. On windows the static files refuse a path that holds a backslash.
+- a handler, or the not-found handler, that answers a typed nil error beside its response is a request handled, where its answer was dropped for a `500`.
+- the server-sent event hub drops an event the writer refuses, such as a name with no data, and logs an error; it handed the event to every subscriber, and each ended its stream on it.
+- **Behavioural change**: a multipart form a handler parses on the request it was given leaves no file behind once the request ends, so work that outlives the request copies the file first: the kernel hands on a copy of the request, so `net/http` never removed the files it spooled.
+- the framework's error answer, a failed session save's included, drops the headers the failed handler had set on the writer for its own body: `Content-Length`, `Content-Encoding`, `Content-Range`, `Content-Disposition`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Expires`, `Content-Location`, the digests, and any lifetime above zero in `Cache-Control`, `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Surrogate-Control` or `X-Accel-Expires`; a `416` keeps its `Content-Range` and a `412` its `ETag`. A length cut the error short, and a shared cache could keep it under the good answer's tag.
+- a response's `Vary` is merged with the writer's instead of replacing it: a handler's error behind `cors.Middleware` lost `Vary: Origin`.
+- **Behavioural change**: the request's locale is published before `kernel.request`, so the page of a refusal is rendered in the route's language, and a listener's own choice stands where the route names no locale.
+- the rate limit's rebuilt error keeps its `Challenge`: a 401 from `OnLimitExceeded` was answered without `WWW-Authenticate`.
+- **Behavioural change**: a session cookie named `__Host-…` or `__Secure-…` is written `Secure` whatever the scheme, and `NewKernel` refuses one beside `SessionCookieSecureNever`, a `__Host-` one beside a `Domain` or a `Path` other than `/` too: every browser dropped the cookie, so no session stuck.
+- the route manifest command, and the openapi one, answer an error when the document they print to standard output is not written whole, where a full disk left a cut file and a successful run.
+- The static server's record of a file it could not open bounds the error and its cause chain, which spelled the whole requested path.
+- **Behavioural change**: a handler that wrote to the writer itself, under a status below 400, and then panicked or returned an error has its connection cut with `ErrAbortHandler`, after the failure is journaled. An export that failed half-way reached the client, and any cache, as a complete `200`.
+- a websocket upgrade, or any hijack, works under an `HttpHandlerDecorator` whose writer has only `Unwrap`, where it answered that the writer does not support hijacking.
+- a catch-all route under a static segment a url escapes (`/über/*path...`) keeps the encoded slash of its remainder in the generated url, where `a%2Fb/c` was written `a/b/c`, the url of another resource. Under such a segment a `;` or a `,` of a parameter is now written escaped, as it was under any other.
 - a handler that panics with the cancellation of a request its client left, as a `Must…` door does, is logged `request cancelled by client` at warning, as a handler that returns it is, where it was logged `unhandled http error` at error with the panic's stack; a cancellation the application gave a cause of its own stays an error.
 
 #### security
 
+- the refusal of an access control without a fallback names the firewall it means.
+- **Behavioural change**: a bearer token whose validator or enricher answers no user identifier is refused; it authenticated every such caller under one empty identity.
+- a used HMAC envelope is remembered 30 seconds, and a used TOTP code one period, past the last moment it is good for: an instance whose clock ran behind the others accepted it once more from the shared guard.
+- **Behavioural change**: `NewApiKeyHeaderAuthenticator` refuses an empty `ApiKeyHeaderAuthenticatorConfig.UserIdentifier`, naming the field: it signed in a principal with no name, so an audit row and a log line named nobody.
 - a login or logout handler that answers a result beside its error has the result's response closed, where its body, a file or an upstream stream, stayed open.
 
 #### session
 
+- **Behavioural change**: a session held longer than the tombstone retention, a live stream's, is not saved or rotated once its entry is gone: a user who had signed out was signed in again by the old cookie when the stream closed. An entry that lapsed meanwhile is refused the same way.
+- The warning for a failed compaction of the file storage's journal carries the cause chain, and is written once until a compaction succeeds, where every save past the threshold repeated it.
 - **Behavioural change**: `EncodeValues`, and with it the `Save` of the file and the redis storage, refuses values that hold a number no `float64` holds, a `json.Number` of `1e999` from a body decoded with `UseNumber` say. The save was accepted, after which the next construction of the file storage failed on the whole file, and the redis storage could not read that session back.
 - the refusal of session values that cannot be encoded no longer quotes them: a malformed `json.Number`, or a marshaler's own error, reached the journal with the value it held.
 - `FileStorage.Save` refuses a value nested past what its snapshot encodes, 9,996 levels, where the save was accepted and the next close and construction of the storage failed.
@@ -79,14 +154,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### openapi
 
+- **Behavioural change**: a struct held by value is listed `required` when a property inside it is, since the validator refuses its absence; a client following the document was answered 400.
+- a `json.Number` is described as a `number`, as it is written and read; the document said `string`.
 - a field whose type writes itself with `MarshalText` over a kind that is not a string advertises no value under a rule that kind cannot pass, `min=1` on a `[16]byte` identifier say, where the document advertised a text the validator refuses.
 - a field of a numeric kind that writes itself with `MarshalText` under `greaterThan` or `lessThan` advertises its text and names the rule in the description, and is listed `required` where the validator refuses its zero value, where the document advertised no value though the validator passes one.
 - a field whose type writes itself with `MarshalJSON` or `MarshalText` keeps the schema of its codec under the json option `,string`, which `encoding/json` ignores when it writes such a type, where a numeric or boolean kind was advertised as the quoted number or boolean.
 
+#### mailer
+
+- a transport that answers a typed nil error sent the mail, where the caller was told that it failed.
+- an ascii display name keeps its quotes and backslashes, written escaped; they were dropped.
+
+#### translation
+
+- a pointer parameter is written as the value it names, where its address was printed, a nil pointer as a `nil`, and a named number type counts in a `plural`, where it took the `other` branch.
+
 ### Documentation
+
+#### package documents
+
+- The first sample of `README.md` stops on `SIGTERM` through `NewSignalContext`; `SESSION.md` says that the session file's lock file is not to be removed, and `MESSAGEBUS.md` that the in-memory queue ends with its process.
+- `SECURITY.md`: the sample's login handler answers a wrong api key 401, where it answered 500; the revocation generation of a json web token is the caller's to read; the table of boot warnings is whole. `HTTP.md` and `EXCEPTION.md` say what the html error page shows and that a 101 response object is refused.
+- `VALIDATION.md` says where a constraint of the application is registered, `CONFIG.md` what a dollar in a `.env` value reads, which limits admit `unlimited` and how an idle timeout is set, `HTTP.md` what a failed session delete answers, `LOCK.md` which field follows the cron runner's `ShutdownTimeout`, and `CACHE.md` what a `Delete` does to a running `Remember`.
 
 #### guide
 
+- the migration guide covers what a whole migration of the example met: the runtime in place of the context, the cache, the integrations, `main.go`, the renamed http functions, a missing translation, and the tests.
+- the security guide says that the most specific access rule decides, wherever it stands in the list, where it said the first one written; the security, session and http documents say that a changed password leaves the open sessions, and a sign-out the open streams, and how an application ends them; the migration guide names `MELODY_SECRET` and drops a key the third major never had; and the upgrade guide says how the outbox times written outside UTC on MySQL are moved.
 - thirteen guides under `.documentation/guide/`, in the order of its `README.md`: installation, a tutorial, the migration from the third major, configuration, routes, services, commands, database, sign-in, messages, the outbox, tests and deployment. The gate compiles the application of every guide and runs its tests; the one-line changes the migration guide shows as a diff are not compiled.
 
 #### cli
@@ -129,6 +223,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### security
 
+- the main example of `SECURITY.md` boots: its login door declares a limiter and stands inside its own firewall, its module declares the field it reads, and the second-factor example names its authenticator.
 - `UPGRADE.md`: the HMAC secret provider section says that a client of the application's own that signs and took a `context.Context` takes the caller's runtime in its place, up to the handler, command, message handler or job that holds one, and that a derived context is handed as `runtime.WithContext` over it.
 - `UPGRADE.md`: the sections written for the third major's `JwtConfig` name `JwtTokenValidatorConfig` wherever an application writes the fourth major's code or reads its refusals, the rename table and the compile errors of the third major's code keeping the old name.
 - `UPGRADE.md`: the HMAC secret provider section says that a token source built in `RegisterSecurity`, which holds no runtime, reads the signer's service in `Resolve` through `runtime.MustFromRuntime` instead of building or holding the signer.
@@ -137,6 +232,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### http
 
+- `package/HTTP.md`: the event stream example sends a keepalive, without which an idle stream over HTTP/2 is reset at the write timeout; a slow body returned in a response reaches the client late.
+- a stream handler answers `HEAD` before it subscribes, since a stream opened by one may outlive its client.
+- a query pair a url cannot hold is left out of the bag without an error.
+- the event stream example of `HTTP.md` subscribes before it opens the stream and answers `429` for a full hub, as the text above it says; a refusal after the stream is open never reached the client. The first example of `MAILER.md` sends to a mail catcher on the same machine, which offers no STARTTLS.
 - `HTTP.md`: the rate limiter section says that a limiter without a `ClientIpResolver` charges the direct peer, so behind a proxy every client shares the proxy's budget, and names `KernelAttestedClientIp` for a deployment behind its trusted proxy, where it said the limiter charged the client the kernel's forwarded headers policy attests.
 - `UPGRADE.md`: the section on a urlencoded body parsed by its first reader names a handler reading `PostForm` or `Form`, an OAuth `/token` or `/revoke` among them, and gives the search that finds every such reader.
 
@@ -147,6 +246,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### messagebus
 
+- a `DelayStamp` on a first dispatch is ignored: it spaces a requeue.
 - `UPGRADE.md`: the consume command section says that several transports of one type, each registered by name for `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`.
 - `UPGRADE.md`: the section on envelope headers says that a consumer of the third major drops a message's headers when it retries it, so it is stopped before a producer sends headers a handler needs.
 
@@ -158,6 +258,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 #### outbox
 
 - `UPGRADE.md`: the section on a table of the third major altered in one pass says that a failing `Enqueue`, claim or `EnsureSchema` names the table, the missing columns and the section.
+
+#### session
+
+- every storage that encodes hands numbers back as `float64`, the redis one included, and an integer beyond 2^53 changed.
+
+#### openapi
+
+- a nil slice or map is written as `null`, outside the described schema.
+
+#### mailer
+
+- a forwarded mail is attached as `application/octet-stream`.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

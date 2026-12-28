@@ -374,6 +374,7 @@ func writeResponse(
         )
 
         closeDiscardedResponseBody(response, logger)
+        dropHeadersOfTheFailedAnswer(writer, nil)
 
         response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
     }
@@ -450,6 +451,7 @@ func writeResponse(
                     /* the outage keeps the cookie, so the client's retry names the session still stored */
                     if false == responseIsDiscarded {
                         closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+                        dropHeadersOfTheFailedAnswer(writer, nil)
 
                         if true == unavailable {
                             response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
@@ -478,6 +480,7 @@ func writeResponse(
                     /* the client's cookie names another id, so the expired cookie goes out with the failure answer */
                     if false == responseIsDiscarded {
                         closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+                        dropHeadersOfTheFailedAnswer(writer, nil)
 
                         if true == unavailable {
                             response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
@@ -550,6 +553,7 @@ func writeResponse(
                     }
 
                     closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+                    dropHeadersOfTheFailedAnswer(writer, nil)
 
                     if true == unavailable {
                         response = sessionUnavailableResponse(runtimeInstance, request, unavailableRetryAfter)
@@ -866,8 +870,8 @@ func resolveSessionCookieSecure(
         return false
     }
 
-    /* browsers drop a SameSite=None cookie that is not Secure, so it is Secure whatever the scheme */
-    if nethttp.SameSiteNoneMode == resolveSessionCookieSameSite(sessionCookiePolicy) {
+    /* browsers drop a SameSite=None cookie, and a prefixed one, that is not Secure, so it is Secure whatever the scheme */
+    if nethttp.SameSiteNoneMode == resolveSessionCookieSameSite(sessionCookiePolicy) || true == isSecureCookieName(sessionCookiePolicy.Name) {
         return true
     }
 

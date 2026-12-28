@@ -2,6 +2,7 @@ package lock
 
 import (
     "context"
+    "fmt"
     "runtime/debug"
     "sync"
     "sync/atomic"
@@ -492,7 +493,36 @@ func (instance *LeaderGate) gateLogger(runtimeInstance containercontract.Runtime
         logger = logging.EmergencyLogger()
     }
 
-    return logger
+    return panicContainedLogger{Logger: logger}
+}
+
+/* panicContainedLogger keeps a logger that panics from ending the process, since a gate started with `go gate.Run` has no caller to contain it */
+type panicContainedLogger struct {
+    loggingcontract.Logger
+}
+
+func (instance panicContainedLogger) Info(message string, context loggingcontract.Context) {
+    defer containLoggerPanic()
+
+    instance.Logger.Info(message, context)
+}
+
+func (instance panicContainedLogger) Warning(message string, context loggingcontract.Context) {
+    defer containLoggerPanic()
+
+    instance.Logger.Warning(message, context)
+}
+
+func (instance panicContainedLogger) Error(message string, context loggingcontract.Context) {
+    defer containLoggerPanic()
+
+    instance.Logger.Error(message, context)
+}
+
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of a lock panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }
 
 /* the renewal starts before OnElected, on a context the stop does not cancel, so the lease is held while the hook winds down */

@@ -6262,3 +6262,72 @@ func TestContainer_ACloseAfterATeardownThatNeverReturnedReportsIt(t *testing.T) 
         t.Fatalf("expected a later close to report the teardown that never returned, got %v", laterErr)
     }
 }
+
+func TestClose_AnEvictedInstanceTwoDeclaringNamesHoldIsClosedOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    original := &closerlessService{name: "original"}
+
+    originalCloses := atomic.Int32{}
+    countingCloser := NewCloser(func(_ context.Context, value *closerlessService) error {
+        if original == value {
+            originalCloses.Add(1)
+        }
+
+        return nil
+    })
+
+    MustRegister[*closerlessService](serviceContainer, "a", func(_ containercontract.Resolver) (*closerlessService, error) {
+        return original, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser})
+    MustRegister[*closerlessService](serviceContainer, "c", func(resolver containercontract.Resolver) (*closerlessService, error) {
+        return FromResolver[*closerlessService](t.Context(), resolver, "a")
+    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser})
+
+    if _, getErr := serviceContainer.Get(t.Context(), "c"); nil != getErr {
+        t.Fatalf("build c: %v", getErr)
+    }
+
+    if overrideErr := serviceContainer.OverrideInstance("a", &closerlessService{name: "override"}, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("override: %v", overrideErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    if 1 != originalCloses.Load() {
+        t.Fatalf("expected the evicted instance closed once, got %d closer calls", originalCloses.Load())
+    }
+}
+
+func TestClose_AnEvictedValueWithItsOwnDoorHeldUnderASecondNameIsClosedThroughTheDeclaredCloserOnly(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    ownDoor := &scopedCloseRecorder{}
+    declared := &scopedCloseRecorder{}
+
+    MustRegister[comparableClosingValue](serviceContainer, "a", func(_ containercontract.Resolver) (comparableClosingValue, error) {
+        return comparableClosingValue{name: "original", recorder: ownDoor}, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: NewCloser(func(_ context.Context, value comparableClosingValue) error {
+        declared.record(value.name)
+
+        return nil
+    })})
+    MustRegister[comparableClosingValue](serviceContainer, "b", func(resolver containercontract.Resolver) (comparableClosingValue, error) {
+        return FromResolver[comparableClosingValue](t.Context(), resolver, "a")
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    if _, getErr := serviceContainer.Get(t.Context(), "b"); nil != getErr {
+        t.Fatalf("build b: %v", getErr)
+    }
+
+    if overrideErr := serviceContainer.OverrideInstance("a", comparableClosingValue{name: "override", recorder: ownDoor}, containercontract.OverrideOptions{}); nil != overrideErr {
+        t.Fatalf("override: %v", overrideErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    requireRecorded(t, declared, "through the declared closer", "original", "override")
+    requireRecorded(t, ownDoor, "through the value's own door")
+}

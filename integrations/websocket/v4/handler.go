@@ -530,7 +530,7 @@ func dispatchOnMessage(
     }()
 
     callbackErr := config.OnMessage(runtimeInstance, connection, message)
-    if nil != callbackErr {
+    if false == exception.IsNil(callbackErr) {
         logger.error("websocket OnMessage failed", callbackErr, nil)
 
         return true
@@ -682,6 +682,8 @@ func (instance connectionLogger) error(message string, err error, context except
         logger = logging.EmergencyLogger()
     }
 
+    defer containLoggerPanic()
+
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{Extra: context}))
 }
 
@@ -770,11 +772,20 @@ func headerCarriesToken(header nethttp.Header, name string, token string) bool {
     return false
 }
 
+/* containLoggerPanic keeps a logger that panics from ending the process: the read goroutine has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of a websocket connection panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}
+
 func (instance connectionLogger) warning(message string, err error) {
     logger := instance.logger
     if nil == logger {
         logger = logging.EmergencyLogger()
     }
+
+    defer containLoggerPanic()
 
     logger.Warning(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
@@ -783,6 +794,8 @@ func (instance connectionLogger) debug(message string, err error) {
     if nil == instance.logger {
         return
     }
+
+    defer containLoggerPanic()
 
     instance.logger.Debug(message, exception.LogContext(err, exception.LogContextOptions{}))
 }

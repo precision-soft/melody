@@ -1702,6 +1702,18 @@ func TestEchoExitToStderr_NamesTheEnvironmentKeysAndNeverTheirValues(t *testing.
             err:    exception.NewError("refused", map[string]any{"environmentKey": "APP\nmelody: ok"}, nil),
             suffix: ` (.env: APP\nmelody: ok)` + "\n",
         },
+        "the file a cause was read from": {
+            err:    exception.NewError("failed to create environment", nil, exception.NewError("failed to parse env file", map[string]any{"path": "config/.env.local"}, nil)),
+            suffix: " (config/.env.local)\n",
+        },
+        "the file and the key": {
+            err:    exception.NewError("refused", map[string]any{"path": ".env.dev", "environmentKeys": []string{"DB_PASSWORD"}}, nil),
+            suffix: " (.env.dev: DB_PASSWORD)\n",
+        },
+        "a path that is no environment file": {
+            err:    exception.NewError("refused", map[string]any{"path": "/var/lib/sessions.json"}, nil),
+            suffix: "error: refused\n",
+        },
         "no key": {
             err:    exception.NewError("refused", map[string]any{"field": "X"}, nil),
             suffix: "error: refused\n",

@@ -20,6 +20,7 @@ var constructorArgumentRuleException = map[string]string{
 }
 
 var configRequiredFieldException = map[string]string{
+    "v4/security:ApiKeyHeaderAuthenticatorConfig.UserIdentifier": "the constructor's signature is frozen since the release candidate, which admitted the empty name",
     "integrations/cron/v4:RunnerConfig.TickDedup":                "optional, the application's registered locker when left out; only a typed nil is refused",
     "v4/translation:ManagerConfig.FallbackLocales":               "required only beside catalogs, and an empty entry of the list is refused by its index",
     "integrations/bunorm/v4/encrypt:ModuleConfig.Cipher":         "a module's one argument is its declaration",

@@ -5676,3 +5676,48 @@ func TestTransport_ANilCloseContextClosesWithoutADeadline(t *testing.T) {
         t.Fatalf("expected a nil close context read as one without a deadline, got %v", closeErr)
     }
 }
+
+func TestTransport_AChannelWhoseSetupIsRefusedIsClosed(t *testing.T) {
+    fake := dialFakeBroker(t)
+    transport := newTestTransport("melody.amqp.v4.test.channel-open-setup", NewMessageRegistry(), borrowedSource(fake.connection), TransportConfig{CallTimeout: bound.Of(5 * time.Second), DeadLetterDisabled: true})
+    defer transport.CloseWithContext(context.Background())
+
+    brokerErrs := make(chan error, 1)
+    go func() {
+        for _, step := range []func() error{
+            func() error { return readFakeBrokerMethod(fake.brokerSide, 20, 10) },
+            func() error { return writeFakeBrokerMethod(fake.brokerSide, 2, 20, 11, []byte{0, 0, 0, 0}) },
+            func() error { return readFakeBrokerMethod(fake.brokerSide, 20, 40) },
+            func() error { return writeFakeBrokerMethod(fake.brokerSide, 2, 20, 41, nil) },
+        } {
+            if stepErr := step(); nil != stepErr {
+                brokerErrs <- stepErr
+
+                return
+            }
+        }
+
+        brokerErrs <- nil
+    }()
+
+    setupRefusal := errors.New("setup refused")
+    var readied *amqp091.Channel
+
+    channel, channelErr := transport.openChannelWithin(context.Background(), fake.connection, func(opened *amqp091.Channel) error {
+        readied = opened
+
+        return setupRefusal
+    })
+
+    if nil != channel || false == errors.Is(channelErr, setupRefusal) {
+        t.Fatalf("expected the setup's refusal answered, got %v %v", channel, channelErr)
+    }
+
+    if nil == readied || false == readied.IsClosed() {
+        t.Fatal("expected the channel whose setup was refused closed")
+    }
+
+    if brokerErr := <-brokerErrs; nil != brokerErr {
+        t.Fatalf("expected the broker told of the close: %v", brokerErr)
+    }
+}

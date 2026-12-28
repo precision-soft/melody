@@ -3808,3 +3808,163 @@ func TestHttpClient_ACrossOriginRedirectThatWouldSendTheBodyAgainIsRefusedUnless
         t.Fatalf("expected the 302 hop sent as a bodiless GET, got %q", reached)
     }
 }
+
+func TestHttpClient_AChainThatNeverLeavesTheOriginKeepsEveryCredential(t *testing.T) {
+    doors := map[string]func(client *HttpClient, urlString string, options RequestOptions) (int, error){
+        "buffered": func(client *HttpClient, urlString string, options RequestOptions) (int, error) {
+            response, requestErr := client.Get(testRuntime(), urlString, options)
+            if nil != requestErr {
+                return 0, requestErr
+            }
+
+            return response.StatusCode(), nil
+        },
+        "stream": func(client *HttpClient, urlString string, options RequestOptions) (int, error) {
+            streamResponse, requestErr := client.RequestStream(testRuntime(), http.MethodGet, urlString, options)
+            if nil != requestErr {
+                return 0, requestErr
+            }
+            defer streamResponse.Close()
+
+            return streamResponse.StatusCode(), nil
+        },
+    }
+
+    authorizations := map[string]struct {
+        options       RequestOptions
+        authorization string
+    }{
+        "bearer": {options: RequestOptions{BearerToken: "bearer-secret"}, authorization: "Bearer bearer-secret"},
+        "basic":  {options: RequestOptions{BasicAuth: &BasicAuth{Username: "user", Password: "basic-secret"}}, authorization: "Basic " + base64.StdEncoding.EncodeToString([]byte("user:basic-secret"))},
+    }
+
+    for doorName, door := range doors {
+        for authorizationName, authorizationCase := range authorizations {
+            t.Run(doorName+"/"+authorizationName, func(t *testing.T) {
+                finalHop := make(chan http.Header, 1)
+                origin := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+                    switch request.URL.Path {
+                    case "/hop/0":
+                        http.Redirect(writer, request, "/hop/1", http.StatusFound)
+                    case "/hop/1":
+                        http.Redirect(writer, request, "/hop/2", http.StatusFound)
+                    default:
+                        finalHop <- request.Header.Clone()
+                        writer.WriteHeader(http.StatusOK)
+                    }
+                }))
+                defer origin.Close()
+
+                client := newTestHttpClient(t, HttpClientConfig{Headers: map[string]string{"X-Api-Key": "client-secret"}})
+                options := authorizationCase.options
+                options.Headers = map[string]string{
+                    "X-Call-Key":          "call-secret",
+                    "Proxy-Authorization": "Basic proxy-secret",
+                    "Cookie":              "session=cookie-secret",
+                }
+
+                statusCode, requestErr := door(client, origin.URL+"/hop/0", options)
+                if nil != requestErr || http.StatusOK != statusCode {
+                    t.Fatalf("expected the chain answered, got %d %v", statusCode, requestErr)
+                }
+
+                received := <-finalHop
+                for headerName, value := range map[string]string{
+                    "X-Api-Key":           "client-secret",
+                    "X-Call-Key":          "call-secret",
+                    "Proxy-Authorization": "Basic proxy-secret",
+                    "Authorization":       authorizationCase.authorization,
+                    "Cookie":              "session=cookie-secret",
+                } {
+                    if value != received.Get(headerName) {
+                        t.Fatalf("expected %s %q to survive a chain on the origin, got %q", headerName, value, received.Get(headerName))
+                    }
+                }
+            })
+        }
+    }
+}
+
+func TestNewRequestFailedError_RedactsAUrlItsCauseQuotes(t *testing.T) {
+    requestUrl, _ := url.Parse("http://h/p")
+    inner := &url.Error{Op: "Get", URL: "http://h/token?client_secret=SECRET", Err: context.DeadlineExceeded}
+
+    for name, cause := range map[string]error{
+        "a transport's own request": inner,
+        "wrapped":                   fmt.Errorf("oauth2: %w", inner),
+        "joined":                    errors.Join(errors.New("oauth2"), inner),
+        "formatted into a text":     fmt.Errorf("oauth2: %v", inner),
+        "beside the text":           fmt.Errorf("calling http://h/token?client_secret=SECRET: %w", context.DeadlineExceeded),
+        "in a url of its own":       &url.Error{Op: "parse", URL: "/callback?token=SECRET%zz", Err: url.EscapeError("%zz")},
+        "an unparsable location":    errors.New(`failed to parse Location header "/callback?token=SECRET%zz": parse "/callback?token=SECRET%zz": invalid URL escape "%zz"`),
+    } {
+        err := newRequestFailedError("GET", requestUrl, &url.Error{Op: "Get", URL: "http://h/p", Err: cause})
+        if record := fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{})); true == strings.Contains(record, "SECRET") {
+            t.Fatalf("%s: expected no secret in the record, got %s", name, record)
+        }
+
+        var urlErr *url.Error
+        times := errors.Is(cause, context.DeadlineExceeded)
+        if false == errors.As(err, &urlErr) || times != errors.Is(err, context.DeadlineExceeded) || (&url.Error{Err: cause}).Timeout() != urlErr.Timeout() {
+            t.Fatalf("%s: expected the chain to answer as its cause does, got %v", name, err)
+        }
+    }
+
+    refused := &url.Error{Op: "Get", URL: "http://h/p", Err: errors.New(`lookup "h": no such host`)}
+    if err := newRequestFailedError("GET", requestUrl, refused); false == errors.Is(err, refused.Err) || false == strings.Contains(fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{})), `lookup \"h\"`) && false == strings.Contains(fmt.Sprint(exception.LogContext(err, exception.LogContextOptions{})), `lookup "h"`) {
+        t.Fatalf("expected a cause that quotes no url handed on whole, got %v", err)
+    }
+}
+
+func TestNewRequestFailedError_KeepsWhatTheRedactedLinksSay(t *testing.T) {
+    requestUrl, _ := url.Parse("http://h/p")
+    inner := &url.Error{Op: "Get", URL: "http://h/token?client_secret=SECRET", Err: errors.New("connection refused")}
+    cause := exception.NewError("could not renew the token", map[string]any{"attempt": 2}, inner)
+
+    record := fmt.Sprint(exception.LogContext(newRequestFailedError("GET", requestUrl, &url.Error{Op: "Get", URL: "http://h/p", Err: cause}), exception.LogContextOptions{}))
+    for _, expected := range []string{"could not renew the token", "attempt:2", "connection refused", "http://h/token"} {
+        if false == strings.Contains(record, expected) {
+            t.Fatalf("expected %q in the record, got %s", expected, record)
+        }
+    }
+
+    if true == strings.Contains(record, "SECRET") {
+        t.Fatalf("expected no secret in the record, got %s", record)
+    }
+}
+
+type panickingTextError struct{ text *string }
+
+func (instance panickingTextError) Error() string { return *instance.text }
+
+func TestWithoutQuotedUrl_ACauseWhoseTextPanicsIsAnswered(t *testing.T) {
+    for _, cause := range []error{panickingTextError{}, panickingUnwrapError{}} {
+        if answered := withoutQuotedUrl(cause); nil == answered {
+            t.Fatalf("expected %T answered", cause)
+        }
+    }
+}
+
+type panickingUnwrapError struct{ cause *error }
+
+func (instance panickingUnwrapError) Error() string { return "canceled" }
+
+func (instance panickingUnwrapError) Unwrap() error { return *instance.cause }
+
+type wrappingError struct{ cause error }
+
+func (instance wrappingError) Error() string { return "wrap " + instance.cause.Error() }
+
+func (instance wrappingError) Unwrap() error { return instance.cause }
+
+func TestWithoutQuotedUrl_ARelativeUrlIsRedactedInTheTextOfTheErrorsAroundIt(t *testing.T) {
+    cause := &url.Error{Op: "Get", URL: "/y?secret=1", Err: io.EOF}
+    nested := &url.Error{Op: "Get", URL: "/y?secret=1&next=https://a.example/b", Err: io.EOF}
+
+    for _, failure := range []error{wrappingError{cause}, wrappingError{wrappingError{cause}}, nested, wrappingError{nested}} {
+        redacted := withoutQuotedUrl(failure)
+        if true == strings.Contains(redacted.Error(), "secret") || false == errors.Is(redacted, io.EOF) {
+            t.Fatalf("expected the relative url redacted and the cause kept, got %v", redacted)
+        }
+    }
+}

@@ -306,7 +306,7 @@ func appendEmails(target []string, addresses []mailercontract.Address) []string 
 
 var headerSanitizer = strings.NewReplacer("\r", "", "\n", "")
 
-var phraseSanitizer = strings.NewReplacer("\r", "", "\n", "", "\"", "", "\\", "")
+var phraseEscaper = strings.NewReplacer("\"", "\\\"", "\\", "\\\\")
 
 var filenameSanitizer = strings.NewReplacer("\r", "", "\n", "", "\"", "", "\\", "")
 
@@ -326,11 +326,12 @@ func encodePhrase(name string) string {
         return encodeWordChunks(name)
     }
 
-    if true == hasOverlongToken(name) {
+    escaped := phraseEscaper.Replace(name)
+    if true == hasOverlongToken(escaped) {
         return encodeWordChunks(name)
     }
 
-    return "\"" + phraseSanitizer.Replace(name) + "\""
+    return "\"" + escaped + "\""
 }
 
 func formatAddressList(addresses []mailercontract.Address) string {

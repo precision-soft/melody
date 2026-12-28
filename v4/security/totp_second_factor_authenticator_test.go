@@ -318,8 +318,8 @@ func TestTotpSecondFactor_ReplayWindowCoversEverySpanACodeVerifies(t *testing.T)
         Totp: totp.Options{Period: bound.Of(60 * time.Second), Skew: bound.Of(10)},
     })
 
-    if expected := 21 * 60 * time.Second; expected != authenticator.codeValidityWindow {
-        t.Fatalf("expected the window to cover (2*10+1) periods (%v), got %v", expected, authenticator.codeValidityWindow)
+    if expected := 22 * 60 * time.Second; expected != authenticator.codeValidityWindow {
+        t.Fatalf("expected the window to cover (2*10+1) periods and one more for a clock behind (%v), got %v", expected, authenticator.codeValidityWindow)
     }
 }
 

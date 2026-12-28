@@ -743,6 +743,102 @@ func TestRegister_ActionLeavesTheContainerOpenOnThePanicPath(t *testing.T) {
     }
 }
 
+type closingService struct {
+    closed   bool
+    closeErr error
+}
+
+func (instance *closingService) Close() error {
+    return instance.CloseWithContext(context.Background())
+}
+
+func (instance *closingService) CloseWithContext(_ context.Context) error {
+    instance.closed = true
+
+    return instance.closeErr
+}
+
+func TestRegister_ActionClosesTheScopeOfACommandThatPanics(t *testing.T) {
+    for _, closeErr := range []error{nil, errors.New("flush refused")} {
+        runtimeInstance := newTestRuntime(t)
+        service := &closingService{closeErr: closeErr}
+        if overrideErr := runtimeInstance.Scope().OverrideInstance("app.buffer", service, containercontract.OverrideOptions{ClosedWithScope: true}); nil != overrideErr {
+            t.Fatal(overrideErr)
+        }
+
+        rootCommand := NewRoot("app", "desc", RootConfig{})
+        rootCommand.Register(&testCommand{
+            nameValue:        "explode",
+            descriptionValue: "explode command",
+            flagsValue:       output.DebugFlags(),
+            runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+                panic("boom")
+            },
+        }, runtimeInstance)
+
+        registered := rootCommand.command.Commands[0]
+        registered.Writer = &bytes.Buffer{}
+        errorOutput := &bytes.Buffer{}
+        registered.ErrWriter = errorOutput
+
+        func() {
+            defer func() {
+                if recovered := recover(); "boom" != recovered {
+                    t.Fatalf("expected the command's own panic, got %v", recovered)
+                }
+            }()
+
+            _ = registered.Action(context.Background(), registered)
+        }()
+
+        if false == service.closed {
+            t.Fatal("expected the scope closed")
+        }
+
+        if named := strings.Contains(errorOutput.String(), "failed to close"); named != (nil != closeErr) {
+            t.Fatalf("expected a failed close alone named, got %q", errorOutput.String())
+        }
+    }
+}
+
+type stuckService struct {
+    release chan struct{}
+}
+
+func (instance *stuckService) Close() error {
+    return instance.CloseWithContext(context.Background())
+}
+
+func (instance *stuckService) CloseWithContext(_ context.Context) error {
+    <-instance.release
+
+    return nil
+}
+
+func TestCloseScopeOfPanickedCommand_ACloseThatNeverReturnsIsAbandoned(t *testing.T) {
+    previous := panickedScopeCloseTimeout
+    panickedScopeCloseTimeout = 50 * time.Millisecond
+    defer func() { panickedScopeCloseTimeout = previous }()
+
+    runtimeInstance := newTestRuntime(t)
+    service := &stuckService{release: make(chan struct{})}
+    t.Cleanup(func() { close(service.release) })
+    if overrideErr := runtimeInstance.Scope().OverrideInstance("app.stuck", service, containercontract.OverrideOptions{ClosedWithScope: true}); nil != overrideErr {
+        t.Fatal(overrideErr)
+    }
+
+    rootCommand := NewRoot("app", "desc", RootConfig{})
+    errorOutput := &bytes.Buffer{}
+    rootCommand.command.ErrWriter = errorOutput
+
+    startedAt := time.Now()
+    closeScopeOfPanickedCommand(rootCommand.command, runtimeInstance, true)
+
+    if 5*time.Second < time.Since(startedAt) || false == strings.Contains(errorOutput.String(), "failed to close") {
+        t.Fatalf("expected the close abandoned and named, got %q after %s", errorOutput.String(), time.Since(startedAt))
+    }
+}
+
 type typedNilErrorCommandFailure struct {
     message string
 }

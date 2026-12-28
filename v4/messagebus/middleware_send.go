@@ -37,7 +37,7 @@ func NewSendMessageMiddleware(routing *Routing) messagebuscontract.Middleware {
         }
 
         sendErr := routing.Transport.Send(runtimeInstance, envelopeInstance)
-        if nil != sendErr {
+        if false == exception.IsNil(sendErr) {
             return envelopeInstance, sendErr
         }
 

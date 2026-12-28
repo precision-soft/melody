@@ -261,7 +261,7 @@ func assertInternalAuthRefusesAnEnvelopePastTheHorizon(target supervisedExample,
     pass("an envelope minted for four minutes is accepted and one minted for an hour is refused 401: the firewall bounds the expiry horizon")
 }
 
-/* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as the envelope lives */
+/* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as any instance accepts the envelope */
 func assertInternalAuthNonceSharedInRedis(target supervisedExample, envelope string, redisAddress string) {
     if "" == redisAddress {
         fmt.Println("SKIPPED: the shared nonce guard needs REDIS_ADDRESS; without redis the example keeps the in-process guard")
@@ -304,7 +304,7 @@ func assertInternalAuthNonceSharedInRedis(target supervisedExample, envelope str
     /* PTTL answers -2 for a key that does not exist and -1 for one without an expiry */
     horizonMilliseconds := (payload.ExpiresAt-time.Now().Unix()+1)*1000 + target.nonceLeeway.Milliseconds()
     if 0 >= remainingMilliseconds || horizonMilliseconds < remainingMilliseconds {
-        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most as long as the envelope's %d ms — the firewall is not on the shared guard", internalAuthLabel, target.noncePrefix(), remainingMilliseconds, horizonMilliseconds)
+        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most the %d ms any instance accepts the envelope — the firewall is not on the shared guard", internalAuthLabel, target.noncePrefix(), remainingMilliseconds, horizonMilliseconds)
     }
 
     pass("%s: the accepted envelope's nonce is remembered in redis under %s for %d ms, the shared guard every replica reads", internalAuthLabel, target.noncePrefix(), remainingMilliseconds)

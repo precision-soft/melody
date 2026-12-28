@@ -4,7 +4,7 @@ Records who changed what, when, as a per-field before/after diff, for [bun](http
 
 ## Change set
 
-`ChangeSet(before, after)` diffs two struct values of one type by `bun` column name (an after of another type reads as absent; `Recorder.Record{Insert,Update,Delete}` refuses such a pair, naming both types), recording only changed fields (relations and `bun.BaseModel` are skipped; the exported fields of other embedded structs are flattened in, matching how bun promotes their columns). Sensitive fields are recorded as changed but masked to `<redacted>`:
+`ChangeSet(before, after)` diffs two struct values of one type by `bun` column name (an after of another type reads as absent; `Recorder.Record{Insert,Update,Delete}` refuses such a pair, naming both types), recording only changed fields (relations and `bun.BaseModel` are skipped; the exported fields of other embedded structs are flattened in, matching how bun promotes their columns, and one bun leaves out of the row, because a field nearer the root or another embedded field holds its column, is left out too; a struct embedded under a prefix, `embed:address_`, is one field, recorded whole). Sensitive fields are recorded as changed but masked to `<redacted>`:
 
 - tag a field `audit:"redact"`, or
 - type it as any encrypted column type — `encrypt.EncryptedString`, `encrypt.EncryptedDeterministicString`, or the compartment-bound `encrypt.EncryptedStringFor[R]` / `EncryptedDeterministicStringFor[R]` forms — all recognised through the `encrypt.EncryptedColumn` marker interface (auto-redacted).
@@ -38,7 +38,7 @@ A **delete** does not load a before-image by default: it records the identifier,
 - an audited delete costs no extra `SELECT` round trip, and deleting a row that is already absent is a silent no-op — nothing is deleted and nothing is audited (unlike `Update`, which errors when the row it must read is gone).
 - deleted contents are **not** recoverable from the trail. A compliance trail that must retain them has to opt the entity in — see [Deletes](#deletes).
 
-Pass `""` as the id to let the `Tracker` derive it from the model's bun primary key after the write — the common case for an autoincrement key, unknown until the INSERT populates the model. A caller-supplied id still wins, and a composite key is joined with `:`. `Tracker.Insert` handed a pointer to a slice records one entry per row, each under its own primary key, and refuses a caller-supplied id beside it before writing, since one id cannot name several rows.
+Pass `""` as the id to let the `Tracker` derive it from the model's bun primary key after the write — the common case for an autoincrement key, unknown until the INSERT populates the model. A caller-supplied id still wins, and a composite key is joined with `:`. `Tracker.Insert` handed a pointer to a slice records one entry per row, each under its own primary key, and refuses a caller-supplied id beside it before writing, since one id cannot name several rows. On MySQL a slice whose autoincrement keys are not all set is inserted row by row, under a savepoint, because one statement does not answer the identifiers it generated.
 
 > bun exposes no unit-of-work changeset, and a global query hook cannot recover old values for an
 > arbitrary `UPDATE`, so automatic capture is driven through these helpers (writes go through the model
@@ -100,7 +100,7 @@ A recorder built by hand over an `AsyncStorage` sets `RecorderConfig.OwnsStorage
 
 A dead-letter records an audit entry that was attempted, not one that was committed. Its change-set masks every encrypted column whatever `RegistryConfig.EncryptedColumnsUnmasked` says: the door unmasks the trail, which is kept where the column's plaintext may be, never the journal. On a `Tracker` path the save error is returned into the transaction and rolls the data change back, so the dead-letter can describe a change that never committed; confirm the transaction's outcome before replaying one.
 
-`Storage.Save` promises no atomic batch. An unbound `AsyncStorage.Save` attempts every entry and can queue some while refusing the rest; the refusal names the refused entries under `refused`, so retry those alone, never the whole batch, which would store the queued ones twice. `FileStorage.Save` can fail after it appended the entries before the failing one, so a failed batch is not retried whole there either. An unbound async save confirms the entry was queued, not that it was stored; for a transactional outcome save under a database-bound runtime.
+`Storage.Save` promises no atomic batch. An unbound `AsyncStorage.Save` attempts every entry and can queue some while refusing the rest; the refusal names the refused entries under `refused`, so retry those alone, never the whole batch, which would store the queued ones twice. `FileStorage.Save` can fail after it appended the entries before the failing one, so a failed batch is not retried whole there either. A write that was cut, on a full disk or by a crash, leaves one line no parser reads; the next `Save` starts a line of its own, so whoever reads the file passes over a line that is empty or does not parse. An unbound async save confirms the entry was queued, not that it was stored; for a transactional outcome save under a database-bound runtime.
 
 ## Per-entity tables, ignored fields & transaction grouping
 

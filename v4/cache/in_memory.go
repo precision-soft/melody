@@ -31,7 +31,10 @@ type lruEntry struct {
 }
 
 func (instance *lruEntry) isPromotionDue(now time.Time) bool {
-    return recencyPromotionInterval <= time.Duration(now.UnixNano()-instance.lastPromotedAtNano.Load())
+    sincePromotion := time.Duration(now.UnixNano() - instance.lastPromotedAtNano.Load())
+
+    /* negative after the wall clock stepped back, which would keep the entry from any promotion until it catches up */
+    return recencyPromotionInterval <= sincePromotion || 0 > sincePromotion
 }
 
 func (instance *lruEntry) markPromoted(now time.Time) {

@@ -4,6 +4,7 @@ import (
     "encoding/json"
     "fmt"
     "math"
+    "reflect"
     "strconv"
     "strings"
 
@@ -125,7 +126,7 @@ func stringifyArgument(name string, parameters map[string]any) string {
         return absentParameterPlaceholder(name)
     }
 
-    return stringifyParameter(value)
+    return stringifyParameter(plainParameter(value))
 }
 
 /* absentParameterPlaceholder is the one spelling of an absent parameter, shared by the plain placeholder and the plural and select arguments. */
@@ -141,7 +142,7 @@ func evaluateSelect(name string, style []rune, parameters map[string]any, locale
 
     selectors := parseSelectors(style)
 
-    keyword := stringifyParameter(value)
+    keyword := stringifyParameter(plainParameter(value))
     block, found := selectors[keyword]
     if false == found {
         block, found = selectors["other"]
@@ -160,6 +161,8 @@ func evaluatePlural(name string, style []rune, parameters map[string]any, locale
         return absentParameterPlaceholder(name)
     }
 
+    value = plainParameter(value)
+
     selectors := parseSelectors(style)
 
     number, hasNumber := toFloat(value)
@@ -172,7 +175,7 @@ func evaluatePlural(name string, style []rune, parameters map[string]any, locale
         return ""
     }
 
-    pound := formatPoundValue(parameters[name], number)
+    pound := formatPoundValue(value, number)
 
     if block, found := selectors["="+pound]; true == found {
         return interpolate(block, parameters, locale, pound, true, depth+1)
@@ -425,6 +428,59 @@ func splitFirstComma(value []rune) ([]rune, []rune, bool) {
 
 func isSpace(value rune) bool {
     return ' ' == value || '\t' == value || '\n' == value || '\r' == value
+}
+
+/* maxParameterPointerHops bounds the walk over a named pointer type that dereferences to itself */
+const maxParameterPointerHops = 8
+
+/* plainParameter answers the value a pointer names, nil for a nil one, and a named number or text as its basic kind; a type that writes itself is left as it is. */
+func plainParameter(value any) any {
+    reflected := reflect.ValueOf(value)
+
+    for hops := 0; reflect.Ptr == reflected.Kind() || reflect.Interface == reflected.Kind(); hops++ {
+        if true == reflected.IsNil() {
+            return nil
+        }
+
+        _, namesJsonNumber := reflected.Interface().(*json.Number)
+        if (true == writesItself(reflected) && false == namesJsonNumber) || maxParameterPointerHops <= hops {
+            return reflected.Interface()
+        }
+
+        reflected = reflected.Elem()
+    }
+
+    if false == reflected.IsValid() {
+        return nil
+    }
+
+    if true == writesItself(reflected) {
+        return reflected.Interface()
+    }
+
+    switch reflected.Kind() {
+    case reflect.String:
+        return reflected.String()
+    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+        return reflected.Int()
+    case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+        return reflected.Uint()
+    case reflect.Float32:
+        return float32(reflected.Float())
+    case reflect.Float64:
+        return reflected.Float()
+    }
+
+    return reflected.Interface()
+}
+
+func writesItself(value reflect.Value) bool {
+    switch value.Interface().(type) {
+    case fmt.Formatter, fmt.Stringer, error:
+        return true
+    }
+
+    return false
 }
 
 func stringifyParameter(value any) string {

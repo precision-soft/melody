@@ -20,7 +20,7 @@ Claiming is atomic through `SELECT ... FOR UPDATE SKIP LOCKED`, so the backing d
 
 `Store.SchemaStatements()` answers the statements that create the store's table and its claim index for the store's dialect, each idempotent through `IF NOT EXISTS`: on MySQL one `CREATE TABLE` declaring the index `<table>_claim` on `(transport, status, id, available_at)` inside it, on PostgreSQL the `CREATE TABLE` and a `CREATE INDEX` (`ClaimIndexSuffix` names the suffix; a name past 63 characters is cut and ended by the table name's hash). `Store.EnsureSchema(runtimeInstance)` executes exactly those statements, for demos and tests, a nil runtime refused naming `outbox.Store.EnsureSchema`; on PostgreSQL, whose `IF NOT EXISTS` is not safe against a concurrent creation, it runs them in one transaction holding an advisory lock named after the table (`pg_advisory_xact_lock`), so replicas booting together on a database without the table all succeed; a table that exists keeps its columns and gains the index when it lacks it, on either dialect: through `CREATE INDEX IF NOT EXISTS` on
 PostgreSQL, and on MySQL, which has no such clause, through `CREATE INDEX` when `information_schema.STATISTICS` of the current schema does not name it, so a second run is a no-op; a call that loses a concurrent creation of the index reads it back, from `pg_indexes`
-or `information_schema.STATISTICS`, and accepts it. On PostgreSQL the index is built without `CONCURRENTLY`, so on an existing table it blocks writes, `Enqueue` included, while it builds; on a large table build it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, under the name `<table>_claim`, and `EnsureSchema` then finds it. An index of that name on other columns, the `(transport, status, available_at)` of an earlier build, is refused under `ErrClaimIndexStale`, naming the columns found, until it is dropped, as is an index PostgreSQL holds as invalid, which a `CREATE INDEX CONCURRENTLY` leaves when it fails and shows while it runs, so deploy once the build ended. A production schema runs the same statements from a `bunorm/migrate` migration, so the DDL has one source:
+or `information_schema.STATISTICS`, and accepts it. On PostgreSQL the index is built without `CONCURRENTLY`, so on an existing table it blocks writes, `Enqueue` included, while it builds; on a large table build it first with `CREATE INDEX CONCURRENTLY IF NOT EXISTS`, under the name `<table>_claim`, and `EnsureSchema` then finds it. An index of that name on other columns, the `(transport, status, available_at)` of an earlier build, is refused under `ErrClaimIndexStale`, naming the columns found, until it is dropped, as is an index PostgreSQL holds as invalid, which a `CREATE INDEX CONCURRENTLY` leaves when it fails and shows while it runs, so deploy once the build ended. Keep `id` the primary key of the table: on MySQL the claim names that index, and a table where `id` is only unique is refused. A production schema runs the same statements from a `bunorm/migrate` migration, so the DDL has one source:
 
 ```go
 func upOutbox(ctx context.Context, database *bun.DB) error {
@@ -89,7 +89,7 @@ store := outbox.NewStore(database, Codec{}, outbox.StoreConfig{})
 transactionErr := bunorm.RunInTransaction(runtimeInstance, database, bunorm.TransactionOptions{}, func(unitRuntime containercontract.Runtime) error {
     executor := bunorm.Executor(unitRuntime, database)
 
-    if insertErr := executor.NewInsert().Model(&order).Scan(unitRuntime.Context()); nil != insertErr {
+    if _, insertErr := executor.NewInsert().Model(&order).Exec(unitRuntime.Context()); nil != insertErr {
         return insertErr
     }
 
@@ -139,6 +139,31 @@ app.RegisterModule(
 `ModuleConfig.StoreBootFailure`, `BootFailureWarns` when left out (the boot goes on with a warning and the first resolution tries again); a boot mode with no `Store`, and a failure mode on a store not built at boot, fail the boot naming the field. In the warning mode a cli process builds the store at its first use; `BootFailureFailsBoot` builds it in every process, a command included, and fails its boot when the database does not answer.
 
 The relay sends through its transport and never closes it, and the registered `*Relay` has no `CloseWithContext` of its own — so the transport behind the relay is closed by nobody unless the composition root registers it with the container, through `messagebus.RegisterTransports` or as a service of its own, for the ordered teardown to close. The same rule the [`ModuleConfig`](./module.go) GoDoc gives for factories holds here: a transport (or database) opened privately and handed to the relay lives exactly as long as the process. The framework's `v4/.example` registers its outbox transport as `service.outbox.transport` for that reason.
+
+### Send rows to several queues
+
+A relay sends every row through the one transport it is given. The rows reach several queues in one of two ways:
+
+- **Every row to every queue:** with the amqp transport, give the relay's transport and each consumer's transport the same `Exchange` with `ExchangeKind: amqp091.ExchangeFanout`, and each its own `Queue`. The relay's transport declares and binds its own queue too, so give it the queue of one of the consumers, under the same queue settings, since the broker refuses a queue declared twice with different ones: a queue nobody reads only grows. The broker keeps nothing for a queue that is not declared yet, so start each new consumer once before the relay sends rows meant for it.
+- **Each message type to its own queue:** write a transport that picks another by the message's type. The relay calls `Send` alone.
+
+```go
+type routedTransport struct {
+    messagebuscontract.Transport
+
+    byType map[reflect.Type]messagebuscontract.Transport
+}
+
+func (instance *routedTransport) Send(runtimeInstance containercontract.Runtime, envelope messagebuscontract.Envelope) error {
+    if transport, routed := instance.byType[reflect.TypeOf(envelope.Message())]; true == routed {
+        return transport.Send(runtimeInstance, envelope)
+    }
+
+    return instance.Transport.Send(runtimeInstance, envelope)
+}
+```
+
+Return the error of the inner `Send` as it is: its outage mark decides whether the row is charged. The relay sees one transport, so a failed send ends the batch for every queue behind it, as [Delivery semantics](#delivery-semantics) says. Register each inner transport with the container, which closes them.
 
 ### Relay defaults
 

@@ -487,8 +487,16 @@ func withSchemaJudgeDefaults(responses []scriptedSqlResponse) []scriptedSqlRespo
         defaults = append(defaults, scriptedSqlResponse{fragment: "STATISTICS", columns: []string{"INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE"}, rows: [][]driver.Value{{"PRIMARY", columns[0], int64(0)}}})
     }
 
+    if false == answers("autocommit") {
+        defaults = append(defaults, scriptedSqlResponse{fragment: "@@SESSION.autocommit", columns: []string{"autocommit"}, rows: [][]driver.Value{{int64(1)}}})
+    }
+
+    if false == answers("character_set_client") {
+        defaults = append(defaults, scriptedSqlResponse{fragment: "SELECT @@SESSION.character_set_client", columns: []string{"client", "connection"}, rows: [][]driver.Value{{"utf8mb4", "utf8mb4"}}})
+    }
+
     if false == answers("sql_mode") {
-        defaults = append(defaults, scriptedSqlResponse{fragment: "@@SESSION.sql_mode", columns: []string{"@@SESSION.sql_mode"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES"}}})
+        defaults = append(defaults, scriptedSqlResponse{fragment: "@@SESSION.sql_mode", columns: []string{"@@SESSION.sql_mode", "@@SESSION.character_set_client", "@@SESSION.character_set_connection"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4", "utf8mb4"}}})
     }
 
     return append(defaults, responses...)

@@ -707,3 +707,20 @@ func TestRedisRateLimiter_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *
         return allowErr
     })
 }
+
+func TestRateLimiter_AnAttemptIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    requireRunAgainPastACancelledDial(t, map[string]string{"EVALSHA": "*3\r\n:1\r\n:60000\r\n$6\r\nwindow\r\n"}, func(client rueidis.Client) error {
+        decision, allowErr := NewRateLimiter(newTestConnection(client), "shared", 3, time.Minute, RateLimiterConfig{}).Allow(rateLimiterTestRuntime(), "key", httpcontract.AllowOptions{})
+        if nil == allowErr && (false == decision.Allowed || 2 != decision.Remaining) {
+            return fmt.Errorf("the attempt was answered %+v", decision)
+        }
+
+        return allowErr
+    })
+}
+
+func TestRateLimiter_AResetIsNotLostToTheCancelledDialOfAnother(t *testing.T) {
+    requireRunAgainPastACancelledDial(t, map[string]string{"DEL": ":1\r\n"}, func(client rueidis.Client) error {
+        return NewRateLimiter(newTestConnection(client), "shared", 3, time.Minute, RateLimiterConfig{}).Reset(rateLimiterTestRuntime(), "key")
+    })
+}

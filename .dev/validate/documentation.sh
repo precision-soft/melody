@@ -297,13 +297,12 @@ list_major_source_file() {
     local MAJOR_DIRECTORY_STRING="${1:?}"
 
     if [[ "." = "${MAJOR_DIRECTORY_STRING}" ]]; then
-        find . -type f -name "*.go" ! -name "*_test.go" \
-            ! -path "./.*/*" ! -path "./v[0-9]*/*" ! -path "./integrations/*"
+        list_repository_path '*.go' | grep -vE '_test\.go$|^\.|^v[0-9]|^integrations/' | sed 's|^|./|'
 
         return 0
     fi
 
-    find "${MAJOR_DIRECTORY_STRING}" -type f -name "*.go" ! -name "*_test.go" ! -path "*/.*/*"
+    list_repository_path "${MAJOR_DIRECTORY_STRING}/*.go" | grep -vE '_test\.go$|/\.'
 }
 
 build_major_declaration_index() {
@@ -995,12 +994,16 @@ if [[ 0 -lt ${BROKEN_COUNT_INTEGER} ]]; then
     fail "${BROKEN_COUNT_INTEGER} unreadable baseline line(s): no verdict is possible over a baseline that does not parse"
 fi
 
+FAILED_CHECK_COUNT_INTEGER=0
+
 if [[ 0 -lt ${UNRECORDED_COUNT_INTEGER} ]]; then
-    fail "${UNRECORDED_COUNT_INTEGER} documentation gap(s): a major ships a symbol another major documents, and does not document it"
+    error "${UNRECORDED_COUNT_INTEGER} documentation gap(s): a major ships a symbol another major documents, and does not document it"
+    FAILED_CHECK_COUNT_INTEGER=$((FAILED_CHECK_COUNT_INTEGER + 1))
 fi
 
 if [[ 0 -lt ${STALE_COUNT_INTEGER} ]]; then
-    fail "${STALE_COUNT_INTEGER} stale baseline line(s): the gap each one excuses has been closed, so the line has to go"
+    error "${STALE_COUNT_INTEGER} stale baseline line(s): the gap each one excuses has been closed, so the line has to go"
+    FAILED_CHECK_COUNT_INTEGER=$((FAILED_CHECK_COUNT_INTEGER + 1))
 fi
 
 COMMENT_BASELINE_PATH_STRING=".dev/validate/comment.baseline"
@@ -1054,6 +1057,12 @@ list_history_comment_count() {
             total += occurrences(lowered, "(^|[^a-z])the repairs?([^a-z]|$)")
             return total
         }
+        BEGIN {
+            stop_pattern_list["code"] = "[\"`\047/]"
+            stop_pattern_list["string"] = "[\"\\\\]"
+            stop_pattern_list["raw"] = "`"
+            stop_pattern_list["rune"] = "[\047\\\\]"
+        }
         FNR == 1 { state = "code"; block_text = "" }
         {
             line = $0
@@ -1062,12 +1071,20 @@ list_history_comment_count() {
             line_length = length(line)
             cursor = 1
             while (cursor <= line_length) {
+                if ("block" == state) {
+                    rest = substr(line, cursor)
+                    if (0 == (position = index(rest, "*/"))) { block_text = block_text rest; break }
+                    text = text " " block_text substr(rest, 1, position - 1)
+                    state = "code"
+                    block_text = ""
+                    cursor += position + 1
+                    continue
+                }
+                if (0 == match(substr(line, cursor), stop_pattern_list[state])) { break }
+                cursor += RSTART - 1
                 character = substr(line, cursor, 1)
                 pair = substr(line, cursor, 2)
-                if ("block" == state) {
-                    if ("*/" == pair) { state = "code"; text = text " " block_text; block_text = ""; cursor += 2; continue }
-                    block_text = block_text character
-                } else if ("string" == state) {
+                if ("string" == state) {
                     if ("\\" == character) { cursor += 2; continue }
                     if ("\"" == character) { state = "code" }
                 } else if ("raw" == state) {
@@ -1283,11 +1300,13 @@ check_comment_baseline() {
     info "read the comments of $# file(s) of ${scope_string}: ${history_total_integer} history clause(s) in ${#seen_integer_map[@]} file(s), all within ${baseline_path_string} unless reported above"
 
     if [[ 0 -lt ${over_count_integer} ]]; then
-        fail "${over_count_integer} file(s) carry more history in their comments than ${baseline_path_string} allows"
+        error "${over_count_integer} file(s) carry more history in their comments than ${baseline_path_string} allows"
+        FAILED_CHECK_COUNT_INTEGER=$((FAILED_CHECK_COUNT_INTEGER + 1))
     fi
 
     if [[ 0 -lt ${under_count_integer} ]]; then
-        fail "${under_count_integer} line(s) of ${baseline_path_string} allow more than the file carries: lower or delete them, so the count only goes down"
+        error "${under_count_integer} line(s) of ${baseline_path_string} allow more than the file carries: lower or delete them, so the count only goes down"
+        FAILED_CHECK_COUNT_INTEGER=$((FAILED_CHECK_COUNT_INTEGER + 1))
     fi
 }
 
@@ -1312,5 +1331,9 @@ while IFS= read -r COMMENT_FILE_STRING; do
 done < <(list_repository_path '*.go')
 
 check_comment_baseline "${COMMENT_FROZEN_BASELINE_PATH_STRING}" "the first and second majors" "${COMMENT_FROZEN_FILE_STRING_LIST[@]}"
+
+if [[ 0 -lt ${FAILED_CHECK_COUNT_INTEGER} ]]; then
+    fail "${FAILED_CHECK_COUNT_INTEGER} check(s) of this band failed, each named above"
+fi
 
 success "package documentation agrees with the code of every major outside the ${GAP_COUNT_INTEGER} recorded divergences, and no comment of any major carries more history than ${COMMENT_BASELINE_PATH_STRING} and ${COMMENT_FROZEN_BASELINE_PATH_STRING} allow"

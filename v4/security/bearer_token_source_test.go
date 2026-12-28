@@ -298,3 +298,27 @@ func TestBearerTokenSource_APresentedAndRefusedTokenIsTheRefusedCredential(t *te
         t.Fatalf("expected no credential to be the anonymous token, got %T", absent)
     }
 }
+
+type fixedClaimsValidator struct{ claims securitycontract.Claims }
+
+func (instance fixedClaimsValidator) Validate(containercontract.Runtime, string) (securitycontract.Claims, error) {
+    return instance.claims, nil
+}
+
+type userDroppingEnricher struct{}
+
+func (instance userDroppingEnricher) Enrich(containercontract.Runtime, securitycontract.Claims) (securitycontract.Claims, error) {
+    return securitycontract.Claims{Roles: []string{"ROLE_USER"}}, nil
+}
+
+func TestBearerTokenSource_ClaimsWithNoUserAuthenticateNobody(t *testing.T) {
+    for name, source := range map[string]*BearerTokenSource{
+        "validator": NewBearerTokenSource(fixedClaimsValidator{}, BearerTokenSourceConfig{}),
+        "enricher":  NewBearerTokenSource(fixedClaimsValidator{claims: securitycontract.Claims{UserIdentifier: "u"}}, BearerTokenSourceConfig{Enricher: userDroppingEnricher{}}),
+    } {
+        token, resolveErr := source.Resolve(testRuntime(), bearerRequest("x"))
+        if nil != resolveErr || true == token.IsAuthenticated() {
+            t.Fatalf("%s: expected nobody authenticated, got %v, %v", name, token, resolveErr)
+        }
+    }
+}

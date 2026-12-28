@@ -103,7 +103,7 @@ jobs:
                 image: rabbitmq:3.13
                 ports: [ '5672:5672' ]
                 options: >-
-                    --health-cmd="rabbitmq-diagnostics -q ping"
+                    --health-cmd="rabbitmq-diagnostics -q check_port_listener 5672"
                     --health-interval=5s --health-timeout=5s --health-retries=30
             redis:
                 image: redis:7-alpine
@@ -161,6 +161,9 @@ jobs:
                     cache: true
             -   name: generate the uncommitted files
                 run: .dev/generate.sh
+            -   name: grant the suites their own mysql databases, as .dev/docker/mysql/init.sql does
+                run: |
+                    docker exec '${{ job.services.mysql.id }}' mysql -uroot -proot -e 'GRANT ALL PRIVILEGES ON `melody\_example\_%`.* TO "melody"@"%"'
             -   name: live suites (every integration module, race detector on)
                 run: |
                     set -euo pipefail
@@ -168,7 +171,7 @@ jobs:
                         while IFS= read -r -d '' MODULE_GO_MOD_PATH; do
                             MODULE_DIRECTORY="$(dirname "${MODULE_GO_MOD_PATH}")"
                             echo "::group::live ${MODULE_DIRECTORY}"
-                            (cd "${MODULE_DIRECTORY}" && go test -race -count=1 ./...)
+                            (cd "${MODULE_DIRECTORY}" && bash "${GITHUB_WORKSPACE}/.dev/validate/live-suite.sh")
                             echo "::endgroup::"
                         done
                     for EXAMPLE_DIRECTORY in .example v3/.example v4/.example; do

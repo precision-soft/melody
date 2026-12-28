@@ -3098,8 +3098,8 @@ func TestReconcileWallClock_CatchUpMinutesTheZoneHasAreRealLocalTime(t *testing.
             continue
         }
 
-        if true == evaluation.runWildcard {
-            t.Fatalf("a skipped minute must not run wildcard entries, got %q", rendered)
+        if false == evaluation.runWildcard {
+            t.Fatalf("a minute skipped by a short stall must run wildcard entries, got %q", rendered)
         }
 
         skipped = append(skipped, rendered)
@@ -4409,5 +4409,28 @@ func TestRunnerCommand_ARunnerDrivingNoEntryWarnsNothingScheduled(t *testing.T) 
 
     if false == strings.Contains(buffer.String(), `"`+NothingScheduledWarningCode+`"`) {
         t.Fatalf("expected the %s warning in the document, got %s", NothingScheduledWarningCode, buffer.String())
+    }
+}
+
+func TestReconcileWallClock_RunsAnHourlyEntryDueInAStallOfAtMostFiveMinutes(t *testing.T) {
+    matcher, matcherErr := newScheduleMatcher(&Schedule{Minute: "5"}, RunnerDialectCrontab)
+    if nil != matcherErr {
+        t.Fatal(matcherErr)
+    }
+
+    beforeStall := time.Date(2026, time.July, 15, 10, 4, 0, 0, time.UTC)
+    for minutes, expected := range map[int]int{1: 1, 2: 1, 3: 1, 5: 1, 6: 0} {
+        evaluations, nextTarget, note := reconcileWallClock(beforeStall, beforeStall.Add(time.Duration(minutes)*time.Minute), runnerClockJumpResetThresholdRule.Default)
+
+        ran := 0
+        for _, evaluation := range evaluations {
+            if true == evaluation.runWildcard && true == matcher.Matches(evaluation.at) {
+                ran++
+            }
+        }
+
+        if expected != ran || minutes != len(evaluations) || "" != note || beforeStall.Add(time.Duration(minutes)*time.Minute) != nextTarget {
+            t.Fatalf("a stall of %d minutes: expected %d runs, got %d over %d evaluations, next %v, note %q", minutes, expected, ran, len(evaluations), nextTarget, note)
+        }
     }
 }

@@ -644,3 +644,36 @@ func TestRedisServerSentEventBackplane_APublishDeadlineEndingAsTheRedialConnects
         return backplane.Publish(runtimeInstance, "orders", melodyhttp.ServerSentEvent{Data: "x"})
     })
 }
+
+type subscriptionlessClient struct {
+    redisclient.Client
+}
+
+func (instance *subscriptionlessClient) Receive(ctx context.Context, _ redisclient.Completed, _ func(message redisclient.PubSubMessage)) error {
+    <-ctx.Done()
+
+    return ctx.Err()
+}
+
+func TestServerSentEventBackplane_APublishIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    requireRunAgainPastACancelledDial(t, map[string]string{"PUBLISH": ":1\r\n"}, func(client redisclient.Client) error {
+        backplane := NewServerSentEventBackplane(
+            newTestConnection(&subscriptionlessClient{Client: client}),
+            melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}),
+            ServerSentEventBackplaneConfig{},
+        )
+        defer backplane.CloseWithContext(context.Background())
+
+        return backplane.Publish(newTokenStoreRuntime(), "topic", melodyhttp.ServerSentEvent{Data: "event"})
+    })
+}
+
+type brokenBackplaneLogger struct{ loggingcontract.Logger }
+
+func (instance brokenBackplaneLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestServerSentEventBackplane_ALoggerThatPanicsDoesNotEndTheListener(t *testing.T) {
+    backplane := &ServerSentEventBackplane{logger: brokenBackplaneLogger{logging.NewNopLogger()}, hub: melodyhttp.NewServerSentEventHub(melodyhttp.ServerSentEventHubConfig{}), origin: "own"}
+
+    backplane.handle(rueidis.PubSubMessage{Message: "{"})
+}

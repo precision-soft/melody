@@ -38,6 +38,11 @@ func resolveHttpServerLimits(configuration configcontract.Configuration, applica
         return httpServerLimits{}, readHeaderTimeoutErr
     }
 
+    /* net/http bounds the headers by this one alone, so a default left out never outlasts the whole read */
+    if true == httpConfiguration.ReadHeaderTimeout().IsAbsent() && true == applicationConfig.HttpServer.ReadHeaderTimeout.IsAbsent() {
+        readHeaderTimeout.Value = min(readHeaderTimeout.Value, readTimeout.Value)
+    }
+
     writeTimeout, writeTimeoutErr := resolveApplicationLimit(httpConfiguration.WriteTimeout(), applicationConfig.HttpServer.WriteTimeout, config.HttpWriteTimeoutRule())
     if nil != writeTimeoutErr {
         return httpServerLimits{}, writeTimeoutErr

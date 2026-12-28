@@ -397,6 +397,8 @@ type FileStorage struct {
     journalNeedsCompaction bool
     journalSeam            func(point journalPoint)
     modes                  sessionFileModes
+    /* set by the first failed compaction past the threshold, so an unwritable directory is reported once and not by every save */
+    journalCompactionFailing bool
     /* held from construction to close, so a second storage on the path, in this process or another, is refused */
     lockFile *os.File
 

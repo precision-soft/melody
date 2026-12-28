@@ -466,6 +466,17 @@ func (instance *Configuration) resolveParameterReference(
         )
     }
 
+    if successor, isRenamed := renamedKernelParameterMap[parameterKey]; nil == referencedParameter && true == isRenamed {
+        return "", exception.NewError(
+            "a template reads %"+parameterKey+"%, which is now %"+successor+"%",
+            map[string]any{
+                "parameterKey":  parameterKey,
+                "parameterName": currentKey,
+            },
+            errUndefinedParameterReference,
+        )
+    }
+
     if nil == referencedParameter {
         /* the raw value is not embedded: it commonly holds inline credentials, and the error context reaches the logs. The sentinel cause lets the tolerant pass defer exactly this failure. */
         return "", exception.NewError(

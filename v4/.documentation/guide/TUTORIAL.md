@@ -23,60 +23,60 @@ Create `catalogue/repository.go`:
 package catalogue
 
 import (
-    "errors"
-    "slices"
-    "sync"
+	"errors"
+	"slices"
+	"sync"
 )
 
 var ErrProductExists = errors.New("a product with this id exists")
 
 type Product struct {
-    Id    string `json:"id"`
-    Name  string `json:"name"`
-    Price int64  `json:"price"`
+	Id    string `json:"id"`
+	Name  string `json:"name"`
+	Price int64  `json:"price"`
 }
 
 type Repository struct {
-    mutex    sync.RWMutex
-    products []Product
+	mutex    sync.RWMutex
+	products []Product
 }
 
 func NewRepository() *Repository {
-    return &Repository{
-        products: []Product{{Id: "tea", Name: "Green tea", Price: 1250}},
-    }
+	return &Repository{
+		products: []Product{{Id: "tea", Name: "Green tea", Price: 1250}},
+	}
 }
 
 func (instance *Repository) All() []Product {
-    instance.mutex.RLock()
-    defer instance.mutex.RUnlock()
+	instance.mutex.RLock()
+	defer instance.mutex.RUnlock()
 
-    return slices.Clone(instance.products)
+	return slices.Clone(instance.products)
 }
 
 func (instance *Repository) Find(id string) (Product, bool) {
-    for _, product := range instance.All() {
-        if id == product.Id {
-            return product, true
-        }
-    }
+	for _, product := range instance.All() {
+		if id == product.Id {
+			return product, true
+		}
+	}
 
-    return Product{}, false
+	return Product{}, false
 }
 
 func (instance *Repository) Add(product Product) error {
-    instance.mutex.Lock()
-    defer instance.mutex.Unlock()
+	instance.mutex.Lock()
+	defer instance.mutex.Unlock()
 
-    for _, existing := range instance.products {
-        if product.Id == existing.Id {
-            return ErrProductExists
-        }
-    }
+	for _, existing := range instance.products {
+		if product.Id == existing.Id {
+			return ErrProductExists
+		}
+	}
 
-    instance.products = append(instance.products, product)
+	instance.products = append(instance.products, product)
 
-    return nil
+	return nil
 }
 ```
 
@@ -92,66 +92,66 @@ Create `catalogue/handler.go`:
 package catalogue
 
 import (
-    "errors"
-    nethttp "net/http"
+	"errors"
+	nethttp "net/http"
 
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
-    melodyexception "github.com/precision-soft/melody/v4/exception"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+	melodyexception "github.com/precision-soft/melody/v4/exception"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 type createProductBody struct {
-    Id    string `json:"id" validate:"notBlank,max=40,regex=^[a-z0-9-]+$"`
-    Name  string `json:"name" validate:"notBlank,max=120"`
-    Price int64  `json:"price" validate:"greaterThan=0"`
+	Id    string `json:"id" validate:"notBlank,max=40,regex=^[a-z0-9-]+$"`
+	Name  string `json:"name" validate:"notBlank,max=120"`
+	Price int64  `json:"price" validate:"greaterThan=0"`
 }
 
 func listProducts(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
+	repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
 
-    return melodyhttp.JsonResponse(nethttp.StatusOK, repository.All())
+	return melodyhttp.JsonResponse(nethttp.StatusOK, repository.All())
 }
 
 func showProduct(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
+	repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
 
-    id, _ := request.Parameter("id")
-    product, found := repository.Find(id)
-    if false == found {
-        return nil, melodyexception.NotFound("no product has this id")
-    }
+	id, _ := request.Parameter("id")
+	product, found := repository.Find(id)
+	if false == found {
+		return nil, melodyexception.NotFound("no product has this id")
+	}
 
-    return melodyhttp.JsonResponse(nethttp.StatusOK, product)
+	return melodyhttp.JsonResponse(nethttp.StatusOK, product)
 }
 
 func createProduct(
-    runtimeInstance melodycontainercontract.Runtime,
-    request melodyhttpcontract.Request,
-    body createProductBody,
+	runtimeInstance melodycontainercontract.Runtime,
+	request melodyhttpcontract.Request,
+	body createProductBody,
 ) (melodyhttpcontract.Response, error) {
-    repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
+	repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
 
-    product := Product{Id: body.Id, Name: body.Name, Price: body.Price}
+	product := Product{Id: body.Id, Name: body.Name, Price: body.Price}
 
-    addErr := repository.Add(product)
-    if true == errors.Is(addErr, ErrProductExists) {
-        return nil, melodyexception.Conflict(addErr.Error())
-    }
-    if nil != addErr {
-        return nil, addErr
-    }
+	addErr := repository.Add(product)
+	if true == errors.Is(addErr, ErrProductExists) {
+		return nil, melodyexception.Conflict(addErr.Error())
+	}
+	if nil != addErr {
+		return nil, addErr
+	}
 
-    return melodyhttp.JsonResponse(nethttp.StatusCreated, product)
+	return melodyhttp.JsonResponse(nethttp.StatusCreated, product)
 }
 ```
 
@@ -165,41 +165,41 @@ Create `catalogue/command.go`:
 package catalogue
 
 import (
-    "fmt"
+	"fmt"
 
-    melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+	melodyclicontract "github.com/precision-soft/melody/v4/cli/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
 )
 
 type listCommand struct{}
 
 func (instance *listCommand) Name() string {
-    return "product:list"
+	return "product:list"
 }
 
 func (instance *listCommand) Description() string {
-    return "prints the products"
+	return "prints the products"
 }
 
 func (instance *listCommand) Flags() []melodyclicontract.Flag {
-    return []melodyclicontract.Flag{}
+	return []melodyclicontract.Flag{}
 }
 
 func (instance *listCommand) Run(
-    runtimeInstance melodycontainercontract.Runtime,
-    commandContext *melodyclicontract.CommandContext,
+	runtimeInstance melodycontainercontract.Runtime,
+	commandContext *melodyclicontract.CommandContext,
 ) error {
-    repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
+	repository := melodyruntime.MustFromRuntimeByType[*Repository](runtimeInstance)
 
-    for _, product := range repository.All() {
-        _, writeErr := fmt.Fprintf(commandContext.Writer, "%s\t%s\t%d\n", product.Id, product.Name, product.Price)
-        if nil != writeErr {
-            return writeErr
-        }
-    }
+	for _, product := range repository.All() {
+		_, writeErr := fmt.Fprintf(commandContext.Writer, "%s\t%s\t%d\n", product.Id, product.Name, product.Price)
+		if nil != writeErr {
+			return writeErr
+		}
+	}
 
-    return nil
+	return nil
 }
 ```
 
@@ -213,60 +213,60 @@ Create `catalogue/module.go`:
 package catalogue
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodycontainer "github.com/precision-soft/melody/v4/container"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+	melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+	melodycontainer "github.com/precision-soft/melody/v4/container"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
 type Module struct{}
 
 func NewModule() *Module {
-    return &Module{}
+	return &Module{}
 }
 
 func (instance *Module) Name() string {
-    return "catalogue"
+	return "catalogue"
 }
 
 func (instance *Module) Description() string {
-    return "the products of the shop"
+	return "the products of the shop"
 }
 
 func (instance *Module) RegisterServices(registrar melodyapplicationcontract.ServiceRegistrar) {
-    melodycontainer.MustRegisterType[*Repository](
-        registrar,
-        func(resolver melodycontainercontract.Resolver) (*Repository, error) {
-            return NewRepository(), nil
-        },
-        melodycontainer.RegisterOptions{},
-    )
+	melodycontainer.MustRegisterType[*Repository](
+		registrar,
+		func(resolver melodycontainercontract.Resolver) (*Repository, error) {
+			return NewRepository(), nil
+		},
+		melodycontainer.RegisterOptions{},
+	)
 }
 
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
-    router := kernelInstance.HttpRouter()
+	router := kernelInstance.HttpRouter()
 
-    router.Handle("/products", listProducts, melodyhttpcontract.RouteOptions{Name: "product.list", Methods: []string{nethttp.MethodGet}})
-    router.Handle("/products/:id", showProduct, melodyhttpcontract.RouteOptions{Name: "product.show", Methods: []string{nethttp.MethodGet}})
+	router.Handle("/products", listProducts, melodyhttpcontract.RouteOptions{Name: "product.list", Methods: []string{nethttp.MethodGet}})
+	router.Handle("/products/:id", showProduct, melodyhttpcontract.RouteOptions{Name: "product.show", Methods: []string{nethttp.MethodGet}})
 
-    melodyhttp.HandleJson(
-        router,
-        "/products",
-        createProduct,
-        melodyhttpcontract.RouteOptions{Name: "product.create", Methods: []string{nethttp.MethodPost}},
-        melodyhttp.JsonHandlerConfig{},
-    )
+	melodyhttp.HandleJson(
+		router,
+		"/products",
+		createProduct,
+		melodyhttpcontract.RouteOptions{Name: "product.create", Methods: []string{nethttp.MethodPost}},
+		melodyhttp.JsonHandlerConfig{},
+	)
 }
 
 func (instance *Module) RegisterCliCommands(
-    kernelInstance melodykernelcontract.Kernel,
-    registrar melodyapplicationcontract.CliCommandRegistrar,
+	kernelInstance melodykernelcontract.Kernel,
+	registrar melodyapplicationcontract.CliCommandRegistrar,
 ) {
-    registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{Command: &listCommand{}})
+	registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{Command: &listCommand{}})
 }
 ```
 
@@ -278,43 +278,43 @@ Now register the module. Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "example.com/shop/catalogue"
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"example.com/shop/catalogue"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    app := application.NewApplication(ctx, applicationConfig)
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterModule(catalogue.NewModule())
+	app.RegisterModule(catalogue.NewModule())
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -382,39 +382,39 @@ Create `catalogue_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "strings"
-    "testing"
+	nethttp "net/http"
+	"strings"
+	"testing"
 )
 
 func TestCatalogue(t *testing.T) {
-    handler := newTestHandler(t)
+	handler := newTestHandler(t)
 
-    steps := []struct {
-        name     string
-        method   string
-        path     string
-        body     string
-        status   int
-        contains string
-    }{
-        {"lists the products", nethttp.MethodGet, "/products", "", nethttp.StatusOK, "Green tea"},
-        {"creates a product", nethttp.MethodPost, "/products", `{"id":"coffee","name":"Coffee","price":2300}`, nethttp.StatusCreated, "coffee"},
-        {"shows the new product", nethttp.MethodGet, "/products/coffee", "", nethttp.StatusOK, "2300"},
-        {"refuses a second one with the id", nethttp.MethodPost, "/products", `{"id":"coffee","name":"Coffee","price":2300}`, nethttp.StatusConflict, "exists"},
-        {"refuses invalid values", nethttp.MethodPost, "/products", `{"id":"Bad id","name":"","price":0}`, nethttp.StatusBadRequest, "isBlank"},
-        {"answers 404 for an unknown id", nethttp.MethodGet, "/products/none", "", nethttp.StatusNotFound, "no product has this id"},
-    }
+	steps := []struct {
+		name     string
+		method   string
+		path     string
+		body     string
+		status   int
+		contains string
+	}{
+		{"lists the products", nethttp.MethodGet, "/products", "", nethttp.StatusOK, "Green tea"},
+		{"creates a product", nethttp.MethodPost, "/products", `{"id":"coffee","name":"Coffee","price":2300}`, nethttp.StatusCreated, "coffee"},
+		{"shows the new product", nethttp.MethodGet, "/products/coffee", "", nethttp.StatusOK, "2300"},
+		{"refuses a second one with the id", nethttp.MethodPost, "/products", `{"id":"coffee","name":"Coffee","price":2300}`, nethttp.StatusConflict, "exists"},
+		{"refuses invalid values", nethttp.MethodPost, "/products", `{"id":"Bad id","name":"","price":0}`, nethttp.StatusBadRequest, "isBlank"},
+		{"answers 404 for an unknown id", nethttp.MethodGet, "/products/none", "", nethttp.StatusNotFound, "no product has this id"},
+	}
 
-    for _, step := range steps {
-        t.Run(step.name, func(t *testing.T) {
-            answer := send(handler, step.method, step.path, step.body)
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			answer := send(handler, step.method, step.path, step.body)
 
-            if step.status != answer.Code || false == strings.Contains(answer.Body.String(), step.contains) {
-                t.Fatalf("expected status %d with %q, got %d: %s", step.status, step.contains, answer.Code, answer.Body.String())
-            }
-        })
-    }
+			if step.status != answer.Code || false == strings.Contains(answer.Body.String(), step.contains) {
+				t.Fatalf("expected status %d with %q, got %d: %s", step.status, step.contains, answer.Code, answer.Body.String())
+			}
+		})
+	}
 }
 ```
 

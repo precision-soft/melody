@@ -5067,7 +5067,7 @@ func TestManager_TouchSession_RecoversTheAdmissionWithSlidingOff(t *testing.T) {
 func TestManager_SaveSession_ARecoveredAdmissionOfAnEntryThatLapsedSinceTheLoadIsSettledAfterTheWrite(t *testing.T) {
     frozenClock := conformanceClock()
     storage := NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock})
-    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1)})
+    manager := NewManager(storage, ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, MaxSessionsPerAccount: bound.Of(1), TombstoneRetention: bound.Of(48 * time.Hour)})
 
     pendingId := "0123456789abcdef0123456789abcdef"
     seedPendingEntry(t, storage, pendingId, "account-1", nil)
@@ -5857,4 +5857,89 @@ func TestManager_TouchSession_ASlidingSessionTouchedSinceItsSaveIsNotEndedByALow
             t.Fatal("expected the entry gone 48h after its last touch")
         }
     })
+}
+
+func TestManager_ASessionHeldPastTheRetentionIsNotBroughtBackOnceItsEntryIsGone(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Ttl: bound.Of(24 * time.Hour), Clock: frozenClock, TombstoneRetention: bound.Of(time.Minute)})
+
+    save := func(sessionInstance sessioncontract.Session) error {
+        sessionInstance.Set("seen", frozenClock.Now().String())
+
+        return manager.SaveSession(sessionRuntime(), sessionInstance)
+    }
+
+    minted := mustSession(manager.NewSession(sessionRuntime()))
+    if saveErr := save(minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+    held := mustSession(manager.Session(sessionRuntime(), minted.Id()))
+
+    frozenClock.Advance(2 * time.Minute)
+    if saveErr := save(held); nil != saveErr {
+        t.Fatalf("expected a stored session saved however long it is held, got %v", saveErr)
+    }
+
+    if deleteErr := manager.DeleteSession(sessionRuntime(), minted.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+    frozenClock.Advance(2 * time.Minute)
+
+    for name, holder := range map[string]sessioncontract.Session{"loaded": held, "minted": minted} {
+        if saveErr := save(holder); false == errors.Is(saveErr, ErrSessionDeleted) {
+            t.Fatalf("%s: expected the save refused past the retention, got %v", name, saveErr)
+        }
+
+        if _, rotateErr := manager.RegenerateSession(sessionRuntime(), holder); false == errors.Is(rotateErr, ErrSessionDeleted) {
+            t.Fatalf("%s: expected the rotation refused past the retention, got %v", name, rotateErr)
+        }
+    }
+
+    if stored := mustSession(manager.Session(sessionRuntime(), minted.Id())); nil != stored {
+        t.Fatalf("expected the ended session to stay gone")
+    }
+}
+
+func TestManager_ARotationOfASessionHeldPastTheRetentionStillNamesTheRotationThatEndedIt(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Clock: frozenClock, TombstoneRetention: bound.Of(time.Minute)})
+
+    minted := mustSession(manager.NewSession(sessionRuntime()))
+    minted.Set("key", "value")
+    if saveErr := manager.SaveSession(sessionRuntime(), minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+    held := mustSession(manager.Session(sessionRuntime(), minted.Id()))
+    rotating := mustSession(manager.Session(sessionRuntime(), minted.Id()))
+
+    frozenClock.Advance(2 * time.Minute)
+    if _, rotateErr := manager.RegenerateSession(sessionRuntime(), rotating); nil != rotateErr {
+        t.Fatalf("unexpected rotation error: %v", rotateErr)
+    }
+
+    if _, rotateErr := manager.RegenerateSession(sessionRuntime(), held); false == errors.Is(rotateErr, ErrSessionRotated) || false == errors.Is(rotateErr, ErrSessionDeleted) {
+        t.Fatalf("expected the refusal to name the rotation, got %v", rotateErr)
+    }
+}
+
+func TestManager_AClockSteppedBackDoesNotBringASignedOutSessionBack(t *testing.T) {
+    frozenClock := conformanceClock()
+    manager := NewManager(NewInMemoryStorage(InMemoryStorageConfig{Clock: frozenClock}), ManagerConfig{Clock: frozenClock, TombstoneRetention: bound.Of(time.Minute)})
+
+    held := mustSession(manager.NewSession(sessionRuntime()))
+    held.Set("key", "value")
+    if saveErr := manager.SaveSession(sessionRuntime(), held); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+
+    frozenClock.TravelTo(frozenClock.Now().Add(-time.Hour))
+    if deleteErr := manager.DeleteSession(sessionRuntime(), held.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+    frozenClock.Advance(2 * time.Minute)
+
+    held.Set("key", "later")
+    if saveErr := manager.SaveSession(sessionRuntime(), held); false == errors.Is(saveErr, ErrSessionDeleted) {
+        t.Fatalf("expected the save refused, got %v", saveErr)
+    }
 }

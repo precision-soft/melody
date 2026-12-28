@@ -2537,3 +2537,25 @@ func TestResolveErrorContextJson_AnUnquotedPasswordValueKeepsTheJsonParsing(t *t
         t.Fatalf("expected the password value redacted and the rest kept, got %q", result)
     }
 }
+
+func TestResolveErrorContextJson_AnErrorInTheContextIsShownAsItsMessage(t *testing.T) {
+    result := resolveErrorContextJson(exception.NewError("boom", exceptioncontract.Context{"inner": errors.New("the reason"), "list": []error{errors.New("the second")}, "absent": (*exception.Error)(nil)}, nil), fullVerbosityTableOptions())
+
+    if false == strings.Contains(result, "the reason") || false == strings.Contains(result, "the second") || true == strings.Contains(result, "marshal failed") {
+        t.Fatalf("expected the inner error's message, got %q", result)
+    }
+}
+
+func TestUnrepresentableErrorContextForFormat_AStructHoldingAMapThatContainsItselfIsRendered(t *testing.T) {
+    type holder struct{ Meta map[string]any }
+
+    cyclic := map[string]any{}
+    cyclic["self"] = cyclic
+
+    for _, format := range []output.Format{output.FormatJson, output.FormatTable} {
+        rendered := unrepresentableErrorContextForFormat(holder{Meta: cyclic}, output.Options{Format: format})
+        if false == strings.Contains(rendered, "cycle") {
+            t.Fatalf("%v: expected the cycle marker, got %s", format, rendered)
+        }
+    }
+}

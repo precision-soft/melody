@@ -66,7 +66,7 @@ func (instance *Application) panicOnBootCollisions() {
 
     exception.Panic(
         exception.NewError(
-            "duplicate registrations detected at boot",
+            "duplicate registrations detected at boot: "+describeCollisions(collisions),
             exceptioncontract.Context{
                 "collisionCount": len(collisions),
                 "collisions":     collisions,
@@ -74,6 +74,16 @@ func (instance *Application) panicOnBootCollisions() {
             nil,
         ),
     )
+}
+
+/* describeCollisions names the first ones in the message, since a terminal prints no context */
+func describeCollisions(collisions []string) string {
+    const named = 3
+    if named >= len(collisions) {
+        return strings.Join(collisions, "; ")
+    }
+
+    return fmt.Sprintf("%s; and %d more", strings.Join(collisions[:named], "; "), len(collisions)-named)
 }
 
 func (instance bootCollision) describe() string {

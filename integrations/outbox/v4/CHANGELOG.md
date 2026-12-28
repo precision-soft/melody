@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `relay.go`: a transport that sent the message, or a codec that decoded it, and answered a typed nil error, or a transport that failed with an error whose text panics, no longer ends the relay: the first is a success, the second is charged to its row.
+- `relay.go`: a failure whose text the `last_error` column cannot hold, on a MySQL table in `latin1` or `utf8mb3`, no longer fails the row's resolution: the write is made once more in ASCII. The row was sent again with no backoff until the delivery cap, and an outage of the broker dead-lettered healthy messages.
+- `store_schema.go`: on MySQL `EnsureSchema` creates the columns `last_error` and `headers` in `utf8mb4`, whatever the database's default; a table that exists is left as it is.
 - `relay.go`: an error of the transport or the repository whose `Unwrap` chain reaches itself no longer holds the relay past its cancellation, as the relay command already answers it.
 - `store.go`, `store_schema.go`: a failure of `Enqueue`, of a claim or of `EnsureSchema` against a table of the third major, which lacks `sent_at`, `headers` and `transport`, is answered as that defect, naming the table, the missing columns and the upgrade guide's section that alters the table in one pass, the database's error kept as its cause, where only the database's unknown-column error deep in the cause chain said it; an enqueue, which runs inside the caller's transaction and may hold the pool's last connection, reads the column from the database's own error, a claim and `EnsureSchema`, which hold none once they fail, read the table's columns, and a failure that names no column of the fourth major is answered as it was.
 - `store.go`: a claim, a release, a requeue and a prune name at most 10,000 ids in one statement; past about 35,000, under the documented 100,000, mysql dropped the primary key range and the statement scanned and locked the whole table, every `Enqueue` waiting behind it.
@@ -15,6 +18,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `store.go`: on mysql a relay claims only the rows of its own transport name, where the column's collation gave `orders` the rows of `Orders`.
 - `store.go`: **Behavioural change**: `EnsureSchema` refuses a claim index PostgreSQL holds as invalid, under `ErrClaimIndexStale`, where a `CREATE INDEX CONCURRENTLY` that failed left every claim without its index and the boot accepted it.
 - `README.md`: the requirements say that MariaDB is not supported.
+
+### Documentation
+
+- `README.md`: the example of an enqueue inside a transaction inserts the order with `Exec`; `Scan` answers `sql.ErrNoRows` on MySQL, and every order was rolled back.
+- the upgrade guide says, in the section that alters the table, how the times a third major outside UTC wrote on MySQL are moved, and that its relays stop first: only this changelog named the correction.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

@@ -591,7 +591,7 @@ func TestHttpConfiguration_RefusesAPublicUrlThatIsNoCleanBase(t *testing.T) {
         }
 
         context := exception.FromError(refusal).Context()
-        for nil == context["key"] && nil != refusal.Unwrap() {
+        for nil == context["environmentKey"] && nil != refusal.Unwrap() {
             refusal, isRefusal = refusal.Unwrap().(*exception.Error)
             if false == isRefusal {
                 break
@@ -599,7 +599,7 @@ func TestHttpConfiguration_RefusesAPublicUrlThatIsNoCleanBase(t *testing.T) {
             context = refusal.Context()
         }
 
-        if HttpPublicUrlKey != context["key"] || internal.RedactUrlUserInfoForDiagnostics(value) != context["value"] {
+        if HttpPublicUrlKey != context["environmentKey"] || internal.RedactUrlUserInfoForDiagnostics(value) != context["value"] {
             t.Fatalf("expected %q refused naming %s, got %v", value, HttpPublicUrlKey, err)
         }
     }

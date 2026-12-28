@@ -668,6 +668,27 @@ func TestAccessControlListener_WhenDecisionDenied_EmitsAuthorizationDeniedAndRef
 func runDeniedByTheJsonAccessDeniedHandler(t *testing.T, deniedListenerErr error) (*httpPkg.KernelRequestEvent, error, int, bool) {
     t.Helper()
 
+    return runDeniedBy(t, NewJsonAccessDeniedHandler(), deniedListenerErr)
+}
+
+type typedNilErrorDeniedHandler struct{}
+
+func (instance *typedNilErrorDeniedHandler) Handle(runtimeInstance containercontract.Runtime, request httpcontract.Request, decisionErr error) (httpcontract.Response, error) {
+    var failure *exception.Error
+
+    return httpPkg.TextResponse(nethttp.StatusForbidden, "denied by the handler"), failure
+}
+
+func TestAccessControlListener_ATypedNilErrorOfTheDeniedHandlerIsNoError(t *testing.T) {
+    requestEvent, err, deniedCount, _ := runDeniedBy(t, &typedNilErrorDeniedHandler{}, nil)
+    if nil != err || 1 != deniedCount || nil == requestEvent.Response() || nethttp.StatusForbidden != requestEvent.Response().StatusCode() {
+        t.Fatalf("expected the handler's 403 served, got %v and %v", requestEvent.Response(), err)
+    }
+}
+
+func runDeniedBy(t *testing.T, deniedHandler securitycontract.AccessDeniedHandler, deniedListenerErr error) (*httpPkg.KernelRequestEvent, error, int, bool) {
+    t.Helper()
+
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()
 
@@ -678,7 +699,7 @@ func runDeniedByTheJsonAccessDeniedHandler(t *testing.T, deniedListenerErr error
         MatcherDescription:          "m",
         AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
         AccessDecisionManager:       NewAccessDecisionManager(securitycontract.DecisionStrategyAffirmative, []securitycontract.Voter{NewRoleVoter(RoleVoterConfig{})}, AccessDecisionManagerConfig{}),
-        AccessDeniedHandler:         NewJsonAccessDeniedHandler(),
+        AccessDeniedHandler:         deniedHandler,
         LoginPath:                   "/admin/login",
         LoginHandler:                &doorLoginHandler{},
         LogoutPath:                  "/admin/logout",

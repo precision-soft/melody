@@ -2358,3 +2358,11 @@ func TestLimiters_ARefundNamingACallBeforeAResetLeavesTheLaterCallSpent(t *testi
         }
     }
 }
+
+func TestWithDecisionRetryAfterError_KeepsTheChallenge(t *testing.T) {
+    limitErr := exception.NewHttpError(nethttp.StatusUnauthorized, exception.HttpErrorConfig{Message: "sign in", Challenge: "Bearer"})
+    rebuilt := exception.AsHttpException(withDecisionRetryAfterError(limitErr, httpcontract.RateLimitDecision{RetryAfter: time.Second}))
+    if "Bearer" != rebuilt.Challenge() || time.Second != rebuilt.RetryAfter() {
+        t.Fatalf("expected the challenge beside the delay, got %q and %s", rebuilt.Challenge(), rebuilt.RetryAfter())
+    }
+}

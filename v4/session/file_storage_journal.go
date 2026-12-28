@@ -376,19 +376,30 @@ func (instance *FileStorage) resetJournalLocked(snapshotDigest string) error {
 /* the record is already durable, so a failed compaction is logged rather than failing the write */
 func (instance *FileStorage) compactPastThresholdLocked() {
     if instance.journalSize <= int64(instance.journalMaxBytes.Value) {
+        instance.journalCompactionFailing = false
+
         return
     }
 
-    if compactErr := instance.compactLocked(); nil != compactErr && nil != instance.logger {
-        instance.logger.Warning(
-            "session storage journal compaction failed",
-            loggingcontract.Context{
-                "path":         instance.path,
-                "journalBytes": instance.journalSize,
-                "error":        compactErr.Error(),
-            },
-        )
+    compactErr := instance.compactLocked()
+    if nil == compactErr {
+        instance.journalCompactionFailing = false
+
+        return
     }
+
+    if true == instance.journalCompactionFailing || nil == instance.logger {
+        return
+    }
+
+    instance.journalCompactionFailing = true
+    instance.logger.Warning(
+        "session storage journal compaction failed",
+        exception.LogContext(compactErr, exception.LogContextOptions{Extra: exceptioncontract.Context{
+            "path":         instance.path,
+            "journalBytes": instance.journalSize,
+        }}),
+    )
 }
 
 /* lapsed sessions leave memory without a record: the replay drops them by their expiry */

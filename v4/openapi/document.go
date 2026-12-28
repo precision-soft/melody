@@ -128,4 +128,7 @@ type Schema struct {
     Pattern              string             `json:"pattern,omitempty"`
     Enum                 *[]any             `json:"enum,omitempty"`
     Not                  *Schema            `json:"not,omitempty"`
+
+    /* holdsStructs marks a fixed array of structs, whose zero value the validator walks into */
+    holdsStructs bool
 }

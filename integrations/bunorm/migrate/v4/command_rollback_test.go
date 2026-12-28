@@ -469,3 +469,124 @@ func TestRollbackCommand_AFailedDownWritesNoMarker(t *testing.T) {
         t.Fatalf("expected no marker for a Down that failed, got %v", recorder.recordedQueries())
     }
 }
+
+/* the DELETE of the last migration's row lands and only its answer is lost */
+func TestRollbackCommand_AnUnmarkThatLandedDoesNotBlameTheMigrationBelowIt(t *testing.T) {
+    const first = "20240101000000"
+    const second = "20240202000000"
+
+    database, recorder := newFakeBunDatabase()
+    unmarkLanded := false
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == unmarkLanded {
+            return appliedMigrationRowsHook(first)(query)
+        }
+
+        return appliedMigrationRowsHook(first, second)(query)
+    }
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "DELETE") && true == mentionsMigrationsTable(query) {
+            unmarkLanded = true
+
+            return errors.New("invalid connection")
+        }
+
+        return nil
+    }
+
+    downCalls := map[string]int{}
+    migrations := migrate.NewMigrations()
+    for _, name := range []string{first, second} {
+        migrations.Add(migrate.Migration{
+            Name: name,
+            Up: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
+                return nil
+            },
+            Down: func(ctx context.Context, migrator *migrate.Migrator, migration *migrate.Migration) error {
+                downCalls[migration.Name]++
+
+                return nil
+            },
+        })
+    }
+
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(migrations, resolvedDefaultOptions), "--no-color")
+    if nil == runErr {
+        t.Fatal("expected the lost answer to fail the rollback")
+    }
+
+    if 1 != downCalls[second] || 0 != downCalls[first] {
+        t.Fatalf("expected the second migration's Down alone, got %v", downCalls)
+    }
+
+    if true == strings.Contains(rendered, first+" was rolled back but its row stayed") {
+        t.Fatalf("the command names %s, whose Down never ran, as rolled back:\n%s", first, rendered)
+    }
+}
+
+func unregisteredLaterGroupHook(query string) ([]string, [][]driver.Value, error) {
+    if true == strings.HasPrefix(query, "SELECT") && true == mentionsMigrationsTable(query) {
+        return []string{"id", "name", "group_id", "migrated_at"}, [][]driver.Value{
+            {int64(1), "20240101000000", int64(1), time.Now().UTC()},
+            {int64(2), "20250101000000", int64(2), time.Now().UTC()},
+        }, nil
+    }
+
+    return []string{}, nil, nil
+}
+
+func TestRollbackCommand_RefusesALastGroupTheBinaryDoesNotRegister(t *testing.T) {
+    for _, scenario := range []struct {
+        name      string
+        arguments []string
+        downCalls int
+    }{
+        {"without the force flag", []string{"--no-color"}, 0},
+        {"under the force flag", []string{"--no-color", "--force"}, 1},
+    } {
+        t.Run(scenario.name, func(t *testing.T) {
+            database, recorder := newFakeBunDatabase()
+            recorder.queryHook = unregisteredLaterGroupHook
+            downCalls := 0
+            migrations := newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls)
+
+            rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(migrations, resolvedDefaultOptions), scenario.arguments...)
+            if scenario.downCalls != downCalls || (0 == scenario.downCalls) != (nil != runErr) {
+                t.Fatalf("expected %d Down, got %d, %v, %s", scenario.downCalls, downCalls, runErr, rendered)
+            }
+
+            if 1 == scenario.downCalls && false == strings.Contains(rendered, "20250101000000") {
+                t.Fatalf("expected the migration left applied named, got %s", rendered)
+            }
+        })
+    }
+}
+
+func TestStatusCommand_NamesAnAppliedMigrationTheBinaryDoesNotRegister(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = unregisteredLaterGroupHook
+    downCalls := 0
+
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewStatusCommand(newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls), resolvedDefaultOptions), "--no-color")
+    if nil != runErr || false == strings.Contains(rendered, "20250101000000") {
+        t.Fatalf("expected the migration named, got %v, %s", runErr, rendered)
+    }
+}
+
+func TestRollbackCommand_OneRefusalNamesTheLaterGroupAndTheStandingMarker(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    markerHook := standingMarkerHook("ranNotRecorded:bun_migrations:20250101000001")
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == strings.HasPrefix(query, "SELECT") && true == strings.Contains(query, "LIKE") {
+            return markerHook(query)
+        }
+
+        return unregisteredLaterGroupHook(query)
+    }
+
+    downCalls := 0
+    _, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls), resolvedDefaultOptions), "--no-color")
+    if nil == runErr || 0 != downCalls || false == strings.Contains(runErr.Error(), "does not register") || false == strings.Contains(runErr.Error(), "20250101000001") {
+        t.Fatalf("expected one refusal naming both, got %v", runErr)
+    }
+}

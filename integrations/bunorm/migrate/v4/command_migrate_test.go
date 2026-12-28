@@ -7,6 +7,7 @@ import (
     "encoding/json"
     "errors"
     "fmt"
+    "slices"
     "strings"
     "testing"
     "time"
@@ -1081,5 +1082,54 @@ func TestLockRefusal_AMissingLocksTableNamesTheInitCommand(t *testing.T) {
     refusal := lockRefusal(context.Background(), database, errors.New("migrate: migrations table is already locked"), "primary", migrationTables{migrations: "bun_migrations", locks: DefaultLocksTable}, "db")
     if "db:init" != lockRefusalContextOf(t, refusal)["initCommand"] || false == strings.Contains(refusal.Error(), "db:init") {
         t.Fatalf("expected the refusal to name db:init, got %v", refusal)
+    }
+}
+
+/* the INSERT of the migration's row lands and only its answer is lost */
+func TestMigrateCommand_AMarkThatLandedIsNotReportedAsNotRecorded(t *testing.T) {
+    const name = "20240101000000"
+
+    database, recorder := newFakeBunDatabase()
+    markLanded := false
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if false == strings.HasPrefix(query, "SELECT") || false == mentionsMigrationsTable(query) {
+            return []string{}, nil, nil
+        }
+
+        rows := [][]driver.Value{}
+        if true == markLanded {
+            rows = append(rows, []driver.Value{int64(1), name, int64(1), time.Now().UTC()})
+        }
+
+        return []string{"id", "name", "group_id", "migrated_at"}, rows, nil
+    }
+    recorder.execHook = func(query string) error {
+        if true == strings.HasPrefix(query, "INSERT") && true == mentionsMigrationsTable(query) {
+            markLanded = true
+
+            return errors.New("invalid connection")
+        }
+
+        return nil
+    }
+    /* bun may send the mark as a query when the dialect returns the id */
+    readHook := recorder.queryHook
+    recorder.queryHook = func(query string) ([]string, [][]driver.Value, error) {
+        if true == strings.HasPrefix(query, "INSERT") && true == mentionsMigrationsTable(query) {
+            markLanded = true
+
+            return nil, nil, errors.New("invalid connection")
+        }
+
+        return readHook(query)
+    }
+
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewMigrateCommand(newSingleMigrationSet(name, "create_users", nil, nil), resolvedDefaultOptions), "--no-color")
+    if nil == runErr || false == markLanded {
+        t.Fatalf("expected the lost answer to fail the run, got %v, landed %v", runErr, markLanded)
+    }
+
+    if true == strings.Contains(rendered, "insert it in") || false == strings.Contains(rendered, "APPLIED MIGRATIONS") || true == slices.ContainsFunc(recorder.recordedQueries(), func(query string) bool { return true == strings.HasPrefix(query, "INSERT") && true == strings.Contains(query, ranNotRecordedMarkerNamePrefix) }) {
+        t.Fatalf("the command asks for a second row of a migration that is recorded:\n%s", rendered)
     }
 }

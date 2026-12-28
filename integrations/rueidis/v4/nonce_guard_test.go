@@ -2,6 +2,7 @@ package rueidis
 
 import (
     "context"
+    "errors"
     "fmt"
     "strings"
     "testing"
@@ -219,4 +220,15 @@ func TestRedisNonceGuard_ATightDeadlineIsNotHeldBehindAnotherCallersDial(t *test
     guard, client, guardGate := newOneWireNonceGuard(t)
 
     requireDeadlineExceeded(t, requireNotHeldBehindAnotherCallersDial(t, client, guardGate, rememberWith(guard)))
+}
+
+func TestNonceGuard_ARememberIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    requireRunAgainPastACancelledDial(t, map[string]string{"EVALSHA": ":0\r\n"}, func(client redisclient.Client) error {
+        seen, rememberErr := NewNonceGuard(newTestConnection(client), NonceGuardConfig{}).Remember(newTokenStoreRuntime(), "nonce", bound.Of(time.Minute))
+        if nil == rememberErr && true == seen {
+            return errors.New("a fresh nonce was reported seen")
+        }
+
+        return rememberErr
+    })
 }

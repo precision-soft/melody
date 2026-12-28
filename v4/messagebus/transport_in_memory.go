@@ -3,6 +3,7 @@ package messagebus
 import (
     "context"
     "errors"
+    "fmt"
     "sync"
     "sync/atomic"
     "time"
@@ -18,6 +19,8 @@ import (
 )
 
 /* InMemoryTransportConfig configures the in-process transport; the zero value is the framework's. */
+const closeJournalGrace = 100 * time.Millisecond
+
 type InMemoryTransportConfig struct {
     /* BufferSize is the queue's capacity; 64 when left out, 0 an unbuffered queue where a send waits for a receiver, unlimited refused. */
     BufferSize bound.Count
@@ -25,7 +28,7 @@ type InMemoryTransportConfig struct {
     /* SendTimeout bounds how long a send waits for room in a full queue, unlimited when left out. */
     SendTimeout bound.Duration
 
-    /* Logger journals a requeue dropped at close when the runtime carries no logger; nil is the emergency logger, a typed nil is refused. */
+    /* Logger journals the messages still queued at close, and a requeue dropped at close when the runtime carries no logger; nil is the emergency logger, a typed nil is refused. */
     Logger loggingcontract.Logger
 
     /* Headers bounds the envelope headers one send carries, as a broker transport bounds them. */
@@ -234,6 +237,13 @@ func (instance *InMemoryTransport) startHandBack(envelopeInstance messagebuscont
     }()
 }
 
+/* containLoggerPanic keeps a logger that panics from ending the process: a goroutine of the bus has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the message bus panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}
+
 func (instance *InMemoryTransport) addRequeue() {
     instance.pendingRequeues.Add(1)
     instance.requeues.Add(1)
@@ -246,6 +256,8 @@ func (instance *InMemoryTransport) doneRequeue() {
 
 /* handBack returns a delivery no consumer received to the queue, waiting for room or for the transport's close, which journals the drop */
 func (instance *InMemoryTransport) handBack(envelopeInstance messagebuscontract.Envelope, logger loggingcontract.Logger) {
+    defer containLoggerPanic()
+
     if requeueErr := instance.requeueWhenReceived(envelopeInstance); nil != requeueErr {
         if true == exception.IsNil(logger) {
             logger = logging.EmergencyLogger()
@@ -267,7 +279,7 @@ func (instance *inMemorySubscription) Err() error {
     return nil
 }
 
-/* CloseWithContext ends the transport at once, then waits under closeContext for the dropped delayed requeues to journal their drop, answering the context's cause when it ends first. */
+/* CloseWithContext ends the transport at once, then waits under closeContext for the messages still queued and the dropped delayed requeues to be journaled, answering the context's cause when it ends first. */
 func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context) error {
     instance.closeOnce.Do(func() {
         /* done is closed first, outside the write lock, so a send parked on the queue leaves through its done case and releases its read lock; the write lock then waits for every in-flight send before the queue is closed */
@@ -275,14 +287,26 @@ func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context
 
         instance.sendMutex.Lock()
         close(instance.queue)
+        queuedMessages := len(instance.queue)
         instance.sendMutex.Unlock()
+
+        if 0 < queuedMessages {
+            instance.addRequeue()
+
+            go func() {
+                defer instance.doneRequeue()
+                defer containLoggerPanic()
+
+                instance.reportQueuedAtClose(queuedMessages)
+            }()
+        }
     })
 
     if nil == closeContext {
         closeContext = context.Background()
     }
 
-    /* no requeue is counted once done is closed, so a zero here is final */
+    /* closeOnce counts its own record before it returns and no requeue is counted once done is closed, so a zero here is final */
     if 0 == instance.pendingRequeues.Load() {
         return nil
     }
@@ -297,12 +321,30 @@ func (instance *InMemoryTransport) CloseWithContext(closeContext context.Context
     case <-requeuesDone:
         return nil
     case <-closeContext.Done():
-        if 0 == instance.pendingRequeues.Load() {
+        /* a teardown that spent its budget still closes every service: a record takes a moment, a logger that blocks does not hold the close */
+        grace := time.NewTimer(closeJournalGrace)
+        defer grace.Stop()
+
+        select {
+        case <-requeuesDone:
             return nil
+        case <-grace.C:
         }
 
-        return exception.NewError("in-memory transport closed before its delayed requeues journaled their drop", nil, context.Cause(closeContext))
+        return exception.NewError("in-memory transport closed before the messages it dropped were journaled", nil, context.Cause(closeContext))
     }
+}
+
+func (instance *InMemoryTransport) reportQueuedAtClose(queuedMessages int) {
+    logger := instance.logger
+    if true == exception.IsNil(logger) {
+        logger = logging.EmergencyLogger()
+    }
+
+    logger.Warning(
+        "in-memory transport closed with messages still queued, lost unless a running subscription takes them",
+        loggingcontract.Context{"queuedMessages": queuedMessages},
+    )
 }
 
 func (instance *InMemoryTransport) Ack(
@@ -400,6 +442,7 @@ func (instance *InMemoryTransport) startRequeueAfter(
 
     go func() {
         defer instance.doneRequeue()
+        defer containLoggerPanic()
 
         instance.requeueAfter(envelopeInstance, delay, logger)
     }()

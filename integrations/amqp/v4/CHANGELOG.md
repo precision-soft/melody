@@ -8,10 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- `connection.go`, `plaintext_dsn.go`: **Security**: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial and the host of the `amqp.plaintextDsn` warning included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged in full.
+- `server_sent_event_backplane.go`: a logger that panics in the listener no longer ends the process.
+- `connection.go`: a dial refused by a tls verifier's error whose `Unwrap` chain reaches itself returns, where it never did.
+- `connection.go`, `plaintext_dsn.go`: **Security**: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial and the host of the `amqp.plaintextDsn` warning included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged with its password alone left out. A dsn of another scheme still names the scheme it needs.
 - `transport.go`: a publish is no longer answered as unroutable for the return of an earlier one whose confirmation timed out, which made the outbox send a delivered message again and dead-lettered an original whose requeue had landed; the return is known by its exchange, its routing key and its message id, so two messages without an id to one target still read alike.
 - `transport.go`: **Behavioural change**: `NewTransport` refuses a `QueueSuffixConfig.DeadLetterQueue` that names a delay bucket's queue, `.delay.5000ms` beside the default buckets, where every channel failed on the second declare.
 - `README.md`: a `.dlq` is deleted for a new cap only with the queue's consumers stopped, since a message dead-lettered while the queue is missing is lost.
+
+### Documentation
+
+- `README.md`: a message that ends the worker process is not counted against the retries, and how it is taken out; and how `Prefetch` is sized against the broker's acknowledgement timeout.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
@@ -67,7 +73,7 @@ The first release candidate of this integration's fourth major, built against `g
 - **Breaking** — `service_resolver.go`: `ConnectionMustFromResolver` and `TransportMustFromResolver` take a `context.Context` first, the fourth major's resolver form, which bounds the wait on a connection or a transport another goroutine is building.
 - **Breaking** — `connection.go`, `reconnect_config.go`: `NewProvider` takes one `ProviderConfig` of `Heartbeat`, `Reconnect`, `CloseTimeout`, `DialTimeout`, `TlsConfig` and `ConnectionName`, resolved once, a value outside its rule panicking naming the field; `TransportConfig.Reconnect` and `ServerSentEventBackplaneConfig.Reconnect` take `ReconnectConfig` by value where they took a pointer. A field a transport or a backplane leaves out is the provider's for one the provider built and the default otherwise, the backoff judged on the merged result.
 - **Breaking** — `reconnect_config.go`: an initial backoff above the cap is refused naming both fields, a cap a component lowers under an inherited initial included, where the first wait silently exceeded the cap; a `Backoff.Factor` below 1 or NaN is refused naming the field where it silently kept the layer under it.
-- **Breaking** — `connection.go`: the heartbeat is always installed, 10s when left out, the figure the client applied, at least 1s, unlimited refused, where a value under one second was passed and read by the client as the server's interval.
+- **Breaking** — `connection.go`: the heartbeat is always installed, unless the dsn names its own `heartbeat`, 10s when left out, the figure the client applied, at least 1s, unlimited refused, where a value under one second was passed and read by the client as the server's interval.
 - **Breaking** — `transport.go`: `Prefetch` and `PublishReturnBuffer` are `bound.Count` and `CallTimeout` a `bound.Duration`; `Prefetch` is 10 when left out where it was 1, at least 1 and at most 65535, refused above where it was clamped onto the wire limit; `PublishReturnBuffer` 16 and `CallTimeout` 30s when left out, at least 1 and 1ms, unlimited refused, and a zero is refused where it took the default.
 - **Breaking** — `server_sent_event_backplane.go`: `CallTimeout` is a `bound.Duration`, 1s when left out, at least 1ms, unlimited refused, resolved before the backplane is installed on the hub, so a refused config leaves the hub without a backplane.
 - **Breaking** — `transport.go`, `server_sent_event_backplane.go`: `Transport` and `ServerSentEventBackplane` lose `Close`, which was `CloseWithContext` under no deadline; `CloseWithContext` is their one door, the fourth major's teardown door, and the messagebus `Transport` contract declares it.

@@ -97,7 +97,7 @@ func (instance *Recorder) RecordInsert(runtimeInstance containercontract.Runtime
         return nilErr
     }
 
-    return instance.record(runtimeInstance, OperationInsert, entity, entityId, nil, after)
+    return instance.record(runtimeInstance, OperationInsert, entity, entityId, nil, after, nil)
 }
 
 func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, after any, options RecordOptions) error {
@@ -105,7 +105,7 @@ func (instance *Recorder) RecordUpdate(runtimeInstance containercontract.Runtime
         return nilErr
     }
 
-    return instance.record(runtimeInstance, OperationUpdate, entity, entityId, before, after)
+    return instance.record(runtimeInstance, OperationUpdate, entity, entityId, before, after, nil)
 }
 
 func (instance *Recorder) RecordDelete(runtimeInstance containercontract.Runtime, entity string, entityId string, before any, options RecordOptions) error {
@@ -113,7 +113,7 @@ func (instance *Recorder) RecordDelete(runtimeInstance containercontract.Runtime
         return nilErr
     }
 
-    return instance.record(runtimeInstance, OperationDelete, entity, entityId, before, nil)
+    return instance.record(runtimeInstance, OperationDelete, entity, entityId, before, nil, nil)
 }
 
 func (instance *Recorder) record(
@@ -123,6 +123,7 @@ func (instance *Recorder) record(
     entityId string,
     before any,
     after any,
+    unwrittenPaths map[string][]int,
 ) error {
     ctx := runtimeInstance.Context()
 
@@ -135,7 +136,7 @@ func (instance *Recorder) record(
     }
 
     ignoredFields := instance.registry.ignoredFieldsFor(entity)
-    changes := changeSetWithIgnore(before, after, ignoredFields, instance.registry.encryptedColumnsUnmasked)
+    changes := changeSetWithIgnore(before, after, ignoredFields, instance.registry.encryptedColumnsUnmasked, unwrittenPaths)
 
     payload, marshalErr := json.Marshal(changes)
     if nil != marshalErr {
@@ -144,7 +145,7 @@ func (instance *Recorder) record(
 
     journalPayload := []byte{}
     if true == instance.registry.encryptedColumnsUnmasked {
-        journalPayload, marshalErr = json.Marshal(changeSetWithIgnore(before, after, ignoredFields, false))
+        journalPayload, marshalErr = json.Marshal(changeSetWithIgnore(before, after, ignoredFields, false, unwrittenPaths))
         if nil != marshalErr {
             return exception.NewError("could not encode the audit change-set", map[string]any{"entity": entity}, marshalErr)
         }

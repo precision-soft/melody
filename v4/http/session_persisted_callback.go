@@ -65,7 +65,7 @@ func runSessionPersistedCallbacks(
 
     for _, callback := range callbacks {
         callbackErr := callback(persistErr)
-        if nil == callbackErr {
+        if true == exception.IsNil(callbackErr) {
             continue
         }
 

@@ -487,3 +487,19 @@ func TestRefuseScopeTeardownOutlastingHttpShutdown_ReadsTheFieldsValue(t *testin
         t.Fatalf("expected a scope teardown under the field's shutdown timeout admitted, got %v", admittedErr)
     }
 }
+
+func TestResolveHttpServerLimits_AHeaderTimeoutLeftOutFollowsAShorterReadTimeout(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        keys     map[string]string
+        expected time.Duration
+    }{
+        "left out":              {keys: map[string]string{}, expected: config.DefaultHttpReadHeaderTimeout},
+        "a shorter read":        {keys: map[string]string{config.HttpReadTimeoutKey: "1s"}, expected: time.Second},
+        "both written as asked": {keys: map[string]string{config.HttpReadTimeoutKey: "1s", config.HttpReadHeaderTimeoutKey: "3s"}, expected: 3 * time.Second},
+    } {
+        limits, limitsErr := resolveHttpServerLimits(newLimitConfiguration(t, testCase.keys), ApplicationConfig{})
+        if nil != limitsErr || testCase.expected != limits.readHeaderTimeout {
+            t.Fatalf("%s: expected %s, got %s and %v", name, testCase.expected, limits.readHeaderTimeout, limitsErr)
+        }
+    }
+}

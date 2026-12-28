@@ -42,6 +42,8 @@ var mySqlGoldenStatements = map[string][]string{
     "encrypt": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
+        "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? [accounts notes]",
@@ -54,6 +56,8 @@ var mySqlGoldenStatements = map[string][]string{
     "encryptPaged": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
+        "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? [accounts notes]",
@@ -67,6 +71,8 @@ var mySqlGoldenStatements = map[string][]string{
     "encryptBound": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
+        "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? [accounts notes]",
@@ -80,6 +86,8 @@ var mySqlGoldenStatements = map[string][]string{
     "encryptDeterministic": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
+        "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? [accounts notes]",
@@ -93,6 +101,8 @@ var mySqlGoldenStatements = map[string][]string{
     "encryptRefusedWrite": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
+        "SELECT @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, CHARACTER_OCTET_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? [accounts notes]",
@@ -109,6 +119,7 @@ var mySqlGoldenStatements = map[string][]string{
     "reencrypt": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) NOT LIKE ? [<ENC>\u0000%]",
         "SELECT MAX(LENGTH(CONVERT(`notes` USING utf8mb4)) - LENGTH(SUBSTRING_INDEX(SUBSTRING(CAST(CONVERT(`notes` USING utf8mb4) AS BINARY), ?), ':', 1))) FROM `accounts` WHERE CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) LIKE ? OR CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) LIKE ? [12 <ENC>\u0000gcm1\u0000% <ENC>\u0000gcm2\u0000%]",
@@ -123,8 +134,9 @@ var mySqlGoldenStatements = map[string][]string{
     "decrypt": {
         "SELECT COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
+        "SELECT @@SESSION.autocommit []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
-        "SELECT @@SESSION.sql_mode []",
+        "SELECT @@SESSION.sql_mode, @@SESSION.character_set_client, @@SESSION.character_set_connection []",
         "SELECT COLUMN_NAME, CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? [accounts]",
         "SELECT `id`, `notes`, `email` FROM `accounts` ORDER BY `id` ASC LIMIT ? [500]",
         "UPDATE `accounts` SET `notes` = ? WHERE `id` = ? AND CAST(CONVERT(`notes` USING utf8mb4) AS BINARY) = ? {string:\"beta\" int64:\"2\" string:\"<sealed>\"}",

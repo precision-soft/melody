@@ -62,8 +62,7 @@ func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
         path = "/"
     }
 
-    isSecurePrefixed := strings.HasPrefix(name, "__Secure-")
-    isHostPrefixed := strings.HasPrefix(name, "__Host-")
+    isHostPrefixed := hasCookiePrefix(name, cookiePrefixHost)
 
     if true == isHostPrefixed {
         path = "/"
@@ -77,7 +76,7 @@ func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
         Domain:      domain,
         MaxAge:      -1,
         HttpOnly:    true,
-        Secure:      cookie.Secure || cookie.Partitioned || isSecurePrefixed || isHostPrefixed,
+        Secure:      cookie.Secure || cookie.Partitioned || isSecureCookieName(name),
         Partitioned: cookie.Partitioned,
     }
 
@@ -86,4 +85,18 @@ func DeleteCookie(response httpcontract.Response, cookie *nethttp.Cookie) {
     }
 
     SetCookie(response, expiring)
+}
+
+const (
+    cookiePrefixHost   = "__Host-"
+    cookiePrefixSecure = "__Secure-"
+)
+
+/* browsers read the prefix whatever its letter case */
+func hasCookiePrefix(name string, prefix string) bool {
+    return len(prefix) <= len(name) && true == strings.EqualFold(prefix, name[:len(prefix)])
+}
+
+func isSecureCookieName(name string) bool {
+    return true == hasCookiePrefix(name, cookiePrefixHost) || true == hasCookiePrefix(name, cookiePrefixSecure)
 }

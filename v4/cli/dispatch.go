@@ -49,12 +49,15 @@ func DispatchCommand(
         )
     }
 
+    flags := prepareCommandFlags(command.Flags())
+    if refusedErr := refuseArgumentThatHidesTheRest(arguments, flags); nil != refusedErr {
+        return refusedErr
+    }
+
     writer := options.Writer
     if true == exception.IsNil(writer) {
         writer = io.Discard
     }
-
-    flags := prepareCommandFlags(command.Flags())
 
     engineCommand := &clicontract.CommandContext{
         Name:      arguments[0],

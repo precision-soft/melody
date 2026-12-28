@@ -58,6 +58,7 @@ func (instance RedeliveryStamp) StampName() string {
     return StampNameRedelivery
 }
 
+/* DelayStamp spaces a requeue; a first Dispatch or Send ignores it and delivers at once */
 type DelayStamp struct {
     Delay time.Duration
 }

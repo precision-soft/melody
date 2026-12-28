@@ -551,6 +551,58 @@ func TestReopenableFileWriter_AnIdleGenerationPastMaxAgeStartsAtItsFirstRecord(t
     }
 }
 
+func TestReopenableFileWriter_AnOriginWrittenUnderAClockAheadDoesNotHoldTheAgeRotation(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "application.log")
+
+    aheadClock := clock.NewFrozenClock(rotationTestEpoch.AddDate(1, 0, 0))
+    aheadWriter, _ := newRotationTestWriter(t, logPath, rotationPolicy{maxAge: time.Minute, maxGenerations: 5, clock: aheadClock})
+    writeRecords(t, aheadWriter, "first\n")
+    aheadClock.Advance(time.Minute)
+    writeRecords(t, aheadWriter, "second\n")
+
+    frozenClock := clock.NewFrozenClock(rotationTestEpoch)
+    writer, _ := newRotationTestWriter(t, logPath, rotationPolicy{maxAge: time.Minute, maxGenerations: 5, clock: frozenClock})
+    writeRecords(t, writer, "third\n")
+
+    if generations := readGenerations(t, logPath); 2 != len(generations) {
+        t.Fatalf("expected no rotation at the first record under the right clock, got %q", generations)
+    }
+
+    frozenClock.Advance(time.Minute)
+    writeRecords(t, writer, "fourth\n")
+
+    if generations := readGenerations(t, logPath); 3 != len(generations) || "second\nthird\n" != generations[1] {
+        t.Fatalf("expected the generation rotated a minute later, got %q", generations)
+    }
+}
+
+func TestReopenableFileWriter_AStartUnderAClockBehindRotatesNothingOnceTheClockIsRight(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "application.log")
+    policy := rotationPolicy{maxAge: 24 * time.Hour, maxGenerations: 5}
+
+    firstPolicy := policy
+    firstPolicy.clock = clock.NewFrozenClock(rotationTestEpoch)
+    firstWriter, _ := newRotationTestWriter(t, logPath, firstPolicy)
+    writeRecords(t, firstWriter, "first\n")
+
+    for start := 1; 3 >= start; start++ {
+        behindClock := clock.NewFrozenClock(rotationTestEpoch.AddDate(-5, 0, 0))
+        behindPolicy := policy
+        behindPolicy.clock = behindClock
+        writer, _ := newRotationTestWriter(t, logPath, behindPolicy)
+        writeRecords(t, writer, "behind\n")
+        behindClock.Advance(rotationFollowInterval)
+        writeRecords(t, writer, "behind\n")
+
+        behindClock.Advance(rotationTestEpoch.Add(time.Duration(start) * time.Minute).Sub(behindClock.Now()))
+        writeRecords(t, writer, "right\n")
+    }
+
+    if generations := readGenerations(t, logPath); 1 != len(generations) {
+        t.Fatalf("expected no generation rotated by the clock's correction, got %q", generations)
+    }
+}
+
 func TestReopenableFileWriter_ARefusedJournalRenameKeepsEveryGeneration(t *testing.T) {
     logPath := filepath.Join(t.TempDir(), "application.log")
     frozenClock := clock.NewFrozenClock(rotationTestEpoch)
@@ -885,5 +937,29 @@ func TestRotation_AnOriginAFailedRotationOfASiblingPutBackIsFollowedBackwards(t 
 
     if generations := readGenerations(t, logPath); 2 > len(generations) {
         t.Fatalf("expected the rotation due one MaxAge after the first origin, got %d generations: %q", len(generations)-1, generations)
+    }
+}
+
+func TestReopenableFileWriter_TwoWritersThatMetAnOriginAheadRotateOnce(t *testing.T) {
+    logPath := filepath.Join(t.TempDir(), "application.log")
+    policy := rotationPolicy{maxAge: time.Hour, maxGenerations: 5, clock: clock.NewFrozenClock(rotationTestEpoch.AddDate(1, 0, 0))}
+    ahead, _ := newRotationTestWriter(t, logPath, policy)
+    writeRecords(t, ahead, "ahead\n")
+
+    firstClock, secondClock := clock.NewFrozenClock(rotationTestEpoch), clock.NewFrozenClock(rotationTestEpoch)
+    policy.clock = firstClock
+    first, _ := newRotationTestWriter(t, logPath, policy)
+    policy.clock = secondClock
+    second, _ := newRotationTestWriter(t, logPath, policy)
+    writeRecords(t, first, "a1\n")
+    writeRecords(t, second, "b1\n")
+
+    firstClock.Advance(time.Hour + time.Millisecond)
+    secondClock.Advance(time.Hour)
+    writeRecords(t, first, "a2\n")
+    writeRecords(t, second, "b2\n")
+
+    if generations := readGenerations(t, logPath); 2 != len(generations) {
+        t.Fatalf("expected one rotation, got %q", generations)
     }
 }

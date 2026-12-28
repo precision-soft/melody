@@ -58,11 +58,10 @@ The pattern is:
 package main
 
 import (
-    "os"
-
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v4"
     melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v4"
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
+    "github.com/precision-soft/melody/v4/config"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/logging"
@@ -79,17 +78,19 @@ func RegisterDatabaseServices(registrar applicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         melodybunorm.ServiceManagerRegistry,
         func(resolver containercontract.Resolver) (*melodybunorm.ManagerRegistry, error) {
+            configuration := config.ConfigMustFromResolver(resolver.Runtime().Context(), resolver)
+
             return melodybunorm.NewManagerRegistry(
                 []melodybunorm.ProviderDefinition{
                     melodybunorm.ProviderDefinition{
                         Name:     ManagerPrimaryName,
                         Provider: melodymysql.NewProvider(melodymysql.ProviderConfig{}),
                         Parameters: melodybunorm.ConnectionParameters{
-                            Host:     os.Getenv("DB_HOST"),
-                            Port:     os.Getenv("DB_PORT"),
-                            Database: os.Getenv("DB_DATABASE"),
-                            User:     os.Getenv("DB_USER"),
-                            Password: os.Getenv("DB_PASSWORD"),
+                            Host:     configuration.MustGet("env.DB_HOST").MustString(),
+                            Port:     configuration.MustGet("env.DB_PORT").MustString(),
+                            Database: configuration.MustGet("env.DB_DATABASE").MustString(),
+                            User:     configuration.MustGet("env.DB_USER").MustString(),
+                            Password: configuration.MustGet("env.DB_PASSWORD").MustString(),
                         },
                         IsDefault: true,
                     },
@@ -97,11 +98,11 @@ func RegisterDatabaseServices(registrar applicationcontract.ServiceRegistrar) {
                         Name:     ManagerAdminName,
                         Provider: melodymysql.NewProvider(melodymysql.ProviderConfig{}),
                         Parameters: melodybunorm.ConnectionParameters{
-                            Host:     os.Getenv("ADMIN_DB_HOST"),
-                            Port:     os.Getenv("ADMIN_DB_PORT"),
-                            Database: os.Getenv("ADMIN_DB_DATABASE"),
-                            User:     os.Getenv("ADMIN_DB_USER"),
-                            Password: os.Getenv("ADMIN_DB_PASSWORD"),
+                            Host:     configuration.MustGet("env.ADMIN_DB_HOST").MustString(),
+                            Port:     configuration.MustGet("env.ADMIN_DB_PORT").MustString(),
+                            Database: configuration.MustGet("env.ADMIN_DB_DATABASE").MustString(),
+                            User:     configuration.MustGet("env.ADMIN_DB_USER").MustString(),
+                            Password: configuration.MustGet("env.ADMIN_DB_PASSWORD").MustString(),
                         },
                     },
                 },

@@ -1584,3 +1584,49 @@ func TestServerSentEventHub_ItsRecordsBoundTheTopic(t *testing.T) {
         assertBounded(t, logger, 1)
     })
 }
+
+type countingBackplane struct {
+    ServerSentEventBackplane
+    published int
+}
+
+func (instance *countingBackplane) Publish(containercontract.Runtime, string, ServerSentEvent) error {
+    instance.published++
+
+    return nil
+}
+
+func TestServerSentEventHub_AnEventTheWriterRefusesReachesNobody(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{})
+    backplane := &countingBackplane{}
+    hub.SetBackplane(backplane)
+    subscriber, subscribeErr := hub.Subscribe("topic", SubscribeOptions{})
+    if nil != subscribeErr {
+        t.Fatalf("subscribe: %v", subscribeErr)
+    }
+
+    refused := ServerSentEvent{Event: "refresh"}
+    if delivered := hub.Broadcast(newTestRuntime(), "topic", refused) + hub.DeliverLocal("topic", refused); 0 != delivered {
+        t.Fatalf("expected no delivery, got %d", delivered)
+    }
+
+    if 1 != hub.Broadcast(newTestRuntime(), "topic", ServerSentEvent{Event: "refresh", Data: "now"}) || 1 != backplane.published {
+        t.Fatalf("expected the whole event alone delivered and replicated, got %d replicated", backplane.published)
+    }
+
+    if event := <-subscriber.Events(); "now" != event.Data {
+        t.Fatalf("expected the whole event, got %+v", event)
+    }
+}
+
+type brokenHubLogger struct{ loggingcontract.Logger }
+
+func (instance brokenHubLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestServerSentEventHub_ALoggerThatPanicsOnARefusedEventIsContained(t *testing.T) {
+    hub := NewServerSentEventHub(ServerSentEventHubConfig{Logger: brokenHubLogger{logging.NewNopLogger()}})
+
+    if delivered := hub.DeliverLocal("topic", ServerSentEvent{Event: "refresh"}); 0 != delivered {
+        t.Fatalf("expected no delivery, got %d", delivered)
+    }
+}

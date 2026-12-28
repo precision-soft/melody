@@ -65,6 +65,10 @@ func (instance *Manager) Dispatch(
     chain := instance.buildChain(0)
 
     result, chainErr := chain(runtimeInstance, envelopeInstance)
+    if true == exception.IsNil(chainErr) {
+        chainErr = nil
+    }
+
     if nil == chainErr && false == exception.IsNil(result) {
         instance.warnWhenUntouched(runtimeInstance, result)
     }

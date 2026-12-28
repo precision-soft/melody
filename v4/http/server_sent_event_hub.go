@@ -3,6 +3,7 @@ package http
 import (
     "context"
     "errors"
+    "fmt"
     "reflect"
     "sync"
     "sync/atomic"
@@ -423,7 +424,11 @@ func (instance *ServerSentEventHub) Broadcast(runtimeInstance containercontract.
         exception.Panic(exception.FromError(refusal))
     }
 
-    delivered := instance.DeliverLocal(topic, event)
+    if true == instance.refuseEvent(topic, event) {
+        return 0
+    }
+
+    delivered := instance.deliver(topic, event)
 
     instance.replicate(runtimeInstance, topic, event)
 
@@ -453,6 +458,30 @@ func deliverUntilOverflow(subscriber *ServerSentEventSubscriber, event ServerSen
 }
 
 func (instance *ServerSentEventHub) DeliverLocal(topic string, event ServerSentEvent) int {
+    if true == instance.refuseEvent(topic, event) {
+        return 0
+    }
+
+    return instance.deliver(topic, event)
+}
+
+/* refuseEvent drops an event the writer would refuse, whose handlers would each end their stream on it */
+func (instance *ServerSentEventHub) refuseEvent(topic string, event ServerSentEvent) bool {
+    refusal := validateServerSentEvent(event)
+    if nil == refusal {
+        return false
+    }
+
+    instance.mutex.RLock()
+    logger := instance.logger
+    instance.mutex.RUnlock()
+
+    logServerSentEventHubError(logger, "server sent event refused; it reaches no subscriber", refusal, exceptioncontract.Context{"topic": internal.BoundDiagnosticText(topic)})
+
+    return true
+}
+
+func (instance *ServerSentEventHub) deliver(topic string, event ServerSentEvent) int {
     instance.mutex.RLock()
 
     subscribers, exists := instance.subscribersByTopic[topic]
@@ -765,6 +794,8 @@ func logServerSentEventHubError(
         return
     }
 
+    defer containHubLoggerPanic()
+
     logger.Error(message, exception.LogContext(causeErr, exception.LogContextOptions{Extra: context}))
 }
 
@@ -773,5 +804,14 @@ func logServerSentEventHubWarning(logger loggingcontract.Logger, message string,
         return
     }
 
+    defer containHubLoggerPanic()
+
     logger.Warning(message, context)
+}
+
+/* containHubLoggerPanic keeps a logger that panics from ending the process: a backplane's listener, which delivers through the hub, has no caller to contain it */
+func containHubLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the server-sent event hub panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }

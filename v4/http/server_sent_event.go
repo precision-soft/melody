@@ -108,12 +108,32 @@ const responseWriterChainLimit = 65536
 
 /* the kernel's recording writer carries a Flush that may flush nothing, and the response controller walks the chain without a bound */
 func streamingFlusherOf(writer nethttp.ResponseWriter) (nethttp.Flusher, bool, error) {
+    innermost, chainErr := innermostResponseWriter(writer)
+    if nil != chainErr {
+        return nil, false, chainErr
+    }
+
+    if _, isFlusher := innermost.(nethttp.Flusher); false == isFlusher {
+        return nil, false, nil
+    }
+
+    /* the flush goes through the outermost writer, so every wrapper records the commit */
+    flusher, isFlusher := writer.(nethttp.Flusher)
+    if false == isFlusher {
+        return nil, false, nil
+    }
+
+    return flusher, true, nil
+}
+
+/* innermostResponseWriter walks the Unwrap chain under a bound, which nethttp.ResponseController does not */
+func innermostResponseWriter(writer nethttp.ResponseWriter) (nethttp.ResponseWriter, error) {
     current := writer
     seen := map[nethttp.ResponseWriter]struct{}{}
 
     for link := 0; ; link++ {
         if responseWriterChainLimit <= link {
-            return nil, false, exception.NewError(
+            return nil, exception.NewError(
                 "response writer chain is longer than the limit",
                 map[string]any{"writerType": fmt.Sprintf("%T", writer), "limit": responseWriterChainLimit},
                 nil,
@@ -122,7 +142,7 @@ func streamingFlusherOf(writer nethttp.ResponseWriter) (nethttp.Flusher, bool, e
 
         if reflect.Pointer == reflect.ValueOf(current).Kind() {
             if _, isSeen := seen[current]; true == isSeen {
-                return nil, false, exception.NewError(
+                return nil, exception.NewError(
                     "response writer chain reaches itself",
                     map[string]any{"writerType": fmt.Sprintf("%T", writer), "repeatedType": fmt.Sprintf("%T", current)},
                     nil,
@@ -145,17 +165,7 @@ func streamingFlusherOf(writer nethttp.ResponseWriter) (nethttp.Flusher, bool, e
         current = unwrapped
     }
 
-    if _, isFlusher := current.(nethttp.Flusher); false == isFlusher {
-        return nil, false, nil
-    }
-
-    /* the flush goes through the outermost writer, so every wrapper records the commit */
-    flusher, isFlusher := writer.(nethttp.Flusher)
-    if false == isFlusher {
-        return nil, false, nil
-    }
-
-    return flusher, true, nil
+    return current, nil
 }
 
 type ServerSentEventWriter struct {

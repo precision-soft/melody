@@ -1,15 +1,19 @@
 package http
 
 import (
+    "bytes"
     "context"
     "errors"
     "fmt"
     "go/ast"
     "go/parser"
     "go/token"
+    "io"
     "math"
+    "mime/multipart"
     nethttp "net/http"
     "net/http/httptest"
+    "os"
     "strings"
     "sync"
     "sync/atomic"
@@ -338,7 +342,9 @@ func TestKernel_DoesNotRewriteResponseWhenHandlerStreamedThenPanicked(t *testing
         ResponseWriter: httptest.NewRecorder(),
     }
 
-    handler.ServeHTTP(countingWriter, request)
+    if false == servesUntilAbort(handler, countingWriter, request) {
+        t.Fatal("expected the connection cut after a committed success")
+    }
 
     if 1 != countingWriter.writeHeaderCount {
         t.Fatalf("expected exactly one WriteHeader call when a handler streamed then panicked, got %d", countingWriter.writeHeaderCount)
@@ -980,6 +986,8 @@ func TestKernel_SessionSaveFailureAnswersServiceUnavailable(t *testing.T) {
                 t.Fatalf("expected the session request attribute to be present")
             }
             sessionInstance.Set("key", "value")
+            writer.Header().Set("Content-Length", "2")
+            writer.Header().Set("Cache-Control", "public, max-age=3600")
 
             return TextResponse(nethttp.StatusOK, "ok"), nil
         },
@@ -994,6 +1002,10 @@ func TestKernel_SessionSaveFailureAnswersServiceUnavailable(t *testing.T) {
     recorder := httptest.NewRecorder()
 
     handler.ServeHTTP(recorder, request)
+
+    if "" != recorder.Header().Get("Content-Length") || true == strings.Contains(recorder.Header().Get("Cache-Control"), "public") {
+        t.Fatalf("expected the lost answer's headers dropped, got %v", recorder.Header())
+    }
 
     if nethttp.StatusServiceUnavailable != recorder.Code || "5" != recorder.Header().Get("Retry-After") {
         t.Fatalf("expected a session-store outage to answer 503 with Retry-After rather than the handler's success, got %d and %q", recorder.Code, recorder.Header().Get("Retry-After"))
@@ -5454,7 +5466,9 @@ func TestKernel_ACyclicChainFromAStreamedHandlerAfterItsHeaderIsAnswered(t *test
 
         recorder := httptest.NewRecorder()
         assertReturnsOnACyclicChain(t, func() {
-            handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/cycle", nil))
+            if false == servesUntilAbort(handler, recorder, httptest.NewRequest(nethttp.MethodGet, "/cycle", nil)) {
+                t.Error("expected the connection cut after a committed success")
+            }
         })
 
         if nethttp.StatusAccepted != recorder.Code {
@@ -7522,6 +7536,446 @@ func TestKernel_AnAbortHandlerPanicFromAListenerAbortsTheConnectionSilently(t *t
             response.Body.Close()
 
             t.Fatalf("%s: expected the connection closed without a response, got status %d", eventName, response.StatusCode)
+        }
+    }
+}
+
+func servesUntilAbort(handler nethttp.Handler, writer nethttp.ResponseWriter, request *nethttp.Request) (aborted bool) {
+    defer func() {
+        recoveredValue := recover()
+        if nil != recoveredValue && nethttp.ErrAbortHandler != recoveredValue {
+            panic(recoveredValue)
+        }
+
+        aborted = nil != recoveredValue
+    }()
+
+    handler.ServeHTTP(writer, request)
+
+    return false
+}
+
+func TestKernel_AFailureAfterACommittedSuccessCutsTheConnection(t *testing.T) {
+    failWith := map[string]func() error{
+        "panic": func() error { panic("row 3 failed") },
+        "error": func() error { return errors.New("row 3 failed") },
+        "none":  func() error { return nil },
+    }
+
+    for failure, fail := range failWith {
+        for _, status := range []int{nethttp.StatusOK, nethttp.StatusBadRequest} {
+            for _, rows := range []int{1, 100000} {
+                t.Run(fmt.Sprintf("%s/%d/%d", failure, status, rows), func(t *testing.T) {
+                    router := NewRouter()
+                    router.Handle(
+                        "/export",
+                        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                            writer.WriteHeader(status)
+                            _, _ = io.WriteString(writer, strings.Repeat("a,b\n", rows))
+
+                            return nil, fail()
+                        },
+                        RouteOptions{Methods: []string{nethttp.MethodGet}},
+                    )
+
+                    server := httptest.NewServer(NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()))
+                    defer server.Close()
+
+                    response, readErr := nethttp.Get(server.URL + "/export")
+                    if nil == readErr {
+                        var body []byte
+                        body, readErr = io.ReadAll(response.Body)
+                        _ = response.Body.Close()
+
+                        if nil == readErr && (status != response.StatusCode || 4*rows != len(body)) {
+                            t.Fatalf("expected the whole answer, got %d with %d bytes", response.StatusCode, len(body))
+                        }
+                    }
+
+                    if expectsCut := "none" != failure && nethttp.StatusOK == status; expectsCut != (nil != readErr) {
+                        t.Fatalf("expected the connection cut: %v, the client read %v", expectsCut, readErr)
+                    }
+                })
+            }
+        }
+    }
+}
+
+type unwrapOnlyResponseWriter struct{ nethttp.ResponseWriter }
+
+func (instance *unwrapOnlyResponseWriter) Unwrap() nethttp.ResponseWriter {
+    return instance.ResponseWriter
+}
+
+func TestKernel_AHijackReachesTheConnectionThroughAWriterThatOnlyUnwraps(t *testing.T) {
+    router := NewRouter()
+    router.Handle(
+        "/upgrade",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            connection, _, hijackErr := nethttp.NewResponseController(writer).Hijack()
+            if nil != hijackErr {
+                return nil, hijackErr
+            }
+            defer connection.Close()
+
+            _, _ = io.WriteString(connection, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+
+            return nil, nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    kernelHandler := NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer())
+    server := httptest.NewServer(nethttp.HandlerFunc(func(writer nethttp.ResponseWriter, request *nethttp.Request) {
+        kernelHandler.ServeHTTP(&unwrapOnlyResponseWriter{writer}, request)
+    }))
+    defer server.Close()
+
+    response, requestErr := nethttp.Get(server.URL + "/upgrade")
+    if nil != requestErr {
+        t.Fatal(requestErr)
+    }
+    defer response.Body.Close()
+
+    if body, readErr := io.ReadAll(response.Body); nil != readErr || nethttp.StatusOK != response.StatusCode || "ok" != string(body) {
+        t.Fatalf("expected the hijacked answer, got %d %q, %v", response.StatusCode, body, readErr)
+    }
+}
+
+func TestKernel_ANotFoundHandlerThatFailsAfterACommittedSuccessCutsTheConnection(t *testing.T) {
+    handler := NewKernel(NewRouter(), KernelConfig{
+        NotFoundHandler: func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            _, _ = io.WriteString(writer, "partial")
+
+            return nil, errors.New("the page broke")
+        },
+    }).ServeHttp(newHttpTestContainer())
+
+    if false == servesUntilAbort(handler, httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/absent", nil)) {
+        t.Fatal("expected the connection cut")
+    }
+}
+
+type countingClosePanicReader struct {
+    io.Reader
+    closes int
+    panics bool
+}
+
+func (instance *countingClosePanicReader) Close() error {
+    instance.closes++
+    if true == instance.panics {
+        panic("close failed")
+    }
+
+    return nil
+}
+
+func TestKernel_ABodyWhoseClosePanicsIsDeliveredWhole(t *testing.T) {
+    body := &countingClosePanicReader{Reader: strings.NewReader("whole"), panics: true}
+
+    router := NewRouter()
+    router.Handle(
+        "/file",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            response := EmptyResponse(nethttp.StatusOK)
+            response.SetBodyReader(body)
+
+            return response, nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+
+    recorder := httptest.NewRecorder()
+    aborted := servesUntilAbort(NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()), recorder, httptest.NewRequest(nethttp.MethodGet, "/file", nil))
+
+    if true == aborted || "whole" != recorder.Body.String() || 1 != body.closes {
+        t.Fatalf("expected the whole body and one close, got aborted %v, %q, %d closes", aborted, recorder.Body.String(), body.closes)
+    }
+}
+
+type selfUnwrappingResponseWriter struct{ nethttp.ResponseWriter }
+
+func (instance *selfUnwrappingResponseWriter) Unwrap() nethttp.ResponseWriter {
+    return instance
+}
+
+func TestRecordingResponseWriter_HijackRefusesAChainThatReachesItself(t *testing.T) {
+    _, _, hijackErr := newRecordingResponseWriter(&selfUnwrappingResponseWriter{ResponseWriter: httptest.NewRecorder()}).Hijack()
+    if nil == hijackErr || false == strings.Contains(hijackErr.Error(), "reaches itself") {
+        t.Fatalf("expected the chain refused, got %v", hijackErr)
+    }
+}
+
+func TestKernel_AStreamItsClientLeftIsNotCutAsAFailure(t *testing.T) {
+    for name, fail := range map[string]func(err error) error{
+        "error": func(err error) error { return err },
+        "panic": func(err error) error { panic(err) },
+    } {
+        t.Run(name, func(t *testing.T) {
+            requestContext, leave := context.WithCancel(context.Background())
+            router := NewRouter()
+            router.Handle(
+                "/stream",
+                func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                    _, _ = io.WriteString(writer, "first")
+                    leave()
+
+                    return nil, fail(request.HttpRequest().Context().Err())
+                },
+                RouteOptions{Methods: []string{nethttp.MethodGet}},
+            )
+
+            if true == servesUntilAbort(NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()), httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/stream", nil).WithContext(requestContext)) {
+                t.Fatal("expected no abort for a client that left")
+            }
+        })
+    }
+}
+
+func TestNewKernel_APrefixedSessionCookieFollowsTheBrowsersRule(t *testing.T) {
+    for _, policy := range []httpcontract.SessionCookiePolicy{
+        {Name: "__Host-sid", Domain: "example.com"},
+        {Name: "__Host-sid", Path: "/app"},
+        {Name: "__Host-sid", Secure: httpcontract.SessionCookieSecureNever},
+        {Name: "__secure-sid", Secure: httpcontract.SessionCookieSecureNever},
+    } {
+        func() {
+            defer func() {
+                refusal, isRefusal := recover().(*exception.Error)
+                if false == isRefusal || false == strings.HasPrefix(fmt.Sprint(refusal.Context()["field"]), "SessionCookiePolicy.") {
+                    t.Fatalf("expected %+v refused naming its field, got %v", policy, refusal)
+                }
+            }()
+
+            NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: policy})
+        }()
+    }
+
+    for name, expected := range map[string]bool{"__Host-sid": true, "__Secure-sid": true, "sid": false} {
+        policy := httpcontract.SessionCookiePolicy{Name: name}
+        _ = NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: policy})
+
+        if expected != resolveSessionCookieSecure(nil, httpcontract.ForwardedHeadersPolicy{}, policy) {
+            t.Fatalf("expected Secure %t for %s over plain http", expected, name)
+        }
+    }
+
+    _ = NewKernel(NewRouter(), KernelConfig{SessionCookiePolicy: httpcontract.SessionCookiePolicy{Name: "__Secure-sid", Domain: "example.com", Path: "/app"}})
+}
+
+func TestKernel_RemovesTheFilesAMultipartFormSpooled(t *testing.T) {
+    directory := t.TempDir()
+    t.Setenv("TMPDIR", directory)
+
+    router := NewRouter()
+    router.Handle("/upload", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        if parseErr := request.HttpRequest().ParseMultipartForm(16); nil != parseErr {
+            return nil, parseErr
+        }
+
+        if entries, _ := os.ReadDir(directory); 1 != len(entries) {
+            t.Errorf("expected the upload spooled while the handler runs, got %d files", len(entries))
+        }
+
+        return EmptyResponse(nethttp.StatusNoContent), nil
+    }, RouteOptions{Methods: []string{nethttp.MethodPost}})
+
+    kernel := NewKernel(router, KernelConfig{})
+    for name, handler := range map[string]nethttp.Handler{
+        "bare":      kernel.ServeHttp(newHttpTestContainer()),
+        "published": kernel.PublishForwardedHeadersPolicy(kernel.ServeHttp(newHttpTestContainer())),
+    } {
+        body := &bytes.Buffer{}
+        form := multipart.NewWriter(body)
+        part, _ := form.CreateFormFile("picture", "a.png")
+        _, _ = part.Write(bytes.Repeat([]byte("x"), 4096))
+        _ = form.Close()
+
+        request := httptest.NewRequest(nethttp.MethodPost, "/upload", body)
+        request.Header.Set("Content-Type", form.FormDataContentType())
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, request)
+
+        entries, _ := os.ReadDir(directory)
+        if nethttp.StatusNoContent != recorder.Code || 0 != len(entries) {
+            t.Fatalf("%s: expected 204 and no file left, got %d and %d files", name, recorder.Code, len(entries))
+        }
+    }
+}
+
+func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) {
+    prepare := func(writer nethttp.ResponseWriter) {
+        for name, value := range map[string]string{
+            "Content-Length":      "10",
+            "Content-Encoding":    "gzip",
+            "Content-Disposition": "attachment; filename=report.csv",
+            "Etag":                `"v1"`,
+            "Cache-Control":       "public, max-age=3600",
+            "CDN-Cache-Control":   "max-age=600",
+            "Digest":              "sha-256=abc",
+            "Content-Location":    "/report.csv",
+            "X-Kept":              "yes",
+        } {
+            writer.Header().Set(name, value)
+        }
+    }
+
+    router := NewRouter()
+    router.Handle("/error", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        prepare(writer)
+
+        return nil, errors.New("the query failed before the first row")
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/panic", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        prepare(writer)
+
+        panic("boom")
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/status", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        prepare(writer)
+
+        return TextResponse(99, "not a final status"), nil
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/no-store", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.Header().Set("Cache-Control", "no-store")
+        writer.Header().Set("CDN-Cache-Control", "no-store, max-age=600")
+        writer.Header().Set("X-Accel-Expires", "600")
+
+        return nil, errors.New("failed")
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+    router.Handle("/private", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.Header().Set("Cache-Control", "Private, max-age=3600")
+
+        return nil, errors.New("failed")
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+    kernel := NewKernel(router, KernelConfig{})
+    for _, target := range []string{"/error", "/panic", "/status"} {
+        headers := serveKernelConfigTestRequest(kernel, nethttp.MethodGet, target).Header()
+        for _, name := range []string{"Content-Length", "Content-Encoding", "Content-Disposition", "Etag", "Cache-Control", "CDN-Cache-Control", "Digest", "Content-Location"} {
+            if "" != headers.Get(name) {
+                t.Fatalf("%s: expected %s dropped, got %q", target, name, headers.Get(name))
+            }
+        }
+
+        if "yes" != headers.Get("X-Kept") {
+            t.Fatalf("%s: expected an unrelated header kept", target)
+        }
+    }
+
+    shared := serveKernelConfigTestRequest(kernel, nethttp.MethodGet, "/no-store").Header()
+    if "no-store" != shared.Get("CDN-Cache-Control") || "" != shared.Get("X-Accel-Expires") {
+        t.Fatalf("expected the shared cache's restriction alone kept, got %v", shared)
+    }
+
+    for target, expected := range map[string]string{"/no-store": "no-store", "/private": "private"} {
+        if cacheControl := serveKernelConfigTestRequest(kernel, nethttp.MethodGet, target).Header().Get("Cache-Control"); expected != cacheControl {
+            t.Fatalf("%s: expected the restriction alone kept on the error, got %q", target, cacheControl)
+        }
+    }
+}
+
+func TestKernel_AnErrorAnswerKeepsTheVaryAMiddlewareSetOnTheWriter(t *testing.T) {
+    router := NewRouter()
+    router.Handle("/missing", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.Header().Add("Vary", "Origin")
+
+        return nil, exception.NotFound("no such product")
+    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+    vary := strings.Join(serveKernelConfigTestRequest(NewKernel(router, KernelConfig{}), nethttp.MethodGet, "/missing").Header().Values("Vary"), ", ")
+    if "Origin, Accept" != vary {
+        t.Fatalf("expected both fields once, got %q", vary)
+    }
+}
+
+func TestKernel_PublishesTheLocaleAheadOfKernelRequest(t *testing.T) {
+    router := NewRouter()
+    served := ""
+    handler := func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        served = request.(*Request).Locale()
+
+        return EmptyResponse(nethttp.StatusNoContent), nil
+    }
+    router.Handle("/:_locale/account", handler, RouteOptions{Methods: []string{nethttp.MethodGet}, Locales: []string{"en", "ro"}})
+    router.Handle("/account", handler, RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+    serviceContainer := newHttpTestContainer()
+    seen, chosen := "", "fr"
+    event.EventDispatcherMustFromResolver(context.Background(), serviceContainer).AddListener(kernelcontract.EventKernelRequest, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+        request := eventValue.Payload().(*KernelRequestEvent).Request()
+        seen = request.(*Request).Locale()
+        request.Attributes().Set(RouteAttributeLocale, chosen)
+
+        return nil
+    }, eventcontract.ListenerConfig{})
+
+    kernelHandler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
+    for target, expected := range map[string][2]string{"/ro/account": {"ro", "ro"}, "/account": {"en", "fr"}} {
+        kernelHandler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, target, nil))
+        if expected != [2]string{seen, served} {
+            t.Fatalf("%s: expected the listener and the handler to read %v, got %v", target, expected, [2]string{seen, served})
+        }
+    }
+
+    chosen = ""
+    kernelHandler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(nethttp.MethodGet, "/account", nil))
+    if "en" != served {
+        t.Fatalf("expected a blank choice to leave the default locale, got %q", served)
+    }
+}
+
+type typedNilHandlerError struct{}
+
+func (instance *typedNilHandlerError) Error() string { return "typed nil" }
+
+func TestKernel_ATypedNilHandlerErrorIsARequestHandled(t *testing.T) {
+    answer := func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+        var failure *typedNilHandlerError
+
+        return TextResponse(200, "fine"), failure
+    }
+
+    router := NewRouter()
+    router.Handle("/handler", answer, RouteOptions{Methods: []string{nethttp.MethodGet}})
+    handler := NewKernel(router, KernelConfig{NotFoundHandler: answer}).ServeHttp(newHttpTestContainer())
+
+    for _, path := range []string{"/handler", "/missing"} {
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, path, nil))
+
+        if 200 != recorder.Code || "fine" != recorder.Body.String() {
+            t.Fatalf("%s: expected the handler's own answer, got %d %q", path, recorder.Code, recorder.Body.String())
+        }
+    }
+}
+
+func TestKernel_AnErrorAnswerKeepsTheHeadersTrueOfTheError(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        status   int
+        header   string
+        value    string
+        expected string
+    }{
+        "range of a 416":        {status: nethttp.StatusRequestedRangeNotSatisfiable, header: "Content-Range", value: "bytes */1000", expected: "bytes */1000"},
+        "range of a 404":        {status: nethttp.StatusNotFound, header: "Content-Range", value: "bytes */1000"},
+        "tag of a 412":          {status: nethttp.StatusPreconditionFailed, header: "ETag", value: `"v7"`, expected: `"v7"`},
+        "tag of a 404":          {status: nethttp.StatusNotFound, header: "ETag", value: `"v7"`},
+        "a lifetime of nothing": {status: nethttp.StatusNotFound, header: "Cache-Control", value: "public, max-age=0, must-revalidate", expected: "max-age=0, must-revalidate"},
+    } {
+        router := NewRouter()
+        router.Handle("/", func(_ containercontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Set(testCase.header, testCase.value)
+
+            return nil, exception.NewHttpException(testCase.status, "refused")
+        }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+        recorder := httptest.NewRecorder()
+        NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/", nil))
+
+        if testCase.status != recorder.Code || testCase.expected != recorder.Header().Get(testCase.header) {
+            t.Fatalf("%s: got %d with %q", name, recorder.Code, recorder.Header().Get(testCase.header))
         }
     }
 }

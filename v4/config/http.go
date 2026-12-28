@@ -76,7 +76,7 @@ func newHttpConfiguration(
     if "" != publicUrlRefusal {
         return nil, exception.NewError(
             "the public url is refused",
-            exceptioncontract.Context{"key": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(publicUrl), "reason": publicUrlRefusal},
+            exceptioncontract.Context{"environmentKey": HttpPublicUrlKey, "value": internal.RedactUrlUserInfoForDiagnostics(publicUrl), "reason": publicUrlRefusal},
             nil,
         )
     }

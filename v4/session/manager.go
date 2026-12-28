@@ -637,6 +637,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         return nil, contextEndedError(ctx, "Session", sessionId)
     }
 
+    loadedAt := instance.clock.Now()
     loadResult, err := instance.storage.Load(runtimeInstance, sessionId, sessioncontract.LoadOptions{})
     if nil != err {
         return nil, storageFailure(
@@ -720,6 +721,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
         hasSignedInAt:      hasSignedInAt,
         clampedUntil:       clampedUntil,
         hasClampedUntil:    clamped,
+        storedAsOf:         loadedAt,
     }, nil
 }
 
@@ -816,6 +818,10 @@ func (instance *Manager) RegenerateSession(runtimeInstance containercontract.Run
             },
             nil,
         )
+    }
+
+    if endedErr := instance.refuseEndedPastRetention(runtimeInstance, sessionInstance, "rotated"); nil != endedErr {
+        return nil, endedErr
     }
 
     values := sessionInstance.All()
@@ -1021,11 +1027,17 @@ func (instance *Manager) SaveSession(runtimeInstance containercontract.Runtime, 
         return refusalErr
     }
 
+    /* asked after the tombstone, so a deletion on this instance is caught by one or the other */
+    if endedErr := instance.refuseEndedPastRetention(runtimeInstance, sessionInstance, "saved again"); nil != endedErr {
+        return endedErr
+    }
+
+    savedAt := instance.clock.Now()
     saveErr := instance.storage.Save(runtimeInstance, sessionId, values, sessionTtl, sessioncontract.SaveOptions{})
 
     if true == isConcrete {
         if nil == saveErr {
-            concreteSession.markStored()
+            concreteSession.markStored(savedAt)
             concreteSession.recordStoredTtl(sessionTtl)
         } else {
             concreteSession.markSaveFailed()
@@ -1426,7 +1438,42 @@ func (instance *Manager) removeAndBuryLocked(runtimeInstance containercontract.R
     return nil
 }
 
-/* the session lock is held */
+/* refuseEndedPastRetention refuses a session held longer than a deleted id is remembered, a stream's, whose entry is gone: only its absence still says it was ended. A shorter hold costs no read, its tombstone standing. */
+func (instance *Manager) refuseEndedPastRetention(runtimeInstance containercontract.Runtime, sessionInstance sessioncontract.Session, attempt string) error {
+    concreteSession, isConcrete := sessionInstance.(*Session)
+    if false == isConcrete {
+        return nil
+    }
+
+    storedAsOf := concreteSession.lastKnownStored()
+    /* a clock stepped back says nothing of how long the session was held */
+    heldFor := instance.clock.Now().Sub(storedAsOf)
+    if true == storedAsOf.IsZero() || (0 <= heldFor && instance.tombstoneRetention > heldFor) {
+        return nil
+    }
+
+    sessionReference := sessionIdLogReference(concreteSession.Id())
+    loadResult, loadErr := instance.storage.Load(runtimeInstance, concreteSession.Id(), sessioncontract.LoadOptions{})
+    if nil != loadErr {
+        return storageFailure(runtimeInstance, "could not load the session", map[string]any{"sessionReference": sessionReference}, loadErr)
+    }
+
+    if true == loadResult.Found {
+        return nil
+    }
+
+    /* a tombstone still standing knows why the entry went */
+    if refusalErr := instance.buriedIdRefusal(concreteSession.Id(), attempt); nil != refusalErr {
+        return refusalErr
+    }
+
+    return exception.NewError(
+        "session is no longer stored and cannot be "+attempt,
+        map[string]any{"sessionReference": sessionReference},
+        ErrSessionDeleted,
+    )
+}
+
 func (instance *Manager) buriedIdRefusal(sessionId string, attempt string) error {
     tombstoned, rotatedAway := instance.tombstoneStateOf(sessionId)
     if false == tombstoned {

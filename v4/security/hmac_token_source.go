@@ -302,7 +302,7 @@ func (instance *HmacTokenSource) verifyTimeWindow(envelope hmacEnvelope, now tim
 
     expiry := time.Unix(envelope.ExpiresAt, 0)
 
-    /* the nonce guard remembers the nonce until exp+leeway, so an unbounded expiry would pin memory */
+    /* the nonce guard remembers the nonce past exp+leeway, so an unbounded expiry would pin memory */
     if true == expiry.After(now.Add(instance.maxFutureExpiry)) {
         return exception.NewError("internal-auth envelope expiry is too far in the future", nil, nil)
     }
@@ -354,18 +354,21 @@ func (instance *HmacTokenSource) verifyBody(envelope hmacEnvelope, request httpc
     return nil
 }
 
+/* nonceClockMargin outlives the envelope on an instance whose clock is behind the one that remembered the nonce */
+const nonceClockMargin = 30 * time.Second
+
 func (instance *HmacTokenSource) guardNonce(runtimeInstance containercontract.Runtime, keyId string, envelope hmacEnvelope) error {
     if "" == envelope.Nonce {
         return exception.NewError("internal-auth envelope is missing a nonce", nil, nil)
     }
 
-    ttl := time.Unix(envelope.ExpiresAt, 0).Add(instance.leeway).Sub(instance.clock.Now())
-    if securitycontract.NonceTtlRule().Minimum > ttl {
+    remaining := time.Unix(envelope.ExpiresAt, 0).Add(instance.leeway).Sub(instance.clock.Now())
+    if securitycontract.NonceTtlRule().Minimum > remaining {
         /* the guard refuses a ttl under its minimum, so this is the envelope's failure, not the guard's */
         return exception.NewError("internal-auth envelope is too close to expiry to guard against replay", nil, nil)
     }
 
-    seen, rememberErr := instance.nonceGuard.Remember(runtimeInstance, hmacNonceGuardKey(keyId, envelope.Nonce), bound.Of(ttl))
+    seen, rememberErr := instance.nonceGuard.Remember(runtimeInstance, hmacNonceGuardKey(keyId, envelope.Nonce), bound.Of(remaining+nonceClockMargin))
     if nil != rememberErr {
         return exception.NewError("internal-auth nonce guard failed", nil, exception.MarkInfrastructureFailure(rememberErr))
     }

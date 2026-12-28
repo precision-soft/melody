@@ -5,6 +5,7 @@ import (
     "crypto/rand"
     "encoding/hex"
     "errors"
+    "fmt"
     "time"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
@@ -239,6 +240,9 @@ func (instance *ServerSentEventBackplane) listen() {
 }
 
 func (instance *ServerSentEventBackplane) handle(message rueidis.PubSubMessage) {
+    /* the decoding journals a refused version through the same logger */
+    defer containLoggerPanic()
+
     wire, unmarshalErr := melodyhttp.DecodeServerSentEventBackplaneMessage([]byte(message.Message), instance.supportedFormatVersions, instance.logger)
     if nil != unmarshalErr {
         /* a refused version was journaled by the decoding, at most once a minute, so a peer of an unsupported major is not a line per event */
@@ -258,7 +262,16 @@ func (instance *ServerSentEventBackplane) handle(message rueidis.PubSubMessage) 
     instance.hub.DeliverLocal(wire.Topic, wire.Event)
 }
 
+/* containLoggerPanic keeps a logger that panics from ending the process: the listener has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the redis sse backplane panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}
+
 func (instance *ServerSentEventBackplane) logError(message string, err error) {
+    defer containLoggerPanic()
+
     instance.logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))
 }
 

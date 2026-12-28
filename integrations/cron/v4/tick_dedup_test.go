@@ -614,7 +614,7 @@ func TestTickDedup_HoldFollowsTheEntryClass(t *testing.T) {
     expected := map[string]time.Duration{
         "job:wildcard":   5 * time.Minute,
         "job:fixed":      5*time.Minute + 3*time.Hour,
-        "job:overridden": 10 * time.Second,
+        "job:overridden": 5 * time.Minute,
     }
 
     names := locker.recordedNames()

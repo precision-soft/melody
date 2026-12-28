@@ -9,9 +9,8 @@ import (
 
 /* boundExemptions are the client calls a service makes outside callbound on purpose, keyed by the enclosing function and the method */
 var boundExemptions = map[string]string{
-    "releaseAmbiguousAcquire Exec": "the give-back of an abandoned acquire runs detached, under its own release timeout",
-    "listen Receive":               "the backplane's subscription lives as long as its listener, not a call",
-    "unlinkKeys DoMulti":           "a helper whose one caller runs it inside callbound.Within",
+    "listen Receive":     "the backplane's subscription lives as long as its listener, not a call",
+    "unlinkKeys DoMulti": "a helper whose one caller runs it inside callbound.Within",
 }
 
 var boundClientMethods = map[string]bool{

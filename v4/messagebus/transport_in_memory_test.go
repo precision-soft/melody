@@ -15,6 +15,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
@@ -691,4 +692,147 @@ func TestNewInMemoryTransport_RefusesASendTimeoutBelowAMillisecond(t *testing.T)
     testhelper.AssertPanicsWithError(t, func() {
         NewInMemoryTransport(InMemoryTransportConfig{SendTimeout: bound.Of(time.Microsecond)})
     }, "the limit is below its minimum")
+}
+
+func TestInMemoryTransport_CloseJournalsOnceTheMessagesStillQueued(t *testing.T) {
+    logger := &messageRecordingLogger{}
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4), Logger: logger})
+    runtimeInstance := newTestRuntime()
+
+    for taskId := 1; 3 >= taskId; taskId++ {
+        if sendErr := transport.Send(runtimeInstance, NewEnvelope(taskCreated{TaskId: taskId}, nil)); nil != sendErr {
+            t.Fatalf("unexpected send error: %v", sendErr)
+        }
+    }
+
+    for range 2 {
+        if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+            t.Fatalf("unexpected close error: %v", closeErr)
+        }
+    }
+
+    if 1 != len(logger.messages) || false == strings.Contains(logger.messages[0], "messages still queued") {
+        t.Fatalf("expected one warning for the queued messages, got %q", logger.messages)
+    }
+}
+
+func TestInMemoryTransport_CloseOfAnEmptyQueueJournalsNothing(t *testing.T) {
+    logger := &messageRecordingLogger{}
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(4), Logger: logger})
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+
+    if 0 != len(logger.messages) {
+        t.Fatalf("expected no record, got %q", logger.messages)
+    }
+}
+
+type blockingLogger struct {
+    messageRecordingLogger
+    release chan struct{}
+}
+
+func (instance *blockingLogger) Warning(message string, context loggingcontract.Context) {
+    <-instance.release
+}
+
+func TestInMemoryTransport_CloseIsBoundedByItsContextWhenTheLoggerBlocks(t *testing.T) {
+    logger := &blockingLogger{release: make(chan struct{})}
+    defer close(logger.release)
+
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), Logger: logger})
+    if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatalf("unexpected send error: %v", sendErr)
+    }
+
+    closeContext, cancel := context.WithCancel(t.Context())
+    cancel()
+
+    if closeErr := transport.CloseWithContext(closeContext); false == errors.Is(closeErr, context.Canceled) {
+        t.Fatalf("expected the close to end with its context, got %v", closeErr)
+    }
+}
+
+type panickingWarningLogger struct{ messageRecordingLogger }
+
+func (instance *panickingWarningLogger) Warning(string, loggingcontract.Context) {
+    panic("logger down")
+}
+
+func TestInMemoryTransport_ACloseSurvivesALoggerThatPanics(t *testing.T) {
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), Logger: &panickingWarningLogger{}})
+    if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatal(sendErr)
+    }
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("expected the close to end, got %v", closeErr)
+    }
+}
+
+func TestInMemoryTransport_ACloseUnderAnEndedContextStillJournalsTheQueuedMessages(t *testing.T) {
+    ended, cancel := context.WithCancel(t.Context())
+    cancel()
+
+    for range 50 {
+        logger := &messageRecordingLogger{}
+        transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), Logger: logger})
+        if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+            t.Fatal(sendErr)
+        }
+
+        if closeErr := transport.CloseWithContext(ended); nil != closeErr || 1 != len(logger.messages) {
+            t.Fatalf("expected the warning written before the close answered, got %v and %q", closeErr, logger.messages)
+        }
+    }
+}
+
+type panickingErrorLogger struct {
+    messageRecordingLogger
+    panicked chan struct{}
+}
+
+func (instance *panickingErrorLogger) Error(string, loggingcontract.Context) {
+    close(instance.panicked)
+
+    panic("logger down")
+}
+
+func TestInMemoryTransport_AHandBackAfterTheCloseSurvivesALoggerThatPanics(t *testing.T) {
+    logger := &panickingErrorLogger{panicked: make(chan struct{})}
+    transport := NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(1), Logger: logger})
+    stopped, stop := context.WithCancel(t.Context())
+    defer stop()
+
+    subscription, receiveErr := transport.Receive(runtime.WithContext(newTestRuntime(), stopped))
+    if nil != receiveErr {
+        t.Fatal(receiveErr)
+    }
+
+    if sendErr := transport.Send(newTestRuntime(), NewEnvelope(taskCreated{TaskId: 1}, nil)); nil != sendErr {
+        t.Fatal(sendErr)
+    }
+
+    for deadline := time.Now().Add(2 * time.Second); 0 < len(transport.queue); time.Sleep(time.Millisecond) {
+        if time.Now().After(deadline) {
+            t.Fatal("expected the subscription to take the delivery")
+        }
+    }
+
+    if closeErr := transport.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatal(closeErr)
+    }
+
+    stop()
+
+    select {
+    case <-logger.panicked:
+    case <-time.After(2 * time.Second):
+        t.Fatal("expected the drop handed to the logger")
+    }
+
+    for range subscription.Envelopes() {
+    }
 }

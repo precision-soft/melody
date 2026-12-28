@@ -54,10 +54,11 @@ func main() {
 }
 ```
 
-An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, then call the endpoint (the HTTP server listens on `:8080` by default):
+An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, `go mod tidy` first so that `go.sum` holds what the framework imports, then call the endpoint (the HTTP server listens on `:8080` by default):
 
 ```bash
 echo 'MELODY_ENV=dev' > .env
+go mod tidy
 go run .
 curl http://localhost:8080/health
 # {"status":"ok"}
@@ -107,7 +108,7 @@ Melody ships as three parallel Go module lines, with a fourth as a release candi
 
 **The support policy, in two sentences.** The current line receives new features, security fixes and deprecations. The day a new major ships, the line it replaces keeps receiving security fixes and patch-level defect fixes for **18 more months**, counted from the successor's release date; from v4 on it also stops receiving features that day (v1 and v2 were frozen later, on 2026-08-18, after their last minors).
 
-Every end-of-support date in the table is that one rule applied to the release dates beside it, so a reader can check it rather than take it: v1 was replaced by v2 on 2026-02-17 and is supported through 2027-08-17, v2 was replaced by v3 on 2026-03-08 and is supported through 2027-09-08. v3 carries no end date because it is the current line — its clock starts the day v4 ships, and the end of January 2027 for v4 is a plan rather than a commitment. "Supported until" covers security fixes and patch-level defect fixes; a feature-frozen line receives no new capability whatever remains of its window. An application that wants the v4 vocabulary early adopts the replacements v3 already carries — every deprecated symbol names its successor — and then crosses the cut with no change to its own code.
+Every end-of-support date in the table is that one rule applied to the release dates beside it, so a reader can check it rather than take it: v1 was replaced by v2 on 2026-02-17 and is supported through 2027-08-17, v2 was replaced by v3 on 2026-03-08 and is supported through 2027-09-08. v3 carries no end date because it is the current line — its clock starts the day v4 ships, and the end of January 2027 for v4 is a plan rather than a commitment. "Supported until" covers security fixes and patch-level defect fixes; a feature-frozen line receives no new capability whatever remains of its window. An application that wants the v4 vocabulary early moves off what v3 marks deprecated: a symbol with a replacement names it, and one without is withdrawn because nothing reads it. The rest of the cut is in the v4 upgrade guide.
 
 Four version lines exist for historical reasons: earlier major versions introduced changes that were not backwards compatible, and each was maintained in parallel. **v3.14.0 is the last feature release of v3; the next features ship in v4 (planned for the end of January 2027).** Until then v3 keeps receiving security fixes and patch-level defect fixes, and the day v4 ships it enters the 18-month window v1 and v2 are in now. v1 and v2 are feature-frozen and receive patch-level defect and security fixes through the dates in the table above (see [`SECURITY.md`](./SECURITY.md) and [`CONTRIBUTING.md`](./CONTRIBUTING.md)). An application moving off a frozen major starts at the "Migrating to v3" section of its upgrade guide: [`.documentation/UPGRADE.md`](./.documentation/UPGRADE.md) for v1, [`v2/.documentation/UPGRADE.md`](./v2/.documentation/UPGRADE.md) for v2.
 

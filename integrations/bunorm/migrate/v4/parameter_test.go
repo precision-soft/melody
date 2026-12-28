@@ -322,7 +322,7 @@ func TestPrintAppliedGroup_NamesTheConfiguredMigrationsTable(t *testing.T) {
         t.Fatalf("expected the failed mark to fail the run")
     }
 
-    if false == strings.Contains(rendered, "was not recorded in app_migrations: do not run it again; insert its row in app_migrations") {
+    if false == strings.Contains(rendered, "was not recorded in app_migrations: do not run it again; check that its row is still missing and insert it in app_migrations") {
         t.Fatalf("expected the warning to name the configured table, got %q", rendered)
     }
 }

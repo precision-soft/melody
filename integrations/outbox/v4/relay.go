@@ -7,6 +7,7 @@ import (
     "fmt"
     "math"
     "runtime/debug"
+    "slices"
     "strconv"
     "strings"
     "sync/atomic"
@@ -249,7 +250,7 @@ func (instance *Relay) batchFailureOutcome(runtimeInstance containercontract.Run
         "outbox relay batch failed after its lease refresh had already failed",
         exceptioncontract.Context{
             "lock":         instance.lockName(runtimeInstance),
-            "refreshError": refreshErr.Error(),
+            "refreshError": errorText(refreshErr),
         },
         deliverErr,
     )
@@ -338,8 +339,8 @@ func (instance *Relay) holdUnreached(runtimeInstance containercontract.Runtime, 
 
         keepLease()
 
-        holdErr := withoutLostClaim(instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.Reschedule(resolutionRuntime, held.Id, held.ClaimToken, RescheduleOptions{Attempts: held.Attempts, AvailableAt: failure.retryAt, LastError: heldError})
+        holdErr := withoutLostClaim(instance.resolveNaming(runtimeInstance, heldError, func(resolutionRuntime containercontract.Runtime, lastError string) error {
+            return instance.config.Repository.Reschedule(resolutionRuntime, held.Id, held.ClaimToken, RescheduleOptions{Attempts: held.Attempts, AvailableAt: failure.retryAt, LastError: lastError})
         }))
         if nil != holdErr {
             return heldIndex + 1, exception.NewError(
@@ -409,7 +410,7 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
         )
     }
 
-    if nil != decodeErr {
+    if false == exception.IsNil(decodeErr) {
         /* an undecodable row can never succeed, so it is dead-lettered at once */
         storedError := storedLastError("decode: ", decodeErr)
 
@@ -442,6 +443,10 @@ func (instance *Relay) deliver(runtimeInstance containercontract.Runtime, pendin
     var sendErr error
     sendPanic, sendPanicStack := runContainedWithStack(func() {
         sendErr = instance.config.Transport.Send(runtimeInstance, envelope)
+        /* a typed nil is a message sent */
+        if true == exception.IsNil(sendErr) {
+            sendErr = nil
+        }
     })
 
     storedErrorPrefix := ""
@@ -501,8 +506,8 @@ func (instance *Relay) chargeFailedSend(runtimeInstance containercontract.Runtim
 
     availableAt := time.Now().Add(instance.nextBackoff(attempts))
 
-    writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: attempts, AvailableAt: availableAt, LastError: storedError})
+    writeErr := instance.resolveNaming(runtimeInstance, storedError, func(resolutionRuntime containercontract.Runtime, lastError string) error {
+        return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: attempts, AvailableAt: availableAt, LastError: lastError})
     })
     if true == exception.ChainIs(writeErr, ErrClaimLost) {
         return false, nil, nil
@@ -522,21 +527,21 @@ func (instance *Relay) handBackCut(runtimeInstance containercontract.Runtime, pe
     ctx := runtimeInstance.Context()
 
     writeErr := resolutionWriteOutcome(
-        instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-            return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: pending.Attempts, AvailableAt: time.Now(), LastError: storedError})
+        instance.resolveNaming(runtimeInstance, storedError, func(resolutionRuntime containercontract.Runtime, lastError string) error {
+            return instance.config.Repository.Reschedule(resolutionRuntime, pending.Id, pending.ClaimToken, RescheduleOptions{Attempts: pending.Attempts, AvailableAt: time.Now(), LastError: lastError})
         }),
         storedError,
     )
 
     return errors.Join(
-        exception.NewError("outbox relay send cut by the run's cancellation - the row is due again, uncharged", exceptioncontract.Context{"id": pending.Id, "sendError": sendErr.Error()}, ctx.Err()),
+        exception.NewError("outbox relay send cut by the run's cancellation - the row is due again, uncharged", exceptioncontract.Context{"id": pending.Id, "sendError": errorText(sendErr)}, ctx.Err()),
         writeErr,
     )
 }
 
 func (instance *Relay) handBackUncharged(runtimeInstance containercontract.Runtime, unavailable unavailableSend, availableAt time.Time, mayReport bool) error {
-    writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.Reschedule(resolutionRuntime, unavailable.pending.Id, unavailable.pending.ClaimToken, RescheduleOptions{AvailableAt: availableAt, LastError: unavailable.storedError, Uncharged: true})
+    writeErr := instance.resolveNaming(runtimeInstance, unavailable.storedError, func(resolutionRuntime containercontract.Runtime, lastError string) error {
+        return instance.config.Repository.Reschedule(resolutionRuntime, unavailable.pending.Id, unavailable.pending.ClaimToken, RescheduleOptions{AvailableAt: availableAt, LastError: lastError, Uncharged: true})
     })
     if true == exception.ChainIs(writeErr, ErrClaimLost) {
         return nil
@@ -639,10 +644,40 @@ func (instance *Relay) resolve(runtimeInstance containercontract.Runtime, write 
     return write(runtime.WithContext(runtimeInstance, resolutionContext))
 }
 
+/* refusesTheText answers whether the server refused a character: mysql error 1366, or postgres 22P05 for one its encoding lacks */
+func refusesTheText(writeErr error) bool {
+    return nil != writeErr && slices.ContainsFunc(exception.BuildCauseChain(writeErr, 8), func(link string) bool {
+        return true == strings.Contains(link, "Error 1366") || true == strings.Contains(link, "22P05")
+    })
+}
+
+/* resolveNaming is resolve for a write that carries an error text: a last_error column of a narrow character set refuses the text and the row's resolution with it, so a refused write is made once more in ascii */
+func (instance *Relay) resolveNaming(runtimeInstance containercontract.Runtime, lastError string, write func(resolutionRuntime containercontract.Runtime, lastError string) error) error {
+    writeErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        return write(resolutionRuntime, lastError)
+    })
+
+    asciiError := strings.Map(func(character rune) rune {
+        if utf8.RuneSelf <= character {
+            return '?'
+        }
+
+        return character
+    }, lastError)
+
+    if false == refusesTheText(writeErr) || asciiError == lastError {
+        return writeErr
+    }
+
+    return instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
+        return write(resolutionRuntime, asciiError)
+    })
+}
+
 /* the WARNING is a dead row's only trace beside last_error */
 func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pending Pending, attempts int, storedError string) error {
-    markErr := instance.resolve(runtimeInstance, func(resolutionRuntime containercontract.Runtime) error {
-        return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, pending.ClaimToken, MarkDeadOptions{Attempts: attempts, LastError: storedError})
+    markErr := instance.resolveNaming(runtimeInstance, storedError, func(resolutionRuntime containercontract.Runtime, lastError string) error {
+        return instance.config.Repository.MarkDead(resolutionRuntime, pending.Id, pending.ClaimToken, MarkDeadOptions{Attempts: attempts, LastError: lastError})
     })
     /* a lost claim is answered as it is, so no caller names a dead-lettering it did not make */
     if nil != markErr {
@@ -672,9 +707,14 @@ func (instance *Relay) markDead(runtimeInstance containercontract.Runtime, pendi
 /* EnsureSchema's narrowest mapping is a VARCHAR(255), and an over-long last_error would fail the resolution write */
 const maximumStoredErrorLength = 250
 
+/* errorText reads an error of the application's under a recover: asked for no depth, the chain is the error's own text, and none for a typed nil */
+func errorText(err error) string {
+    return strings.Join(exception.BuildCauseChain(err, 0), "")
+}
+
 /* with its cause chain, since a melody error's string is its message alone */
 func storedLastError(prefix string, err error) string {
-    parts := append([]string{prefix + err.Error()}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
+    parts := append([]string{prefix + errorText(err)}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
 
     /* a postgres text column refuses a NUL and a strict utf8mb4 one an invalid byte, either of which would fail the resolution write */
     rendered := strings.ReplaceAll(strings.ToValidUTF8(strings.Join(parts, " <- "), "\uFFFD"), "\x00", "\uFFFD")

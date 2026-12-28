@@ -96,9 +96,19 @@ func (instance *MigrateCommand) runMigrate(
     group, migrateErr := migrator.Migrate(ctx)
     if nil != migrateErr {
         /* a group that fails part way has already applied everything before the migration that broke, and those are reported beside the failure, so the operator can choose between re-running and rolling back */
-        printAppliedGroup(outputInstance, managerName, tables.migrations, group, migrateErr)
+        names, ranNotRecorded := appliedNamesOnFailure(group, migrateErr)
+        if "" != ranNotRecorded {
+            /* a mark that landed and lost its answer is recorded: a second row by hand would outlive a rollback */
+            if recorded, readErr := recordedMigrations(ctx, migrator, instance.base.unlockTimeout); nil == readErr {
+                if _, isRecorded := recorded[ranNotRecorded]; true == isRecorded {
+                    names, ranNotRecorded = append(names, ranNotRecorded), ""
+                }
+            }
+        }
 
-        if _, ranNotRecorded := appliedNamesOnFailure(group, migrateErr); "" != ranNotRecorded {
+        printAppliedGroup(outputInstance, managerName, tables.migrations, group, names, ranNotRecorded)
+
+        if "" != ranNotRecorded {
             writeRanNotRecordedMarker(ctx, database, tables, ranNotRecorded, outputInstance, instance.base.unlockTimeout)
         }
 
@@ -159,8 +169,7 @@ func migrationNamesOf(group *migrate.MigrationGroup) []string {
 }
 
 /* printAppliedGroup reports what a failed run had already applied, on both renderings: the text block an operator reads and the data of the machine document, which finish assembles from these same calls and hands over beside the error. It is silent for a run that landed nothing, so a failure on the first migration does not print an empty block claiming a partial state. A migration whose Up ran but whose mark failed is named apart, under "ranNotRecorded", with a warning not to run it again: its change is in the schema, and the migrations table does not say so; the run then writes its marker, which refuses the next run until --force clears it. */
-func printAppliedGroup(outputInstance *commandOutput, managerName string, migrationsTable string, group *migrate.MigrationGroup, migrateErr error) {
-    names, ranNotRecorded := appliedNamesOnFailure(group, migrateErr)
+func printAppliedGroup(outputInstance *commandOutput, managerName string, migrationsTable string, group *migrate.MigrationGroup, names []string, ranNotRecorded string) {
     if 0 == len(names) && "" == ranNotRecorded {
         return
     }
@@ -177,7 +186,7 @@ func printAppliedGroup(outputInstance *commandOutput, managerName string, migrat
 
     if "" != ranNotRecorded {
         outputInstance.printMigrationsBlock("ranNotRecorded", "RAN BUT NOT RECORDED", []string{ranNotRecorded})
-        outputInstance.printWarning(ranNotRecorded + " ran but was not recorded in " + migrationsTable + ": do not run it again; insert its row in " + migrationsTable + ", or roll its change back by hand")
+        outputInstance.printWarning(ranNotRecorded + " ran but was not recorded in " + migrationsTable + ": do not run it again; check that its row is still missing and insert it in " + migrationsTable + ", or roll its change back by hand")
     }
 }
 

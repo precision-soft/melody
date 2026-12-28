@@ -2745,3 +2745,58 @@ func TestBackend_ACallAbandonedBatchIsAnsweredAsFailedForEachKey(t *testing.T) {
         t.Fatalf("expected each key failed with the cause, got %v", keyErrors)
     }
 }
+
+func TestBackend_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    counted := func(value int64, countErr error) error {
+        if nil == countErr && 1 != value {
+            return fmt.Errorf("counted to %d", value)
+        }
+
+        return countErr
+    }
+
+    for name, write := range map[string]func(backend *Backend, client rueidis.Client) error{
+        "set": func(backend *Backend, _ rueidis.Client) error {
+            return backend.Set(testRuntime(), "key", []byte("value"), bound.Of(time.Minute), cachecontract.SetOptions{})
+        },
+        "set multiple": func(backend *Backend, _ rueidis.Client) error {
+            return backend.SetMultiple(testRuntime(), map[string][]byte{"key": []byte("value"), "other": []byte("value")}, bound.Of(time.Minute), cachecontract.SetOptions{})
+        },
+        "delete": func(backend *Backend, _ rueidis.Client) error {
+            return backend.Delete(testRuntime(), "key")
+        },
+        "delete multiple": func(backend *Backend, _ rueidis.Client) error {
+            return backend.DeleteMultiple(testRuntime(), []string{"key"})
+        },
+        "increment": func(backend *Backend, _ rueidis.Client) error {
+            return counted(backend.Increment(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Minute)}))
+        },
+        "decrement": func(backend *Backend, _ rueidis.Client) error {
+            return counted(backend.Decrement(testRuntime(), "key", 1, cachecontract.CounterOptions{Ttl: bound.Of(time.Minute)}))
+        },
+        "clear batch": func(backend *Backend, client rueidis.Client) error {
+            deleter := backend.newBatchDeleter(client, backend.walkRoundTrip(context.Background(), "Clear"))
+            if addErr := deleter.add("key"); nil != addErr {
+                return addErr
+            }
+
+            return deleter.flush()
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            client := &canceledOnceClient{Client: newAnsweringClient(t, map[string]string{"DEL": ":1\r\n", "UNLINK": ":1\r\n", "EVALSHA": "$1\r\n1\r\n"})}
+            backend, backendErr := NewBackend(newTestConnection(client), BackendConfig{KeyPrefix: "melody:test:"})
+            if nil != backendErr {
+                t.Fatalf("NewBackend: %v", backendErr)
+            }
+
+            if writeErr := write(backend, client); nil != writeErr {
+                t.Fatalf("expected the write to outlive another caller's cancelled dial, got %v: %v", writeErr, errors.Unwrap(writeErr))
+            }
+
+            if 2 != client.calls {
+                t.Fatalf("expected the write to be run twice, got %d", client.calls)
+            }
+        })
+    }
+}

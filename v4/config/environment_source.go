@@ -24,7 +24,13 @@ const (
     /* stand in for a dollar so godotenv does not expand it against one file's keys; wrapped in NUL, no typed value collides */
     dollarReferenceMarker = "\x00melodyDotEnvReference\x00"
     dollarLiteralMarker   = "\x00melodyDotEnvLiteralDollar\x00"
+
+    /* stand in for a quote escaped inside its own kind, which godotenv would trim with the closing one */
+    escapedDoubleQuoteMarker = "\x00melodyDotEnvDoubleQuote\x00"
+    escapedSingleQuoteMarker = "\x00melodyDotEnvSingleQuote\x00"
 )
+
+var escapedQuoteRestorer = strings.NewReplacer(escapedDoubleQuoteMarker, "\"", escapedSingleQuoteMarker, "'")
 
 /* DefaultEnvironmentSourceMaxLineBytes is the longest .env line EnvironmentSourceConfig.MaxLineBytes admits when left out. */
 const DefaultEnvironmentSourceMaxLineBytes = 1024 * 1024
@@ -274,7 +280,7 @@ func (instance *EnvironmentSource) loadExistingDotEnvFile(values map[string]stri
             continue
         }
 
-        values[trimmedKey] = value
+        values[trimmedKey] = escapedQuoteRestorer.Replace(value)
     }
 
     return nil
@@ -299,7 +305,7 @@ func refuseRewrittenDotEnvValue(data []byte, preprocessed string, parsed map[str
             if markedValue, isMarked := markedParsed[key]; true == isMarked && value == restoredInvalidBytes(markedValue) {
                 continue
             }
-        } else if true == bytes.Contains(data, []byte(value)) {
+        } else if true == bytes.Contains(data, []byte(escapedQuoteRestorer.Replace(value))) {
             continue
         }
 
@@ -315,8 +321,8 @@ func refuseRewrittenDotEnvValue(data []byte, preprocessed string, parsed map[str
     return exception.NewError(
         "an unquoted env value is not valid UTF-8; quote it, since a quoted value is kept byte for byte",
         exceptioncontract.Context{
-            "path": pathValue,
-            "keys": rewrittenKeys,
+            "path":            pathValue,
+            "environmentKeys": rewrittenKeys,
         },
         nil,
     )
@@ -439,7 +445,7 @@ func expandDotEnvValue(
         return "", exception.NewError(
             "undefined key referenced in env file",
             exceptioncontract.Context{
-                "key": key,
+                "environmentKey": key,
             },
             nil,
         )
@@ -481,7 +487,7 @@ func expandDotEnvValue(
                 return "", exception.NewError(
                     "malformed reference in env file value; ${...} must name a key of upper case letters, digits and underscores, and a literal dollar is written as \\$",
                     exceptioncontract.Context{
-                        "key": key,
+                        "environmentKey": key,
                     },
                     nil,
                 )
@@ -499,7 +505,7 @@ func expandDotEnvValue(
             return "", exception.NewError(
                 "env file key references itself",
                 exceptioncontract.Context{
-                    "key": key,
+                    "environmentKey": key,
                 },
                 nil,
             )
@@ -509,23 +515,23 @@ func expandDotEnvValue(
             return "", exception.NewError(
                 "circular reference between env file keys",
                 exceptioncontract.Context{
-                    "key":           key,
-                    "referencedKey": referencedKey,
+                    "environmentKey": key,
+                    "referencedKey":  referencedKey,
                 },
                 nil,
             )
         }
 
         if _, referencedExists := values[referencedKey]; false == referencedExists {
-            /* the value is not reported: it commonly holds an inline credential, and the two keys are enough to find it */
-            return "", exception.NewError(
-                "undefined key referenced in env file; write a literal dollar as \\$",
-                exceptioncontract.Context{
-                    "key":           key,
-                    "referencedKey": referencedKey,
-                },
-                nil,
-            )
+            /* the value is not reported: it commonly holds an inline credential, and a name written without braces may be the rest of one */
+            context := exceptioncontract.Context{"environmentKey": key}
+            if '{' == fragment[0] {
+                context["referencedKey"] = referencedKey
+            } else {
+                context["referencedKeyLength"] = len(referencedKey)
+            }
+
+            return "", exception.NewError("undefined key referenced in env file; write a literal dollar as \\$", context, nil)
         }
 
         referencedValue, referencedErr := expandDotEnvValue(referencedKey, values, resolved, resolving, assembledFrom)
@@ -659,7 +665,18 @@ func preprocessDotEnvContent(content string, maxLineBytes int) (string, error) {
             if '"' == character || '\'' == character {
                 if true == inQuotes {
                     /* godotenv skips a quote preceded by a backslash, so an escaped quote does not terminate the value */
-                    if quoteChar == character && '\\' != previousChar {
+                    if quoteChar == character && '\\' == previousChar {
+                        marker := escapedDoubleQuoteMarker
+                        if '\'' == character {
+                            marker = escapedSingleQuoteMarker
+                        }
+
+                        output = append(output, marker...)
+                        previousChar = character
+                        continue
+                    }
+
+                    if quoteChar == character {
                         inQuotes = false
                         quoteChar = 0
 

@@ -13,12 +13,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `audit/async_storage.go`: a typed nil error answered by the delegate is an entry stored, where it was also dead-lettered, and a logger that panics in the worker no longer ends the process.
+- `encrypt`: `MigrateDecrypt` on MySQL refuses, before the first row, a connection whose `character_set_client` is not `utf8mb4` under a non-strict `sql_mode`, where a rune the connection could not carry was stored as `?` over the only copy of the plaintext, and a `latin1` connection stored text every `utf8mb4` reader sees garbled; a column in `utf16`, `utf16le`, `utf32` or `gb18030`, which holds every rune, is no longer refused, nor is a run over binary columns alone.
+- `encrypt`: **Behavioural change**: `MigrateEncrypt`, `MigrateReencrypt` and `MigrateDecrypt` on MySQL refuse a session with `autocommit` off, where they reported every row written and the close of their connection undid them all.
+- `encrypt`: **Behavioural change**: `MigrateDecrypt` on MySQL refuses, before the first row and under any `sql_mode`, a connection whose `character_set_client` the server converts to another `character_set_connection`, where a rune the second cannot hold was stored as `?` over the only copy of the plaintext, under a strict mode too. So is one whose `character_set_connection` is `binary` over a text column that is not `utf8mb4` or `utf8mb3`, which stored garbled text, and `MigrateEncrypt` refuses the first kind over a text column, where it could seal other bytes than the column held. Align the two in the DSN; `charset=utf8mb4` sets both.
+- `audit/change.go`: a field of an anonymous embedded struct whose column another field of the row holds is left out of the change set, as bun leaves it out of the statement; a value set in it was recorded as a change that never happened.
+- `audit/track.go`: the read before an audited update or delete no longer writes into the caller's model: a key held by pointer was rewritten with the stored spelling, `ABC` as `abc` under a case-insensitive collation, and a nil embedded pointer was allocated, as the third major repaired in v3.6.7.
+- `audit/track.go`: `Tracker.Insert` of a slice with an autoincrement key records each row under its own identifier on MySQL. bun numbers the rows upward from the last insert id, so keys the caller set, and a server whose `auto_increment_increment` is not 1, were recorded under the ids of other rows. A slice with a key left out is now inserted row by row, under a savepoint.
+- `audit/track.go`: `Tracker.Update` no longer records a change of a column tagged `skipupdate`, which the statement leaves out, a column of a prefixed embed included.
+- `audit/storage.go`: a `FileStorage.Save` after a write that was cut, on a full disk or by a crash, starts its own line. It continued the cut one, answered nil, and its entry was on a line no reader could parse.
 - `audit/async_storage.go`: a close that cancels the save in hand without a grace reports the entries outstanding and queued as the cancellation found them, where a save that settled right after it was reported as `outstanding: 0`.
 - `split.go`: a query error whose `Unwrap` chain reaches itself no longer holds the splitter's reading of it, as `ManagerRegistry.IsOutage` answers it.
 - `outage.go`: `ManagerRegistry.IsOutage` and `MarkOutage` read a dial the host never answered (`i/o timeout`) and an open filed under `ErrDatabaseUnreachable` after its budget ran out as an outage, answered 503; both carry `context.DeadlineExceeded` and were taken for the caller's own deadline, answered 500.
 
 ### Documentation
 
+- `encrypt/README.md`: the bulk migration moves a MySQL column declared `ON UPDATE CURRENT_TIMESTAMP`.
+- `README.md`: the registration example reads the connection from the configuration; it read the process environment, where a value of `.env` never arrives.
+- `encrypt/README.md`: a key is rotated in four deploys, so no replica meets a value sealed under a key it does not hold, with the query that counts what is left under the old key before it is removed.
 - `encrypt/README.md`: under `CipherFactory`, a service of the application's own built at boot that reads or writes a column of the default cipher, registered before the encrypt module, resolves `encrypt.ServiceCipher` first in its provider, which builds and installs the cipher.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major

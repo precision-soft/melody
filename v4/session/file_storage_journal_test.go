@@ -890,8 +890,12 @@ func TestFileStorage_Journal_AFailedThresholdCompactionRefusesNoLaterWriteAndIsR
     mustSave(t, storage, "first", map[string]any{"k": "v"})
     mustSave(t, storage, "second", map[string]any{"k": "v"})
 
-    if 2 != len(logger.records) || 2 != journalRecordCount(t, path) {
-        t.Fatalf("expected both writes to stand and the compaction retried and logged at the second, got %+v", logger.records)
+    if 1 != len(logger.records) || 2 != journalRecordCount(t, path) {
+        t.Fatalf("expected both writes to stand and one warning for the two failed compactions, got %+v", logger.records)
+    }
+
+    if _, carried := logger.records[0].context["causeChain"]; false == carried {
+        t.Fatalf("expected the warning to carry the cause chain, got %+v", logger.records[0].context)
     }
 
     if removeErr := os.RemoveAll(path); nil != removeErr {
@@ -908,6 +912,20 @@ func TestFileStorage_Journal_AFailedThresholdCompactionRefusesNoLaterWriteAndIsR
         if _, held := readSnapshot(t, path)[sessionId]; false == held {
             t.Fatalf("expected %q in the compacted snapshot", sessionId)
         }
+    }
+
+    if removeErr := os.Remove(path); nil != removeErr {
+        t.Fatalf("could not remove the snapshot: %v", removeErr)
+    }
+
+    if mkdirErr := os.MkdirAll(blocker, 0755); nil != mkdirErr {
+        t.Fatalf("could not block the rename again: %v", mkdirErr)
+    }
+
+    mustSave(t, storage, "fourth", map[string]any{"k": "v"})
+
+    if 2 != len(logger.records) {
+        t.Fatalf("expected a failure after a compaction that succeeded reported again, got %+v", logger.records)
     }
 }
 

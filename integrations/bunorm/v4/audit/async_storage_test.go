@@ -15,6 +15,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -2195,4 +2196,40 @@ func newReleasedRecordingStorage() *recordingStorage {
     close(storage.release)
 
     return storage
+}
+
+type answeringStorage struct{ answer error }
+
+func (instance answeringStorage) Save(containercontract.Runtime, string, []Entry, SaveOptions) error {
+    return instance.answer
+}
+
+type typedNilSaveError struct{}
+
+func (instance *typedNilSaveError) Error() string { return "typed nil" }
+
+type panickingErrorLogger struct{ loggingcontract.Logger }
+
+func (instance panickingErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestAsyncStorage_ATypedNilSaveErrorIsStoredAndAPanickingLoggerIsContained(t *testing.T) {
+    var typedNil *typedNilSaveError
+    for name, testCase := range map[string]struct {
+        answer error
+        failed uint64
+    }{
+        "typed nil":        {answer: typedNil},
+        "logger that dies": {answer: errors.New("database down"), failed: 1},
+    } {
+        serviceContainer := container.NewContainer(container.ContainerConfig{})
+        storage := NewAsyncStorage(answeringStorage{answer: testCase.answer}, serviceContainer, AsyncStorageConfig{Logger: panickingErrorLogger{melodylogging.NewNopLogger()}})
+        if saveErr := storage.Save(runtime.NewRun(context.Background(), serviceContainer.NewScope()), "table", []Entry{{Entity: "entity"}}, SaveOptions{}); nil != saveErr {
+            t.Fatalf("%s: unexpected save error: %v", name, saveErr)
+        }
+        _ = storage.CloseWithContext(context.Background())
+
+        if testCase.failed != uint64(storage.Failed()) {
+            t.Fatalf("%s: expected %d failed, got %d", name, testCase.failed, storage.Failed())
+        }
+    }
 }

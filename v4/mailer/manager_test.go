@@ -1,12 +1,15 @@
 package mailer
 
 import (
+    "context"
     "errors"
     "fmt"
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/logging"
@@ -212,5 +215,26 @@ func TestManager_RejectsANonAsciiAddressBeforeTheTransport(t *testing.T) {
 
     if 0 != len(transport.Sent()) {
         t.Fatalf("expected nothing delivered, got %d", len(transport.Sent()))
+    }
+}
+
+type typedNilSendError struct{}
+
+func (instance *typedNilSendError) Error() string { return "typed nil" }
+
+type typedNilTransport struct{}
+
+func (instance typedNilTransport) Send(containercontract.Runtime, mailercontract.Message) (mailercontract.Receipt, error) {
+    var failure *typedNilSendError
+
+    return mailercontract.Receipt{}, failure
+}
+
+func TestManager_ATypedNilSendErrorIsAMailSent(t *testing.T) {
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    message := mailercontract.Message{From: mailercontract.Address{Email: "a@example.com"}, To: []mailercontract.Address{{Email: "b@example.com"}}, Subject: "s", Text: "t"}
+
+    if _, sendErr := NewManager(typedNilTransport{}, ManagerConfig{}).Send(runtimeInstance, message); nil != sendErr {
+        t.Fatalf("expected no error, got %v", sendErr)
     }
 }

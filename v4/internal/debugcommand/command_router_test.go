@@ -4,8 +4,10 @@ import (
     "encoding/json"
     "fmt"
     nethttp "net/http"
+    "net/url"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/container"
@@ -737,6 +739,104 @@ func TestRouterCommand_TiedRowsFollowTheRegistrationOrderAndNotTheName(t *testin
 
         if expectedName != item.Name {
             t.Fatalf("expected row %d to be %q, got %q — the listing followed the name, not the registration order", index, expectedName, item.Name)
+        }
+    }
+}
+
+func routerCommandOutput(t *testing.T, attributes map[string]any, arguments ...string) string {
+    t.Helper()
+
+    router := http.NewRouter()
+    router.Handle(
+        "/probe",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return nil, nil
+        },
+        http.RouteOptions{Name: "probe.route", Methods: []string{nethttp.MethodGet}, Attributes: attributes},
+    )
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(
+        http.ServiceRouter,
+        func(resolver containercontract.Resolver) (httpcontract.Router, error) { return router, nil },
+        container.RegisterOptions{},
+    )
+
+    rendered, runErr := runDebugCommand(&RouterCommand{}, newTestRuntime(serviceContainer), arguments)
+    if nil != runErr {
+        t.Fatalf("expected the routes printed, got %v", runErr)
+    }
+
+    /* the table wraps a cell over several lines, its last column holds the attributes */
+    lastColumn := ""
+    for _, line := range strings.Split(rendered, "\n") {
+        if cells := strings.Split(line, "|"); 2 < len(cells) {
+            lastColumn += strings.TrimSpace(cells[len(cells)-2])
+        }
+    }
+
+    return rendered + lastColumn
+}
+
+func TestRouterCommand_AStructHoldingAMapThatContainsItselfIsRenderedInBothForms(t *testing.T) {
+    type holder struct{ Meta map[string]any }
+
+    cyclic := map[string]any{}
+    cyclic["self"] = cyclic
+
+    for _, argument := range []string{"--format=json", "--verbose"} {
+        rendered := routerCommandOutput(t, map[string]any{"holder": holder{Meta: cyclic}}, argument)
+        if false == strings.Contains(rendered, "cycle") {
+            t.Fatalf("%s: expected the cycle marker, got %s", argument, rendered)
+        }
+    }
+}
+
+func TestRouterCommand_RedactsTheUserInformationOfAUrlInAnAttribute(t *testing.T) {
+    attributes := map[string]any{"dsn": "mysql://probe:hunter2@db/x", "nested": map[string]any{"dsn": "mysql://probe:hunter2@db/x"}, "hook": func() {},
+        "list": []string{"mysql://probe:hunter2@db/x"}, "typed": map[string]string{"dsn": "mysql://probe:hunter2@db/x"},
+        "struct": struct{ Dsn string }{Dsn: "mysql://probe:hunter2@db/x"}, "key": map[string]any{"mysql://probe:hunter2@db/x": 1},
+        "url": url.URL{Scheme: "https", User: url.UserPassword("probe", "hunter2"), Host: "h.example"},
+        "untold": struct{ Name, Key string `json:"-"` }{Name: "a", Key: "hunter2"},
+        "secret": map[string]any{"password": "hunter2"}, "typedSecret": map[string]string{"password": "hunter2"},
+    }
+
+    for _, argument := range []string{"--format=json", "--verbose"} {
+        rendered := routerCommandOutput(t, attributes, argument)
+        if true == strings.Contains(rendered, "hunter2") || false == strings.Contains(rendered, "@db/x") {
+            t.Fatalf("%s: expected the password redacted, got %s", argument, rendered)
+        }
+    }
+}
+
+func TestRouterCommand_KeepsTheExactNumberOfAnAttribute(t *testing.T) {
+    rendered := routerCommandOutput(t, map[string]any{"limit": int64(9007199254740993)}, "--format=json")
+    if false == strings.Contains(rendered, `"limit":9007199254740993`) {
+        t.Fatalf("expected the exact number, got %s", rendered)
+    }
+}
+
+func TestRouterCommand_TheTablePrintsAnAttributeInItsOwnTextForm(t *testing.T) {
+    if rendered := routerCommandOutput(t, map[string]any{"timeout": time.Second}, "--verbose"); false == strings.Contains(rendered, "timeout=1s") {
+        t.Fatalf("expected the duration as text, got %s", rendered)
+    }
+}
+
+func TestRouterCommand_WithholdsThePasswordOfAValueTheEncoderRefuses(t *testing.T) {
+    type refused struct {
+        Password string
+        Done     chan int
+    }
+    held := refused{Password: "hunter2"}
+    attributes := map[string]any{
+        "struct": held, "pointer": &held, "typed": map[string]refused{"a": held}, "list": []refused{held},
+        "map": map[string]any{"role": "admin", "held": held, "plain": struct{ Password string }{Password: "hunter2"}},
+    }
+
+    for _, argument := range []string{"--format=json", "--verbose"} {
+        rendered := routerCommandOutput(t, attributes, argument)
+        if true == strings.Contains(rendered, "hunter2") || false == strings.Contains(rendered, "admin") {
+            t.Fatalf("%s: expected the password withheld and the role printed, got %s", argument, rendered)
         }
     }
 }

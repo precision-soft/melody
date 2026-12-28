@@ -114,6 +114,7 @@ type ReopenableFileWriter struct {
     generationStartedAt time.Time
     /* the origin the last follow read from the lock file, so an origin a failed rotation put back is followed backwards */
     followedOrigin      time.Time
+    originAheadSince    time.Time
     lastFollowCheck     time.Time
     followFailing       bool
     rotationFailing     bool

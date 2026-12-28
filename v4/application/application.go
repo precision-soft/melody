@@ -670,7 +670,7 @@ func (instance *Application) RegisterConfiguration(name string, configuration an
 
     _, exists := instance.moduleConfigurations[name]
     if true == exists {
-        /* recorded for the aggregated boot report; the first registration wins until the report ends the boot. Names, not Get, which warns on the name of a loaded environment key */
+        /* recorded for the aggregated boot report; the first registration wins until the report ends the boot */
         instance.recordBootCollision(bootCollisionKindConfiguration, name)
         return
     }

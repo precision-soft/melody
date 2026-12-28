@@ -14,43 +14,43 @@ Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 var version = "dev"
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    applicationConfig.Version = version
-    app := application.NewApplication(ctx, applicationConfig)
+	applicationConfig.Version = version
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok", "version": version})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok", "version": version})
 }
 ```
 
@@ -74,7 +74,7 @@ MELODY_HTTP_SESSION_COOKIE_SECURE=always
 
 - `MELODY_SECRET` signs what the application hands out. In production the application does not start without one of at least 32 bytes. Make it with `openssl rand -hex 32` and use the same one on every instance.
 - An empty `MELODY_LOG_PATH` sends the log to the terminal, where Docker and systemd collect it. Without `MELODY_LOG_LEVEL` everything is written, down to `debug`.
-- Behind a proxy, every client seems to have the address of the proxy. From rc.2 on, add `MELODY_HTTP_TRUSTED_PROXIES` with the addresses of your own proxy, for example `10.0.0.0/8`. rc.1 does not know this key and refuses to start with it.
+- Behind a proxy, every client seems to have the address of the proxy. From rc.2 on, set `applicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustForwardedHeaders = true` in `newApplication`, then add `MELODY_HTTP_TRUSTED_PROXIES` with the addresses of your own proxy, for example `10.0.0.0/8`. The application refuses to start with the key and without the Go switch. rc.1 does not know this key and refuses to start with it.
 
 ## Run it in a container
 
@@ -144,17 +144,17 @@ Create `version_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "strings"
-    "testing"
+	nethttp "net/http"
+	"strings"
+	"testing"
 )
 
 func TestHealth_SaysWhichVersionRuns(t *testing.T) {
-    answer := send(newTestHandler(t), nethttp.MethodGet, "/health", "")
+	answer := send(newTestHandler(t), nethttp.MethodGet, "/health", "")
 
-    if false == strings.Contains(answer.Body.String(), `"version":"dev"`) {
-        t.Fatalf("expected the version, got %s", answer.Body.String())
-    }
+	if false == strings.Contains(answer.Body.String(), `"version":"dev"`) {
+		t.Fatalf("expected the version, got %s", answer.Body.String())
+	}
 }
 ```
 

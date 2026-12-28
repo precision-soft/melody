@@ -1,8 +1,11 @@
 package debugcommand
 
 import (
+    "bytes"
     "encoding/json"
+    "errors"
     "fmt"
+    "reflect"
     "sort"
     "strings"
 
@@ -11,6 +14,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/http"
+    "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
 )
 
 type RouterCommand struct {
@@ -82,6 +87,7 @@ func (instance *RouterCommand) Run(
             locales = "-"
         }
 
+        attributes, attributeTexts := serializableRouteAttributes(routeDefinition.Attributes())
         items = append(
             items,
             routeListItem{
@@ -96,7 +102,9 @@ func (instance *RouterCommand) Run(
                 Locales:      locales,
                 Requirements: routeDefinition.Requirements(),
                 Defaults:     routeDefinition.Defaults(),
-                Attributes:   serializableRouteAttributes(routeDefinition.Attributes()),
+                Attributes:   attributes,
+
+                attributeTexts: attributeTexts,
             },
         )
     }
@@ -169,7 +177,7 @@ func (instance *RouterCommand) Run(
                     cells,
                     renderCompactStringMap(item.Requirements),
                     renderCompactStringMap(item.Defaults),
-                    renderCompactAnyMap(item.Attributes),
+                    renderCompactStringMap(item.attributeTexts),
                 )
             }
 
@@ -205,6 +213,9 @@ type routeListItem struct {
     Requirements map[string]string `json:"requirements"`
     Defaults     map[string]string `json:"defaults"`
     Attributes   map[string]any    `json:"attributes"`
+
+    /* attributeTexts is what the table prints: each attribute in its own text form, a duration as 1s */
+    attributeTexts map[string]string
 }
 
 func renderCompactStringMap(values map[string]string) string {
@@ -227,44 +238,95 @@ func renderCompactStringMap(values map[string]string) string {
     return strings.Join(pairs, ",")
 }
 
-/* serializableRouteAttributes keeps the document producible whatever a route carries: a value that marshals is kept as it is, and one that cannot is rendered as the %v text the verbose table prints. The cycle-guarded walk runs first, keeping the noise keys, so a self-referencing attribute becomes a marker instead of recursing through fmt. */
-func serializableRouteAttributes(values map[string]any) map[string]any {
+/* serializableRouteAttributes keeps the document producible whatever a route carries. The cycle-guarded walk runs first, keeping the noise keys, so a self-referencing attribute becomes a marker instead of recursing through fmt. */
+func serializableRouteAttributes(values map[string]any) (map[string]any, map[string]string) {
     if 0 == len(values) {
-        return values
+        return values, nil
     }
 
+    texts := make(map[string]string, len(values))
     projected := make(map[string]any, len(values))
     for key, value := range values {
-        cycleSafeValue := sanitizeErrorContextValueTracked(
+        projected[key], texts[key] = projectedRouteAttribute(sanitizeErrorContextValueTracked(
             value,
             map[errorContextVisitKey]struct{}{},
             0,
             true,
-        )
-
-        if _, marshalErr := json.Marshal(cycleSafeValue); nil != marshalErr {
-            projected[key] = fmt.Sprintf("%v", cycleSafeValue)
-
-            continue
-        }
-
-        projected[key] = cycleSafeValue
+        ))
     }
 
-    return projected
+    return projected, texts
 }
 
-func renderCompactAnyMap(values map[string]any) string {
-    if 0 == len(values) {
-        return "-"
+/* projectedRouteAttribute answers the value the document carries and the text the table prints */
+func projectedRouteAttribute(cycleSafeValue any) (any, string) {
+    text := internal.RedactUrlUserInfoInText(textvalue.Render(cycleSafeValue))
+    _, isStringer := cycleSafeValue.(fmt.Stringer)
+
+    encoded, marshalErr := json.Marshal(cycleSafeValue)
+    if nil != marshalErr {
+        if true == isStringer {
+            return text, text
+        }
+
+        return projectedRefusedAttribute(cycleSafeValue, text, marshalErr)
     }
 
-    stringValues := make(map[string]string, len(values))
-    for key, value := range values {
-        stringValues[key] = fmt.Sprintf("%v", value)
+    /* the walk below knows only the shapes json decodes to, so a struct or a typed list is read in its encoded form; UseNumber keeps an integer past 2^53 exact */
+    decoded := (any)(nil)
+    decoder := json.NewDecoder(bytes.NewReader(encoded))
+    decoder.UseNumber()
+    if decodeErr := decoder.Decode(&decoded); nil != decodeErr {
+        encodedText := internal.RedactUrlUserInfoInText(string(encoded))
+
+        return encodedText, encodedText
     }
 
-    return renderCompactStringMap(stringValues)
+    withheld := sanitizeErrorContextValueTracked(decoded, map[errorContextVisitKey]struct{}{}, 0, true)
+    projected := redactErrorContextStringLeaves(withheld)
+
+    /* the text a type gives itself is printed; any other value is printed as encoded, where a secret is found by its name or kept back by its type */
+    if false == isStringer || false == reflect.DeepEqual(decoded, withheld) {
+        text = internal.RedactUrlUserInfoInText(textvalue.Render(projected))
+    }
+
+    return projected, text
+}
+
+/* projectedRefusedAttribute answers a value the encoder refuses: a map or a list by its elements, any other shape by its type and the reason alone, since its text would print a field named password */
+func projectedRefusedAttribute(refused any, text string, refusal error) (any, string) {
+    switch typed := refused.(type) {
+    case map[string]any:
+        elements := make(map[string]any, len(typed))
+        for key, element := range typed {
+            elements[internal.RedactUrlUserInfoInText(key)], _ = projectedRouteAttribute(element)
+        }
+
+        return elements, internal.RedactUrlUserInfoInText(textvalue.Render(elements))
+    case []any:
+        elements := make([]any, 0, len(typed))
+        for _, element := range typed {
+            projected, _ := projectedRouteAttribute(element)
+            elements = append(elements, projected)
+        }
+
+        return elements, internal.RedactUrlUserInfoInText(textvalue.Render(elements))
+    }
+
+    switch reflect.ValueOf(refused).Kind() {
+    case reflect.Struct, reflect.Map, reflect.Slice, reflect.Array, reflect.Pointer:
+        name := fmt.Sprintf("%T", refused)
+
+        /* the error of a type's own MarshalJSON may quote the value */
+        unsupportedType, unsupportedValue := (*json.UnsupportedTypeError)(nil), (*json.UnsupportedValueError)(nil)
+        if true == errors.As(refusal, &unsupportedType) || true == errors.As(refusal, &unsupportedValue) {
+            name += ": " + refusal.Error()
+        }
+
+        return "<" + name + ">", "<" + name + ">"
+    }
+
+    return text, text
 }
 
 var _ clicontract.Command = (*RouterCommand)(nil)

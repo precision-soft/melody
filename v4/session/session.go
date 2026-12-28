@@ -36,6 +36,8 @@ type Session struct {
     /* clampedUntil is the end a load under a lowered maximum gave the entry, so a touch never moves the expiry past it */
     clampedUntil    time.Time
     hasClampedUntil bool
+    /* storedAsOf is the last instant the manager knew the entry stored, a load or a save of its own; zero before either */
+    storedAsOf time.Time
 }
 
 /* Ttl answers the session's own lifetime, set through Manager.SetSessionTtl and carried by its saves, touches and rotations; absent when the session lives by the manager's Ttl. */
@@ -134,11 +136,19 @@ func (instance *Session) holdsReservedPlace() bool {
     return instance.placeReserved
 }
 
-func (instance *Session) markStored() {
+func (instance *Session) markStored(asOf time.Time) {
     instance.mutex.Lock()
+    instance.storedAsOf = asOf
     instance.minted = false
     instance.placeReserved = false
     instance.mutex.Unlock()
+}
+
+func (instance *Session) lastKnownStored() time.Time {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.storedAsOf
 }
 
 /* a failed save keeps a reserved place held, so the request's end still frees it; any other id may be stored and is removed by a later rotation */

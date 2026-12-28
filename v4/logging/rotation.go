@@ -189,6 +189,8 @@ func (instance *ReopenableFileWriter) applyRotationPolicy(payloadLength int) {
         }
     }
 
+    instance.noteOriginAhead(now)
+
     if true == now.Before(instance.nextRotationAttempt) {
         return
     }
@@ -257,7 +259,25 @@ func (instance *ReopenableFileWriter) rotationDue(payloadLength int, now time.Ti
 }
 
 func (instance *ReopenableFileWriter) ageReached(now time.Time) bool {
-    return 0 < instance.policy.maxAge && instance.policy.maxAge <= now.Sub(instance.generationStartedAt)
+    startedAt := instance.generationStartedAt
+    if true == startedAt.After(now) && false == instance.originAheadSince.IsZero() {
+        startedAt = instance.originAheadSince
+    }
+
+    return 0 < instance.policy.maxAge && instance.policy.maxAge <= now.Sub(startedAt)
+}
+
+/* an origin later than now was written under a clock ahead, or is right while this machine's clock is still behind: the file keeps it, and the age counts in memory from the first record that met it */
+func (instance *ReopenableFileWriter) noteOriginAhead(now time.Time) {
+    if false == instance.generationStartedAt.After(now) {
+        instance.originAheadSince = time.Time{}
+
+        return
+    }
+
+    if true == instance.originAheadSince.IsZero() || true == instance.originAheadSince.After(now) {
+        instance.originAheadSince = now
+    }
 }
 
 func (instance *ReopenableFileWriter) reportFailure(failing *bool, message string, cause error) {
@@ -332,6 +352,7 @@ func (instance *ReopenableFileWriter) followPath() error {
     if true == originFound {
         if true == origin.After(instance.generationStartedAt) || true == origin.Before(instance.followedOrigin) {
             instance.generationStartedAt = origin
+            instance.originAheadSince = time.Time{}
         }
 
         instance.followedOrigin = origin

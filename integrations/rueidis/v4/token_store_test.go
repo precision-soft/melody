@@ -1673,7 +1673,7 @@ func TestRedisTokenStore_AReplyTheStoreGaveIsLeftUnmarked(t *testing.T) {
     store := NewTokenStore(newTestConnection(client), TokenStoreConfig{KeyPrefix: "melody:token:test:replyclass"})
     ctx := context.Background()
 
-    for reply, marked := range map[string]bool{"WRONGTYPE Operation against a key holding the wrong kind of value": false, "NOPERM no permission": false, "OOM over maxmemory": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true} {
+    for reply, marked := range map[string]bool{"WRONGTYPE Operation against a key holding the wrong kind of value": false, "NOPERM no permission": false, "OOM over maxmemory": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true, "MISCONF Redis is configured to save RDB snapshots": true, "NOREPLICAS Not enough good replicas to write.": true} {
         replyErr := client.Do(ctx, client.B().Eval().Script("return redis.error_reply(ARGV[1])").Numkeys(0).Arg(reply).Build()).Error()
         if nil == replyErr {
             t.Fatalf("%s: expected an error reply", reply)
@@ -2060,4 +2060,52 @@ func TestRedisTokenStore_ADeadlineEndingAsTheRedialConnectsIsAnsweredAtOnce(t *t
 
         return lookupErr
     }))
+}
+
+func TestRedisTokenStore_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    storeOver := func(client redisclient.Client) *TokenStore {
+        return NewTokenStore(newTestConnection(client), TokenStoreConfig{})
+    }
+
+    for name, testCase := range map[string]struct {
+        answer string
+        write  func(client redisclient.Client) error
+    }{
+        "put": {answer: ":1\r\n", write: func(client redisclient.Client) error {
+            return storeOver(client).Put(newTokenStoreRuntime(), "token", securitycontract.Claims{UserIdentifier: "user"}, bound.Of(time.Minute))
+        }},
+        "lookup": {answer: "*0\r\n", write: func(client redisclient.Client) error {
+            _, _, lookupErr := storeOver(client).Lookup(newTokenStoreRuntime(), "token")
+
+            return lookupErr
+        }},
+        "delete": {answer: ":1\r\n", write: func(client redisclient.Client) error {
+            return storeOver(client).Delete(newTokenStoreRuntime(), "token")
+        }},
+        "delete by user batch": {answer: ":1\r\n", write: func(client redisclient.Client) error {
+            removed, removeErr := storeOver(client).deleteTokenBatch(context.Background(), client, "index", "user", []string{"token"})
+            if nil == removeErr && 1 != removed {
+                return fmt.Errorf("removed %d tokens", removed)
+            }
+
+            return removeErr
+        }},
+        "purge batch": {answer: ":1\r\n", write: func(client redisclient.Client) error {
+            pruned, pruneErr := storeOver(client).pruneTokenBatch(context.Background(), client, "index", []string{"token"})
+            if nil == pruneErr && 1 != pruned {
+                return fmt.Errorf("pruned %d entries", pruned)
+            }
+
+            return pruneErr
+        }},
+        "revoke": {answer: "*3\r\n$1\r\n1\r\n$1\r\n0\r\n$11\r\nincarnation\r\n", write: func(client redisclient.Client) error {
+            _, revokeErr := storeOver(client).RevokeAll(newTokenStoreRuntime(), "user", securitycontract.RevocationOptions{})
+
+            return revokeErr
+        }},
+    } {
+        t.Run(name, func(t *testing.T) {
+            requireRunAgainPastACancelledDial(t, map[string]string{"EVALSHA": testCase.answer}, testCase.write)
+        })
+    }
 }

@@ -2615,3 +2615,37 @@ func TestStreamConnection_ThePingWriteGraceFollowsTheConnectionsOwnWriteTimeout(
         t.Fatalf("expected the ping grace one interval past the connection's 100ms, got %s", grace)
     }
 }
+
+type typedNilCallbackError struct{}
+
+func (instance *typedNilCallbackError) Error() string { return "typed nil" }
+
+type panickingErrorLogger struct{ loggingcontract.Logger }
+
+func (instance panickingErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestDispatchOnMessage_ATypedNilErrorKeepsTheConnectionAndAPanickingLoggerIsContained(t *testing.T) {
+    logger := connectionLogger{logger: panickingErrorLogger{logging.NewNopLogger()}}
+    dispatch := func(answer error) bool {
+        return dispatchOnMessage(nil, StreamHandlerConfig{OnMessage: func(containercontract.Runtime, StreamConnection, InboundMessage) error {
+            return answer
+        }}, nil, InboundMessage{}, logger)
+    }
+
+    var typedNil *typedNilCallbackError
+    if true == dispatch(typedNil) {
+        t.Fatalf("expected a typed nil read as a message handled")
+    }
+
+    if false == dispatch(errors.New("bad frame")) {
+        t.Fatalf("expected the failure to end the connection")
+    }
+}
+
+type panickingDebugLogger struct{ loggingcontract.Logger }
+
+func (instance panickingDebugLogger) Debug(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestConnectionLogger_ADebugRecordThatPanicsIsContained(t *testing.T) {
+    connectionLogger{logger: panickingDebugLogger{logging.NewNopLogger()}}.debug("websocket read loop ended", errors.New("closed"))
+}

@@ -210,7 +210,7 @@ func (instance *Storage) Put(
         }
 
         /* the multipart path judged the size itself and answers it bare, as the single-shot path does */
-        if true == errors.Is(putErr, storagecontract.ErrDeclaredSizeMismatch) {
+        if true == exception.ChainIs(putErr, storagecontract.ErrDeclaredSizeMismatch) {
             return putErr
         }
 
@@ -264,7 +264,7 @@ type sourceFailureReader struct {
 
 func (instance *sourceFailureReader) Read(buffer []byte) (int, error) {
     read, readErr := instance.source.Read(buffer)
-    if nil != readErr && false == errors.Is(readErr, io.EOF) {
+    if nil != readErr && false == exception.ChainIs(readErr, io.EOF) {
         instance.failure = readErr
     }
 
@@ -282,7 +282,7 @@ func readPart(body *sourceFailureReader, buffer []byte) (int, bool, error) {
         return read, false, nil
     }
 
-    if true == errors.Is(readErr, io.EOF) || true == errors.Is(readErr, io.ErrUnexpectedEOF) {
+    if true == exception.ChainIs(readErr, io.EOF) || true == exception.ChainIs(readErr, io.ErrUnexpectedEOF) {
         return read, true, nil
     }
 
@@ -475,7 +475,7 @@ func (instance *sizeCheckedReader) Read(buffer []byte) (int, error) {
     read, readErr := instance.source.Read(buffer[:limit])
     instance.remaining -= int64(read)
 
-    if 0 < instance.remaining && true == errors.Is(readErr, io.EOF) {
+    if 0 < instance.remaining && true == exception.ChainIs(readErr, io.EOF) {
         return read, instance.reject()
     }
 

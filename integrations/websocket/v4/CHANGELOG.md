@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `handler.go`: a typed nil error answered by `OnMessage` is a message handled, where it closed the connection, and a logger that panics in the read loop no longer ends the process. A broadcast event with a name and no data, which the hub now refuses, no longer reaches a client as an empty frame.
+
+### Documentation
+
+- `README.md`: the usage example takes the topic from the signed-in account. It took it from a header the client writes, so whoever copied it let any caller read the events of any other.
+- `README.md`: the hub is closed from `OnHttpShutdown`, without which a stop waits the whole shutdown timeout while a client is connected.
+- `README.md`: an open connection outlives the sign-out and the role it was opened under, and how an application ends it.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

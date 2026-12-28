@@ -414,3 +414,49 @@ func TestBunStorage_OverATwinInsideAUnitWritesThroughTheTwinsBuilder(t *testing.
         t.Fatalf("expected the write inside the unit, got %d begins and %d commits", scripted.begins, scripted.commits)
     }
 }
+
+func TestFileStorage_Save_StartsItsOwnLineAfterOneAnEarlierWriteLeftCut(t *testing.T) {
+    path := filepath.Join(t.TempDir(), "audit.log")
+    storage := NewFileStorage(path, FileStorageConfig{})
+    save := func(identifiers ...string) {
+        entries := make([]Entry, 0, len(identifiers))
+        for _, identifier := range identifiers {
+            entries = append(entries, Entry{Entity: "account", EntityId: identifier, Operation: OperationInsert})
+        }
+
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "account_audit", entries, SaveOptions{}); nil != saveErr {
+            t.Fatalf("save %v: %v", identifiers, saveErr)
+        }
+    }
+
+    save("1", "2")
+
+    complete, readErr := os.ReadFile(path)
+    if nil != readErr {
+        t.Fatal(readErr)
+    }
+    if writeErr := os.WriteFile(path, complete[:len(complete)-20], 0o600); nil != writeErr {
+        t.Fatal(writeErr)
+    }
+
+    save("3", "4")
+    save("5")
+
+    content, contentErr := os.ReadFile(path)
+    if nil != contentErr {
+        t.Fatal(contentErr)
+    }
+
+    readable := []string{}
+    lines := strings.Split(strings.TrimSuffix(string(content), "\n"), "\n")
+    for _, line := range lines {
+        var record fileRecord
+        if nil == json.Unmarshal([]byte(line), &record) {
+            readable = append(readable, record.Entry.EntityId)
+        }
+    }
+
+    if "1,3,4,5" != strings.Join(readable, ",") || 5 != len(lines) {
+        t.Fatalf("expected the cut line alone unreadable, got %v of:\n%s", readable, content)
+    }
+}

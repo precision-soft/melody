@@ -1,6 +1,7 @@
 package translation
 
 import (
+    "time"
     "encoding/json"
     "math"
     "math/rand"
@@ -443,4 +444,58 @@ func TestValidatePattern_RefusesAPluralKeywordNoNumberCanSelect(t *testing.T) {
             t.Fatalf("expected %q admitted, got %v", pattern, exception.FromError(validateErr).Context())
         }
     }
+}
+
+type namedQuantity int
+
+type namedText string
+
+type selfPointer *selfPointer
+
+type writtenQuantity int
+
+func (instance writtenQuantity) String() string {
+    return "a few"
+}
+
+func TestFormatMessage_ReadsAPointerAndANamedKindAsTheirValue(t *testing.T) {
+    name := "Ana"
+    named := namedQuantity(1)
+    pointer := &named
+    ratio := float32(0.1)
+    moment := time.Date(2026, time.July, 15, 0, 0, 0, 0, time.UTC)
+    number := json.Number("1")
+    var boxed any = named
+    var cycle selfPointer
+    cycle = &cycle
+
+    const plural = "{value, plural, one {# item} other {# items}}"
+
+    for label, testCase := range map[string]struct {
+        pattern  string
+        value    any
+        expected string
+    }{
+        "pointer":                      {"{value}", &name, "Ana"},
+        "nil pointer":                  {"{value}", (*string)(nil), ""},
+        "nil pointer in a plural":      {plural, (*int)(nil), " items"},
+        "nil pointer with a String":    {"{value}", (*time.Time)(nil), ""},
+        "pointer with a String":        {"{value}", &moment, moment.String()},
+        "named number":                 {plural, named, "1 item"},
+        "pointer to a pointer":         {plural, &pointer, "1 item"},
+        "named text in a select":       {"{value, select, vip {gold} other {none}}", namedText("vip"), "gold"},
+        "number that writes itself":    {plural, writtenQuantity(1), "a few items"},
+        "json number":                  {plural, json.Number("1"), "1 item"},
+        "pointer to a json number":     {plural, &number, "1 item"},
+        "pointer to an interface":      {plural, &boxed, "1 item"},
+        "float32 keeps its short form": {"{value}", &ratio, "0.1"},
+        "untyped nil":                  {"{value}", nil, ""},
+    } {
+        if got := formatMessage(testCase.pattern, map[string]any{"value": testCase.value}, "en"); testCase.expected != got {
+            t.Errorf("%s: expected %q, got %q", label, testCase.expected, got)
+        }
+    }
+
+    /* it only has to return */
+    _ = formatMessage("{value}", map[string]any{"value": cycle}, "en")
 }

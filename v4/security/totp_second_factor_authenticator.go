@@ -167,7 +167,7 @@ func NewTotpSecondFactorAuthenticator(primary securitycontract.Authenticator, en
         codeHeaderName:     codeHeaderName,
         recoveryHeaderName: recoveryHeaderName,
         totpOptions:        totpOptions,
-        codeValidityWindow: time.Duration(2*totpResolved.Skew+1) * totpResolved.Period,
+        codeValidityWindow: time.Duration(2*totpResolved.Skew+2) * totpResolved.Period,
         replayGuard:        replayGuard,
         maxFailedAttempts:  maxFailedAttempts.Value,
         lockoutWindow:      lockoutWindow.Value,
@@ -182,6 +182,7 @@ type TotpSecondFactorAuthenticator struct {
     codeHeaderName     string
     recoveryHeaderName string
     totpOptions        totp.Options
+    /* one period past the last step the code is good for, for an instance whose clock is behind */
     codeValidityWindow time.Duration
     replayGuard        securitycontract.NonceGuard
     maxFailedAttempts  int

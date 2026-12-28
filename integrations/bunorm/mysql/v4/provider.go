@@ -5,6 +5,7 @@ import (
     "crypto/tls"
     "crypto/x509"
     "database/sql"
+    "errors"
     "fmt"
     "net"
     "net/url"
@@ -332,6 +333,11 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         }
     }
 
+    timeLocation, locationErr := timeLocationOf(driverConfig.Loc)
+    if nil != locationErr {
+        return nil, exception.NewError("mysql database open refused: the post-build hook set a Loc bun cannot load by its name; set one of time.LoadLocation, time.Local or time.UTC", parameters.SafeContext(), locationErr)
+    }
+
     connector, connectorErr := driver.NewConnector(driverConfig)
     if nil != connectorErr {
         return nil, exception.NewError(
@@ -363,14 +369,79 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
         )
     }
 
-    /* the driver reads a DATETIME back as UTC */
-    database := bun.NewDB(sqlDatabase, mysqldialect.New(mysqldialect.WithTimeLocation("UTC")))
+    if sessionErr := refuseSessionThatLosesData(pingContext, sqlDatabase); nil != sessionErr {
+        _ = sqlDatabase.Close()
+
+        message := "database connection failed"
+        if true == exception.ChainIs(sessionErr, errSessionLosesData) {
+            message = "mysql database session refused"
+        }
+
+        return nil, exception.NewError(
+            message,
+            instance.toConnectionContext(parameters, driverConfig.Addr),
+            sessionErr,
+        )
+    }
+
+    /* bun writes in the zone the driver reads a DATETIME back in, UTC unless the hook set another */
+    database := bun.NewDB(sqlDatabase, mysqldialect.New(mysqldialect.WithTimeLocation(timeLocation)))
 
     sqlDatabase.SetMaxIdleConns(instance.pool.idleConnectionCount())
 
     instance.probeConnectors.Remember(sqlDatabase, connector)
 
     return database, nil
+}
+
+/* timeLocationOf answers the name bun loads the driver's location by; a fixed zone named as a real one would load that one's rules, so the two are compared month by month */
+func timeLocationOf(location *time.Location) (string, error) {
+    if nil == location {
+        return "UTC", nil
+    }
+
+    /* the process's own zone may come from a file no name reaches */
+    if time.Local == location {
+        return "Local", nil
+    }
+
+    loaded, loadErr := time.LoadLocation(location.String())
+    if nil != loadErr {
+        return "", loadErr
+    }
+
+    for month := time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC); 2040 > month.Year(); month = month.AddDate(0, 1, 0) {
+        _, offset := month.In(location).Zone()
+        _, loadedOffset := month.In(loaded).Zone()
+        if offset != loadedOffset {
+            return "", exception.NewError("the location "+location.String()+" keeps another time than the zone of that name", nil, nil)
+        }
+    }
+
+    return location.String(), nil
+}
+
+var errSessionLosesData = errors.New("the session loses data")
+
+/* bun escapes with a backslash whatever the session says, and without autocommit the close of a connection undoes every write made outside a transaction */
+func refuseSessionThatLosesData(ctx context.Context, database *sql.DB) error {
+    var sqlMode string
+    var autocommit int
+    if scanErr := database.QueryRowContext(ctx, "SELECT @@SESSION.sql_mode, @@SESSION.autocommit").Scan(&sqlMode, &autocommit); nil != scanErr {
+        return scanErr
+    }
+
+    for _, mode := range strings.Split(strings.ToUpper(sqlMode), ",") {
+        if "NO_BACKSLASH_ESCAPES" == mode {
+            return exception.NewError("the session's sql_mode holds NO_BACKSLASH_ESCAPES, under which every backslash is stored twice; set sql_mode without it in the post-build hook's Params", map[string]any{"sqlMode": sqlMode}, errSessionLosesData)
+        }
+    }
+
+    if 0 == autocommit {
+        return exception.NewError("the session has autocommit off, under which a write outside a transaction is lost; set autocommit to 1 in the post-build hook's Params", nil, errSessionLosesData)
+    }
+
+    return nil
 }
 
 func (instance *Provider) toConnectionContext(

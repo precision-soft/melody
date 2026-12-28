@@ -956,7 +956,7 @@ func TestRedisLock_OnlyAStoreThatCouldNotAnswerIsAnInfrastructureFailure(t *test
         t.Fatalf("expected a reply the lock cannot read left unmarked, got %v", parseErr)
     }
 
-    for reply, marked := range map[string]bool{"NOPERM no permission": false, "OOM over maxmemory": false, "BUSY a script is running": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true} {
+    for reply, marked := range map[string]bool{"NOPERM no permission": false, "OOM over maxmemory": false, "BUSY a script is running": false, "LOADING loading the dataset": true, "CLUSTERDOWN the cluster is down": true, "TRYAGAIN multiple keys": true, "READONLY You can't write against a read only replica.": true, "MASTERDOWN Link with MASTER is down": true, "MISCONF Redis is configured to save RDB snapshots": true, "NOREPLICAS Not enough good replicas to write.": true} {
         replyErr := client.Do(ctx, client.B().Eval().Script("return redis.error_reply(ARGV[1])").Numkeys(0).Arg(reply).Build()).Error()
         if _, isRedisErr := redisclient.IsRedisErr(replyErr); false == isRedisErr {
             t.Fatalf("%s: expected an error reply, got %v", reply, replyErr)
@@ -1092,5 +1092,38 @@ func TestRedisLock_AnAcquireThatLandsAfterItsCallerLeftIsGivenBack(t *testing.T)
         }
 
         time.Sleep(10 * time.Millisecond)
+    }
+}
+
+func TestRedisLock_AWriteIsNotFailedByTheCancelledDialOfAnother(t *testing.T) {
+    lockOver := func(client redisclient.Client) *redisLock {
+        return mustCreateLock(NewLocker(newTestConnection(client), LockerConfig{}).CreateLock("job", lockcontract.CreateLockOptions{Ttl: bound.Of(time.Minute)})).(*redisLock)
+    }
+
+    for name, write := range map[string]func(client redisclient.Client) error{
+        "acquire": func(client redisclient.Client) error {
+            acquired, acquireErr := lockOver(client).Acquire(newLockRuntime())
+            if nil == acquireErr && false == acquired {
+                return errors.New("the lock was not acquired")
+            }
+
+            return acquireErr
+        },
+        "refresh": func(client redisclient.Client) error {
+            lock := lockOver(client)
+            lock.held = "held"
+
+            return lock.Refresh(newLockRuntime(), lockcontract.RefreshOptions{Ttl: bound.Of(time.Minute)})
+        },
+        "release": func(client redisclient.Client) error {
+            lock := lockOver(client)
+            lock.held = "held"
+
+            return lock.Release(newLockRuntime())
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            requireRunAgainPastACancelledDial(t, map[string]string{"EVALSHA": ":1\r\n"}, write)
+        })
     }
 }

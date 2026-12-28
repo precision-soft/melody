@@ -726,22 +726,17 @@ func TestChangeSet_MutuallyEmbeddedPointerCycleTerminates(t *testing.T) {
 }
 
 func TestChangeSet_FiniteEmbeddedPointerChainIsStillWalked(t *testing.T) {
-    before := &CyclicEmbeddedNode{Name: "root"}
-    before.CyclicEmbeddedNode = &CyclicEmbeddedNode{Name: "middle"}
-    before.CyclicEmbeddedNode.CyclicEmbeddedNode = &CyclicEmbeddedNode{Name: "leaf-before"}
-
-    after := &CyclicEmbeddedNode{Name: "root"}
-    after.CyclicEmbeddedNode = &CyclicEmbeddedNode{Name: "middle"}
-    after.CyclicEmbeddedNode.CyclicEmbeddedNode = &CyclicEmbeddedNode{Name: "leaf-after"}
+    before := &finiteChainRoot{Name: "root", finiteChainMiddle: &finiteChainMiddle{Middle: "middle", finiteChainLeaf: &finiteChainLeaf{Leaf: "leaf-before"}}}
+    after := &finiteChainRoot{Name: "root", finiteChainMiddle: &finiteChainMiddle{Middle: "middle", finiteChainLeaf: &finiteChainLeaf{Leaf: "leaf-after"}}}
 
     changes := ChangeSet(before, after)
 
-    nameChange, found := findChange(changes, "name")
+    leafChange, found := findChange(changes, "leaf")
     if false == found {
         t.Fatalf("expected the deepest embed of a finite chain to still be diffed, got %+v", changes)
     }
-    if "leaf-before" != nameChange.Old || "leaf-after" != nameChange.New {
-        t.Fatalf("expected the change from the third node of the chain, got %+v", nameChange)
+    if "leaf-before" != leafChange.Old || "leaf-after" != leafChange.New {
+        t.Fatalf("expected the change from the third node of the chain, got %+v", leafChange)
     }
 }
 
@@ -833,7 +828,7 @@ func TestChange_MarshalsAPresentZeroValue(t *testing.T) {
         t.Fatalf("expected the present zero to render, got %s", updatePayload)
     }
 
-    deleteChanges := changeSetWithIgnore(flagRow{Id: 1, Active: true}, nil, nil, false)
+    deleteChanges := changeSetWithIgnore(flagRow{Id: 1, Active: true}, nil, nil, false, nil)
 
     deletePayload, deleteErr := json.Marshal(deleteChanges)
     if nil != deleteErr {
@@ -986,7 +981,7 @@ func TestChangeSet_UnmaskedRecordsAPointerEncryptedColumnAndANilOne(t *testing.T
     before := nullableSecretAccount{Id: 1, Password: &oldPassword}
     after := nullableSecretAccount{Id: 1, Lookup: &newLookup}
 
-    changes := changeSetWithIgnore(before, after, nil, true)
+    changes := changeSetWithIgnore(before, after, nil, true, nil)
 
     passwordChange, found := findChange(changes, "password")
     if false == found || "old-secret" != passwordChange.Old || nil != passwordChange.New {
@@ -1012,7 +1007,7 @@ func TestChangeSet_UnmaskedRecordsTheCompartmentBoundTypesAndKeepsANestedOneMask
     before := document{Id: 1, Iban: "iban-old", Holder: holder{Email: "nested-old"}}
     after := document{Id: 1, Iban: "iban-new", Holder: holder{Email: "nested-new"}}
 
-    changes := changeSetWithIgnore(before, after, nil, true)
+    changes := changeSetWithIgnore(before, after, nil, true, nil)
 
     ibanChange, found := findChange(changes, "iban")
     if false == found || "iban-old" != ibanChange.Old || "iban-new" != ibanChange.New {
@@ -1034,7 +1029,7 @@ func TestChangeSet_UnmaskedKeepsAnEmbedTaggedRedactMasked(t *testing.T) {
         Credential `audit:"redact"`
     }
 
-    changes := changeSetWithIgnore(user{Id: 1, Credential: Credential{Password: "old-secret"}}, user{Id: 1, Credential: Credential{Password: "new-secret"}}, nil, true)
+    changes := changeSetWithIgnore(user{Id: 1, Credential: Credential{Password: "old-secret"}}, user{Id: 1, Credential: Credential{Password: "new-secret"}}, nil, true, nil)
 
     passwordChange, found := findChange(changes, "password")
     if false == found || redactedValue != passwordChange.Old || redactedValue != passwordChange.New {
@@ -1048,7 +1043,7 @@ func TestChangeSet_UnmaskedKeepsAnEncryptedColumnTaggedRedactMasked(t *testing.T
         Number encrypt.EncryptedString `bun:"number" audit:"redact"`
     }
 
-    changes := changeSetWithIgnore(card{Id: 1, Number: "4111-old"}, card{Id: 1, Number: "4111-new"}, nil, true)
+    changes := changeSetWithIgnore(card{Id: 1, Number: "4111-old"}, card{Id: 1, Number: "4111-new"}, nil, true, nil)
 
     numberChange, found := findChange(changes, "number")
     if false == found || redactedValue != numberChange.Old || redactedValue != numberChange.New {
@@ -1066,7 +1061,7 @@ func TestChangeSet_AnOptionFirstTagRecordsTheGoNameAndHonoursItsIgnore(t *testin
     before := optionFirst{Id: 1, Document: "{\"a\":1}", Counter: 1}
     after := optionFirst{Id: 1, Document: "{\"a\":2}", Counter: 2}
 
-    changes := changeSetWithIgnore(before, after, nil, false)
+    changes := changeSetWithIgnore(before, after, nil, false, nil)
     if 2 != len(changes) {
         t.Fatalf("expected two changes, got %+v", changes)
     }
@@ -1076,7 +1071,7 @@ func TestChangeSet_AnOptionFirstTagRecordsTheGoNameAndHonoursItsIgnore(t *testin
         }
     }
 
-    ignored := changeSetWithIgnore(before, after, map[string]struct{}{"Document": {}}, false)
+    ignored := changeSetWithIgnore(before, after, map[string]struct{}{"Document": {}}, false, nil)
     if _, found := findChange(ignored, "Document"); true == found {
         t.Fatalf("expected Document ignored by its Go name, got %+v", ignored)
     }
@@ -1093,7 +1088,7 @@ func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
         Status string `bun:"state"`
     }
 
-    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}}, false)
+    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}}, false, nil)
     if _, found := findChange(changes, "state"); false == found {
         t.Fatalf("expected the column ignored only by its recorded name, got %+v", changes)
     }
@@ -1114,13 +1109,13 @@ func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *te
 
     ignoredFields := map[string]string{"last_login": "LastLogin", "updated_at": "UpdatedAt", "document": "Document", "phone_number": "PhoneNumber", "LastLogin": "LastLogin", "UpdatedAt": "UpdatedAt", "Document": "Document", "PhoneNumber": "PhoneNumber"}
     for ignoreName, recordedName := range ignoredFields {
-        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false)
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false, nil)
         if _, found := findChange(changes, recordedName); 4 != len(changes) || true == found {
             t.Fatalf("expected %s ignored as %s, got %+v", recordedName, ignoreName, changes)
         }
     }
 
-    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}}, false)
+    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}}, false, nil)
     if _, found := findChange(changes, "state"); false == found {
         t.Fatalf("expected a tagged column not ignored by a derived name, got %+v", changes)
     }
@@ -1177,7 +1172,7 @@ func TestChangeSet_AColumnOptionIsIgnoredByThatColumnAloneAndAnEmbedByNoDerivedN
     after := renamedColumns{Id: 1, LastLogin: "b", PrevLogin: "b", Address: address{City: "b"}, Home: "b"}
 
     for ignoreName, recordedName := range map[string]string{"login_at": "LastLogin", "last_login": "last_login", "address": "address"} {
-        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false)
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, false, nil)
         if _, found := findChange(changes, recordedName); true == found {
             t.Fatalf("expected %s ignored as %s, got %+v", recordedName, ignoreName, changes)
         }
@@ -1260,5 +1255,21 @@ func TestValuesEqual_APointerToATimeComparesItsInstant(t *testing.T) {
         if row.equal != valuesEqual(row.left, row.right) {
             t.Fatalf("%s: expected equal %v", name, row.equal)
         }
+    }
+}
+
+func TestAuditFieldName_SkipsARelationWhoseOptionFollowsTheName(t *testing.T) {
+    for _, tag := range []reflect.StructTag{
+        `bun:"author,rel:belongs-to,join:author_id=id"`,
+        `bun:"items,m2m:order_to_items,join:Order=Item"`,
+        `bun:"rel:has-one,join:id=owner_id"`,
+    } {
+        if _, skip := auditFieldName(reflect.StructField{Name: "Author", Type: reflect.TypeOf(struct{}{}), Tag: tag}); false == skip {
+            t.Fatalf("expected %s skipped as a relation", tag)
+        }
+    }
+
+    if name, skip := auditFieldName(reflect.StructField{Name: "Meta", Type: reflect.TypeOf(""), Tag: `bun:"type:jsonb"`}); true == skip || "Meta" != name {
+        t.Fatalf("expected an option-first column kept under its Go name, got %q %v", name, skip)
     }
 }

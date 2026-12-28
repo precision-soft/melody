@@ -8,8 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `provider.go`: a `PostBuildHook` that sets the driver's `Loc`, the setting that made times right under the third major, no longer shifts every time by the offset at each save: bun writes in the location the driver reads. A `Loc` bun cannot load by its name fails the open.
+- `provider.go`: **Behavioural change**: `Open` refuses a session whose `sql_mode` holds `NO_BACKSLASH_ESCAPES`, where bun stored every backslash twice and an audit entry or an outbox header as broken JSON, and one with `autocommit` off, where a write outside a transaction was answered as done and lost. Set either in the hook's `Params`.
 - `mysql_error.go`: `Provider.IsConnectionFailure`, and `ManagerRegistry.MarkOutage` through it, returns on an error whose `Unwrap` chain reaches itself.
 - `mysql_error.go`: `Provider.IsConnectionFailure` reads error 1053, `Server shutdown in progress`, as a connection failure, so a statement a stopping server refuses is marked an outage and answered 503, and asks the read/write splitter for a ping of the replica, as the `pgsql` provider's 57P01 does.
+
+### Documentation
+
+- `README.md`, `timeout_config.go`: `ConnectTimeout` bounds the handshake of the opening connection alone; a later one is bounded by `ReadTimeout`.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

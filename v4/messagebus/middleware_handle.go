@@ -41,7 +41,7 @@ func NewHandleMessageMiddleware(
 
         for _, handler := range handlers {
             handleErr := handler.Handle(runtimeInstance, envelopeInstance)
-            if nil != handleErr {
+            if false == exception.IsNil(handleErr) {
                 return envelopeInstance, handleErr
             }
 

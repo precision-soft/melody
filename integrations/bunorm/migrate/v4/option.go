@@ -15,7 +15,7 @@ const (
     DefaultCommandPrefix              = "db"
 )
 
-/* MigrateForceFlagName is the migrate and rollback flag that runs past the marker of a migration that ran but was not recorded, or was rolled back but stayed recorded, clearing it. */
+/* MigrateForceFlagName is the migrate and rollback flag that runs past the marker of a migration that ran but was not recorded, or was rolled back but stayed recorded, clearing it, and the rollback flag that runs past a last group this binary does not register. */
 const MigrateForceFlagName = "force"
 
 const (

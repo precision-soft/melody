@@ -25,31 +25,31 @@ Create `shop/settings.go`:
 package shop
 
 import (
-    melodyconfig "github.com/precision-soft/melody/v4/config"
-    melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
+	melodyconfig "github.com/precision-soft/melody/v4/config"
+	melodyconfigcontract "github.com/precision-soft/melody/v4/config/contract"
 )
 
 const (
-    ParameterCurrency   = "shop.currency"
-    ParameterPaymentKey = "shop.payment.key"
+	ParameterCurrency   = "shop.currency"
+	ParameterPaymentKey = "shop.payment.key"
 )
 
 func EnvironmentKeys() []melodyconfigcontract.EnvironmentKey {
-    return []melodyconfigcontract.EnvironmentKey{
-        {
-            Key:       "APP_CURRENCY",
-            Parameter: ParameterCurrency,
-            Field:     "shop.EnvironmentKeys APP_CURRENCY",
-            Default:   "EUR",
-            Rule:      melodyconfig.ChoiceKeyRule([]string{"EUR", "RON", "USD"}),
-        },
-        {
-            Key:       "APP_PAYMENT_KEY",
-            Parameter: ParameterPaymentKey,
-            Field:     "shop.EnvironmentKeys APP_PAYMENT_KEY",
-            Secret:    true,
-        },
-    }
+	return []melodyconfigcontract.EnvironmentKey{
+		{
+			Key:       "APP_CURRENCY",
+			Parameter: ParameterCurrency,
+			Field:     "shop.EnvironmentKeys APP_CURRENCY",
+			Default:   "EUR",
+			Rule:      melodyconfig.ChoiceKeyRule([]string{"EUR", "RON", "USD"}),
+		},
+		{
+			Key:       "APP_PAYMENT_KEY",
+			Parameter: ParameterPaymentKey,
+			Field:     "shop.EnvironmentKeys APP_PAYMENT_KEY",
+			Secret:    true,
+		},
+	}
 }
 ```
 
@@ -65,51 +65,51 @@ Create `shop/module.go`:
 package shop
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodyconfig "github.com/precision-soft/melody/v4/config"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+	melodyconfig "github.com/precision-soft/melody/v4/config"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
 type Module struct{}
 
 func NewModule() *Module {
-    return &Module{}
+	return &Module{}
 }
 
 func (instance *Module) Name() string {
-    return "shop"
+	return "shop"
 }
 
 func (instance *Module) Description() string {
-    return "the settings of the shop"
+	return "the settings of the shop"
 }
 
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
-    kernelInstance.HttpRouter().Handle(
-        "/settings",
-        showSettings,
-        melodyhttpcontract.RouteOptions{Name: "settings", Methods: []string{nethttp.MethodGet}},
-    )
+	kernelInstance.HttpRouter().Handle(
+		"/settings",
+		showSettings,
+		melodyhttpcontract.RouteOptions{Name: "settings", Methods: []string{nethttp.MethodGet}},
+	)
 }
 
 func showSettings(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    configuration := melodyconfig.ConfigMustFromRuntime(runtimeInstance)
+	configuration := melodyconfig.ConfigMustFromRuntime(runtimeInstance)
 
-    return melodyhttp.JsonResponse(
-        nethttp.StatusOK,
-        map[string]any{
-            "currency":       configuration.MustGet(ParameterCurrency).MustString(),
-            "paymentEnabled": "" != configuration.MustGet(ParameterPaymentKey).MustString(),
-        },
-    )
+	return melodyhttp.JsonResponse(
+		nethttp.StatusOK,
+		map[string]any{
+			"currency":       configuration.MustGet(ParameterCurrency).MustString(),
+			"paymentEnabled": "" != configuration.MustGet(ParameterPaymentKey).MustString(),
+		},
+	)
 }
 ```
 
@@ -119,44 +119,44 @@ Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "example.com/shop/shop"
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"example.com/shop/shop"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    applicationConfig.EnvironmentKeys = shop.EnvironmentKeys()
-    app := application.NewApplication(ctx, applicationConfig)
+	applicationConfig.EnvironmentKeys = shop.EnvironmentKeys()
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterModule(shop.NewModule())
+	app.RegisterModule(shop.NewModule())
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -195,17 +195,17 @@ Create `settings_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "strings"
-    "testing"
+	nethttp "net/http"
+	"strings"
+	"testing"
 )
 
 func TestSettings_UseTheDefaultWhenNoFileSetsTheKey(t *testing.T) {
-    answer := send(newTestHandler(t), nethttp.MethodGet, "/settings", "")
+	answer := send(newTestHandler(t), nethttp.MethodGet, "/settings", "")
 
-    if nethttp.StatusOK != answer.Code || false == strings.Contains(answer.Body.String(), "EUR") {
-        t.Fatalf("expected the default currency, got %d: %s", answer.Code, answer.Body.String())
-    }
+	if nethttp.StatusOK != answer.Code || false == strings.Contains(answer.Body.String(), "EUR") {
+		t.Fatalf("expected the default currency, got %d: %s", answer.Code, answer.Body.String())
+	}
 }
 ```
 

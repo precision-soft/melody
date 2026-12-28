@@ -285,15 +285,15 @@ func (instance *Provider) dialWithin(boundedContext context.Context, dsn string)
     if nil != dialErr {
         cause := redactDialError(dialErr)
 
-        /* the host a dial of such a dsn names is a piece of its password */
-        if parsed, parseErr := neturl.Parse(dsn); nil == parseErr && true == authorityEndsInsideUserinfo(dsn, parsed) {
+        /* the host a dial of such a dsn names is a piece of its password; another scheme is refused before the dial, by an error that names nothing of the dsn */
+        if parsed, parseErr := neturl.Parse(dsn); nil == parseErr && ("amqp" == parsed.Scheme || "amqps" == parsed.Scheme) && true == authorityEndsInsideUserinfo(dsn, parsed) {
             cause = withheldDialCause(dialErr)
         }
 
         /* the socket carries the context's deadline, so its timeout can surface before the context's own timer fires, and the client does not always wrap it */
         contextCause := context.Cause(boundedContext)
         deadline, hasDeadline := boundedContext.Deadline()
-        if nil == contextCause && (true == errors.Is(dialErr, os.ErrDeadlineExceeded) || (true == hasDeadline && false == time.Now().Before(deadline))) {
+        if nil == contextCause && (true == exception.ChainIs(dialErr, os.ErrDeadlineExceeded) || (true == hasDeadline && false == time.Now().Before(deadline))) {
             contextCause = context.DeadlineExceeded
         }
 

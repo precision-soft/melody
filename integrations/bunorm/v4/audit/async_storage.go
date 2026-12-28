@@ -3,6 +3,7 @@ package audit
 import (
     "context"
     "errors"
+    "fmt"
     "sync"
     "sync/atomic"
     "time"
@@ -520,7 +521,7 @@ func (instance *AsyncStorage) saveBatch(table string, entries []Entry) (failed b
     flushScope := instance.container.NewScope()
     defer instance.closeFlushScope(flushScope)
 
-    if saveErr := instance.delegate.Save(runtime.NewRun(instance.workerContext, flushScope), table, entries, SaveOptions{}); nil != saveErr {
+    if saveErr := instance.delegate.Save(runtime.NewRun(instance.workerContext, flushScope), table, entries, SaveOptions{}); false == exception.IsNil(saveErr) {
         for _, entry := range entries {
             instance.deadLetter(table, entry, saveErr)
         }
@@ -536,6 +537,8 @@ func (instance *AsyncStorage) closeFlushScope(flushScope containercontract.Scope
     if nil == closeErr || nil == instance.logger {
         return
     }
+
+    defer containLoggerPanic()
 
     instance.logger.Error("async audit storage could not close the scope of a flush", exception.LogContext(closeErr, exception.LogContextOptions{}))
 }
@@ -553,6 +556,8 @@ func (instance *AsyncStorage) deadLetterThrough(logger loggingcontract.Logger, t
         return
     }
 
+    defer containLoggerPanic()
+
     logger.Error("async audit entry could not be stored; dead-lettering", exception.LogContext(saveErr, exception.LogContextOptions{
         Extra: map[string]any{
             "table":         table,
@@ -565,6 +570,13 @@ func (instance *AsyncStorage) deadLetterThrough(logger loggingcontract.Logger, t
             "createdAt":     entry.CreatedAt,
         },
     }))
+}
+
+/* containLoggerPanic keeps a logger that panics from ending the process: the worker has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the async audit storage panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }
 
 var _ Storage = (*AsyncStorage)(nil)

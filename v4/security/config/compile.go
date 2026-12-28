@@ -353,13 +353,16 @@ func refuseAccessControlWithoutFallback(firewallName string, field string, acces
         }
     }
 
+    /* the firewall is named in the message too, since a terminal prints no context and the reader would look at the global rules */
+    message := accessControlWithoutFallbackMessage
     context := exceptioncontract.Context{"field": field}
     if "" != firewallName {
+        message = fmt.Sprintf("%s; the firewall is %q", message, firewallName)
         context["firewallName"] = firewallName
     }
 
     return exception.NewError(
-        accessControlWithoutFallbackMessage,
+        message,
         context,
         nil,
     )

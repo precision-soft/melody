@@ -37,7 +37,7 @@ func TestApiKeyMinimumLength_RefusesAShortKeyAtEitherDoorAndLowersOnlyThroughThe
 
     doors := map[string]func(key string, limit bound.Count){
         "NewApiKeyHeaderAuthenticator": func(key string, limit bound.Count) {
-            NewApiKeyHeaderAuthenticator(key, ApiKeyHeaderAuthenticatorConfig{MinimumKeyLength: limit})
+            NewApiKeyHeaderAuthenticator(key, ApiKeyHeaderAuthenticatorConfig{MinimumKeyLength: limit, UserIdentifier: "system"})
         },
         "NewApiKeyHeaderRule": func(key string, limit bound.Count) {
             NewApiKeyHeaderRule(&alwaysApplyingMatcher{}, key, ApiKeyHeaderRuleConfig{MinimumKeyLength: limit})

@@ -423,8 +423,8 @@ func TestVerifyHandler_BurnsTheCodeForTheWholeValidityWindow(t *testing.T) {
     }
 
     window, windowErr := totpCodeValidityWindow()
-    if nil != windowErr || 1 != len(guard.ttlList) || bound.Of(window) != guard.ttlList[0] || bound.Of(90*time.Second) != guard.ttlList[0] {
-        t.Fatalf("expected the code burned once for the 90 s validity window, got %v", guard.ttlList)
+    if nil != windowErr || 1 != len(guard.ttlList) || bound.Of(window) != guard.ttlList[0] || bound.Of(120*time.Second) != guard.ttlList[0] {
+        t.Fatalf("expected the code burned once for the 90 s validity window and one period more, got %v", guard.ttlList)
     }
 }
 

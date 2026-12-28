@@ -14,50 +14,50 @@ Create `order/handler.go`:
 package order
 
 import (
-    nethttp "net/http"
-    "strconv"
+	nethttp "net/http"
+	"strconv"
 
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyexception "github.com/precision-soft/melody/v4/exception"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyexception "github.com/precision-soft/melody/v4/exception"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 type createOrderBody struct {
-    Email    string `json:"email" validate:"notBlank,email"`
-    Quantity int    `json:"quantity" validate:"greaterThan=0,lessThan=101"`
+	Email    string `json:"email" validate:"notBlank,email"`
+	Quantity int    `json:"quantity" validate:"greaterThan=0,lessThan=101"`
 }
 
 func showOrder(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    text, _ := request.Parameter("number")
-    number, parseErr := strconv.Atoi(text)
-    if nil != parseErr {
-        return nil, melodyexception.BadRequest("the order number is a whole number")
-    }
+	text, _ := request.Parameter("number")
+	number, parseErr := strconv.Atoi(text)
+	if nil != parseErr {
+		return nil, melodyexception.BadRequest("the order number is a whole number")
+	}
 
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]int{"number": number})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]int{"number": number})
 }
 
 func searchOrders(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    text := request.HttpRequest().URL.Query().Get("text")
+	text := request.HttpRequest().URL.Query().Get("text")
 
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"text": text})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"text": text})
 }
 
 func createOrder(
-    runtimeInstance melodycontainercontract.Runtime,
-    request melodyhttpcontract.Request,
-    body createOrderBody,
+	runtimeInstance melodycontainercontract.Runtime,
+	request melodyhttpcontract.Request,
+	body createOrderBody,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusCreated, body)
+	return melodyhttp.JsonResponse(nethttp.StatusCreated, body)
 }
 ```
 
@@ -75,27 +75,27 @@ Create `order/middleware.go`:
 package order
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func shopVersion(next melodyhttpcontract.Handler) melodyhttpcontract.Handler {
-    return func(
-        runtimeInstance melodycontainercontract.Runtime,
-        writer nethttp.ResponseWriter,
-        request melodyhttpcontract.Request,
-    ) (melodyhttpcontract.Response, error) {
-        response, handlerErr := next(runtimeInstance, writer, request)
-        if nil != handlerErr || nil == response {
-            return response, handlerErr
-        }
+	return func(
+		runtimeInstance melodycontainercontract.Runtime,
+		writer nethttp.ResponseWriter,
+		request melodyhttpcontract.Request,
+	) (melodyhttpcontract.Response, error) {
+		response, handlerErr := next(runtimeInstance, writer, request)
+		if nil != handlerErr || nil == response {
+			return response, handlerErr
+		}
 
-        response.Headers().Set("X-Shop-Version", "1")
+		response.Headers().Set("X-Shop-Version", "1")
 
-        return response, nil
-    }
+		return response, nil
+	}
 }
 ```
 
@@ -109,48 +109,48 @@ Create `order/module.go`:
 package order
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+	melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
 type Module struct{}
 
 func NewModule() *Module {
-    return &Module{}
+	return &Module{}
 }
 
 func (instance *Module) Name() string {
-    return "order"
+	return "order"
 }
 
 func (instance *Module) Description() string {
-    return "the orders of the shop"
+	return "the orders of the shop"
 }
 
 func (instance *Module) RegisterHttpMiddlewares(
-    kernelInstance melodykernelcontract.Kernel,
-    registrar melodyapplicationcontract.HttpMiddlewareRegistrar,
+	kernelInstance melodykernelcontract.Kernel,
+	registrar melodyapplicationcontract.HttpMiddlewareRegistrar,
 ) {
-    registrar.Use(melodyapplicationcontract.MiddlewareRegistration{Middlewares: []melodyhttpcontract.Middleware{shopVersion}})
+	registrar.Use(melodyapplicationcontract.MiddlewareRegistration{Middlewares: []melodyhttpcontract.Middleware{shopVersion}})
 }
 
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
-    orders := kernelInstance.HttpRouter().Group(melodyhttpcontract.GroupConfig{PathPrefix: "/orders", NamePrefix: "order."})
+	orders := kernelInstance.HttpRouter().Group(melodyhttpcontract.GroupConfig{PathPrefix: "/orders", NamePrefix: "order."})
 
-    orders.Handle("/search", searchOrders, melodyhttpcontract.RouteOptions{Name: "search", Methods: []string{nethttp.MethodGet}})
-    orders.Handle("/:number", showOrder, melodyhttpcontract.RouteOptions{Name: "show", Methods: []string{nethttp.MethodGet}})
+	orders.Handle("/search", searchOrders, melodyhttpcontract.RouteOptions{Name: "search", Methods: []string{nethttp.MethodGet}})
+	orders.Handle("/:number", showOrder, melodyhttpcontract.RouteOptions{Name: "show", Methods: []string{nethttp.MethodGet}})
 
-    melodyhttp.HandleJson(
-        orders,
-        "/",
-        createOrder,
-        melodyhttpcontract.RouteOptions{Name: "create", Methods: []string{nethttp.MethodPost}},
-        melodyhttp.JsonHandlerConfig{},
-    )
+	melodyhttp.HandleJson(
+		orders,
+		"/",
+		createOrder,
+		melodyhttpcontract.RouteOptions{Name: "create", Methods: []string{nethttp.MethodPost}},
+		melodyhttp.JsonHandlerConfig{},
+	)
 }
 ```
 
@@ -162,43 +162,43 @@ Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "example.com/shop/order"
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"example.com/shop/order"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    app := application.NewApplication(ctx, applicationConfig)
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterModule(order.NewModule())
+	app.RegisterModule(order.NewModule())
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -226,44 +226,44 @@ Create `order_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "strings"
-    "testing"
+	nethttp "net/http"
+	"strings"
+	"testing"
 )
 
 func TestOrders(t *testing.T) {
-    handler := newTestHandler(t)
+	handler := newTestHandler(t)
 
-    steps := []struct {
-        name     string
-        method   string
-        path     string
-        body     string
-        status   int
-        contains string
-    }{
-        {"shows an order", nethttp.MethodGet, "/orders/12", "", nethttp.StatusOK, "12"},
-        {"searches", nethttp.MethodGet, "/orders/search?text=ceai+de+tei+%C8%99i+mu%C8%99e%C8%9Bel", "", nethttp.StatusOK, "ceai de tei și mușețel"},
-        {"refuses a number that is none", nethttp.MethodGet, "/orders/abc", "", nethttp.StatusBadRequest, "whole number"},
-        {"creates an order", nethttp.MethodPost, "/orders", `{"email":"ana@example.com","quantity":2}`, nethttp.StatusCreated, "ana@example.com"},
-        {"refuses an address that is none", nethttp.MethodPost, "/orders", `{"email":"ana","quantity":2}`, nethttp.StatusBadRequest, "email"},
-        {"refuses a broken body", nethttp.MethodPost, "/orders", `{"email":`, nethttp.StatusBadRequest, "invalid json"},
-        {"refuses another method", nethttp.MethodDelete, "/orders/12", "", nethttp.StatusMethodNotAllowed, "method not allowed"},
-    }
+	steps := []struct {
+		name     string
+		method   string
+		path     string
+		body     string
+		status   int
+		contains string
+	}{
+		{"shows an order", nethttp.MethodGet, "/orders/12", "", nethttp.StatusOK, "12"},
+		{"searches", nethttp.MethodGet, "/orders/search?text=ceai+de+tei+%C8%99i+mu%C8%99e%C8%9Bel", "", nethttp.StatusOK, "ceai de tei și mușețel"},
+		{"refuses a number that is none", nethttp.MethodGet, "/orders/abc", "", nethttp.StatusBadRequest, "whole number"},
+		{"creates an order", nethttp.MethodPost, "/orders", `{"email":"ana@example.com","quantity":2}`, nethttp.StatusCreated, "ana@example.com"},
+		{"refuses an address that is none", nethttp.MethodPost, "/orders", `{"email":"ana","quantity":2}`, nethttp.StatusBadRequest, "email"},
+		{"refuses a broken body", nethttp.MethodPost, "/orders", `{"email":`, nethttp.StatusBadRequest, "invalid json"},
+		{"refuses another method", nethttp.MethodDelete, "/orders/12", "", nethttp.StatusMethodNotAllowed, "method not allowed"},
+	}
 
-    for _, step := range steps {
-        t.Run(step.name, func(t *testing.T) {
-            answer := send(handler, step.method, step.path, step.body)
+	for _, step := range steps {
+		t.Run(step.name, func(t *testing.T) {
+			answer := send(handler, step.method, step.path, step.body)
 
-            if step.status != answer.Code || false == strings.Contains(answer.Body.String(), step.contains) {
-                t.Fatalf("expected status %d with %q, got %d: %s", step.status, step.contains, answer.Code, answer.Body.String())
-            }
-        })
-    }
+			if step.status != answer.Code || false == strings.Contains(answer.Body.String(), step.contains) {
+				t.Fatalf("expected status %d with %q, got %d: %s", step.status, step.contains, answer.Code, answer.Body.String())
+			}
+		})
+	}
 
-    if "1" != send(handler, nethttp.MethodGet, "/orders/12", "").Header().Get("X-Shop-Version") {
-        t.Fatal("expected the middleware's header")
-    }
+	if "1" != send(handler, nethttp.MethodGet, "/orders/12", "").Header().Get("X-Shop-Version") {
+		t.Fatal("expected the middleware's header")
+	}
 }
 ```
 

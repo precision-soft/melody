@@ -374,6 +374,13 @@ func RequestForwardedHeadersPolicy(request httpcontract.Request) (httpcontract.F
 
 type forwardedHeadersPolicyContextKey struct{}
 
+/* net/http removes the files of the form it holds itself, never of one parsed on a copy of its request */
+func removeSpooledMultipartFiles(request *nethttp.Request) {
+    if nil != request.MultipartForm {
+        _ = request.MultipartForm.RemoveAll()
+    }
+}
+
 /* withUpperCaseMethod answers the request with its method upper-cased, a shallow copy when it changes, so the router, csrf, cors, the static file server and every handler compare one spelling */
 func withUpperCaseMethod(request *nethttp.Request) *nethttp.Request {
     upperCaseMethod := strings.ToUpper(request.Method)

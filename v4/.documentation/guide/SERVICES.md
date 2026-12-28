@@ -16,55 +16,55 @@ Create `price/service.go`:
 package price
 
 import (
-    "context"
-    "sync/atomic"
+	"context"
+	"sync/atomic"
 )
 
 type Rates struct {
-    closed atomic.Bool
+	closed atomic.Bool
 }
 
 func NewRates() *Rates {
-    return &Rates{}
+	return &Rates{}
 }
 
 func (instance *Rates) InRon(euroCents int64) int64 {
-    return euroCents * 5
+	return euroCents * 5
 }
 
 func (instance *Rates) CloseWithContext(ctx context.Context) error {
-    instance.closed.Store(true)
+	instance.closed.Store(true)
 
-    return nil
+	return nil
 }
 
 type Calculator struct {
-    rates *Rates
+	rates *Rates
 }
 
 func NewCalculator(rates *Rates) *Calculator {
-    return &Calculator{rates: rates}
+	return &Calculator{rates: rates}
 }
 
 func (instance *Calculator) Total(euroCents int64, quantity int64) int64 {
-    return instance.rates.InRon(euroCents) * quantity
+	return instance.rates.InRon(euroCents) * quantity
 }
 
 type Basket struct {
-    calculator *Calculator
-    total      int64
+	calculator *Calculator
+	total      int64
 }
 
 func NewBasket(calculator *Calculator) *Basket {
-    return &Basket{calculator: calculator}
+	return &Basket{calculator: calculator}
 }
 
 func (instance *Basket) Add(euroCents int64, quantity int64) {
-    instance.total += instance.calculator.Total(euroCents, quantity)
+	instance.total += instance.calculator.Total(euroCents, quantity)
 }
 
 func (instance *Basket) Total() int64 {
-    return instance.total
+	return instance.total
 }
 ```
 
@@ -80,89 +80,89 @@ Create `price/module.go`:
 package price
 
 import (
-    nethttp "net/http"
+	nethttp "net/http"
 
-    melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
-    melodycontainer "github.com/precision-soft/melody/v4/container"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
-    melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
+	melodyapplicationcontract "github.com/precision-soft/melody/v4/application/contract"
+	melodycontainer "github.com/precision-soft/melody/v4/container"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	melodykernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
 )
 
 type Module struct{}
 
 func NewModule() *Module {
-    return &Module{}
+	return &Module{}
 }
 
 func (instance *Module) Name() string {
-    return "price"
+	return "price"
 }
 
 func (instance *Module) Description() string {
-    return "the prices of the shop"
+	return "the prices of the shop"
 }
 
 func (instance *Module) RegisterServices(registrar melodyapplicationcontract.ServiceRegistrar) {
-    melodycontainer.MustRegisterType[*Rates](
-        registrar,
-        func(resolver melodycontainercontract.Resolver) (*Rates, error) {
-            return NewRates(), nil
-        },
-        melodycontainer.RegisterOptions{},
-    )
+	melodycontainer.MustRegisterType[*Rates](
+		registrar,
+		func(resolver melodycontainercontract.Resolver) (*Rates, error) {
+			return NewRates(), nil
+		},
+		melodycontainer.RegisterOptions{},
+	)
 
-    melodycontainer.MustRegisterType[*Calculator](
-        registrar,
-        func(resolver melodycontainercontract.Resolver) (*Calculator, error) {
-            rates, ratesErr := melodycontainer.FromResolverByType[*Rates](resolver.Runtime().Context(), resolver)
-            if nil != ratesErr {
-                return nil, ratesErr
-            }
+	melodycontainer.MustRegisterType[*Calculator](
+		registrar,
+		func(resolver melodycontainercontract.Resolver) (*Calculator, error) {
+			rates, ratesErr := melodycontainer.FromResolverByType[*Rates](resolver.Runtime().Context(), resolver)
+			if nil != ratesErr {
+				return nil, ratesErr
+			}
 
-            return NewCalculator(rates), nil
-        },
-        melodycontainer.RegisterOptions{},
-    )
+			return NewCalculator(rates), nil
+		},
+		melodycontainer.RegisterOptions{},
+	)
 }
 
 func (instance *Module) RegisterScopedServices(registrar melodyapplicationcontract.ScopedServiceRegistrar) {
-    melodycontainer.MustRegisterScopedType[*Basket](
-        registrar,
-        func(resolver melodycontainercontract.Resolver) (*Basket, error) {
-            calculator, calculatorErr := melodycontainer.FromResolverByType[*Calculator](resolver.Runtime().Context(), resolver)
-            if nil != calculatorErr {
-                return nil, calculatorErr
-            }
+	melodycontainer.MustRegisterScopedType[*Basket](
+		registrar,
+		func(resolver melodycontainercontract.Resolver) (*Basket, error) {
+			calculator, calculatorErr := melodycontainer.FromResolverByType[*Calculator](resolver.Runtime().Context(), resolver)
+			if nil != calculatorErr {
+				return nil, calculatorErr
+			}
 
-            return NewBasket(calculator), nil
-        },
-        melodycontainer.RegisterOptions{},
-    )
+			return NewBasket(calculator), nil
+		},
+		melodycontainer.RegisterOptions{},
+	)
 }
 
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
-    kernelInstance.HttpRouter().Handle(
-        "/basket",
-        showBasket,
-        melodyhttpcontract.RouteOptions{Name: "basket", Methods: []string{nethttp.MethodGet}},
-    )
+	kernelInstance.HttpRouter().Handle(
+		"/basket",
+		showBasket,
+		melodyhttpcontract.RouteOptions{Name: "basket", Methods: []string{nethttp.MethodGet}},
+	)
 }
 
 func showBasket(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Add(100, 2)
-    melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Add(50, 1)
+	melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Add(100, 2)
+	melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Add(50, 1)
 
-    return melodyhttp.JsonResponse(
-        nethttp.StatusOK,
-        map[string]int64{"total": melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Total()},
-    )
+	return melodyhttp.JsonResponse(
+		nethttp.StatusOK,
+		map[string]int64{"total": melodyruntime.MustFromRuntimeByType[*Basket](runtimeInstance).Total()},
+	)
 }
 ```
 
@@ -174,43 +174,43 @@ Replace `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "example.com/shop/price"
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"example.com/shop/price"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    app := application.NewApplication(ctx, applicationConfig)
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterModule(price.NewModule())
+	app.RegisterModule(price.NewModule())
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -244,28 +244,28 @@ Create `basket_test.go`:
 package main
 
 import (
-    nethttp "net/http"
-    "strings"
-    "testing"
+	nethttp "net/http"
+	"strings"
+	"testing"
 
-    "example.com/shop/price"
+	"example.com/shop/price"
 )
 
 func TestBasket_EachRequestHasItsOwn(t *testing.T) {
-    handler := newTestHandler(t)
+	handler := newTestHandler(t)
 
-    for range 2 {
-        answer := send(handler, nethttp.MethodGet, "/basket", "")
-        if nethttp.StatusOK != answer.Code || false == strings.Contains(answer.Body.String(), `"total":1250`) {
-            t.Fatalf("expected a basket of its own, got %d: %s", answer.Code, answer.Body.String())
-        }
-    }
+	for range 2 {
+		answer := send(handler, nethttp.MethodGet, "/basket", "")
+		if nethttp.StatusOK != answer.Code || false == strings.Contains(answer.Body.String(), `"total":1250`) {
+			t.Fatalf("expected a basket of its own, got %d: %s", answer.Code, answer.Body.String())
+		}
+	}
 }
 
 func TestCalculator_NeedsNoApplication(t *testing.T) {
-    if 1000 != price.NewCalculator(price.NewRates()).Total(100, 2) {
-        t.Fatal("expected the total in RON")
-    }
+	if 1000 != price.NewCalculator(price.NewRates()).Total(100, 2) {
+		t.Fatal("expected the total in RON")
+	}
 }
 ```
 

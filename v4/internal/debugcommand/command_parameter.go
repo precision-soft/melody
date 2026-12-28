@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/debug"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
 )
 
 const (
@@ -189,7 +190,7 @@ func (instance *ParameterCommand) Run(
 
 /* redactedParameterValue keeps a secret parameter's value, and its length, out of the output while reporting whether it carries one. */
 func redactedParameterValue(value any, isSecret bool, reveal bool) string {
-    formattedValue := fmt.Sprintf("%v", value)
+    formattedValue := textvalue.Render(value)
 
     /* a url's password shows in clear under a name no pattern marks, so a value carrying one keeps its user information out unless revealed */
     if false == isSecret {

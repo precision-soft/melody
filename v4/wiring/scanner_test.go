@@ -924,3 +924,25 @@ type Named struct{}
         }
     }
 }
+
+func TestCollectImports_AVersionedParentNamesWhatNoOtherImportDoes(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        imports  string
+        name     string
+        expected string
+    }{
+        "alone":                        {`"github.com/redis/go-redis/v9"`, "redis", "github.com/redis/go-redis/v9"},
+        "beside an unversioned hyphen": {`"github.com/acme/my-client"; "github.com/other/api-client/v2"`, "client", "github.com/acme/my-client"},
+        "beside the name itself":       {`"github.com/acme/redis"; "github.com/redis/go-redis/v9"`, "redis", "github.com/acme/redis"},
+        "two versioned parents":        {`"github.com/acme/my-client/v2"; "github.com/other/api-client/v2"`, "client", ""},
+    } {
+        fileNode, parseErr := parser.ParseFile(token.NewFileSet(), "sample.go", "package sample\nimport ("+testCase.imports+")\n", parser.ImportsOnly)
+        if nil != parseErr {
+            t.Fatal(parseErr)
+        }
+
+        if resolved := collectImports(fileNode)[testCase.name]; testCase.expected != resolved {
+            t.Fatalf("%s: expected %q resolved to %q, got %q", name, testCase.name, testCase.expected, resolved)
+        }
+    }
+}

@@ -2,6 +2,7 @@ package config
 
 import (
     "errors"
+    "fmt"
     "strings"
     "testing"
     "time"
@@ -901,7 +902,12 @@ func TestCompile_RefusesAnAccessControlWithoutAFallbackRule(t *testing.T) {
             _, compileErr := compileConfiguration(testCase.configuration)
 
             refusal, isRefusal := compileErr.(*exception.Error)
-            if false == isRefusal || accessControlWithoutFallbackRefusal != refusal.Message() {
+            expected := accessControlWithoutFallbackRefusal
+            if nil != testCase.firewallName {
+                expected = fmt.Sprintf("%s; the firewall is %q", expected, testCase.firewallName)
+            }
+
+            if false == isRefusal || expected != refusal.Message() {
                 t.Fatalf("expected the fallback refusal, got %v", compileErr)
             }
 

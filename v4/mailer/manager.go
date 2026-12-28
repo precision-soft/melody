@@ -44,7 +44,7 @@ func (instance *Manager) Send(runtimeInstance containercontract.Runtime, message
     }
 
     receipt, sendErr := instance.transport.Send(runtimeInstance, message)
-    if nil != sendErr {
+    if false == exception.IsNil(sendErr) {
         return mailercontract.Receipt{}, sendErr
     }
 

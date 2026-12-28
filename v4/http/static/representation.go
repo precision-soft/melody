@@ -10,6 +10,7 @@ import (
     "time"
 
     httpcontract "github.com/precision-soft/melody/v4/http/contract"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/compression"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
@@ -118,7 +119,7 @@ func (instance *FileServer) openCompressedCacheEntry(
         logger.Debug(
             "static compressed cache skipped",
             loggingcontract.Context{
-                "relativePath": relativePath,
+                "relativePath": internal.BoundDiagnosticText(relativePath),
                 "reason":       string(refusal),
             },
         )

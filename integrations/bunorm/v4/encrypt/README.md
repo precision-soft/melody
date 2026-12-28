@@ -89,6 +89,20 @@ provider.ActiveKeyIds()          // ["v2", "v1"] — current first
 cipher.Encrypt(value, encrypt.EncryptOptions{KeyId: "v2"})
 ```
 
+With more than one replica, or with a deploy that replaces them one by one, a value sealed under a key a replica does not hold yet fails its read there. Rotate in four steps, each deployed everywhere before the next:
+
+1. Add the new key to `Keys` and leave `CurrentKeyId` on the old one: every replica can read the new key, none writes it.
+2. Point `CurrentKeyId` at the new key: new values are sealed under it, old ones still open.
+3. Re-encrypt every encrypted column onto the new key, then count what is left under the old one. The answer is 0 on every column before the next step. The query reads a MySQL column and a PostgreSQL `bytea` one; on a PostgreSQL column still of a text type it always answers 0, since the seals stand there in hex, so convert the column first:
+
+   ```sql
+   SELECT COUNT(*) FROM users WHERE email LIKE '<ENC>_gcm__v1:%';
+   ```
+
+4. Remove the old key. A value still sealed under it cannot be read any more, restored backups included, so keep the key where the backups are kept.
+
+A unique index over a deterministic column does not hold between steps 2 and 3: the same text sealed under the two keys gives two values, so a duplicate gets in, and the re-encryption then stops on it. Check for the value through `CiphertextCandidates`, which covers every key, before an insert in that window.
+
 Bulk re-encrypt a table after rotating keys with the `melody:encrypt:database` command (see below). A `KeyProvider` of your own carries two more obligations the compiler cannot see: every id `CurrentKeyId` or `ActiveKeyIds` answers stays resolvable through `Key` for as long as it is answered, since the cipher reads the id and then the key, so an id retired between the two fails a write that should have succeeded; and every id matches the key id grammar `^[A-Za-z0-9_.-]{1,32}$`, since the id is written into the stored value in front of a `:` separator and a seal refuses one that would corrupt the wire format. Every key `Key` answers is 32 bytes, the cipher being AES-256-GCM: a key of another length is refused at the seal or the open that asks for it, with `ErrEncryptionKeyLengthInvalid` naming `KeyProvider.Key` and the key id, never sealed under AES-128 or AES-192.
 
 ## Multiple key compartments (multi-context binaries)
@@ -204,14 +218,20 @@ For an `EncryptedDeterministicStringFor[R]` column, `encrypt.CiphertextCandidate
 | `reencrypt` | decrypt with whichever key wrote each value, re-encrypt under `--target-key` (rotation); a value already under it is left as it is, so a repeated or resumed rotation changes nothing |
 | `decrypt`   | rewrite columns as plaintext                                                                                                                                                          |
 
+A row the run rewrites is an updated row: a MySQL column declared `ON UPDATE CURRENT_TIMESTAMP` moves to the time of the run. Where that matters, take the clause off the column for the run, or keep a copy of the column.
+
 ```bash
 melody melody:encrypt:database --table=users --primary-key=id --column=email --column=ssn --mode=encrypt
 melody melody:encrypt:database --table=users --column=email --mode=reencrypt --target-key=v2
 ```
 
-Before the first row, on the one connection the whole run uses, every run judges its specification against the schema (the PostgreSQL differences are listed under [On PostgreSQL](#on-postgresql)): each `--column` and the `--primary-key` are matched to the table's columns letter case aside and the run uses the table's own spelling, a name the table does not have or two names for one column refused; the key must be the only column of the primary key, or of a unique index of its own over a `NOT NULL` column, since the run pages by `primary key > last seen` and a key two rows share, or a NULL it never visits, would skip rows, refused as `the paging key is not unique` naming what was found; and `--mode=decrypt` into a character column that is not `utf8mb4` is refused unless the session's `sql_mode` holds `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`, since a non-strict server stores `?` over the only copy of a plaintext the character set cannot hold, where a strict one refuses the write and
+Before the first row, on the one connection the whole run uses, every run judges its specification against the schema (the PostgreSQL differences are listed under [On PostgreSQL](#on-postgresql)): each `--column` and the `--primary-key` are matched to the table's columns letter case aside and the run uses the table's own spelling, a name the table does not have or two names for one column refused; the key must be the only column of the primary key, or of a unique index of its own over a `NOT NULL` column, since the run pages by `primary key > last seen` and a key two rows share, or a NULL it never visits, would skip rows, refused as `the paging key is not unique` naming what was found, a view included, since it lists no index: name the table under it; and `--mode=decrypt` into a character column whose character set cannot hold every rune (`utf8mb4`, `utf16`, `utf16le`, `utf32` and `gb18030` can), or into any character column through a connection whose `character_set_client` is not `utf8mb4`, is refused unless the session's `sql_mode` holds `STRICT_TRANS_TABLES` or `STRICT_ALL_TABLES`, since a non-strict server stores `?` over the only copy of a plaintext the character set cannot hold, where a strict one refuses the write and
 the
 row keeps its seal. Every write the server refuses is reported with its error number and SQLSTATE in the message, the table, the columns and the row's key in the journal, and a `*mysql.MySQLError` carrying the number in the chain, the server's message withheld: a duplicate entry, an invalid string, a truncation or a trigger's `SIGNAL` quote the statement's values, the plaintext written by a decrypt or guarded by an encrypt. The standalone `EnsureColumnCapacity` doors resolve the columns' spelling the same way, without the run's other checks. A run that succeeds writes `encrypt database migration finished: table <table>, mode <mode>, <n> rows` on the command's output stream, `<n>` the rows it visited, not the rows it wrote, beside the journal's record; a refused one writes its cause chain on the error stream.
+
+On MySQL a connection whose `character_set_client` differs from its `character_set_connection` is refused before the first row, under any `sql_mode`, by a `decrypt` and by an `encrypt` over a character column: the server converts the text between the two, so a `decrypt` could store `?` and an `encrypt` could seal other bytes than the column held. The pair `utf8mb4` and `binary`, which keeps the bytes, is admitted, but a `decrypt` through a `binary` connection is refused into a character column that is not `utf8mb4` or `utf8mb3`. `charset=utf8mb4` in the DSN sets both variables. A character or binary paging key asks for more: the two must be equal, `utf8mb4` and `binary` included.
+
+A strict server does not refuse the bytes of a `charset=latin1` connection: each is a valid character there. A `decrypt` through it stores the text as that connection spells it, which the application reads back right through the same DSN and every `utf8mb4` reader reads garbled. Run `decrypt` with the DSN the application itself uses.
 
 On MySQL the server converts a string argument from `character_set_client` to `character_set_connection`, so a cursor read back from a character or binary paging key compares as another value when the two differ. A run over such a key reads both on its connection at its first page and, when they differ, refuses before any row is decrypted or written, naming the key, both values and the fix: align them in the DSN. On either engine a page that answers the row its cursor names stops the run, naming the table and the key, rather than paging over it again.
 

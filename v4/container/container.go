@@ -213,7 +213,7 @@ type container struct {
     replacedBuiltClosers []*declaredCloser
     /* closerByNodeKey holds the closer a registration declared in RegisterOptions.Closer, under its name node and its type node */
     closerByNodeKey map[string]*declaredCloser
-    /* heldValues is nil after a filing; holdsValueLocked rebuilds it */
+    /* heldValues grows with every build and is nil after an override; holdsValueLocked rebuilds it */
     heldValues *heldValueIndex
     /* the order the teardown nodes came into being, written wherever a value enters the instance maps and read by the teardown alone */
     creationOrderByNodeKey map[string]int

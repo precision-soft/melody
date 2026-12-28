@@ -4,6 +4,7 @@ import (
     nethttp "net/http"
     "testing"
 
+    "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/testhelper"
 )
 
@@ -114,8 +115,8 @@ func TestNewApiKeyHeaderAuthenticator_RefusesAnEmptyExpectedValueAndDefaultsTheH
         expectedHeaderName string
     }{
         {"an empty expected value", "", ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Api-Key"}, "expectedValue", ""},
-        {"an empty header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{}, "", DefaultApiKeyHeaderName},
-        {"a declared header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Service-Key"}, "", "X-Service-Key"},
+        {"an empty header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{UserIdentifier: "system"}, "", DefaultApiKeyHeaderName},
+        {"a declared header name", testApiKey, ApiKeyHeaderAuthenticatorConfig{HeaderName: "X-Service-Key", UserIdentifier: "system"}, "", "X-Service-Key"},
     }
 
     for _, testCase := range cases {
@@ -133,4 +134,15 @@ func TestNewApiKeyHeaderAuthenticator_RefusesAnEmptyExpectedValueAndDefaultsTheH
             }
         })
     }
+}
+
+func TestNewApiKeyHeaderAuthenticator_RefusesAPrincipalWithNoName(t *testing.T) {
+    defer func() {
+        refusal, isError := recover().(*exception.Error)
+        if false == isError || "ApiKeyHeaderAuthenticatorConfig.UserIdentifier" != refusal.Context()["field"] {
+            t.Fatalf("expected a refusal naming the field, got %v", refusal)
+        }
+    }()
+
+    NewApiKeyHeaderAuthenticator(testApiKey, ApiKeyHeaderAuthenticatorConfig{Roles: []string{"ROLE_API"}})
 }

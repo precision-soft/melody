@@ -26,6 +26,11 @@ func (instance *dirFileSystem) Open(name string) (fs.File, error) {
         return os.Open(instance.basePath)
     }
 
+    /* where the separator is not "/", one inside an element would pass the guards, which read the elements between slashes */
+    if '/' != os.PathSeparator && true == strings.ContainsRune(name, os.PathSeparator) {
+        return nil, fs.ErrNotExist
+    }
+
     cleaned := filepath.Clean(filepath.FromSlash(name))
 
     if true == filepath.IsAbs(cleaned) {

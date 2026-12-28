@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behavioural change** — `command_rollback.go`, `command_status.go`: `db:rollback` is refused, naming them, when the last applied group holds migrations this binary does not register, until run with `--force`; from an older release it undid the group before and answered success. `db:status` lists them under `unregistered`.
+- `command_rollback.go`: a rollback whose row deletion landed and only its answer was lost no longer names the migration below it, whose `Down` never ran, as rolled back but still recorded. The operator was told to delete that row, after which `db:migrate` ran its `Up` a second time.
+- `command_migrate.go`: a migration whose row landed and only its answer was lost is reported as applied, with no marker; the command asked for the row to be inserted by hand, and a second row outlives a rollback, whose next run executes the `Down` again.
+
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
 The first release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.1`. Its API is frozen from this release: until `v4.0.0` a change to it is a defect repair.

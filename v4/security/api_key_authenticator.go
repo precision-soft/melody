@@ -20,7 +20,7 @@ type ApiKeyHeaderAuthenticatorConfig struct {
     MinimumKeyLength bound.Count
 }
 
-/* NewApiKeyHeaderAuthenticator authenticates a request whose header carries expectedValue, panicking on an empty expectedValue or one shorter than MinimumKeyLength naming the argument; the roles are copied. */
+/* NewApiKeyHeaderAuthenticator authenticates a request whose header carries expectedValue, panicking on an empty expectedValue, one shorter than MinimumKeyLength or an empty UserIdentifier, naming the argument or the field; the roles are copied. */
 func NewApiKeyHeaderAuthenticator(expectedValue string, config ApiKeyHeaderAuthenticatorConfig) *ApiKeyHeaderAuthenticator {
     if "" == expectedValue {
         exception.Panic(
@@ -29,6 +29,12 @@ func NewApiKeyHeaderAuthenticator(expectedValue string, config ApiKeyHeaderAuthe
     }
 
     refuseShortApiKey(expectedValue, config.MinimumKeyLength, "ApiKeyHeaderAuthenticatorConfig.MinimumKeyLength", "NewApiKeyHeaderAuthenticator")
+
+    if "" == config.UserIdentifier {
+        exception.Panic(
+            exception.NewError("the user identifier is empty in api key header authenticator, so the audit and the journal would name nobody", exceptioncontract.Context{"field": "ApiKeyHeaderAuthenticatorConfig.UserIdentifier"}, nil),
+        )
+    }
 
     headerName := config.HeaderName
     if "" == headerName {

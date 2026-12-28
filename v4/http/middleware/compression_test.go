@@ -2075,3 +2075,24 @@ func TestCompressionMiddleware_LeavesABodilessStatusUncodedEvenWithABody(t *test
         }
     }
 }
+
+type typedNilHandlerError struct{ text string }
+
+func (instance *typedNilHandlerError) Error() string { return instance.text }
+
+func TestCompressionMiddleware_ATypedNilErrorIsCompressedAsASuccess(t *testing.T) {
+    handler := CompressionMiddleware(CompressionConfig{Level: 6, MinSize: bound.Of(10)})(
+        func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+            var typedNil *typedNilHandlerError
+
+            return http.TextResponse(nethttp.StatusOK, strings.Repeat("hello world ", 200)), typedNil
+        },
+    )
+
+    request := httptest.NewRequest(nethttp.MethodGet, "/test", nil)
+    request.Header.Set("Accept-Encoding", "gzip")
+    response, handlerErr := handler(nil, httptest.NewRecorder(), testhelper.NewHttpTestRequestFromHttpRequest(request))
+    if nil != handlerErr || "gzip" != response.Headers().Get("Content-Encoding") {
+        t.Fatalf("expected the answer compressed, got %v", handlerErr)
+    }
+}

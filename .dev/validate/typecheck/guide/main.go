@@ -3,6 +3,7 @@ package main
 import (
     "errors"
     "fmt"
+    "go/format"
     "os"
     "os/exec"
     "path/filepath"
@@ -107,7 +108,19 @@ func parseGuide(name string, content string) (guide, error) {
             continue
         }
 
-        parsed.files = append(parsed.files, guideFile{path: matched[1], content: strings.Join(block, "\n") + "\n"})
+        content := strings.Join(block, "\n") + "\n"
+        if ".go" == filepath.Ext(matched[1]) {
+            formatted, formatErr := format.Source([]byte(content))
+            if nil != formatErr {
+                refusals = append(refusals, fmt.Errorf("%s:%d: %w", name, openedAt+1, formatErr))
+                continue
+            }
+            if string(formatted) != content {
+                refusals = append(refusals, fmt.Errorf("%s:%d: %s is not written as gofmt writes it", name, openedAt+1, matched[1]))
+            }
+        }
+
+        parsed.files = append(parsed.files, guideFile{path: matched[1], content: content})
     }
 
     return parsed, errors.Join(refusals...)

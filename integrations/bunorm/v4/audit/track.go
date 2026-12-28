@@ -2,6 +2,7 @@ package audit
 
 import (
     "context"
+    "errors"
     "fmt"
     "reflect"
     "strings"
@@ -11,6 +12,8 @@ import (
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
+    "github.com/uptrace/bun/dialect/feature"
+    "github.com/uptrace/bun/schema"
 )
 
 func NewTracker(database *bun.DB, recorder *Recorder) *Tracker {
@@ -46,7 +49,7 @@ func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entit
     }
 
     return instance.runInTransaction(runtimeInstance, entity, OperationInsert, func(ctx context.Context, transaction bun.IDB) error {
-        if _, insertErr := transaction.NewInsert().Model(model).Exec(ctx); nil != insertErr {
+        if insertErr := insertModel(ctx, transaction, instance.database, model, rows, isSlice); nil != insertErr {
             return exception.NewError("audited insert failed", map[string]any{"entity": entity}, insertErr)
         }
 
@@ -70,6 +73,94 @@ func (instance *Tracker) Insert(runtimeInstance containercontract.Runtime, entit
 
         return nil
     })
+}
+
+const bulkInsertSavepoint = "melody_audit_bulk_insert"
+
+/* without a RETURNING clause bun numbers a slice's rows upward from the last insert id, over the keys the caller set and past the server's increment */
+func insertModel(ctx context.Context, transaction bun.IDB, database *bun.DB, model any, rows reflect.Value, isSlice bool) error {
+    rowValues, primaryKey := bulkRowsNumberedByBun(database, rows, isSlice)
+    if nil == primaryKey {
+        _, insertErr := transaction.NewInsert().Model(model).Exec(ctx)
+
+        return insertErr
+    }
+
+    /* bun scans the id through a pointer key, so the pointee is kept beside the pointer */
+    identifiers := make([]reflect.Value, len(rowValues))
+    pointees := make([]reflect.Value, len(rowValues))
+    isEveryKeySet := true
+    for index, row := range rowValues {
+        if true == primaryKey.HasZeroValue(row) {
+            isEveryKeySet = false
+        }
+
+        identifiers[index] = reflect.New(primaryKey.StructField.Type).Elem()
+        identifiers[index].Set(primaryKey.Value(row))
+
+        if identifier := identifiers[index]; reflect.Pointer == identifier.Kind() && false == identifier.IsNil() {
+            pointees[index] = reflect.New(identifier.Type().Elem()).Elem()
+            pointees[index].Set(identifier.Elem())
+        }
+    }
+
+    restoreIdentifiers := func() {
+        for index, row := range rowValues {
+            primaryKey.Value(row).Set(identifiers[index])
+
+            if true == pointees[index].IsValid() {
+                identifiers[index].Elem().Set(pointees[index])
+            }
+        }
+    }
+
+    if true == isEveryKeySet {
+        _, insertErr := transaction.NewInsert().Model(model).Exec(ctx)
+        restoreIdentifiers()
+
+        return insertErr
+    }
+
+    if _, savepointErr := transaction.ExecContext(ctx, "SAVEPOINT "+bulkInsertSavepoint); nil != savepointErr {
+        return savepointErr
+    }
+
+    for _, row := range rowValues {
+        if _, insertErr := transaction.NewInsert().Model(row.Addr().Interface()).Exec(ctx); nil != insertErr {
+            restoreIdentifiers()
+
+            _, rollbackErr := transaction.ExecContext(context.WithoutCancel(ctx), "ROLLBACK TO SAVEPOINT "+bulkInsertSavepoint)
+
+            return errors.Join(insertErr, rollbackErr)
+        }
+    }
+
+    _, releaseErr := transaction.ExecContext(ctx, "RELEASE SAVEPOINT "+bulkInsertSavepoint)
+
+    return releaseErr
+}
+
+func bulkRowsNumberedByBun(database *bun.DB, rows reflect.Value, isSlice bool) ([]reflect.Value, *schema.Field) {
+    if false == isSlice || 2 > rows.Len() || true == database.HasFeature(feature.Returning) || true == database.HasFeature(feature.Output) {
+        return nil, nil
+    }
+
+    rowValues := make([]reflect.Value, 0, rows.Len())
+    for index := 0; index < rows.Len(); index++ {
+        row := reflect.Indirect(rows.Index(index))
+        if reflect.Struct != row.Kind() {
+            return nil, nil
+        }
+
+        rowValues = append(rowValues, row)
+    }
+
+    table := database.Table(rowValues[0].Type())
+    if nil == table || 1 != len(table.PKs) || false == table.PKs[0].AutoIncrement {
+        return nil, nil
+    }
+
+    return rowValues, table.PKs[0]
 }
 
 func sliceRowsOf(model any) (reflect.Value, bool) {
@@ -136,8 +227,21 @@ func (instance *Tracker) Update(runtimeInstance containercontract.Runtime, entit
             return exception.NewError("audited update failed", map[string]any{"entity": entity}, updateErr)
         }
 
-        return instance.recorder.RecordUpdate(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), entity, instance.resolveEntityId(entityId, model), before, model, RecordOptions{})
+        return instance.recorder.record(runtime.WithContext(runtimeInstance, withTransactionForDatabase(ctx, transaction, instance.database)), OperationUpdate, entity, instance.resolveEntityId(entityId, model), before, model, skipUpdatePaths(instance.database, before))
     })
+}
+
+/* skipUpdatePaths answers the columns the UPDATE leaves out, so the entry never records a value the row does not take */
+func skipUpdatePaths(database *bun.DB, model any) map[string][]int {
+    paths := map[string][]int{}
+
+    for _, field := range database.Table(reflect.TypeOf(model).Elem()).DataFields {
+        if true == field.SkipUpdate() {
+            paths[indexPathKey(field.Index)] = field.Index
+        }
+    }
+
+    return paths
 }
 
 /* Delete records the identifier, the actor and the time of a delete, never the passed model's other fields, which the caller usually leaves zero. An entity whose deleted contents must be recoverable opts into CaptureDeleteBeforeImage. */
@@ -247,7 +351,22 @@ func beforeImageModel(database *bun.DB, model any) (any, error) {
     image := reflect.New(source.Type())
 
     for _, primaryKeyField := range database.Table(source.Type()).PKs {
-        primaryKeyField.Value(image.Elem()).Set(primaryKeyField.Value(source))
+        /* bun's Value allocates a nil embedded pointer on the way, which would write into the caller's model */
+        sourceValue, fieldErr := source.FieldByIndexErr(primaryKeyField.Index)
+        if nil != fieldErr {
+            continue
+        }
+
+        /* the read scans through a pointer key, so a shared pointee would rewrite the caller's key */
+        if reflect.Pointer == sourceValue.Kind() && false == sourceValue.IsNil() {
+            copied := reflect.New(sourceValue.Elem().Type())
+            copied.Elem().Set(sourceValue.Elem())
+            primaryKeyField.Value(image.Elem()).Set(copied)
+
+            continue
+        }
+
+        primaryKeyField.Value(image.Elem()).Set(sourceValue)
     }
 
     return image.Interface(), nil

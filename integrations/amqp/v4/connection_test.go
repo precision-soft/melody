@@ -638,3 +638,17 @@ func TestNewProvider_AnEmptyNamespaceIsRefused(t *testing.T) {
         })
     }
 }
+
+func TestProvider_OpenNamesTheMissingSchemeOfADsn(t *testing.T) {
+    for _, dsn := range []string{"guest:secret@rabbitmq:5672/", "http://guest:se@cret/@rabbitmq:5672/"} {
+        _, openErr := NewProvider("melody", ProviderConfig{}).Open(newReconnectRuntime(t.Context()), dsn)
+        if nil == openErr {
+            t.Fatalf("expected %q refused", dsn)
+        }
+
+        rendered := fmt.Sprint(exception.LogContext(openErr, exception.LogContextOptions{}))
+        if false == strings.Contains(rendered, "AMQP scheme must be") || true == strings.Contains(rendered, "secret") || true == strings.Contains(rendered, "cret/") {
+            t.Fatalf("expected the scheme named and no piece of the password, got %s", rendered)
+        }
+    }
+}

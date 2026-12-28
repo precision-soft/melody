@@ -1,6 +1,7 @@
 package opentelemetry
 
 import (
+    "context"
     "errors"
     nethttp "net/http"
 
@@ -78,13 +79,13 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
             tracedRuntime := runtime.WithContext(runtimeInstance, spanContext)
 
             response, handlerErr := next(tracedRuntime, recorder, request)
+            if true == exception.IsNil(handlerErr) {
+                handlerErr = nil
+            }
 
-            statusKnown := true == recorder.wroteHeader || nil != handlerErr || false == exception.IsNil(response)
             statusCode := completedStatusCode(handlerErr, response, recorder)
 
-            if true == statusKnown {
-                span.SetAttributes(attribute.Int("http.response.status_code", statusCode))
-            }
+            span.SetAttributes(attribute.Int("http.response.status_code", statusCode))
 
             message := ""
             if nil != handlerErr {
@@ -98,8 +99,9 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
                 recordSpanError(span, handlerErr, message)
             }
 
-            /* a server span is in error for a failure of the server, read on the status the client receives: a deliberate sub-500 the handler answered — a 404, a 422 — is the client's, and a handler error after a committed success keeps the success while the error stays recorded as an event */
-            if true == statusKnown && nethttp.StatusInternalServerError <= statusCode {
+            /* a server span is in error for a failure of the server, read on the status the client receives: a deliberate sub-500 the handler answered — a 404, a 422 — is the client's; a handler error after a committed success is the server's too, since the kernel cuts that connection, unless the client is the one that left */
+            cutShort := nil != handlerErr && false == isClientCancellation(handlerErr, request.HttpRequest()) && true == recorder.wroteHeader && nethttp.StatusOK <= statusCode && nethttp.StatusBadRequest > statusCode
+            if true == cutShort || nethttp.StatusInternalServerError <= statusCode {
                 description := nethttp.StatusText(statusCode)
                 if nil != handlerErr {
                     description = message
@@ -111,6 +113,11 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
             return response, handlerErr
         }
     }, nil
+}
+
+/* the kernel's own rule for a client that left */
+func isClientCancellation(err error, httpRequest *nethttp.Request) bool {
+    return true == exception.ChainIs(err, context.Canceled) && context.Canceled == context.Cause(httpRequest.Context())
 }
 
 /* recordSpanError records the handler error as the span's exception event, and records its rendered message instead when the recording itself panics — the sdk asks the error for its text, which a typed nil cannot give */

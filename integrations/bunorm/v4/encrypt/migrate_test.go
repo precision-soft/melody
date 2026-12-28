@@ -394,6 +394,14 @@ func (instance *stubMigrateStatement) Query(arguments []driver.Value) (driver.Ro
         return &stubMigrateRows{columns: []string{"INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE"}, remaining: [][]driver.Value{{"PRIMARY", "id", int64(0)}}}, nil
     }
 
+    if true == strings.Contains(instance.query, "@@SESSION.autocommit") {
+        return &stubMigrateRows{columns: []string{"autocommit"}, remaining: [][]driver.Value{{int64(1)}}}, nil
+    }
+
+    if true == strings.Contains(instance.query, "character_set_client") {
+        return &stubMigrateRows{columns: []string{"client", "connection"}, remaining: [][]driver.Value{{"utf8mb4", "utf8mb4"}}}, nil
+    }
+
     if true == strings.Contains(instance.query, "MAX(LENGTH(") {
         return &stubMigrateRows{columns: []string{"longest"}, remaining: [][]driver.Value{{nil}}}, nil
     }
@@ -905,11 +913,11 @@ func TestMigrateRun_OnMySqlRefusesABinaryPagingKeyWhenTheClientAndConnectionChar
     }
 }
 
-func TestMigrateRun_OnMySqlAdmitsAPagingKeyWhenTheCharacterSetsAgreeAndReadsThemNotForAnIntegerKey(t *testing.T) {
+func TestMigrateRun_OnMySqlAdmitsAPagingKeyWhenTheCharacterSetsAgreeAndReadsThemOnceMoreThanForAnIntegerKey(t *testing.T) {
     for _, testCase := range []struct {
         keyType string
         reads   int
-    }{{keyType: "VARBINARY", reads: 1}, {keyType: "BIGINT", reads: 0}} {
+    }{{keyType: "VARBINARY", reads: 2}, {keyType: "BIGINT", reads: 1}} {
         migrator, stub := newScriptedMigrator(t, []scriptedSqlResponse{
             {fragment: "NOT LIKE", columns: []string{"longest"}, rows: [][]driver.Value{{int64(10)}}},
             {fragment: "information_schema.COLUMNS", columns: []string{"DATA_TYPE", "CHARACTER_MAXIMUM_LENGTH", "CHARACTER_OCTET_LENGTH"}, rows: [][]driver.Value{{"varchar", int64(4096), int64(16384)}}},
@@ -3119,7 +3127,7 @@ func TestMigrator_OnMySql_RefusesABinaryPagingKeyWhenTheClientAndConnectionChara
         t.Fatal("expected the split character sets refused")
     }
 
-    for _, expected := range []string{"varbinary paging key id", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
+    for _, expected := range []string{"would read through a connection", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
         if false == strings.Contains(encryptErr.Error(), expected) {
             t.Fatalf("expected %q in the refusal, got %v", expected, encryptErr)
         }
@@ -3167,7 +3175,7 @@ func TestMigrator_OnMySql_RefusesATextPagingKeyWhenTheClientAndConnectionCharact
         t.Fatal("expected the split character sets refused")
     }
 
-    for _, expected := range []string{"varchar paging key id", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
+    for _, expected := range []string{"would read through a connection", "character_set_client (latin1)", "character_set_connection (utf8mb4)", "align the two in the DSN"} {
         if false == strings.Contains(encryptErr.Error(), expected) {
             t.Fatalf("expected %q in the refusal, got %v", expected, encryptErr)
         }

@@ -84,6 +84,14 @@ func (instance *BearerTokenSource) Resolve(
         claims = enrichedClaims
     }
 
+    /* every caller without a user would share the one empty identity */
+    if "" == claims.UserIdentifier {
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Info("bearer token rejected: the validator or the enricher answered no user identifier", nil)
+
+        return NewRefusedCredentialToken(), nil
+    }
+
     return NewAuthenticatedTokenFromClaims(claims), nil
 }
 

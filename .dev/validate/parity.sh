@@ -681,10 +681,13 @@ compare_module_pair() {
 
     while IFS= read -r TEST_LINE_STRING; do
         record_finding "test-moved" "${SOURCE_DIRECTORY_STRING}" "${TEST_LINE_STRING}"
-    done < <(join -t $'\t' -j 1 -o '0,1.2,2.2' \
-        <(sort -t $'\t' -k1,1 -u "${SOURCE_TEST_PATH_STRING}") \
-        <(sort -t $'\t' -k1,1 -u "${TARGET_TEST_PATH_STRING}") |
-        awk -F'\t' '$2 != $3 { print $1 " " $2 " -> " $3 }')
+    done < <(awk -F'\t' '
+        FILENAME == ARGV[1] { if (!($1 in sourceFile)) { sourceFile[$1] = $2 } next }
+        ($1 in sourceFile) && !($1 in seen) {
+            seen[$1] = 1
+            if (sourceFile[$1] != $2) { print $1 " " sourceFile[$1] " -> " $2 }
+        }
+    ' "${SOURCE_TEST_PATH_STRING}" "${TARGET_TEST_PATH_STRING}")
 
     local SOURCE_DEPENDENCY_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/source-dependency"
     local TARGET_DEPENDENCY_PATH_STRING="${TEMPORARY_DIRECTORY_STRING}/target-dependency"

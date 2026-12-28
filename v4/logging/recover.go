@@ -5,6 +5,7 @@ import (
     "fmt"
     nethttp "net/http"
     "os"
+    "path"
     "runtime/debug"
     "slices"
     "strings"
@@ -528,7 +529,7 @@ func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
 
     message := "-"
     var causeChain []string
-    environmentKeys := ""
+    environmentNames := ""
     if nil != err {
         /* a recovered value's Error() can be the dereference that made it panic, so it is rendered through LogContext, under a recover */
         errorContext := exception.LogContext(err, exception.LogContextOptions{CauseChainDepth: 2 * causeChainDepth})
@@ -538,18 +539,23 @@ func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
         }
 
         causeChain, _ = errorContext["causeChain"].([]string)
-        environmentKeys = environmentKeysSuffix(errorContext)
+        environmentNames = environmentSuffix(errorContext)
     }
 
-    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s%s\n", exitCode, internal.AppendCauseChain(internal.EscapeDiagnosticText(message), causeChain, causeChainDepth), environmentKeys)
+    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s%s\n", exitCode, internal.AppendCauseChain(internal.EscapeDiagnosticText(message), causeChain, causeChainDepth), environmentNames)
 }
 
-/* environmentKeysSuffix names the .env keys the error's own context or a cause's carries, so a mistyped line is found from the terminal; names only, since a value may be a credential. */
-func environmentKeysSuffix(errorContext map[string]any) string {
+/* environmentSuffix names the .env file and the keys the error's own context or a cause's carries, so a mistyped line is found from the terminal; names only, since a value may be a credential. */
+func environmentSuffix(errorContext map[string]any) string {
     causeContextChain, _ := errorContext["causeContextChain"].([]map[string]any)
 
+    file := ""
     names := make([]string, 0, 1)
     for _, linkContext := range append([]map[string]any{errorContext}, causeContextChain...) {
+        if name, isName := linkContext["path"].(string); true == isName && true == strings.HasPrefix(path.Base(name), ".env") {
+            file = name
+        }
+
         carried, _ := linkContext["environmentKeys"].([]string)
         if name, isName := linkContext["environmentKey"].(string); true == isName && "" != name {
             carried = append([]string{name}, carried...)
@@ -563,8 +569,16 @@ func environmentKeysSuffix(errorContext map[string]any) string {
     }
 
     if 0 == len(names) {
-        return ""
+        if "" == file {
+            return ""
+        }
+
+        return " (" + internal.BoundDiagnosticText(internal.EscapeDiagnosticText(file)) + ")"
     }
 
-    return " (.env: " + internal.BoundDiagnosticText(internal.EscapeDiagnosticText(strings.Join(names, ", "))) + ")"
+    if "" == file {
+        file = ".env"
+    }
+
+    return " (" + internal.BoundDiagnosticText(internal.EscapeDiagnosticText(file+": "+strings.Join(names, ", "))) + ")"
 }

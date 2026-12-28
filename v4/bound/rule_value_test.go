@@ -1,6 +1,7 @@
 package bound_test
 
 import (
+    "math"
     "testing"
     "time"
 
@@ -39,6 +40,7 @@ func TestRule_EveryFrameworkRuleCarriesItsDocumentedValues(t *testing.T) {
         Name:    "ApplicationConfig.HttpServer.MaxHeaderBytes",
         Default: 1048576,
         Minimum: 4096,
+        Maximum: math.MaxInt - 4<<10,
     })
     expectRule(t, "config.HttpReadHeaderTimeoutRule", config.HttpReadHeaderTimeoutRule(), bound.Rule[time.Duration]{
         Name:    "ApplicationConfig.HttpServer.ReadHeaderTimeout",

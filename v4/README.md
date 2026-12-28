@@ -26,7 +26,6 @@ A minimal HTTP application:
 package main
 
 import (
-    "context"
     nethttp "net/http"
 
     "github.com/precision-soft/melody/v4/application"
@@ -36,7 +35,10 @@ import (
 )
 
 func main() {
-    app := application.NewApplication(context.Background(), application.ApplicationConfig{})
+    ctx, stop := application.NewSignalContext()
+    defer stop()
+
+    app := application.NewApplication(ctx, application.ApplicationConfig{})
 
     app.RegisterHttpRoute(
         "/health",
@@ -54,10 +56,11 @@ func main() {
 }
 ```
 
-A process refuses to boot when its `.env` files do not set `MELODY_ENV`, since the default would select the development files and turn the debug tooling on, so the sample carries a one-line `.env` beside its `go.mod`. Run it, then call the endpoint (the HTTP server listens on `:8080` by default):
+A process refuses to boot when its `.env` files do not set `MELODY_ENV`, since the default would select the development files and turn the debug tooling on, so the sample carries a one-line `.env` beside its `go.mod`. Run it, `go mod tidy` first so that `go.sum` holds what the framework imports, then call the endpoint (the HTTP server listens on `:8080` by default):
 
 ```bash
 echo 'MELODY_ENV=dev' > .env
+go mod tidy
 go run .
 curl http://localhost:8080/health
 # {"status":"ok"}

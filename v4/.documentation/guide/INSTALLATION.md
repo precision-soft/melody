@@ -37,40 +37,40 @@ Create `main.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
+	"context"
+	nethttp "net/http"
 
-    "github.com/precision-soft/melody/v4/application"
-    melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
-    melodyhttp "github.com/precision-soft/melody/v4/http"
-    melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
+	"github.com/precision-soft/melody/v4/application"
+	melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
+	melodyhttp "github.com/precision-soft/melody/v4/http"
+	melodyhttpcontract "github.com/precision-soft/melody/v4/http/contract"
 )
 
 func main() {
-    ctx, stop := application.NewSignalContext()
-    defer stop()
+	ctx, stop := application.NewSignalContext()
+	defer stop()
 
-    newApplication(ctx, application.ApplicationConfig{}).Run()
+	newApplication(ctx, application.ApplicationConfig{}).Run()
 }
 
 func newApplication(ctx context.Context, applicationConfig application.ApplicationConfig) *application.Application {
-    app := application.NewApplication(ctx, applicationConfig)
+	app := application.NewApplication(ctx, applicationConfig)
 
-    app.RegisterHttpRoute(
-        "/health",
-        healthHandler,
-        melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
-    )
+	app.RegisterHttpRoute(
+		"/health",
+		healthHandler,
+		melodyhttpcontract.RouteOptions{Name: "health", Methods: []string{nethttp.MethodGet}},
+	)
 
-    return app
+	return app
 }
 
 func healthHandler(
-    runtimeInstance melodycontainercontract.Runtime,
-    writer nethttp.ResponseWriter,
-    request melodyhttpcontract.Request,
+	runtimeInstance melodycontainercontract.Runtime,
+	writer nethttp.ResponseWriter,
+	request melodyhttpcontract.Request,
 ) (melodyhttpcontract.Response, error) {
-    return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
+	return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
 }
 ```
 
@@ -107,69 +107,69 @@ Create `main_test.go`:
 package main
 
 import (
-    "context"
-    nethttp "net/http"
-    "net/http/httptest"
-    "os"
-    "strings"
-    "testing"
+	"context"
+	nethttp "net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
 
-    "github.com/precision-soft/melody/v4/application"
-    "github.com/precision-soft/melody/v4/config"
+	"github.com/precision-soft/melody/v4/application"
+	"github.com/precision-soft/melody/v4/config"
 )
 
 func newTestHandler(t *testing.T) nethttp.Handler {
-    t.Helper()
-    useTestSettings(t)
+	t.Helper()
+	useTestSettings(t)
 
-    app := newApplication(
-        context.Background(),
-        application.ApplicationConfig{
-            RuntimeFlags: application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}),
-        },
-    )
-    t.Cleanup(func() {
-        if closeErr := app.CloseWithContext(context.Background()); nil != closeErr {
-            t.Error(closeErr)
-        }
-    })
+	app := newApplication(
+		context.Background(),
+		application.ApplicationConfig{
+			RuntimeFlags: application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}),
+		},
+	)
+	t.Cleanup(func() {
+		if closeErr := app.CloseWithContext(context.Background()); nil != closeErr {
+			t.Error(closeErr)
+		}
+	})
 
-    handler, handlerErr := app.HttpHandler()
-    if nil != handlerErr {
-        t.Fatal(handlerErr)
-    }
+	handler, handlerErr := app.HttpHandler()
+	if nil != handlerErr {
+		t.Fatal(handlerErr)
+	}
 
-    return handler
+	return handler
 }
 
 func useTestSettings(t *testing.T) {
-    t.Helper()
+	t.Helper()
 
-    t.Chdir(t.TempDir())
-    if writeErr := os.WriteFile(".env", []byte("MELODY_ENV=dev\n"), 0o600); nil != writeErr {
-        t.Fatal(writeErr)
-    }
+	t.Chdir(t.TempDir())
+	if writeErr := os.WriteFile(".env", []byte("MELODY_ENV=dev\n"), 0o600); nil != writeErr {
+		t.Fatal(writeErr)
+	}
 }
 
 func send(handler nethttp.Handler, method string, path string, body string) *httptest.ResponseRecorder {
-    request := httptest.NewRequest(method, path, strings.NewReader(body))
-    request.Header.Set("Accept", "application/json")
-    if "" != body {
-        request.Header.Set("Content-Type", "application/json")
-    }
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Accept", "application/json")
+	if "" != body {
+		request.Header.Set("Content-Type", "application/json")
+	}
 
-    recorder := httptest.NewRecorder()
-    handler.ServeHTTP(recorder, request)
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
 
-    return recorder
+	return recorder
 }
 
 func TestHealth(t *testing.T) {
-    answer := send(newTestHandler(t), nethttp.MethodGet, "/health", "")
+	answer := send(newTestHandler(t), nethttp.MethodGet, "/health", "")
 
-    if nethttp.StatusOK != answer.Code {
-        t.Fatalf("expected status 200, got %d: %s", answer.Code, answer.Body.String())
-    }
+	if nethttp.StatusOK != answer.Code {
+		t.Fatalf("expected status 200, got %d: %s", answer.Code, answer.Body.String())
+	}
 }
 ```
 

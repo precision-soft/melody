@@ -716,7 +716,7 @@ func awaitOpenRequestScopes(
                 "http shutdown left request scopes open",
                 exceptioncontract.Context{
                     "openRequestScopes": openScopes,
-                    "reason":            "a hijacked connection is not drained by the http server's own shutdown, so its handler is still running",
+                    "reason":            "a handler is still running: one that does not watch its request's context, an open event stream or a hijacked connection",
                 },
                 ctx.Err(),
             )
