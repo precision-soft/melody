@@ -6,6 +6,8 @@ import (
     "database/sql"
     "encoding/base64"
     "errors"
+    "slices"
+    "strings"
     "time"
 
     "github.com/precision-soft/melody/v3/exception"
@@ -123,16 +125,21 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
             ids = append(ids, row.Id)
         }
 
-        /* stamp this claim's fencing token on every claimed row so the resolution/record writes below can pin themselves to this claim. A later re-claim (after the visibility timeout) overwrites the token, which is what makes a stale run's guarded writes match no row. */
-        _, updateErr := tx.NewUpdate().
-            Model((*Message)(nil)).
-            Set("status = ?", StatusInFlight).
-            Set("available_at = ?", now.Add(visibility)).
-            Set("claim_token = ?", claimToken).
-            Where("id IN (?)", bun.In(ids)).
-            Exec(ctx)
+        forcesPrimaryKey := true
 
-        return updateErr
+        /* stamp this claim's fencing token on every claimed row so the resolution/record writes below can pin themselves to this claim. A later re-claim (after the visibility timeout) overwrites the token, which is what makes a stale run's guarded writes match no row. */
+        for statementIds := range slices.Chunk(ids, maximumStatementIds) {
+            _, updateErr := claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcesPrimaryKey).Exec(ctx)
+            if true == forcesPrimaryKey && true == namesNoPrimaryKey(updateErr) {
+                forcesPrimaryKey = false
+                _, updateErr = claimStatement(tx, statementIds, now.Add(visibility), claimToken, forcesPrimaryKey).Exec(ctx)
+            }
+            if nil != updateErr {
+                return updateErr
+            }
+        }
+
+        return nil
     })
     if nil != claimErr {
         return nil, exception.NewError("could not claim due outbox messages", nil, claimErr)
@@ -151,6 +158,30 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
     }
 
     return pending, nil
+}
+
+/* maximumStatementIds bounds the ids one statement names: past about 35,000 mysql's default range_optimizer_max_mem_size drops the primary key range, and the statement scans and locks the whole table */
+const maximumStatementIds = 10000
+
+/* claimStatement forces the primary key, which bun writes on mysql alone: where the ids are a large part of the table, mysql's planner prefers a scan, which waits for rows the statement does not name */
+func claimStatement(executor bun.IDB, ids []int64, availableAt time.Time, claimToken string, forcesPrimaryKey bool) *bun.UpdateQuery {
+    statement := executor.NewUpdate().
+        Model((*Message)(nil)).
+        Set("status = ?", StatusInFlight).
+        Set("available_at = ?", availableAt).
+        Set("claim_token = ?", claimToken).
+        Where("id IN (?)", bun.In(ids))
+
+    if true == forcesPrimaryKey {
+        return statement.ForceIndex("PRIMARY")
+    }
+
+    return statement
+}
+
+/* namesNoPrimaryKey answers whether mysql refused the forced index of a table declared without a primary key, error 1176, which leaves the transaction open */
+func namesNoPrimaryKey(updateErr error) bool {
+    return nil != updateErr && true == strings.Contains(updateErr.Error(), "Error 1176")
 }
 
 /* claimLimit holds a claim's limit to what the query can carry: bun writes no LIMIT for a non-positive value and narrows the value to int32 first, so such a value would claim the whole table. A non-positive limit is refused by name, and a value past maximumBatchSize is cut to it, the clamp the relay applies. */

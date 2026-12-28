@@ -680,12 +680,16 @@ func (instance *ServerSentEventBackplane) logError(message string, err error) {
         return
     }
 
+    defer containLoggerPanic()
+
     instance.logger.Error(message, exception.LogContext(err))
 }
 
 /* logTerminal falls back to the last-resort stderr channel: with the zero-value config logError discards everything. */
 func (instance *ServerSentEventBackplane) logTerminal(message string, err error) {
     if nil != instance.logger {
+        defer containLoggerPanic()
+
         instance.logger.Error(message, exception.LogContext(err))
 
         return
@@ -712,4 +716,11 @@ func (instance *ServerSentEventBackplane) dialAttempt() string {
     }
 
     return "first"
+}
+
+/* containLoggerPanic keeps a logger that panics from ending the process: the listener has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the amqp sse backplane panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }

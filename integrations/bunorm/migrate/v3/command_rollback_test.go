@@ -339,3 +339,16 @@ func TestRollbackCommand_ALockRefusedByAMissingLocksTableDoesNotNameTheUnlockCom
         t.Fatal("expected no unlock command named for a missing locks table")
     }
 }
+
+func TestRollbackCommand_NamesTheAppliedMigrationsTheBinaryDoesNotRegister(t *testing.T) {
+    database, recorder := newFakeBunDatabase()
+    recorder.queryHook = appliedMigrationRowsHook("20240101000000", "20250101000000")
+
+    downCalls := 0
+    migrations := newSingleMigrationSet("20240101000000", "create_users", nil, &downCalls)
+
+    rendered, runErr := runMigrationCommand(t, newRuntimeWithDatabase(t, database), NewRollbackCommand(migrations, DefaultOptions()), "--no-color")
+    if nil != runErr || 1 != downCalls || false == strings.Contains(rendered, "20250101000000") {
+        t.Fatalf("expected the rollback and the warning, got %d Down, %v, %s", downCalls, runErr, rendered)
+    }
+}

@@ -4178,3 +4178,112 @@ func TestKernel_ACyclicChainFromTheRequestBodyIsAnsweredWithABadRequest(t *testi
         t.Fatalf("expected 400, got %d", recorder.Code)
     }
 }
+
+func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) {
+    prepare := func(writer nethttp.ResponseWriter) {
+        writer.Header().Set("Content-Length", "10")
+        writer.Header().Set("Content-Encoding", "gzip")
+        writer.Header().Set("CDN-Cache-Control", "max-age=600")
+        writer.Header().Set("X-Accel-Expires", "600")
+        writer.Header().Set("Cache-Control", "public, max-age=3600")
+        writer.Header().Set("Vary", "Origin")
+    }
+
+    router := NewRouter()
+    router.Handle(nethttp.MethodGet, "/error", func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        prepare(writer)
+
+        return nil, errors.New("the query failed before the first row")
+    })
+    router.Handle(nethttp.MethodGet, "/panic", func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        prepare(writer)
+
+        panic("boom")
+    })
+    router.Handle(nethttp.MethodGet, "/no-store", func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+        writer.Header().Set("Cache-Control", "no-store")
+
+        return nil, errors.New("failed")
+    })
+
+    handler := NewKernel(router).ServeHttp(newHttpTestContainer())
+    serve := func(target string) nethttp.Header {
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, target, nil))
+
+        return recorder.Header()
+    }
+
+    for _, target := range []string{"/error", "/panic"} {
+        headers := serve(target)
+        for _, name := range []string{"Content-Length", "Content-Encoding", "Cache-Control", "CDN-Cache-Control", "X-Accel-Expires"} {
+            if "" != headers.Get(name) {
+                t.Fatalf("%s: expected %s dropped, got %q", target, name, headers.Get(name))
+            }
+        }
+
+        if vary := strings.Join(headers.Values("Vary"), ", "); "Origin, Accept" != vary {
+            t.Fatalf("%s: expected both Vary fields once, got %q", target, vary)
+        }
+    }
+
+    if "no-store" != serve("/no-store").Get("Cache-Control") {
+        t.Fatalf("expected a refusal to store kept on the error")
+    }
+}
+
+type typedNilHandlerError struct{}
+
+func (instance *typedNilHandlerError) Error() string { return "typed nil" }
+
+func TestKernel_ATypedNilHandlerErrorIsARequestHandled(t *testing.T) {
+    answer := func(runtimecontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+        var failure *typedNilHandlerError
+
+        return TextResponse(nethttp.StatusOK, "fine"), failure
+    }
+
+    router := NewRouter()
+    router.Handle(nethttp.MethodGet, "/handler", answer)
+    kernel := NewKernel(router)
+    kernel.SetNotFoundHandler(answer)
+    handler := kernel.ServeHttp(newHttpTestContainer())
+
+    for _, path := range []string{"/handler", "/missing"} {
+        recorder := httptest.NewRecorder()
+        handler.ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, path, nil))
+
+        if nethttp.StatusOK != recorder.Code || "fine" != recorder.Body.String() {
+            t.Fatalf("%s: expected the handler's own answer, got %d %q", path, recorder.Code, recorder.Body.String())
+        }
+    }
+}
+
+func TestKernel_AnErrorAnswerKeepsTheHeadersTrueOfTheError(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        status   int
+        header   string
+        value    string
+        expected string
+    }{
+        "range of a 416":        {status: nethttp.StatusRequestedRangeNotSatisfiable, header: "Content-Range", value: "bytes */1000", expected: "bytes */1000"},
+        "range of a 404":        {status: nethttp.StatusNotFound, header: "Content-Range", value: "bytes */1000"},
+        "tag of a 412":          {status: nethttp.StatusPreconditionFailed, header: "ETag", value: `"v7"`, expected: `"v7"`},
+        "tag of a 404":          {status: nethttp.StatusNotFound, header: "ETag", value: `"v7"`},
+        "a lifetime of nothing": {status: nethttp.StatusNotFound, header: "Cache-Control", value: "public, max-age=0, must-revalidate", expected: "max-age=0, must-revalidate"},
+    } {
+        router := NewRouter()
+        router.Handle(nethttp.MethodGet, "/", func(_ runtimecontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Set(testCase.header, testCase.value)
+
+            return nil, exception.NewHttpException(testCase.status, "refused")
+        })
+
+        recorder := httptest.NewRecorder()
+        NewKernel(router).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/", nil))
+
+        if testCase.status != recorder.Code || testCase.expected != recorder.Header().Get(testCase.header) {
+            t.Fatalf("%s: got %d with %q", name, recorder.Code, recorder.Header().Get(testCase.header))
+        }
+    }
+}

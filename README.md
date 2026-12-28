@@ -54,10 +54,11 @@ func main() {
 }
 ```
 
-An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, then call the endpoint (the HTTP server listens on `:8080` by default):
+An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, `go mod tidy` first so that `go.sum` holds what the framework imports, then call the endpoint (the HTTP server listens on `:8080` by default):
 
 ```bash
 echo 'MELODY_ENV=dev' > .env
+go mod tidy
 go run .
 curl http://localhost:8080/health
 # {"status":"ok"}
@@ -115,9 +116,9 @@ rather than take it: v1 was replaced by v2 on 2026-02-17 and is supported throug
 replaced by v3 on 2026-03-08 and is supported through 2027-09-08. v3 carries no end date because it is the
 current line — its clock starts the day v4 ships, and Q1 2027 for v4 is a plan rather than a commitment.
 "Supported until" covers security fixes and patch-level defect fixes; a feature-frozen line receives no new
-capability whatever remains of its window. An application that wants the v4 vocabulary early adopts the
-replacements v3 already carries — every deprecated symbol names its successor — and then crosses the cut
-with no change to its own code.
+capability whatever remains of its window. An application that wants the v4 vocabulary early moves off
+what v3 marks deprecated: a symbol with a replacement names it, and one without is withdrawn because nothing reads it.
+The rest of the cut is in the v4 upgrade guide.
 
 Three versions exist for historical reasons: earlier major versions introduced changes that were not backwards
 compatible, and each was maintained in parallel. **v3.14.0 is the last feature release of v3; the next features ship in

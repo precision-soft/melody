@@ -10,6 +10,7 @@ import (
     clicontract "github.com/precision-soft/melody/v3/cli/contract"
     "github.com/precision-soft/melody/v3/cli/output"
     "github.com/precision-soft/melody/v3/http"
+    "github.com/precision-soft/melody/v3/internal"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
 )
 
@@ -238,7 +239,7 @@ func serializableRouteAttributes(values map[string]any) map[string]any {
         )
 
         if _, marshalErr := json.Marshal(cycleSafeValue); nil != marshalErr {
-            projected[key] = fmt.Sprintf("%v", cycleSafeValue)
+            projected[key] = internal.RenderTextValue(cycleSafeValue)
 
             continue
         }
@@ -256,7 +257,7 @@ func renderCompactAnyMap(values map[string]any) string {
 
     stringValues := make(map[string]string, len(values))
     for key, value := range values {
-        stringValues[key] = fmt.Sprintf("%v", value)
+        stringValues[key] = internal.RenderTextValue(value)
     }
 
     return renderCompactStringMap(stringValues)

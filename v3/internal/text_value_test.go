@@ -1,4 +1,4 @@
-package logging
+package internal
 
 import (
     "fmt"
@@ -31,8 +31,8 @@ func TestRenderTextValue_RendersAnAcyclicValueAsFmtDoes(t *testing.T) {
         "error":  fmt.Errorf("refused"),
     }
 
-    if fmt.Sprintf("%v", value) != renderTextValue(value) {
-        t.Fatalf("expected an acyclic value rendered exactly as fmt renders it, got %q against %q", renderTextValue(value), fmt.Sprintf("%v", value))
+    if fmt.Sprintf("%v", value) != RenderTextValue(value) {
+        t.Fatalf("expected an acyclic value rendered exactly as fmt renders it, got %q against %q", RenderTextValue(value), fmt.Sprintf("%v", value))
     }
 }
 
@@ -42,8 +42,8 @@ func TestRenderTextValue_MarksAMapThatHoldsItself(t *testing.T) {
     cyclic := map[string]any{"name": "loop"}
     cyclic["self"] = cyclic
 
-    if "map[name:loop self:<cycle>]" != renderTextValue(cyclic) {
-        t.Fatalf("expected the map closing the cycle rendered as the marker, got %q", renderTextValue(cyclic))
+    if "map[name:loop self:<cycle>]" != RenderTextValue(cyclic) {
+        t.Fatalf("expected the map closing the cycle rendered as the marker, got %q", RenderTextValue(cyclic))
     }
 }
 
@@ -53,8 +53,8 @@ func TestRenderTextValue_MarksACycleClosedThroughAStructField(t *testing.T) {
     cyclic := map[string]any{}
     cyclic["node"] = textValueHolder{Children: cyclic}
 
-    if "map[node:<cycle>]" != renderTextValue(cyclic) {
-        t.Fatalf("expected the struct holding the cycle rendered as the marker, got %q", renderTextValue(cyclic))
+    if "map[node:<cycle>]" != RenderTextValue(cyclic) {
+        t.Fatalf("expected the struct holding the cycle rendered as the marker, got %q", RenderTextValue(cyclic))
     }
 }
 
@@ -64,8 +64,8 @@ func TestRenderTextValue_MarksASliceThatHoldsItself(t *testing.T) {
     cyclic := []any{"first", nil}
     cyclic[1] = cyclic
 
-    if "[first <cycle>]" != renderTextValue(cyclic) {
-        t.Fatalf("expected the slice closing the cycle rendered as the marker, got %q", renderTextValue(cyclic))
+    if "[first <cycle>]" != RenderTextValue(cyclic) {
+        t.Fatalf("expected the slice closing the cycle rendered as the marker, got %q", RenderTextValue(cyclic))
     }
 }
 
@@ -75,7 +75,7 @@ func TestRenderTextValue_KeepsTheAmpersandOfATopLevelPointerToACyclicMap(t *test
     cyclic := map[string]any{}
     cyclic["self"] = cyclic
 
-    if "&map[self:<cycle>]" != renderTextValue(&cyclic) {
-        t.Fatalf("expected the top-level pointer printed as fmt prints it, got %q", renderTextValue(&cyclic))
+    if "&map[self:<cycle>]" != RenderTextValue(&cyclic) {
+        t.Fatalf("expected the top-level pointer printed as fmt prints it, got %q", RenderTextValue(&cyclic))
     }
 }

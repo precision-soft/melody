@@ -256,7 +256,7 @@ func assertInternalAuthRefusesAnEnvelopePastTheHorizon(client *liveExampleClient
 /* internalAuthNoncePrefix is the key prefix the example's shared nonce guard remembers accepted nonces under (config/security.go) */
 const internalAuthNoncePrefix = "melody-example-v3:nonce:"
 
-/* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as the envelope lives */
+/* the accepted envelope's nonce is what separates the shared guard from the in-process one: it is read out of the envelope's signed payload and must exist in redis under the example's prefix, remembered at most as long as any instance accepts the envelope */
 func assertInternalAuthNonceSharedInRedis(envelope string, redisAddress string) {
     if "" == redisAddress {
         fmt.Println("SKIPPED: the shared nonce guard needs REDIS_ADDRESS; without redis the example keeps the in-process guard")
@@ -297,9 +297,10 @@ func assertInternalAuthNonceSharedInRedis(envelope string, redisAddress string) 
     }
 
     /* PTTL answers -2 for a key that does not exist and -1 for one without an expiry */
-    horizonMilliseconds := (payload.ExpiresAt - time.Now().Unix() + 1) * 1000
+    /* the guard keeps a nonce 30 seconds longer, for an instance whose clock is behind */
+    horizonMilliseconds := (payload.ExpiresAt - time.Now().Unix() + 1 + 30) * 1000
     if 0 >= remainingMilliseconds || horizonMilliseconds < remainingMilliseconds {
-        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most as long as the envelope's %d ms — the firewall is not on the shared guard", internalAuthLabel, internalAuthNoncePrefix, remainingMilliseconds, horizonMilliseconds)
+        fail("%s: the accepted nonce under %s answered pttl %d, wanted a key remembered at most the %d ms any instance accepts the envelope — the firewall is not on the shared guard", internalAuthLabel, internalAuthNoncePrefix, remainingMilliseconds, horizonMilliseconds)
     }
 
     pass("%s: the accepted envelope's nonce is remembered in redis under %s for %d ms, the shared guard every replica reads", internalAuthLabel, internalAuthNoncePrefix, remainingMilliseconds)

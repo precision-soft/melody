@@ -3,6 +3,7 @@ package security
 import (
     "bytes"
     "io"
+    "math"
     nethttp "net/http"
     "strconv"
     "time"
@@ -297,6 +298,9 @@ func (instance *HmacTokenSource) verifyBody(envelope hmacEnvelope, request httpc
     return nil
 }
 
+/* nonceClockMargin outlives the envelope on an instance whose clock is behind the one that remembered the nonce */
+const nonceClockMargin = 30 * time.Second
+
 func (instance *HmacTokenSource) guardNonce(runtimeInstance runtimecontract.Runtime, keyId string, envelope hmacEnvelope) error {
     if "" == envelope.Nonce {
         return exception.NewError("internal-auth envelope is missing a nonce", nil, nil)
@@ -306,6 +310,11 @@ func (instance *HmacTokenSource) guardNonce(runtimeInstance runtimecontract.Runt
     if 0 >= ttl {
         /* the nonce guard does not record a non-positive ttl, so an envelope at the edge of the window is refused rather than admitted unremembered, and so replayable */
         return exception.NewError("internal-auth envelope is too close to expiry to guard against replay", nil, nil)
+    }
+
+    /* saturated: an expiry with no cap would wrap to a negative ttl, which the guard does not record */
+    if ttl <= math.MaxInt64-nonceClockMargin {
+        ttl += nonceClockMargin
     }
 
     seen, rememberErr := instance.nonceGuard.Remember(runtimeInstance, hmacNonceGuardKey(keyId, envelope.Nonce), ttl)

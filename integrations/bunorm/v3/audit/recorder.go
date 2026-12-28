@@ -109,15 +109,15 @@ func (instance *Recorder) CloseWithContext(closeContext context.Context) error {
 }
 
 func (instance *Recorder) RecordInsert(ctx context.Context, entity string, entityId string, after any) error {
-    return instance.record(ctx, OperationInsert, entity, entityId, nil, after)
+    return instance.record(ctx, OperationInsert, entity, entityId, nil, after, nil)
 }
 
 func (instance *Recorder) RecordUpdate(ctx context.Context, entity string, entityId string, before any, after any) error {
-    return instance.record(ctx, OperationUpdate, entity, entityId, before, after)
+    return instance.record(ctx, OperationUpdate, entity, entityId, before, after, nil)
 }
 
 func (instance *Recorder) RecordDelete(ctx context.Context, entity string, entityId string, before any) error {
-    return instance.record(ctx, OperationDelete, entity, entityId, before, nil)
+    return instance.record(ctx, OperationDelete, entity, entityId, before, nil, nil)
 }
 
 func (instance *Recorder) record(
@@ -127,8 +127,9 @@ func (instance *Recorder) record(
     entityId string,
     before any,
     after any,
+    unwrittenPaths map[string][]int,
 ) error {
-    changes := changeSetWithIgnore(before, after, instance.registry.ignoredFieldsFor(entity))
+    changes := changeSetWithIgnore(before, after, instance.registry.ignoredFieldsFor(entity), unwrittenPaths)
 
     payload, marshalErr := json.Marshal(changes)
     if nil != marshalErr {

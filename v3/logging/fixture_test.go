@@ -1,6 +1,7 @@
 package logging
 
 import (
+    "runtime/debug"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
 )
 
@@ -48,4 +49,13 @@ type typedNilProbeError struct {
 
 func (instance *typedNilProbeError) Error() string {
     return instance.message
+}
+
+/* a cyclic value that reached fmt would recurse until the goroutine stack is gone; bounded, a regression ends the test binary in milliseconds */
+func boundTextValueStack() func() {
+    previous := debug.SetMaxStack(64 << 20)
+
+    return func() {
+        debug.SetMaxStack(previous)
+    }
 }

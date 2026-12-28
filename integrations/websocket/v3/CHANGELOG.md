@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `handler.go`: a logger that panics in the read loop no longer ends the process.
+
 ## [v3.2.0] - 2026-10-19 - Boot-Time Refusals of a Nil Hub and Empty Path, Pre-Upgrade Refusals and Idle-Below-Write Timeout Repair
 
 ### Changed

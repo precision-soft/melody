@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `db:rollback` warns, naming them, of applied migrations this binary does not register: from an older release it undoes the group before the last one applied, and answered success alone.
+
 ## [v3.2.1] - 2026-11-06 - Bounded Error Chain Search
 
 ### Fixed

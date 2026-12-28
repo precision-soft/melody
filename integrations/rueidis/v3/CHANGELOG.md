@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `server_sent_event_backplane.go`: a logger that panics in the listener no longer ends the process.
+
 ## [v3.6.4] - 2026-12-24 - Writes Outlive Another Caller's Expired Dial
 
 ### Fixed

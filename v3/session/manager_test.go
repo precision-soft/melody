@@ -1729,3 +1729,44 @@ func TestManager_InvalidIdRefusalsOfRegenerateAndDeleteCarryTheReference(t *test
         }
     }
 }
+
+func TestManager_ASessionHeldPastTheRetentionIsNotBroughtBackOnceItsEntryIsGone(t *testing.T) {
+    frozenClock := clock.NewFrozenClock(time.Date(2026, 12, 27, 23, 0, 0, 0, time.UTC))
+    manager := NewManagerWithClock(NewInMemoryStorage(), time.Hour, time.Minute, frozenClock)
+
+    save := func(sessionInstance sessioncontract.Session) error {
+        sessionInstance.Set("seen", frozenClock.Now().String())
+
+        return manager.SaveSession(sessionInstance)
+    }
+
+    minted := manager.NewSession()
+    if saveErr := save(minted); nil != saveErr {
+        t.Fatalf("unexpected save error: %v", saveErr)
+    }
+    held := manager.Session(minted.Id())
+
+    frozenClock.Advance(2 * time.Minute)
+    if saveErr := save(held); nil != saveErr {
+        t.Fatalf("expected a stored session saved however long it is held, got %v", saveErr)
+    }
+
+    if deleteErr := manager.DeleteSession(minted.Id()); nil != deleteErr {
+        t.Fatalf("unexpected delete error: %v", deleteErr)
+    }
+    frozenClock.Advance(2 * time.Minute)
+
+    for name, holder := range map[string]sessioncontract.Session{"loaded": held, "minted": minted} {
+        if saveErr := save(holder); false == errors.Is(saveErr, ErrSessionDeleted) {
+            t.Fatalf("%s: expected the save refused past the retention, got %v", name, saveErr)
+        }
+
+        if _, rotateErr := manager.RegenerateSession(holder); false == errors.Is(rotateErr, ErrSessionDeleted) {
+            t.Fatalf("%s: expected the rotation refused past the retention, got %v", name, rotateErr)
+        }
+    }
+
+    if nil != manager.Session(minted.Id()) {
+        t.Fatalf("expected the ended session to stay gone")
+    }
+}

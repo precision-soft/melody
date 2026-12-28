@@ -136,15 +136,22 @@ func (instance *FileStorage) Save(ctx context.Context, table string, entries ...
     }
     defer file.Close()
 
+    separator := ""
+    if true == instance.endsInsideALine(file) {
+        separator = "\n"
+    }
+
     for _, entry := range entries {
         line, marshalErr := json.Marshal(fileRecord{Table: table, Entry: entry})
         if nil != marshalErr {
             return exception.NewError("could not encode the audit entry", nil, marshalErr)
         }
 
-        if _, writeErr := file.Write(append(line, '\n')); nil != writeErr {
+        if _, writeErr := file.Write([]byte(separator + string(line) + "\n")); nil != writeErr {
             return exception.NewError("could not append to the audit file", map[string]any{"path": instance.path}, writeErr)
         }
+
+        separator = ""
     }
 
     if syncErr := file.Sync(); nil != syncErr {
@@ -152,6 +159,27 @@ func (instance *FileStorage) Save(ctx context.Context, table string, entries ...
     }
 
     return nil
+}
+
+/* endsInsideALine tells a file an earlier write left cut, on a full disk or by a crash: the next entry on the same line would be lost to every reader. A file that cannot be read back is written as before. */
+func (instance *FileStorage) endsInsideALine(file *os.File) bool {
+    fileInfo, statErr := file.Stat()
+    if nil != statErr || false == fileInfo.Mode().IsRegular() || 0 == fileInfo.Size() {
+        return false
+    }
+
+    reader, openErr := os.Open(instance.path)
+    if nil != openErr {
+        return false
+    }
+    defer reader.Close()
+
+    last := make([]byte, 1)
+    if _, readErr := reader.ReadAt(last, fileInfo.Size()-1); nil != readErr {
+        return false
+    }
+
+    return '\n' != last[0]
 }
 
 var _ Storage = (*BunStorage)(nil)

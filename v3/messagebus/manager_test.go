@@ -4,6 +4,7 @@ import (
     "testing"
 
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
+    messagebuscontract "github.com/precision-soft/melody/v3/messagebus/contract"
 )
 
 func TestDispatch_RunsRegisteredHandler(t *testing.T) {
@@ -111,5 +112,18 @@ func TestDispatch_DoesNotWarnForAReceivedEnvelope(t *testing.T) {
 
     if true == logger.hasMessageContaining("nothing sent or handled the message") {
         t.Fatalf("expected a received envelope not to be flagged as untouched")
+    }
+}
+
+func TestDispatch_ATypedNilErrorOfAMiddlewareIsASuccess(t *testing.T) {
+    answersATypedNil := func(runtimeInstance runtimecontract.Runtime, envelope messagebuscontract.Envelope, next messagebuscontract.StackNext) (messagebuscontract.Envelope, error) {
+        var failure *typedNilHandlerError
+
+        return envelope, failure
+    }
+
+    runtimeInstance, _ := newTestRuntimeWithRecordingLogger()
+    if _, dispatchErr := NewManager("default", answersATypedNil).Dispatch(runtimeInstance, consumeTestMessage{Value: 1}); nil != dispatchErr {
+        t.Fatalf("expected no error, got %#v", dispatchErr)
     }
 }

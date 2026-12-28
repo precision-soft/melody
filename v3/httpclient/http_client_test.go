@@ -2872,3 +2872,71 @@ func TestHttpClient_BuildUrlKeepsTheRawQueryOfTheUrlWithOrWithoutOptions(t *test
         }
     }
 }
+
+func TestNewRequestFailedError_RedactsAUrlItsCauseQuotes(t *testing.T) {
+    requestUrl, _ := url.Parse("http://h/p")
+    inner := &url.Error{Op: "Get", URL: "http://h/token?client_secret=SECRET", Err: context.DeadlineExceeded}
+
+    for name, cause := range map[string]error{
+        "a transport's own request": inner,
+        "wrapped":                   fmt.Errorf("oauth2: %w", inner),
+        "joined":                    errors.Join(errors.New("oauth2"), inner),
+        "formatted into a text":     fmt.Errorf("oauth2: %v", inner),
+        "beside the text":           fmt.Errorf("calling http://h/token?client_secret=SECRET: %w", context.DeadlineExceeded),
+        "in a url of its own":       &url.Error{Op: "parse", URL: "/callback?token=SECRET%zz", Err: url.EscapeError("%zz")},
+        "a relative url in full":    &url.Error{Op: "parse", URL: "/callback?token=SECRET&next=https://x/%zz", Err: url.EscapeError("%zz")},
+        "a location with a quote":   fmt.Errorf("failed to parse Location header %q: %w", `/a"b%zz?token=SECRET`, &url.Error{Op: "parse", URL: `/a"b%zz?token=SECRET`, Err: url.EscapeError("%zz")}),
+        "an unparsable location":    errors.New(`failed to parse Location header "/callback?token=SECRET%zz": parse "/callback?token=SECRET%zz": invalid URL escape "%zz"`),
+    } {
+        err := newRequestFailedError("GET", requestUrl, &url.Error{Op: "Get", URL: "http://h/p", Err: cause})
+        if record := fmt.Sprint(exception.LogContext(err)); true == strings.Contains(record, "SECRET") {
+            t.Fatalf("%s: expected no secret in the record, got %s", name, record)
+        }
+
+        var urlErr *url.Error
+        times := errors.Is(cause, context.DeadlineExceeded)
+        if false == errors.As(err, &urlErr) || times != errors.Is(err, context.DeadlineExceeded) || (&url.Error{Err: cause}).Timeout() != urlErr.Timeout() {
+            t.Fatalf("%s: expected the chain to answer as its cause does, got %v", name, err)
+        }
+    }
+
+    refused := &url.Error{Op: "Get", URL: "http://h/p", Err: errors.New(`lookup "h": no such host`)}
+    if err := newRequestFailedError("GET", requestUrl, refused); false == errors.Is(err, refused.Err) || false == strings.Contains(fmt.Sprint(exception.LogContext(err)), `lookup \"h\"`) && false == strings.Contains(fmt.Sprint(exception.LogContext(err)), `lookup "h"`) {
+        t.Fatalf("expected a cause that quotes no url handed on whole, got %v", err)
+    }
+}
+
+func TestNewRequestFailedError_KeepsWhatTheRedactedLinksSay(t *testing.T) {
+    requestUrl, _ := url.Parse("http://h/p")
+    inner := &url.Error{Op: "Get", URL: "http://h/token?client_secret=SECRET", Err: errors.New("connection refused")}
+    cause := exception.NewError("could not renew the token", map[string]any{"attempt": 2}, inner)
+
+    record := fmt.Sprint(exception.LogContext(newRequestFailedError("GET", requestUrl, &url.Error{Op: "Get", URL: "http://h/p", Err: cause})))
+    for _, expected := range []string{"could not renew the token", "attempt:2", "connection refused", "http://h/token"} {
+        if false == strings.Contains(record, expected) {
+            t.Fatalf("expected %q in the record, got %s", expected, record)
+        }
+    }
+
+    if true == strings.Contains(record, "SECRET") {
+        t.Fatalf("expected no secret in the record, got %s", record)
+    }
+}
+
+type panickingTextError struct{ text *string }
+
+func (instance panickingTextError) Error() string { return *instance.text }
+
+func TestWithoutQuotedUrl_ACauseWhoseTextPanicsIsAnswered(t *testing.T) {
+    for _, cause := range []error{panickingTextError{}, panickingUnwrapError{}} {
+        if answered := withoutQuotedUrl(cause); nil == answered {
+            t.Fatalf("expected %T answered", cause)
+        }
+    }
+}
+
+type panickingUnwrapError struct{ cause *error }
+
+func (instance panickingUnwrapError) Error() string { return "canceled" }
+
+func (instance panickingUnwrapError) Unwrap() error { return *instance.cause }

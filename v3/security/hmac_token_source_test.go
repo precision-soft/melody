@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "io"
+    "math"
     "net/http/httptest"
     "strings"
     "testing"
@@ -1083,5 +1084,55 @@ func TestHmacTokenSource_QueryMismatchByReorderingRendersTwoDifferentQueries(t *
     signed, request := infoRecords[0].context["signed"], infoRecords[0].context["request"]
     if signed == request {
         t.Fatalf("expected the signed and the request query to render differently, both rendered %v", signed)
+    }
+}
+
+func TestHmacTokenSource_AUsedEnvelopeIsRefusedByAnInstanceWhoseClockIsBehind(t *testing.T) {
+    for _, behind := range []time.Duration{0, 2 * time.Second, 20 * time.Second} {
+        start := time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
+        guardClock := clock.NewFrozenClock(start)
+        behindClock := clock.NewFrozenClock(start.Add(-behind))
+        guard := NewMemoryNonceGuardWithClock(guardClock)
+        first := NewHmacTokenSource(HmacTokenSourceConfig{Secrets: hmacTestSecrets(), Apps: hmacTestApps(), NonceGuard: guard, Clock: guardClock})
+        second := NewHmacTokenSource(HmacTokenSourceConfig{Secrets: hmacTestSecrets(), Apps: hmacTestApps(), NonceGuard: guard, Clock: behindClock})
+        signer := NewHmacEnvelopeSigner(HmacEnvelopeSignerConfig{App: "wms-service", Secrets: hmacTestSecrets(), Clock: guardClock})
+
+        header, signErr := signer.Sign("GET", "/internal/ping", nil, nil)
+        if nil != signErr {
+            t.Fatal(signErr)
+        }
+
+        if token, _ := first.Resolve(newTestRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), header)); false == token.IsAuthenticated() {
+            t.Fatal("expected the first use accepted")
+        }
+
+        for elapsed := 1; elapsed <= 90; elapsed++ {
+            guardClock.Advance(time.Second)
+            behindClock.Advance(time.Second)
+
+            if token, _ := second.Resolve(newTestRuntime(), hmacRequest("GET", "/internal/ping", nil, signer.HeaderName(), header)); true == token.IsAuthenticated() {
+                t.Fatalf("a used envelope was accepted again after %ds by a clock %s behind", elapsed, behind)
+            }
+        }
+    }
+}
+
+type ttlRecordingGuard struct {
+    ttl time.Duration
+}
+
+func (instance *ttlRecordingGuard) Remember(_ runtimecontract.Runtime, _ string, ttl time.Duration) (bool, error) {
+    instance.ttl = ttl
+
+    return false, nil
+}
+
+func TestHmacTokenSource_AnExpiryWithNoCapKeepsAPositiveTtl(t *testing.T) {
+    guard := &ttlRecordingGuard{}
+    source := hmacTestSource(guard)
+
+    guardErr := source.guardNonce(newTestRuntime(), "key-current", hmacEnvelope{Nonce: "n", ExpiresAt: math.MaxInt64 / 4})
+    if nil != guardErr || 0 >= guard.ttl {
+        t.Fatalf("expected the nonce remembered, got a ttl of %s and %v", guard.ttl, guardErr)
     }
 }

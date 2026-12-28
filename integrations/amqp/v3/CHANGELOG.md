@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `server_sent_event_backplane.go`: a logger that panics in the listener no longer ends the process.
+
 ## [v3.3.6] - 2026-12-28 - A Misread Password Stays Out of the Log
 
 ### Fixed
@@ -14,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security
 
-- `connection.go`: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged in full.
+- `connection.go`: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged with its password alone left out.
 
 ## [v3.3.5] - 2026-12-14 - Bounded Channel Open and a Reported Cut Write
 

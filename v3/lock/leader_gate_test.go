@@ -16,6 +16,9 @@ import (
     "github.com/precision-soft/melody/v3/exception"
     "github.com/precision-soft/melody/v3/internal/testhelper"
     lockcontract "github.com/precision-soft/melody/v3/lock/contract"
+    "github.com/precision-soft/melody/v3/logging"
+    loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
+    "github.com/precision-soft/melody/v3/runtime"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
 )
 
@@ -1494,5 +1497,61 @@ func TestLeaderGate_AnOnElectedPanicWithNoOnLostIsJournaledWithItsStackOnce(t *t
 
     if 1 != stackRecords {
         t.Fatalf("expected the panic stack journaled once, got %d records carrying it", stackRecords)
+    }
+}
+
+type brokenWarningLogger struct {
+    loggingcontract.Logger
+    warned chan struct{}
+}
+
+func (instance brokenWarningLogger) Warning(string, loggingcontract.Context) {
+    select {
+    case instance.warned <- struct{}{}:
+    default:
+    }
+
+    panic("logger broke")
+}
+
+type unreachableLock struct{ lockcontract.Lock }
+
+func (instance unreachableLock) Acquire(runtimecontract.Runtime) (bool, error) {
+    return false, errors.New("store down")
+}
+
+func (instance unreachableLock) Release(runtimecontract.Runtime) error { return nil }
+
+type unreachableLocker struct{}
+
+func (instance unreachableLocker) CreateLock(string, time.Duration) lockcontract.Lock {
+    return unreachableLock{}
+}
+
+func TestLeaderGate_ALoggerThatPanicsDoesNotEndTheGate(t *testing.T) {
+    logger := brokenWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}
+    serviceContainer := container.NewContainer()
+    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+        return logger, nil
+    })
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    panicked := make(chan any, 1)
+    go func() {
+        defer func() { panicked <- recover() }()
+
+        _ = NewLeaderGate(unreachableLocker{}, "name", time.Minute).Run(runtime.New(ctx, serviceContainer.NewScope(), serviceContainer))
+    }()
+
+    select {
+    case <-logger.warned:
+        cancel()
+    case recovered := <-panicked:
+        t.Fatalf("expected a campaign recorded, got %v", recovered)
+    }
+
+    if recovered := <-panicked; nil != recovered {
+        t.Fatalf("expected the logger's panic contained, got %v", recovered)
     }
 }

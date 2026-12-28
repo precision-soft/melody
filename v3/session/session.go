@@ -4,6 +4,7 @@ import (
     "crypto/rand"
     "encoding/hex"
     "sync"
+    "time"
 
     "github.com/precision-soft/melody/v3/exception"
     "github.com/precision-soft/melody/v3/internal"
@@ -18,6 +19,8 @@ type Session struct {
     cleared  bool
     /* minted marks an id nothing is stored under yet: minted by the manager and never saved, so a rotation of it has no entry to remove and no copy to bury */
     minted bool
+    /* storedAsOf is the last instant the manager knew the entry stored, a load or a save of its own; zero before either */
+    storedAsOf time.Time
 }
 
 func (instance *Session) isMinted() bool {
@@ -27,10 +30,18 @@ func (instance *Session) isMinted() bool {
     return instance.minted
 }
 
-func (instance *Session) markStored() {
+func (instance *Session) markStored(asOf time.Time) {
     instance.mutex.Lock()
     instance.minted = false
+    instance.storedAsOf = asOf
     instance.mutex.Unlock()
+}
+
+func (instance *Session) lastKnownStored() time.Time {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    return instance.storedAsOf
 }
 
 func (instance *Session) Id() string {

@@ -394,13 +394,24 @@ func (instance connectionLogger) error(message string, err error, context except
         logger = logging.EmergencyLogger()
     }
 
+    defer containLoggerPanic()
+
     logger.Error(message, exception.LogContext(err, context))
+}
+
+/* containLoggerPanic keeps a logger that panics from ending the process: the read goroutine has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of a websocket connection panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }
 
 func (instance connectionLogger) debug(message string, err error) {
     if nil == instance.logger {
         return
     }
+
+    defer containLoggerPanic()
 
     instance.logger.Debug(message, exception.LogContext(err))
 }

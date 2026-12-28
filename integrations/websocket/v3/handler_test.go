@@ -1372,3 +1372,15 @@ func TestStreamHandler_AHubClosedBetweenTheCheckAndTheSubscribeLeavesARecord(t *
 
     awaitLoggedMessage(t, logger, "websocket hub shut down during connect, closing the stream")
 }
+
+type brokenErrorLogger struct{ loggingcontract.Logger }
+
+func (instance brokenErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestDispatchOnMessage_ALoggerThatPanicsIsContained(t *testing.T) {
+    options := Options{OnMessage: func(runtimecontract.Runtime, coderwebsocket.MessageType, []byte) { panic("bad frame") }}
+
+    if false == dispatchOnMessage(nil, options, coderwebsocket.MessageText, nil, connectionLogger{logger: brokenErrorLogger{logging.NewNopLogger()}}) {
+        t.Fatal("expected the callback's panic reported")
+    }
+}

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `relay.go`: a transport that sent the message, or a codec that decoded it, and answered a typed nil error, or a transport that failed with an error whose text panics, no longer ends the relay: the first is a success, the second is charged to its row.
+- `relay.go`: a failure whose text the `last_error` column cannot hold, on a MySQL table in `latin1` or `utf8mb3`, no longer fails the row's resolution: the write is made once more in ASCII. The row was sent again with no backoff until the delivery cap.
+- store: on MySQL a claim reaches the rows it marks through the primary key alone, where a batch that was nearly the whole table scanned it and waited for a row another transaction held. A table declared with no primary key is claimed as before.
+- store: a claim marks at most 10,000 rows in one statement, still inside its one transaction, where a larger list of ids made MySQL scan and lock the whole table.
+
 ## [v3.2.3] - 2026-11-07 - Dependency Advisories
 
 ### Security

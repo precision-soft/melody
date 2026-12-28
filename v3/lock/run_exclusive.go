@@ -501,7 +501,7 @@ func releaseDetached(runtimeInstance runtimecontract.Runtime, lock lockcontract.
         logger = logging.EmergencyLogger()
     }
 
-    logger.Warning(
+    panicContainedLogger{Logger: logger}.Warning(
         "lock release failed; the lock stays held until the ttl lapses",
         exception.LogContext(releaseErr, exceptioncontract.Context{"name": name}),
     )

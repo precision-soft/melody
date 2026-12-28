@@ -41,7 +41,7 @@ func LogError(logger loggingcontract.Logger, err error) {
         if true == internal.IsNilInterface(logger) {
             /* this fallback writes through the raw standard logger, so keeping one record on one line is its own duty */
             if 0 < len(enrichedContext) {
-                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
+                log.Printf("[%s] %s context=%v", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()), internal.EscapeControlCharacters(internal.RenderTextValue(enrichedContext)))
             } else {
                 log.Printf("[%s] %s", levelUpper, internal.EscapeControlCharacters(exceptionValue.Message()))
             }
@@ -64,7 +64,7 @@ func LogError(logger loggingcontract.Logger, err error) {
 
     if true == internal.IsNilInterface(logger) {
         if 0 < len(enrichedContext) {
-            log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(renderedMessage), internal.EscapeControlCharacters(renderTextValue(enrichedContext)))
+            log.Printf("[ERROR] %s context=%v", internal.EscapeControlCharacters(renderedMessage), internal.EscapeControlCharacters(internal.RenderTextValue(enrichedContext)))
         } else {
             log.Printf("[ERROR] %s", internal.EscapeControlCharacters(renderedMessage))
         }

@@ -762,3 +762,16 @@ func TestTablePrinter_MeasuresAMultiLineColumnHeaderByItsWidestLine(t *testing.T
         t.Fatalf("expected the multi-line header measured by its widest line (5), got %q", separator)
     }
 }
+
+func TestTablePrinter_ADetailThatContainsItselfIsPrinted(t *testing.T) {
+    detail := map[string]any{"subject": "order"}
+    detail["self"] = detail
+
+    envelope := NewEnvelope(NewMeta("cmd", nil, DefaultOption(), time.Now(), 0, Version{}))
+    envelope.SetError("cmd.failed", "the command failed", map[string]any{"detail": detail}, nil)
+
+    buffer := &bytes.Buffer{}
+    if printErr := NewDefaultTablePrinter().Print(buffer, envelope, DefaultOption()); nil != printErr || false == strings.Contains(buffer.String(), "subject:order") {
+        t.Fatalf("expected the detail printed, got %v and %q", printErr, buffer.String())
+    }
+}

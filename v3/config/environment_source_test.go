@@ -663,3 +663,20 @@ func TestLoadOptionalDotEnvFile_ReturnsOnACyclicChainFromTheFileSystem(t *testin
         t.Fatal("expected the refusal of a file system that cannot be read")
     }
 }
+
+func TestEnvironmentSource_AnUndefinedReferenceWithoutBracesIsNotSpelled(t *testing.T) {
+    for content, expected := range map[string]string{
+        "DB_PASSWORD=s3cr$TOPSECRET99\n": "",
+        "DSN=postgres://${DB_USER}@db\n": "DB_USER",
+    } {
+        _, loadErr := writeDotEnvFiles(t, map[string]string{".env": content}).Load()
+        if nil == loadErr {
+            t.Fatalf("expected %q refused", content)
+        }
+
+        record := fmt.Sprint(exception.LogContext(loadErr))
+        if true == strings.Contains(record, "TOPSECRET99") || false == strings.Contains(record, expected) {
+            t.Fatalf("expected only a braced name in the record, got %s", record)
+        }
+    }
+}

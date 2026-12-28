@@ -337,15 +337,15 @@ func expandDotEnvValue(
         }
 
         if _, referencedExists := values[referencedKey]; false == referencedExists {
-            /* the value is not reported: it commonly holds an inline credential */
-            return "", exception.NewError(
-                "undefined key referenced in env file; write a literal dollar as \\$",
-                exceptioncontract.Context{
-                    "key":           key,
-                    "referencedKey": referencedKey,
-                },
-                nil,
-            )
+            /* the value is not reported: it commonly holds an inline credential, and a name written without braces may be the rest of one */
+            context := exceptioncontract.Context{"key": key}
+            if '{' == fragment[0] {
+                context["referencedKey"] = referencedKey
+            } else {
+                context["referencedKeyLength"] = len(referencedKey)
+            }
+
+            return "", exception.NewError("undefined key referenced in env file; write a literal dollar as \\$", context, nil)
         }
 
         referencedValue, referencedErr := expandDotEnvValue(referencedKey, values, resolved, resolving, assembledFrom)

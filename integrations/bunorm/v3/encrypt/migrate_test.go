@@ -345,6 +345,10 @@ func (instance *stubMigrateStatement) Query(arguments []driver.Value) (driver.Ro
         return &stubMigrateRows{columns: []string{"INDEX_NAME", "COLUMN_NAME", "NON_UNIQUE"}, remaining: [][]driver.Value{{"PRIMARY", "id", int64(0)}}}, nil
     }
 
+    if true == strings.Contains(instance.query, "character_set_client") {
+        return &stubMigrateRows{columns: []string{"client", "connection"}, remaining: [][]driver.Value{{"utf8mb4", "utf8mb4"}}}, nil
+    }
+
     if true == strings.Contains(instance.query, "MAX(LENGTH(") {
         return &stubMigrateRows{columns: []string{"longest"}, remaining: [][]driver.Value{{nil}}}, nil
     }
@@ -1680,7 +1684,7 @@ func TestMigrateDecrypt_StopsOnAPlaintextOfTheMarkerFamily(t *testing.T) {
 
     stub.responses = []scriptedSqlResponse{
         {fragment: "CHARACTER_SET_NAME", columns: []string{"COLUMN_NAME", "CHARACTER_SET_NAME"}},
-        {fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4"}}},
+        {fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4", "utf8mb4"}}},
         {
             fragment: "ORDER BY",
             columns:  []string{"id", "notes"},
@@ -1709,7 +1713,7 @@ func TestMigrateDecrypt_StopsOnARowWhoseDecryptedValueIsASeal(t *testing.T) {
 
     stub.responses = []scriptedSqlResponse{
         {fragment: "CHARACTER_SET_NAME", columns: []string{"COLUMN_NAME", "CHARACTER_SET_NAME"}},
-        {fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4"}}},
+        {fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4", "utf8mb4"}}},
         {
             fragment: "ORDER BY",
             columns:  []string{"id", "notes"},
