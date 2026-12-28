@@ -40,6 +40,19 @@ The example application inside this major keeps no changelog: it is not a projec
 - tooling: the e2e harness raises `github.com/klauspost/compress` to `v1.20.2` (GO-2026-6865), `golang.org/x/net` to `v0.57.0` (GO-2026-5026, GO-2026-5942), `golang.org/x/crypto` to `v0.55.0` (GO-2026-6303) and `go.opentelemetry.io/otel` to `v1.42.0` (GO-2026-5158), in `.dev/e2e` and `.dev/e2e/v4lib`, and in `.dev/e2e` `golang.org/x/mod` to `v0.40.0` (GO-2026-6179, GO-2026-6180) and `golang.org/x/text` to `v0.41.0` (GO-2026-5970, GO-2026-6629); `.dev/e2e/v4lib` declares go 1.26.0 with the fourth major, raising `go.opentelemetry.io/otel` to `v1.47.0`, `golang.org/x/crypto` to `v0.59.0` and `golang.org/x/net` to `v0.62.0`, and the 32 rows of the fourth major's modules leave the baseline, none of them filed any more.
 - tooling: `.dev/e2e/v4lib` raises `golang.org/x/net` to `v0.64.0` (GO-2026-7051, GO-2026-7052), which lifts `golang.org/x/crypto` to `v0.60.0`; on go 1.26 `.dev/e2e` raises `go.opentelemetry.io/otel` and `go.opentelemetry.io/otel/trace` to `v1.47.0` as `.dev/e2e/v4lib` (GO-2026-6974, GO-2026-6975), and the module vulnerability baseline drops the rows the raises retired, none of the harness's filed any more.
 
+## [v1.19.7] - 2026-12-28 - A Scope Leaves Shared Services Open
+
+### Changed
+
+- `.documentation/package/CONTAINER.md`: which values a scope closes, how a value is known as another service's, and why a shared service with a `Close` is registered by its pointer.
+- `.documentation/package/SESSION.md`: which values `FileStorage.Save` refuses.
+
+### Fixed
+
+- container: **Behavioural change**: a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A value installed on the scope, answered by a scoped provider, is left to whoever installed it.
+- container: a provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed when another service holds it. A value neither comparable nor behind a pointer, or one of no size, has no identity to tell and is closed as before.
+- session: **Behavioural change**: `FileStorage.Save` refuses a value its file could not be read back with, one nested past 9,997 levels or a `json.Number` outside the range of a `float64`, where the save was accepted and the next construction of the storage failed on the whole file.
+
 ## [v1.19.6] - 2026-12-21 - Vary on Negotiated Responses, Strip Prefix at a Segment Boundary and Bounded Diagnostics
 
 ### Changed
@@ -1462,7 +1475,9 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `session/` — session management with file-based and in-memory storage backends
 - `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.6...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.7...HEAD
+
+[v1.19.7]: https://github.com/precision-soft/melody/compare/v1.19.6...v1.19.7
 
 [v1.19.6]: https://github.com/precision-soft/melody/compare/v1.19.5...v1.19.6
 
