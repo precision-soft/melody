@@ -541,7 +541,7 @@ func (instance *trackingListener) awaitTracked(t *testing.T, address string) {
     t.Helper()
 
     deadline := time.Now().Add(10 * time.Second)
-    for time.Now().Before(deadline) {
+    for true == time.Now().Before(deadline) {
         if _, isTracked := instance.tracked.Load(address); true == isTracked {
             return
         }

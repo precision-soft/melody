@@ -695,7 +695,7 @@ func (instance *Manager) Session(runtimeInstance containercontract.Runtime, sess
             }
 
             shortenTo = cutToRemaining(ceiling, clampLeft)
-            if writtenAt.Add(maximum).Before(clampedUntil) {
+            if true == writtenAt.Add(maximum).Before(clampedUntil) {
                 clampedUntil = writtenAt.Add(maximum)
             }
         }

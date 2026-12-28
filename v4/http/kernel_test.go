@@ -7769,17 +7769,21 @@ func TestKernel_RemovesTheFilesAMultipartFormSpooled(t *testing.T) {
     t.Setenv("TMPDIR", directory)
 
     router := NewRouter()
-    router.Handle("/upload", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        if parseErr := request.HttpRequest().ParseMultipartForm(16); nil != parseErr {
-            return nil, parseErr
-        }
+    router.Handle(
+        "/upload",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            if parseErr := request.HttpRequest().ParseMultipartForm(16); nil != parseErr {
+                return nil, parseErr
+            }
 
-        if entries, _ := os.ReadDir(directory); 1 != len(entries) {
-            t.Errorf("expected the upload spooled while the handler runs, got %d files", len(entries))
-        }
+            if entries, _ := os.ReadDir(directory); 1 != len(entries) {
+                t.Errorf("expected the upload spooled while the handler runs, got %d files", len(entries))
+            }
 
-        return EmptyResponse(nethttp.StatusNoContent), nil
-    }, RouteOptions{Methods: []string{nethttp.MethodPost}})
+            return EmptyResponse(nethttp.StatusNoContent), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodPost}},
+    )
 
     kernel := NewKernel(router, KernelConfig{})
     for name, handler := range map[string]nethttp.Handler{
@@ -7822,33 +7826,53 @@ func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) 
     }
 
     router := NewRouter()
-    router.Handle("/error", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        prepare(writer)
+    router.Handle(
+        "/error",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            prepare(writer)
 
-        return nil, errors.New("the query failed before the first row")
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
-    router.Handle("/panic", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        prepare(writer)
+            return nil, errors.New("the query failed before the first row")
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/panic",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            prepare(writer)
 
-        panic("boom")
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
-    router.Handle("/status", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        prepare(writer)
+            panic("boom")
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/status",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            prepare(writer)
 
-        return TextResponse(99, "not a final status"), nil
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
-    router.Handle("/no-store", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        writer.Header().Set("Cache-Control", "no-store")
-        writer.Header().Set("CDN-Cache-Control", "no-store, max-age=600")
-        writer.Header().Set("X-Accel-Expires", "600")
+            return TextResponse(99, "not a final status"), nil
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/no-store",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Set("Cache-Control", "no-store")
+            writer.Header().Set("CDN-Cache-Control", "no-store, max-age=600")
+            writer.Header().Set("X-Accel-Expires", "600")
 
-        return nil, errors.New("failed")
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
-    router.Handle("/private", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        writer.Header().Set("Cache-Control", "Private, max-age=3600")
+            return nil, errors.New("failed")
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
+    router.Handle(
+        "/private",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Set("Cache-Control", "Private, max-age=3600")
 
-        return nil, errors.New("failed")
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+            return nil, errors.New("failed")
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
 
     kernel := NewKernel(router, KernelConfig{})
     for _, target := range []string{"/error", "/panic", "/status"} {
@@ -7878,11 +7902,15 @@ func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) 
 
 func TestKernel_AnErrorAnswerKeepsTheVaryAMiddlewareSetOnTheWriter(t *testing.T) {
     router := NewRouter()
-    router.Handle("/missing", func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-        writer.Header().Add("Vary", "Origin")
+    router.Handle(
+        "/missing",
+        func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Add("Vary", "Origin")
 
-        return nil, exception.NotFound("no such product")
-    }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+            return nil, exception.NotFound("no such product")
+        },
+        RouteOptions{Methods: []string{nethttp.MethodGet}},
+    )
 
     vary := strings.Join(serveKernelConfigTestRequest(NewKernel(router, KernelConfig{}), nethttp.MethodGet, "/missing").Header().Values("Vary"), ", ")
     if "Origin, Accept" != vary {
@@ -7903,13 +7931,17 @@ func TestKernel_PublishesTheLocaleAheadOfKernelRequest(t *testing.T) {
 
     serviceContainer := newHttpTestContainer()
     seen, chosen := "", "fr"
-    event.EventDispatcherMustFromResolver(context.Background(), serviceContainer).AddListener(kernelcontract.EventKernelRequest, func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
-        request := eventValue.Payload().(*KernelRequestEvent).Request()
-        seen = request.(*Request).Locale()
-        request.Attributes().Set(RouteAttributeLocale, chosen)
+    event.EventDispatcherMustFromResolver(context.Background(), serviceContainer).AddListener(
+        kernelcontract.EventKernelRequest,
+        func(runtimeInstance containercontract.Runtime, eventValue eventcontract.Event) error {
+            request := eventValue.Payload().(*KernelRequestEvent).Request()
+            seen = request.(*Request).Locale()
+            request.Attributes().Set(RouteAttributeLocale, chosen)
 
-        return nil
-    }, eventcontract.ListenerConfig{})
+            return nil
+        },
+        eventcontract.ListenerConfig{},
+    )
 
     kernelHandler := NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer)
     for target, expected := range map[string][2]string{"/ro/account": {"ro", "ro"}, "/account": {"en", "fr"}} {
@@ -7965,11 +7997,15 @@ func TestKernel_AnErrorAnswerKeepsTheHeadersTrueOfTheError(t *testing.T) {
         "a lifetime of nothing": {status: nethttp.StatusNotFound, header: "Cache-Control", value: "public, max-age=0, must-revalidate", expected: "max-age=0, must-revalidate"},
     } {
         router := NewRouter()
-        router.Handle("/", func(_ containercontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
-            writer.Header().Set(testCase.header, testCase.value)
+        router.Handle(
+            "/",
+            func(_ containercontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+                writer.Header().Set(testCase.header, testCase.value)
 
-            return nil, exception.NewHttpException(testCase.status, "refused")
-        }, RouteOptions{Methods: []string{nethttp.MethodGet}})
+                return nil, exception.NewHttpException(testCase.status, "refused")
+            },
+            RouteOptions{Methods: []string{nethttp.MethodGet}},
+        )
 
         recorder := httptest.NewRecorder()
         NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/", nil))

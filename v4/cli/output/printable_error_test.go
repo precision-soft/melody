@@ -119,11 +119,14 @@ func TestPrintableDetails_KeysKeepTheirNamesAndTheirNumber(t *testing.T) {
     prefix := []any{"a", nil}
     prefix[1] = prefix[:1]
 
-    printable := printableDetails(map[string]any{
-        "byUrl":      map[string]int{"postgres://a:one@db/x": 1, "postgres://b:two@db/x": 2},
-        "byDuration": map[time.Duration]int{time.Second: 1},
-        "prefix":     prefix,
-    }, true)
+    printable := printableDetails(
+        map[string]any{
+            "byUrl":      map[string]int{"postgres://a:one@db/x": 1, "postgres://b:two@db/x": 2},
+            "byDuration": map[time.Duration]int{time.Second: 1},
+            "prefix":     prefix,
+        },
+        true,
+    )
 
     byUrl := printable["byUrl"].(map[string]any)
     if 1 != byUrl["postgres://xxxxx@db/x"] || 2 != byUrl["postgres://xxxxx@db/x (2)"] {

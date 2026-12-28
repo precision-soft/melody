@@ -2100,9 +2100,13 @@ func (instance unreachableLocker) CreateLock(string, lockcontract.CreateLockOpti
 func TestLeaderGate_ALoggerThatPanicsDoesNotEndTheGate(t *testing.T) {
     logger := panickingWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}
     serviceContainer := container.NewContainer(container.ContainerConfig{})
-    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
-        return logger, nil
-    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(
+        logging.ServiceLogger,
+        func(containercontract.Resolver) (loggingcontract.Logger, error) {
+            return logger, nil
+        },
+        container.RegisterOptions{},
+    )
     ctx, cancel := context.WithCancel(context.Background())
     defer cancel()
 
@@ -2131,9 +2135,13 @@ func (instance unreleasableLock) Release(containercontract.Runtime) error { retu
 
 func TestReleaseDetached_ALoggerThatPanicsIsContained(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
-    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
-        return panickingWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}, nil
-    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(
+        logging.ServiceLogger,
+        func(containercontract.Resolver) (loggingcontract.Logger, error) {
+            return panickingWarningLogger{Logger: logging.NewNopLogger(), warned: make(chan struct{}, 1)}, nil
+        },
+        container.RegisterOptions{},
+    )
 
     releaseDetached(runtime.NewRun(context.Background(), serviceContainer.NewScope()), unreleasableLock{}, "name")
 }

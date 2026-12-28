@@ -248,7 +248,7 @@ The other common ones:
 | `event.NewEvent(name, payload, clock)`                       | the last argument is a `time.Time`                                    |
 | `EnvKey`, `EnvProduction` of the `config` package            | `config.EnvironmentNameKey`, `config.EnvironmentProduction`           |
 | `event.NewEventDispatcher(clock)`                            | `event.NewEventDispatcher(event.EventDispatcherConfig{Clock: clock})` |
-| `NewManagerOwningBackend` (cache)                             | `cache.NewManager`, with `OwnsBackend: true` in `cache.ManagerConfig` |
+| `NewManagerOwningBackend` (cache)                            | `cache.NewManager`, with `OwnsBackend: true` in `cache.ManagerConfig` |
 | `UseCipher(cipher)` in a test                                | `encrypttest.Install(t, encrypt.ModuleConfig{…})`                     |
 | an instant answered by a revocation store                    | a `RevocationGeneration`: compare the one before with the one after   |
 

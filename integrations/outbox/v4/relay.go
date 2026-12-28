@@ -657,13 +657,16 @@ func (instance *Relay) resolveNaming(runtimeInstance containercontract.Runtime, 
         return write(resolutionRuntime, lastError)
     })
 
-    asciiError := strings.Map(func(character rune) rune {
-        if utf8.RuneSelf <= character {
-            return '?'
-        }
+    asciiError := strings.Map(
+        func(character rune) rune {
+            if utf8.RuneSelf <= character {
+                return '?'
+            }
 
-        return character
-    }, lastError)
+            return character
+        },
+        lastError,
+    )
 
     if false == refusesTheText(writeErr) || asciiError == lastError {
         return writeErr

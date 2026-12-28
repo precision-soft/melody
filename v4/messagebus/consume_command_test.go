@@ -1726,9 +1726,13 @@ func TestConsume_TheMessageIsAcknowledgedOnlyOnceItsScopeClosed(t *testing.T) {
     written, failures := 0, 1
 
     serviceContainer := container.NewContainer(container.ContainerConfig{})
-    serviceContainer.MustRegisterScoped("unit", func(resolver containercontract.Resolver) (*closeWritingUnit, error) {
-        return &closeWritingUnit{written: &written, failures: &failures}, nil
-    }, container.RegisterOptions{})
+    serviceContainer.MustRegisterScoped(
+        "unit",
+        func(resolver containercontract.Resolver) (*closeWritingUnit, error) {
+            return &closeWritingUnit{written: &written, failures: &failures}, nil
+        },
+        container.RegisterOptions{},
+    )
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
     runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
@@ -1831,9 +1835,13 @@ func (instance brokenErrorLogger) Error(string, loggingcontract.Context) { panic
 
 func TestConsume_ALoggerThatPanicsDoesNotEndTheConsumer(t *testing.T) {
     serviceContainer := container.NewContainer(container.ContainerConfig{})
-    serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
-        return brokenErrorLogger{logging.NewNopLogger()}, nil
-    }, container.RegisterOptions{})
+    serviceContainer.MustRegister(
+        logging.ServiceLogger,
+        func(containercontract.Resolver) (loggingcontract.Logger, error) {
+            return brokenErrorLogger{logging.NewNopLogger()}, nil
+        },
+        container.RegisterOptions{},
+    )
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
     runtimeInstance := runtime.NewRun(ctx, serviceContainer.NewScope())
@@ -1933,9 +1941,13 @@ func TestConsume_AnExhaustedMessageIsSettledOnceUnderABrokenLoggerOrATypedNilFai
         "typed nil failure transport": {logger: logging.NewNopLogger(), failure: failure, acks: 1},
     } {
         serviceContainer := container.NewContainer(container.ContainerConfig{})
-        serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
-            return testCase.logger, nil
-        }, container.RegisterOptions{})
+        serviceContainer.MustRegister(
+            logging.ServiceLogger,
+            func(containercontract.Resolver) (loggingcontract.Logger, error) {
+                return testCase.logger, nil
+            },
+            container.RegisterOptions{},
+        )
         runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
 
         transport := &settlementCountingTransport{InMemoryTransport: NewInMemoryTransport(InMemoryTransportConfig{BufferSize: bound.Of(8)})}

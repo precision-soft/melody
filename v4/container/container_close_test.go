@@ -6276,12 +6276,22 @@ func TestClose_AnEvictedInstanceTwoDeclaringNamesHoldIsClosedOnce(t *testing.T) 
         return nil
     })
 
-    MustRegister[*closerlessService](serviceContainer, "a", func(_ containercontract.Resolver) (*closerlessService, error) {
-        return original, nil
-    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser})
-    MustRegister[*closerlessService](serviceContainer, "c", func(resolver containercontract.Resolver) (*closerlessService, error) {
-        return FromResolver[*closerlessService](t.Context(), resolver, "a")
-    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser})
+    MustRegister[*closerlessService](
+        serviceContainer,
+        "a",
+        func(_ containercontract.Resolver) (*closerlessService, error) {
+            return original, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser},
+    )
+    MustRegister[*closerlessService](
+        serviceContainer,
+        "c",
+        func(resolver containercontract.Resolver) (*closerlessService, error) {
+            return FromResolver[*closerlessService](t.Context(), resolver, "a")
+        },
+        RegisterOptions{TypeRegistrationDisabled: true, Closer: countingCloser},
+    )
 
     if _, getErr := serviceContainer.Get(t.Context(), "c"); nil != getErr {
         t.Fatalf("build c: %v", getErr)
@@ -6305,16 +6315,26 @@ func TestClose_AnEvictedValueWithItsOwnDoorHeldUnderASecondNameIsClosedThroughTh
     ownDoor := &scopedCloseRecorder{}
     declared := &scopedCloseRecorder{}
 
-    MustRegister[comparableClosingValue](serviceContainer, "a", func(_ containercontract.Resolver) (comparableClosingValue, error) {
-        return comparableClosingValue{name: "original", recorder: ownDoor}, nil
-    }, RegisterOptions{TypeRegistrationDisabled: true, Closer: NewCloser(func(_ context.Context, value comparableClosingValue) error {
-        declared.record(value.name)
+    MustRegister[comparableClosingValue](
+        serviceContainer,
+        "a",
+        func(_ containercontract.Resolver) (comparableClosingValue, error) {
+            return comparableClosingValue{name: "original", recorder: ownDoor}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true, Closer: NewCloser(func(_ context.Context, value comparableClosingValue) error {
+            declared.record(value.name)
 
-        return nil
-    })})
-    MustRegister[comparableClosingValue](serviceContainer, "b", func(resolver containercontract.Resolver) (comparableClosingValue, error) {
-        return FromResolver[comparableClosingValue](t.Context(), resolver, "a")
-    }, RegisterOptions{TypeRegistrationDisabled: true})
+            return nil
+        })},
+    )
+    MustRegister[comparableClosingValue](
+        serviceContainer,
+        "b",
+        func(resolver containercontract.Resolver) (comparableClosingValue, error) {
+            return FromResolver[comparableClosingValue](t.Context(), resolver, "a")
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    )
 
     if _, getErr := serviceContainer.Get(t.Context(), "b"); nil != getErr {
         t.Fatalf("build b: %v", getErr)

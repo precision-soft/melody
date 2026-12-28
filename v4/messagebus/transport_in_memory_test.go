@@ -816,7 +816,7 @@ func TestInMemoryTransport_AHandBackAfterTheCloseSurvivesALoggerThatPanics(t *te
     }
 
     for deadline := time.Now().Add(2 * time.Second); 0 < len(transport.queue); time.Sleep(time.Millisecond) {
-        if time.Now().After(deadline) {
+        if true == time.Now().After(deadline) {
             t.Fatal("expected the subscription to take the delivery")
         }
     }

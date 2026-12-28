@@ -767,14 +767,17 @@ func TestRegister_ActionClosesTheScopeOfACommandThatPanics(t *testing.T) {
         }
 
         rootCommand := NewRoot("app", "desc", RootConfig{})
-        rootCommand.Register(&testCommand{
-            nameValue:        "explode",
-            descriptionValue: "explode command",
-            flagsValue:       output.DebugFlags(),
-            runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
-                panic("boom")
+        rootCommand.Register(
+            &testCommand{
+                nameValue:        "explode",
+                descriptionValue: "explode command",
+                flagsValue:       output.DebugFlags(),
+                runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
+                    panic("boom")
+                },
             },
-        }, runtimeInstance)
+            runtimeInstance,
+        )
 
         registered := rootCommand.command.Commands[0]
         registered.Writer = &bytes.Buffer{}

@@ -196,11 +196,15 @@ func replaySessionJournal(journal *os.File, snapshotDigest string, sessionById m
 }
 
 func encodeSessionJournalHeader(snapshotDigest string) []byte {
-    encoded, _ := exactjson.EncodeMarked(sessionJournalHeader{
-        Operation: sessionJournalOperationHeader,
-        Version:   sessionJournalVersion,
-        Snapshot:  snapshotDigest,
-    }, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
+    encoded, _ := exactjson.EncodeMarked(
+        sessionJournalHeader{
+            Operation: sessionJournalOperationHeader,
+            Version:   sessionJournalVersion,
+            Snapshot:  snapshotDigest,
+        },
+        serializercontract.FormatMarkerKey,
+        int(serializercontract.FormatVersionCurrent),
+    )
 
     return append(encoded, '\n')
 }

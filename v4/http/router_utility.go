@@ -1225,7 +1225,7 @@ func matchesScheme(schemes []string, scheme string) bool {
     }
 
     for _, allowedScheme := range schemes {
-        if strings.EqualFold(allowedScheme, scheme) {
+        if true == strings.EqualFold(allowedScheme, scheme) {
             return true
         }
     }

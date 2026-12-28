@@ -41,7 +41,7 @@ func (instance *dirFileSystem) Open(name string) (fs.File, error) {
         cleaned = ""
     }
 
-    if ".." == cleaned || strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
+    if ".." == cleaned || true == strings.HasPrefix(cleaned, ".."+string(os.PathSeparator)) {
         return nil, fs.ErrPermission
     }
 

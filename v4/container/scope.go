@@ -989,9 +989,12 @@ func closeCreatedScopeInstances(
 
     return exception.NewError(
         "failed to close scope services",
-        withCloseFailureDetails(exceptioncontract.Context{
-            "failures": failures,
-        }, failureDetails),
+        withCloseFailureDetails(
+            exceptioncontract.Context{
+                "failures": failures,
+            },
+            failureDetails,
+        ),
         nil,
     )
 }

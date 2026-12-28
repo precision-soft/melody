@@ -491,8 +491,8 @@ func TestFormatMessage_ReadsAPointerAndANamedKindAsTheirValue(t *testing.T) {
         "float32 keeps its short form": {"{value}", &ratio, "0.1"},
         "untyped nil":                  {"{value}", nil, ""},
     } {
-        if got := formatMessage(testCase.pattern, map[string]any{"value": testCase.value}, "en"); testCase.expected != got {
-            t.Errorf("%s: expected %q, got %q", label, testCase.expected, got)
+        if rendered := formatMessage(testCase.pattern, map[string]any{"value": testCase.value}, "en"); testCase.expected != rendered {
+            t.Errorf("%s: expected %q, got %q", label, testCase.expected, rendered)
         }
     }
 

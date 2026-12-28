@@ -330,14 +330,17 @@ func (instance *ServerSentEventBackplane) publishOnce(callerContext context.Cont
 
     var publishErr error
 
-    attempt.run(func() {
-        publishErr = channel.PublishWithContext(instance.ctx, instance.exchange, "", false, false, amqp091.Publishing{
-            ContentType: "application/json",
-            Body:        payload,
-        })
-    }, func() {
-        outcome <- publishErr
-    })
+    attempt.run(
+        func() {
+            publishErr = channel.PublishWithContext(instance.ctx, instance.exchange, "", false, false, amqp091.Publishing{
+                ContentType: "application/json",
+                Body:        payload,
+            })
+        },
+        func() {
+            outcome <- publishErr
+        },
+    )
 
     /* abandoning a begun write on the caller's word would cut the connection it holds */
     turnContext, cancelTurn := context.WithCancel(callerContext)
@@ -385,15 +388,21 @@ func (instance *ServerSentEventBackplane) resolveExpiredWrite(channelConnection 
 
 /* a caller-owned connection marked wedged refuses every publish until the write returns */
 func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection *amqp091.Connection, written <-chan struct{}) error {
-    verdict := instance.abandonWedgedWrite(&instance.mutex, func() publishOwnerState {
-        return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
-    }, func() {
-        /* closing the channels would park on the mutex the wedged write holds */
-        instance.connection = nil
-        instance.publishChannel = nil
-        instance.publishConnection = nil
-        instance.consumeChannel = nil
-    }, channelConnection, written)
+    verdict := instance.abandonWedgedWrite(
+        &instance.mutex,
+        func() publishOwnerState {
+            return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
+        },
+        func() {
+            /* closing the channels would park on the mutex the wedged write holds */
+            instance.connection = nil
+            instance.publishChannel = nil
+            instance.publishConnection = nil
+            instance.consumeChannel = nil
+        },
+        channelConnection,
+        written,
+    )
 
     errorContext := map[string]any{"exchange": instance.exchange, "callTimeout": instance.callTimeout.String()}
 

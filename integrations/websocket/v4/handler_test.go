@@ -2627,9 +2627,15 @@ func (instance panickingErrorLogger) Error(string, loggingcontract.Context) { pa
 func TestDispatchOnMessage_ATypedNilErrorKeepsTheConnectionAndAPanickingLoggerIsContained(t *testing.T) {
     logger := connectionLogger{logger: panickingErrorLogger{logging.NewNopLogger()}}
     dispatch := func(answer error) bool {
-        return dispatchOnMessage(nil, StreamHandlerConfig{OnMessage: func(containercontract.Runtime, StreamConnection, InboundMessage) error {
-            return answer
-        }}, nil, InboundMessage{}, logger)
+        return dispatchOnMessage(
+            nil,
+            StreamHandlerConfig{OnMessage: func(containercontract.Runtime, StreamConnection, InboundMessage) error {
+                return answer
+            }},
+            nil,
+            InboundMessage{},
+            logger,
+        )
     }
 
     var typedNil *typedNilCallbackError

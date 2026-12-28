@@ -559,10 +559,15 @@ func (instance *LeaderGate) lead(runtimeInstance containercontract.Runtime, lock
             }
         }()
 
-        refreshFailure = instance.refreshWhileLeading(renewalRuntime, lock, func() {
-            instance.leaveTerm()
-            cancel()
-        }, newStopRenewalWatch(runtimeInstance.Context(), instance.settings.stopRenewalLimit, instance.settings.sessionMode))
+        refreshFailure = instance.refreshWhileLeading(
+            renewalRuntime,
+            lock,
+            func() {
+                instance.leaveTerm()
+                cancel()
+            },
+            newStopRenewalWatch(runtimeInstance.Context(), instance.settings.stopRenewalLimit, instance.settings.sessionMode),
+        )
         if nil != refreshFailure {
             /* the lease is gone, so the claim is dropped here rather than where the term unwinds, which waits for OnElected to return; ending the term then stops OnElected */
             instance.leaveTerm()

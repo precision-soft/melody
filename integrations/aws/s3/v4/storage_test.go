@@ -2245,3 +2245,21 @@ func TestPutMultipart_GivesUpOnABodyThatNeverYieldsAndNeverFails(t *testing.T) {
         t.Fatalf("a multipart body that returns (0, nil) forever was never given up on")
     }
 }
+
+func TestStorage_PutOfUnknownSizeReturnsOnACyclicBodyError(t *testing.T) {
+    store := newScriptedObjectServer(t, http.StatusOK, http.StatusOK, "").newStorage(t)
+    assertReturnsOnACyclicChain(t, func() {
+        if nil == store.Put(newRuntime(), "a.bin", &cyclicReader{}, -1, storagecontract.PutOptions{}) {
+            t.Error("expected the body's failure")
+        }
+    })
+}
+
+func TestStorage_PutOfADeclaredSizeReturnsOnACyclicBodyError(t *testing.T) {
+    store := newScriptedObjectServer(t, http.StatusOK, http.StatusOK, "").newStorage(t)
+    assertReturnsOnACyclicChain(t, func() {
+        if nil == store.Put(newRuntime(), "a.bin", &cyclicReader{}, 5, storagecontract.PutOptions{}) {
+            t.Error("expected the body's failure")
+        }
+    })
+}
