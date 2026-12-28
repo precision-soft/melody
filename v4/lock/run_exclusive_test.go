@@ -1333,12 +1333,12 @@ func TestRunExclusive_RenewsTheLeaseWhileTheCallbackWindsDownAfterAStop(t *testi
     locker := &countingRefreshLocker{inner: inner}
 
     var atStop int64
-    ran, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:wind-down", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+    ran, err := RunExclusive(testRuntimeUnder(parentContext), locker, "job:wind-down", ExclusiveOptions{Ttl: bound.Of(200 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
         cancelParent()
         <-childRuntime.Context().Done()
         atStop = locker.refreshes()
 
-        time.Sleep(120 * time.Millisecond)
+        time.Sleep(600 * time.Millisecond)
 
         return nil
     })
@@ -1458,22 +1458,23 @@ func TestRunExclusive_TheStopRenewalLimitRunsFromTheStopAndWarnsAtOnce(t *testin
 
     var atStop, beforeLimit int64
     warnedBeforeReturn := false
-    _, err := RunExclusive(runtimeInstance, locker, "job:limit-from-stop", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond), StopRenewalLimit: bound.Of(80 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
-        time.Sleep(120 * time.Millisecond)
+    _, err := RunExclusive(runtimeInstance, locker, "job:limit-from-stop", ExclusiveOptions{Ttl: bound.Of(200 * time.Millisecond), StopRenewalLimit: bound.Of(400 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+        time.Sleep(600 * time.Millisecond)
         cancelParent()
         atStop = locker.refreshes()
 
-        time.Sleep(50 * time.Millisecond)
+        time.Sleep(300 * time.Millisecond)
         beforeLimit = locker.refreshes()
 
-        time.Sleep(150 * time.Millisecond)
+        time.Sleep(700 * time.Millisecond)
         warnedBeforeReturn = logger.hasMessageContaining("stop renewal limit")
 
         return nil
     })
 
-    if beforeLimit <= atStop {
-        t.Fatalf("expected renewals in the limit counted from the stop, got %d at the stop and %d before the limit", atStop, beforeLimit)
+    /* one renewal may already be in flight at the stop */
+    if beforeLimit-atStop < 2 {
+        t.Fatalf("expected at least two renewals in the limit counted from the stop, got %d at the stop and %d before the limit", atStop, beforeLimit)
     }
 
     if false == warnedBeforeReturn {

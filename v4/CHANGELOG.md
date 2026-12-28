@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - freeze exception, rc.2: the framework key `MELODY_HTTP_TRUSTED_PROXIES` (`kernel.http.trusted_proxies`, `config.HttpTrustedProxiesKey`) lists, comma-separated, the CIDR prefixes and addresses whose forwarded headers the http kernel believes, and replaces `ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`, its default, when it holds an entry; an entry that is neither a prefix nor an address fails the boot naming the key, and the key set on a kernel whose `TrustForwardedHeaders` is off refuses `NewApplication` naming the key and the field. A deployment's proxy addresses were reachable only from Go, built before the configuration exists, so an application read them with `os.Getenv` or kept a resolver of its own; the key is new and changes nothing for an application that does not set it.
 
+#### container
+
+- freeze exception, rc.2: `RegisterOptions.LeftOpenByScope` declares, on a scoped registration, that somebody else closes what its provider answers: no scope closes the value for that registration, discarded or evicted included, and its type may carry `Close` alone; a container registration refuses it. A provider that captured a shared value the container files after the scope closed, or never holds, had no way to say so, and the first scope to close ended the value for every other.
+
 #### validation
 
 - freeze exception, rc.2: `validation.ErrorRuleTypeMismatch` (`ruleTypeMismatch`), the code of a rule that no value of the field's type but null can pass; `IsRuleWiringErrorCode` counts it among the codes that blame the declaration.
@@ -39,13 +43,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+#### application
+
+- **Behavioural change**: a module that has a hook's method, `Modules()` of a module provider included, in another signature, or on the pointer while it is registered by value, is refused where it is registered, naming the module, the method and the signature the boot calls. The hooks are found by type assertion, so such a method was passed over: a third-major module whose `RegisterCliCommands` still answers a list compiled and lost its commands, and a `RegisterSecurity` of another shape left its firewalls out, with no message.
+
+#### logging
+
+- the line a fatal exit writes on the standard error names the `.env` keys the refusal is about, ` (.env: APP_CURRENCY)` at its end: a mistyped key or a value outside its rule was named in the journal alone, and the terminal said that a declared key is refused without saying which. The names only, never a value.
+
 #### config
 
 - `Configuration.Get` asked for the name of a loaded environment key, which is not a parameter, warns once per key, naming the key and the parameter it feeds or how to declare it, where it answered nil in silence and an application upgraded from the third major booted with what the key configures switched off; it still answers nil.
 
 #### container
 
-- a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed either when another service holds it, nor is a container service a provider's value is refused for, `Close` without a closer behind an interface, nor a value installed on the scope for whoever installed it to close. A value neither comparable nor behind a pointer has no identity to tell and is closed as before.
+- a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed either when another service holds it, nor is a container service a provider's value is refused for, `Close` without a closer behind an interface, nor a value installed on the scope for whoever installed it to close. A value neither comparable nor behind a pointer has no identity to tell and is closed as before. What the container holds is read again as the scope closes, so a shared value the provider captured before the container built or installed it is left open too.
 - the panics of the generic `MustRegister`, `MustRegisterType`, `MustRegisterScoped` and `MustRegisterScopedType` say why the registration was refused, `failed to register service: …`, where the reason was in the error's cause alone and a plain panic did not print it.
 - a provider's runtime, `resolver.Runtime()` inside a container provider, opens a child run through `runtime.NewChildRun` over a fresh scope of the container behind it, where its scope refused, so a process service a provider builds can run work of its own under a run of a scope of its own; the boot runtime still opens none.
 
@@ -59,6 +71,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### session
 
+- **Behavioural change**: `EncodeValues`, and with it the `Save` of the file and the redis storage, refuses values that hold a number no `float64` holds, a `json.Number` of `1e999` from a body decoded with `UseNumber` say. The save was accepted, after which the next construction of the file storage failed on the whole file, and the redis storage could not read that session back.
+- the refusal of session values that cannot be encoded no longer quotes them: a malformed `json.Number`, or a marshaler's own error, reached the journal with the value it held.
 - `FileStorage.Save` refuses a value nested past what its snapshot encodes, 9,996 levels, where the save was accepted and the next close and construction of the storage failed.
 - `Manager.RegenerateSession` records an id the storage's fence refused to rotate under the cause the fence gave, a sign-out or a rotation, so a later save of the copy is answered as the storage answers it.
 - session/storagetest: a storage with `Config.WritesFenced` is held to refusing the rotation of an id already gone while its fence stands; without the refusal a request in flight on one instance carries a session another instance ended onto a fresh id.

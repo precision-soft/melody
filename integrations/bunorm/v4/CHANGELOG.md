@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `audit/async_storage.go`: a close that cancels the save in hand without a grace reports the entries outstanding and queued as the cancellation found them, where a save that settled right after it was reported as `outstanding: 0`.
 - `split.go`: a query error whose `Unwrap` chain reaches itself no longer holds the splitter's reading of it, as `ManagerRegistry.IsOutage` answers it.
 - `outage.go`: `ManagerRegistry.IsOutage` and `MarkOutage` read a dial the host never answered (`i/o timeout`) and an open filed under `ErrDatabaseUnreachable` after its budget ran out as an outage, answered 503; both carry `context.DeadlineExceeded` and were taken for the caller's own deadline, answered 500.
 

@@ -14,6 +14,7 @@ type scopePlan struct {
     providers                   map[string]providerAny
     typeRegistrationNamesByType map[reflect.Type][]string
     collectionPriorityByName    map[string]int
+    leftOpenByName              map[string]bool
 }
 
 func newEmptyScopePlan() *scopePlan {
@@ -21,6 +22,7 @@ func newEmptyScopePlan() *scopePlan {
         providers:                   make(map[string]providerAny),
         typeRegistrationNamesByType: make(map[reflect.Type][]string),
         collectionPriorityByName:    make(map[string]int),
+        leftOpenByName:              make(map[string]bool),
     }
 }
 
@@ -123,7 +125,7 @@ func (instance *container) registerScoped(
         )
     }
 
-    if true == typeCloseDoorRefused(serviceType) {
+    if false == options.LeftOpenByScope && true == typeCloseDoorRefused(serviceType) {
         return newCloseDoorRequiredError("the scoped service's type", serviceName, serviceType)
     }
 
@@ -165,6 +167,10 @@ func (instance *container) registerScoped(
         instance.scopedReplacesContainerService[serviceName] = true
     }
 
+    if true == options.LeftOpenByScope {
+        instance.scopedLeftOpenByName[serviceName] = true
+    }
+
     if 0 != options.CollectionPriority {
         instance.scopedCollectionPriorityByName[serviceName] = options.CollectionPriority
     }
@@ -181,6 +187,7 @@ func (instance *container) registerScoped(
             delete(instance.scopedProviderServiceTypeByName, serviceName)
             delete(instance.scopedReplacesContainerService, serviceName)
             delete(instance.scopedCollectionPriorityByName, serviceName)
+            delete(instance.scopedLeftOpenByName, serviceName)
 
             return registerScopedTypeErr
         }
@@ -309,6 +316,7 @@ func (instance *container) rebuildScopePlan() *scopePlan {
         providers:                   make(map[string]providerAny, len(instance.scopedProviders)),
         typeRegistrationNamesByType: make(map[reflect.Type][]string, len(instance.scopedTypeRegistrationNamesByType)),
         collectionPriorityByName:    make(map[string]int, len(instance.scopedCollectionPriorityByName)),
+        leftOpenByName:              make(map[string]bool, len(instance.scopedLeftOpenByName)),
     }
 
     for serviceName, provider := range instance.scopedProviders {
@@ -324,6 +332,10 @@ func (instance *container) rebuildScopePlan() *scopePlan {
 
     for serviceName, priority := range instance.scopedCollectionPriorityByName {
         plan.collectionPriorityByName[serviceName] = priority
+    }
+
+    for serviceName := range instance.scopedLeftOpenByName {
+        plan.leftOpenByName[serviceName] = true
     }
 
     instance.scopePlanPointer.Store(plan)

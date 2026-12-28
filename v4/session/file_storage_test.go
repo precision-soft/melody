@@ -2699,6 +2699,44 @@ func TestFileStorage_AValueNestedPastTheSnapshotsDepthIsRefusedAtItsSave(t *test
     }
 }
 
+func TestFileStorage_ANumberTooLargeToBeReadBackIsRefusedAtItsSave(t *testing.T) {
+    for form, journalDisabled := range map[string]bool{"journal": false, "snapshot": true} {
+        for number, isKept := range map[json.Number]bool{"1": true, "1e308": true, "1e999": false, "-1e999": false} {
+            t.Run(form+" "+number.String(), func(t *testing.T) {
+                path := filepath.Join(t.TempDir(), "session.json")
+                config := FileStorageConfig{JournalDisabled: journalDisabled}
+                storage, storageErr := NewFileStorage(path, config)
+                if nil != storageErr {
+                    t.Fatalf("unexpected storage error: %v", storageErr)
+                }
+
+                if saveErr := storage.Save(sessionRuntime(), "kept", map[string]any{"user": "a"}, bound.Of(time.Hour), sessioncontract.SaveOptions{}); nil != saveErr {
+                    t.Fatalf("unexpected save error: %v", saveErr)
+                }
+
+                saveErr := storage.Save(sessionRuntime(), "number", map[string]any{"value": []any{number}}, bound.Of(time.Hour), sessioncontract.SaveOptions{})
+                if isKept != (nil == saveErr) {
+                    t.Fatalf("expected kept %v, got %v", isKept, saveErr)
+                }
+
+                if closeErr := storage.CloseWithContext(context.Background()); nil != closeErr {
+                    t.Fatalf("unexpected close error: %v", closeErr)
+                }
+
+                reopened, reopenErr := NewFileStorage(path, config)
+                if nil != reopenErr {
+                    t.Fatalf("unexpected reopen error: %v", reopenErr)
+                }
+                defer reopened.CloseWithContext(context.Background())
+
+                if loaded, loadErr := reopened.Load(sessionRuntime(), "kept", sessioncontract.LoadOptions{}); nil != loadErr || "a" != loaded.Values["user"] {
+                    t.Fatalf("expected the other session kept, got %v %v", loaded, loadErr)
+                }
+            })
+        }
+    }
+}
+
 func TestFileStorage_AValueThatDoesNotEncodeFailsAlikeUnderEveryBound(t *testing.T) {
     messages := map[string]string{}
     for name, maxValueBytes := range map[string]bound.Count{"default": {}, "unlimited": bound.UnlimitedCount()} {

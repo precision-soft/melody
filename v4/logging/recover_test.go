@@ -1685,6 +1685,38 @@ func TestEchoExitToStderr_AppendsTheCauseChainInOrder(t *testing.T) {
     }
 }
 
+func TestEchoExitToStderr_NamesTheEnvironmentKeysAndNeverTheirValues(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        err    error
+        suffix string
+    }{
+        "a key a cause names": {
+            err:    exception.NewError("a declared environment key is refused", nil, exception.NewError("invalid environment value", map[string]any{"environmentKey": "APP_CURRENCY", "value": "secret-token-123"}, nil)),
+            suffix: " (.env: APP_CURRENCY)\n",
+        },
+        "the keys the error names, each once": {
+            err:    exception.NewError("nothing reads it", map[string]any{"environmentKeys": []string{"MELODY_A", "MELODY_B"}}, exception.NewError("cause", map[string]any{"environmentKey": "MELODY_A"}, nil)),
+            suffix: " (.env: MELODY_A, MELODY_B)\n",
+        },
+        "a name that would forge a line": {
+            err:    exception.NewError("refused", map[string]any{"environmentKey": "APP\nmelody: ok"}, nil),
+            suffix: ` (.env: APP\nmelody: ok)` + "\n",
+        },
+        "no key": {
+            err:    exception.NewError("refused", map[string]any{"field": "X"}, nil),
+            suffix: "error: refused\n",
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            output := captureExitEcho(t, testCase.err, 8)
+
+            if false == strings.HasSuffix(output, testCase.suffix) || true == strings.Contains(output, "secret-token-123") {
+                t.Fatalf("expected the line to end with %q and carry no value, got %q", testCase.suffix, output)
+            }
+        })
+    }
+}
+
 func TestEchoExitToStderr_TheChainStopsAtTheLoggersDepth(t *testing.T) {
     chained := exception.NewError("http server error", nil, exception.NewError("listener failed", nil, errors.New("address in use")))
 

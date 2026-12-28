@@ -64,6 +64,8 @@ func (instance *Application) registerModuleAtDepth(moduleInstance applicationcon
         )
     }
 
+    refuseMismatchedModuleHook(moduleInstance, moduleName)
+
     /* a module's identity is its name folded to lower case: a second registration under a name already registered in any case, the same instance reached again included, is a duplicate recorded for the aggregated boot report naming both spellings, and neither it nor the modules it provides boots */
     if nil == instance.registeredModuleNames {
         instance.registeredModuleNames = make(map[string]string)

@@ -1008,6 +1008,44 @@ func TestAsyncStorage_CloseWithASpentDeadlineOverAnHonouringSaveDoesNotClaimItWa
     }
 }
 
+func TestAsyncStorage_CloseCountsWhatWasOutstandingAtTheCancellationThoughItSettledSince(t *testing.T) {
+    honouring := &contextHonouringStorage{entered: make(chan struct{}), release: make(chan struct{})}
+    storage := NewAsyncStorage(honouring, auditTestContainer(), AsyncStorageConfig{BufferSize: bound.Of(4), BatchSize: bound.Of(1)})
+    defer close(honouring.release)
+
+    for _, entityId := range []string{"1", "2"} {
+        if saveErr := storage.Save(auditTestRuntime(context.Background()), "audit", []Entry{Entry{Entity: "order", EntityId: entityId}}, SaveOptions{}); nil != saveErr {
+            t.Fatalf("the entry was not queued: %v", saveErr)
+        }
+    }
+
+    select {
+    case <-honouring.entered:
+    case <-time.After(2 * time.Second):
+        t.Fatalf("the delegate was never reached; there is no save in hand")
+    }
+
+    workerCancel := storage.workerCancel
+    storage.workerCancel = func() {
+        workerCancel()
+        storage.wait.Wait()
+    }
+
+    spentContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+    defer cancel()
+
+    closeErr := storage.CloseWithContext(spentContext)
+
+    var reported *exception.Error
+    if false == errors.As(closeErr, &reported) {
+        t.Fatalf("expected the cut close reported, got %v", closeErr)
+    }
+
+    if int64(2) != reported.Context()["outstanding"] || 1 != reported.Context()["queued"] {
+        t.Fatalf("expected the entries counted as the cancellation found them, got %v", reported.Context())
+    }
+}
+
 type slowRecordingStorage struct {
     mutex sync.Mutex
     delay time.Duration

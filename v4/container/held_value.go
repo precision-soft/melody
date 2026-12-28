@@ -50,25 +50,45 @@ func (instance *heldValueIndex) holds(value any) bool {
     return held
 }
 
-/* holdsValueLocked answers whether the container holds the value, built, installed or replaced, so a provider that answered one of its services hands over nothing to close; the container mutex is held */
+/* lockForHeldValues locks the container so that holdsValueLocked may be asked, and answers the unlock: shared while the index stands, exclusively for the one that builds it */
+func (instance *container) lockForHeldValues() func() {
+    instance.mutex.RLock()
+    if nil != instance.heldValues {
+        return instance.mutex.RUnlock
+    }
+    instance.mutex.RUnlock()
+
+    instance.mutex.Lock()
+    instance.indexHeldValuesLocked()
+
+    return instance.mutex.Unlock
+}
+
+/* holdsValueLocked answers whether the container holds the value, built, installed or replaced, so a provider that answered one of its services hands over nothing to close; the container mutex is held, exclusively while the index is not built */
 func (instance *container) holdsValueLocked(value any) bool {
     if true == exception.IsNil(value) {
         return false
     }
 
-    if nil == instance.heldValues {
-        index := newHeldValueIndex(len(instance.instances))
-
-        for _, heldValue := range instance.instances {
-            index.add(heldValue)
-        }
-
-        for _, replacedValue := range instance.replacedBuiltInstances {
-            index.add(replacedValue)
-        }
-
-        instance.heldValues = index
-    }
+    instance.indexHeldValuesLocked()
 
     return instance.heldValues.holds(value)
+}
+
+func (instance *container) indexHeldValuesLocked() {
+    if nil != instance.heldValues {
+        return
+    }
+
+    index := newHeldValueIndex(len(instance.instances))
+
+    for _, heldValue := range instance.instances {
+        index.add(heldValue)
+    }
+
+    for _, replacedValue := range instance.replacedBuiltInstances {
+        index.add(replacedValue)
+    }
+
+    instance.heldValues = index
 }

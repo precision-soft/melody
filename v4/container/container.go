@@ -177,6 +177,7 @@ func NewContainer(config ContainerConfig) containercontract.Container {
         scopedTypeRegistrationNamesByType: make(map[reflect.Type][]string),
         scopedCollectionPriorityByName:    make(map[string]int),
         scopedReplacesContainerService:    make(map[string]bool),
+        scopedLeftOpenByName:              make(map[string]bool),
 
         providerServiceTypeByName:       make(map[string]reflect.Type),
         scopedProviderServiceTypeByName: make(map[string]reflect.Type),
@@ -222,6 +223,8 @@ type container struct {
     scopedTypeRegistrationNamesByType map[reflect.Type][]string
     scopedCollectionPriorityByName    map[string]int
     scopedReplacesContainerService    map[string]bool
+    /* the scoped registrations that declared LeftOpenByScope */
+    scopedLeftOpenByName map[string]bool
     /* the declared return type of each provider, for introspection without building */
     providerServiceTypeByName       map[string]reflect.Type
     scopedProviderServiceTypeByName map[string]reflect.Type
@@ -1086,6 +1089,17 @@ func (instance *container) register(
 
     if modeErr := bootFailureModeRefusal(serviceName, options); nil != modeErr {
         return modeErr
+    }
+
+    /* the container closes what its registrations answer, so a value left open is declared on a scoped registration or handed a Closer that leaves it open */
+    if true == options.LeftOpenByScope {
+        return exception.NewError(
+            "a container registration cannot declare LeftOpenByScope",
+            map[string]any{
+                "serviceName": serviceName,
+            },
+            nil,
+        )
     }
 
     instance.mutex.Lock()

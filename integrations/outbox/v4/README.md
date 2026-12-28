@@ -14,7 +14,7 @@ import outbox "github.com/precision-soft/melody/integrations/outbox/v4"
 
 ## Requirements
 
-Claiming is atomic through `SELECT ... FOR UPDATE SKIP LOCKED`, so the backing database must support it: **PostgreSQL** or **MySQL 8+**. MariaDB is not supported, although `NewStore` cannot tell it from MySQL. Two relay instances never publish the same row even without a distributed lock.
+Claiming is atomic through `SELECT ... FOR UPDATE SKIP LOCKED`, so the backing database must support it: **PostgreSQL** or **MySQL 8+**. MariaDB is not supported, although `NewStore` cannot tell it from MySQL. On MySQL the table needs `id` as its primary key, as the store's own schema creates it. Two relay instances never publish the same row even without a distributed lock.
 
 ## The table
 

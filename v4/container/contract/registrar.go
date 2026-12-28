@@ -31,6 +31,8 @@ type RegisterOptions struct {
     TeardownReflectionDisabled bool
     /* Closer closes the service in place of the CloseWithContext door its value carries, and admits a value whose type carries Close alone; the zero Closer is none. A scoped registration refuses one. */
     Closer Closer
+    /* LeftOpenByScope declares that a scoped registration answers a value somebody else closes: no scope closes it for this registration, and a type carrying Close alone, or its door on the pointer alone, is admitted. Another registration that answers the same value without the declaration still closes it. A container registration refuses it. */
+    LeftOpenByScope bool
 }
 
 /* BootFailureMode says what a service built at boot that cannot be built does to the boot. */

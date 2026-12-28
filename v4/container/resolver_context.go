@@ -424,10 +424,10 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
     requestedKey := instance.claimRootRequestedKey(serviceName)
 
     /* the node key is settled before the push, since a scoped node must not wear the container's key */
-    scopedProvider := providerAny(nil)
+    registration := scopedProvider{}
     scopedProviderExists := false
     if true == instance.scopeVisible() {
-        scopedProvider, scopedProviderExists = instance.scopeInstance.scopedProviderByName(serviceName)
+        registration, scopedProviderExists = instance.scopeInstance.scopedProviderByName(serviceName)
     }
 
     nodeKey := containerNameNodeKey(serviceName)
@@ -488,7 +488,7 @@ func (instance *resolverContext) Get(ctx context.Context, serviceName string) (a
                 defer func() { releaseEdge(nil == answeredErr) }()
             }
 
-            return instance.scopedServiceByName(ctx, scopeInstance, serviceName, scopedProvider, nil)
+            return instance.scopedServiceByName(ctx, scopeInstance, serviceName, registration, nil)
         }
     }
 
@@ -789,7 +789,7 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
             scopeInstance := instance.scopeInstance
             serviceName := scopedTypeServiceNames[0]
 
-            scopedProvider, scopedProviderExists := scopeInstance.scopedProviderByName(serviceName)
+            registration, scopedProviderExists := scopeInstance.scopedProviderByName(serviceName)
             if false == scopedProviderExists {
                 return nil, exception.NewError(
                     "scoped service type names a service that is not registered",
@@ -814,7 +814,7 @@ func (instance *resolverContext) GetByType(ctx context.Context, targetType refle
             }
 
             /* the type resolves through its registered name, so name and type reach one instance */
-            return instance.scopedServiceByName(ctx, scopeInstance, serviceName, scopedProvider, canonicalTargetType)
+            return instance.scopedServiceByName(ctx, scopeInstance, serviceName, registration, canonicalTargetType)
         }
     }
 

@@ -411,7 +411,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
                 statementRows := make([]Message, 0, len(statementIds))
                 lockErr := tx.NewSelect().
                     Model(&statementRows).
-                    ModelTableExpr(aliasedTableExpression, instance.table).
+                    ModelTableExpr(instance.namedRowsExpression(), instance.table).
                     Where("id IN (?)", bun.In(statementIds)).
                     Order("id ASC").
                     For("UPDATE SKIP LOCKED").
@@ -453,7 +453,7 @@ func (instance *Store) ClaimDueMessages(runtimeInstance containercontract.Runtim
         for statementIds := range slices.Chunk(ids, maximumStatementIds) {
             _, updateErr := tx.NewUpdate().
                 Model((*Message)(nil)).
-                ModelTableExpr(aliasedTableExpression, instance.table).
+                ModelTableExpr(instance.namedRowsExpression(), instance.table).
                 Set("status = ?", StatusInFlight).
                 Set("available_at = ?", now.Add(visibility)).
                 Set("claim_token = ?", claimToken).
@@ -692,7 +692,7 @@ func (instance *Store) ReleaseClaims(runtimeInstance containercontract.Runtime, 
     return applyPerStatement(ids, func(statementIds []int64) (int, error) {
         result, updateErr := instance.database.NewUpdate().
             Model((*Message)(nil)).
-            ModelTableExpr(aliasedTableExpression, instance.table).
+            ModelTableExpr(instance.namedRowsExpression(), instance.table).
             Set("status = ?", StatusPending).
             Set("available_at = ?", availableAt).
             Where("id IN (?)", bun.In(statementIds)).
@@ -767,7 +767,7 @@ func (instance *Store) requeueDeadIds(ctx context.Context, ids []int64) (int, er
     return applyPerStatement(ids, func(statementIds []int64) (int, error) {
         result, updateErr := instance.database.NewUpdate().
             Model((*Message)(nil)).
-            ModelTableExpr(aliasedTableExpression, instance.table).
+            ModelTableExpr(instance.namedRowsExpression(), instance.table).
             Set("status = ?", StatusPending).
             Set("attempts = 0").
             Set("delivery_attempts = 0").
@@ -810,9 +810,15 @@ func (instance *Store) PruneSent(runtimeInstance containercontract.Runtime, opti
 
 func (instance *Store) pruneSentIds(ctx context.Context, ids []int64) (int, error) {
     return applyPerStatement(ids, func(statementIds []int64) (int, error) {
-        result, deleteErr := instance.database.NewDelete().
-            Model((*Message)(nil)).
-            ModelTableExpr(aliasedTableExpression, instance.table).
+        deletion := instance.database.NewDelete().Model((*Message)(nil))
+        if dialect.MySQL == instance.database.Dialect().Name() {
+            /* mysql admits an index hint only in a delete that names its table in a list */
+            deletion = deletion.ModelTableExpr("?TableAlias").TableExpr(instance.namedRowsExpression(), instance.table)
+        } else {
+            deletion = deletion.ModelTableExpr(aliasedTableExpression, instance.table)
+        }
+
+        result, deleteErr := deletion.
             Where("id IN (?)", bun.In(statementIds)).
             Where("status = ?", StatusSent).
             Exec(ctx)
@@ -826,6 +832,15 @@ func (instance *Store) pruneSentIds(ctx context.Context, ids []int64) (int, erro
 
 /* maximumStatementIds bounds the ids one statement names: past about 35,000 mysql's default range_optimizer_max_mem_size drops the primary key range, and the statement scans and locks the whole table */
 const maximumStatementIds = 10000
+
+/* namedRowsExpression is the table of a statement that writes or locks rows by id: where the ids are nearly the whole table, mysql's planner prefers a scan, which waits for rows the statement does not name */
+func (instance *Store) namedRowsExpression() string {
+    if dialect.MySQL == instance.database.Dialect().Name() {
+        return aliasedTableExpression + " FORCE INDEX (PRIMARY)"
+    }
+
+    return aliasedTableExpression
+}
 
 func applyPerStatement(ids []int64, apply func(statementIds []int64) (int, error)) (int, error) {
     total := 0

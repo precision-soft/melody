@@ -517,6 +517,40 @@ func TestRunHttp_CutsTheShutdownAtTheBudgetTheApplicationsFieldConfigured(t *tes
     )
 }
 
+/* trackingListener names a connection once Accept is called again: the server counts it by then, and a shutdown before that would be clean */
+type trackingListener struct {
+    net.Listener
+    accepted string
+    tracked  sync.Map
+}
+
+func (instance *trackingListener) Accept() (net.Conn, error) {
+    if "" != instance.accepted {
+        instance.tracked.Store(instance.accepted, true)
+    }
+
+    connection, acceptErr := instance.Listener.Accept()
+    if nil == acceptErr {
+        instance.accepted = connection.RemoteAddr().String()
+    }
+
+    return connection, acceptErr
+}
+
+func (instance *trackingListener) awaitTracked(t *testing.T, address string) {
+    t.Helper()
+
+    deadline := time.Now().Add(10 * time.Second)
+    for time.Now().Before(deadline) {
+        if _, isTracked := instance.tracked.Load(address); true == isTracked {
+            return
+        }
+        time.Sleep(time.Millisecond)
+    }
+
+    t.Fatalf("the server did not accept the connection from %s", address)
+}
+
 func assertRunHttpCutsTheShutdownAtTheBudget(t *testing.T, values map[string]string, applicationConfig ApplicationConfig) {
     t.Helper()
 
@@ -560,7 +594,8 @@ func assertRunHttpCutsTheShutdownAtTheBudget(t *testing.T, values map[string]str
     applicationInstance.registerCache()
 
     registerServingProbe(t, applicationInstance)
-    applicationInstance.httpListener = listener
+    trackedListener := &trackingListener{Listener: listener}
+    applicationInstance.httpListener = trackedListener
 
     runContext, cancelRun := context.WithCancel(context.Background())
     defer cancelRun()
@@ -584,6 +619,8 @@ func assertRunHttpCutsTheShutdownAtTheBudget(t *testing.T, values map[string]str
     if nil != writeErr {
         t.Fatalf("unexpected write error: %v", writeErr)
     }
+
+    trackedListener.awaitTracked(t, connection.LocalAddr().String())
 
     shutdownRequestedAt := time.Now()
     cancelRun()

@@ -6,6 +6,8 @@ import (
     nethttp "net/http"
     "os"
     "runtime/debug"
+    "slices"
+    "strings"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -518,7 +520,7 @@ func shieldedCauseChainDepth(logger loggingcontract.Logger) (depth int) {
     return depth
 }
 
-/* echoExitToStderr writes one final line before a fatal exit so a non-zero exit is never completely silent on the standard streams, whatever destination the configured logger has; the cause chain follows the message, to the logger's depth. */
+/* echoExitToStderr writes one final line before a fatal exit so a non-zero exit is never completely silent on the standard streams, whatever destination the configured logger has; the cause chain follows the message, to the logger's depth, then the environment keys the refusal names. */
 func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
     if 0 == exitCode {
         return
@@ -526,6 +528,7 @@ func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
 
     message := "-"
     var causeChain []string
+    environmentKeys := ""
     if nil != err {
         /* a recovered value's Error() can be the dereference that made it panic, so it is rendered through LogContext, under a recover */
         errorContext := exception.LogContext(err, exception.LogContextOptions{CauseChainDepth: 2 * causeChainDepth})
@@ -535,7 +538,33 @@ func echoExitToStderr(err error, exitCode int, causeChainDepth int) {
         }
 
         causeChain, _ = errorContext["causeChain"].([]string)
+        environmentKeys = environmentKeysSuffix(errorContext)
     }
 
-    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s\n", exitCode, internal.AppendCauseChain(internal.EscapeDiagnosticText(message), causeChain, causeChainDepth))
+    _, _ = fmt.Fprintf(os.Stderr, "melody: exiting with code %d after unrecovered error: %s%s\n", exitCode, internal.AppendCauseChain(internal.EscapeDiagnosticText(message), causeChain, causeChainDepth), environmentKeys)
+}
+
+/* environmentKeysSuffix names the .env keys the error's own context or a cause's carries, so a mistyped line is found from the terminal; names only, since a value may be a credential. */
+func environmentKeysSuffix(errorContext map[string]any) string {
+    causeContextChain, _ := errorContext["causeContextChain"].([]map[string]any)
+
+    names := make([]string, 0, 1)
+    for _, linkContext := range append([]map[string]any{errorContext}, causeContextChain...) {
+        carried, _ := linkContext["environmentKeys"].([]string)
+        if name, isName := linkContext["environmentKey"].(string); true == isName && "" != name {
+            carried = append([]string{name}, carried...)
+        }
+
+        for _, name := range carried {
+            if false == slices.Contains(names, name) {
+                names = append(names, name)
+            }
+        }
+    }
+
+    if 0 == len(names) {
+        return ""
+    }
+
+    return " (.env: " + internal.BoundDiagnosticText(internal.EscapeDiagnosticText(strings.Join(names, ", "))) + ")"
 }

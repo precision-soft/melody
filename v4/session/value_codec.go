@@ -2,6 +2,7 @@ package session
 
 import (
     "encoding/json"
+    "reflect"
     "errors"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -34,7 +35,7 @@ type sessionValuesDocument struct {
     Values storedValues `json:"values"`
 }
 
-/* EncodeValues writes the values under the key "values" beside the current format marker; a nil map is encoded as an empty one. */
+/* EncodeValues writes the values under the key "values" beside the current format marker; a nil map is encoded as an empty one, and values DecodeValues could not read back are refused. */
 func EncodeValues(values map[string]any) ([]byte, error) {
     if nil == values {
         values = map[string]any{}
@@ -42,10 +43,47 @@ func EncodeValues(values map[string]any) ([]byte, error) {
 
     encoded, encodeErr := exactjson.EncodeMarked(sessionValuesDocument{Values: values}, serializercontract.FormatMarkerKey, int(serializercontract.FormatVersionCurrent))
     if nil != encodeErr {
-        return nil, exception.NewError("failed to encode the session values", nil, encodeErr)
+        return nil, exception.NewError("failed to encode the session values", nil, withoutSessionData(encodeErr))
+    }
+
+    if unreadableErr := refuseUnreadableValues(encoded); nil != unreadableErr {
+        return nil, unreadableErr
     }
 
     return encoded, nil
+}
+
+/* withoutSessionData keeps the cause of an encode refusal only where json itself names a type or a value it has no form for: a malformed json.Number is quoted whole, and what a marshaler answers may say anything, a json error of its own included. */
+func withoutSessionData(encodeErr error) error {
+    var marshalerErr *json.MarshalerError
+    if true == exception.ChainAs(encodeErr, &marshalerErr) && reflect.TypeFor[storedValues]() == marshalerErr.Type {
+        encodeErr = marshalerErr.Err
+    }
+
+    if true == exception.ChainAs(encodeErr, &marshalerErr) {
+        return nil
+    }
+
+    var unsupportedTypeErr *json.UnsupportedTypeError
+    if true == exception.ChainAs(encodeErr, &unsupportedTypeErr) {
+        return unsupportedTypeErr
+    }
+
+    var unsupportedValueErr *json.UnsupportedValueError
+    if true == exception.ChainAs(encodeErr, &unsupportedValueErr) {
+        return unsupportedValueErr
+    }
+
+    return nil
+}
+
+/* encoding/json writes a json.Number or a raw message no float64 holds and refuses to read it back, a depth past its own being refused as it is encoded; the decode error quotes the number, which is session data, so it is not kept as the cause */
+func refuseUnreadableValues(encoded []byte) error {
+    if decodeErr := json.Unmarshal(encoded, &sessionValuesDocument{}); nil != decodeErr {
+        return exception.NewError("the session values hold a number too large to be read back", nil, nil)
+    }
+
+    return nil
 }
 
 /* ErrValuesOfALaterFormatVersion joins serializercontract.ErrFormatVersionRefused on a document marked with a format version above the current one: a value a later build wrote and reads, which a storage keeps. */

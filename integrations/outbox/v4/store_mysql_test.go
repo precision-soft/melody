@@ -16,6 +16,13 @@ import (
 func outboxMysqlTestStore(t *testing.T) *Store {
     t.Helper()
 
+    return outboxMysqlTestStoreOn(t, outboxMysqlTestDatabase(t, ""), "melody_outbox_v4_mysql_test")
+}
+
+/* outboxMysqlTestDatabase opens the database of MYSQL_DSN, or the named one in its place */
+func outboxMysqlTestDatabase(t *testing.T, databaseName string) *bun.DB {
+    t.Helper()
+
     dsn := os.Getenv("MYSQL_DSN")
     if "" == dsn {
         t.Skip("MYSQL_DSN not set; skipping the mysql outbox store test")
@@ -26,6 +33,9 @@ func outboxMysqlTestStore(t *testing.T) *Store {
         t.Fatalf("parse dsn: %v", parseErr)
     }
     driverConfig.ParseTime = true
+    if "" != databaseName {
+        driverConfig.DBName = databaseName
+    }
 
     connector, connectorErr := mysql.NewConnector(driverConfig)
     if nil != connectorErr {
@@ -35,8 +45,13 @@ func outboxMysqlTestStore(t *testing.T) *Store {
     sqldb := sql.OpenDB(connector)
     t.Cleanup(func() { _ = sqldb.Close() })
 
-    database := bun.NewDB(sqldb, mysqldialect.New())
-    store := NewStore(database, &stringCodec{}, StoreConfig{TableName: "melody_outbox_v4_mysql_test"})
+    return bun.NewDB(sqldb, mysqldialect.New())
+}
+
+func outboxMysqlTestStoreOn(t *testing.T, database *bun.DB, tableName string) *Store {
+    t.Helper()
+
+    store := NewStore(database, &stringCodec{}, StoreConfig{TableName: tableName})
 
     ctx := context.Background()
     drop := func() {

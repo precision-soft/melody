@@ -321,6 +321,7 @@ func (instance *AsyncStorage) drainAndStop(closeContext context.Context, entryEr
     }
 
     outstandingAtCancellation, failedAtCancellation := instance.counterSnapshot()
+    queuedAtCancellation := len(instance.queue)
 
     instance.workerCancel()
 
@@ -330,25 +331,25 @@ func (instance *AsyncStorage) drainAndStop(closeContext context.Context, entryEr
     }
 
     if true == budgetWithdrawn {
-        return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage had its close cancelled by its caller during the drain; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller during the drain; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
     }
 
     if true == budgetSpentDuringDrain {
-        return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage reached its close deadline during the drain, its budget already spent before the save in hand could be given a grace to observe its reaction; the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage reached its close deadline during the drain, its budget already spent before the save in hand could be given a grace to observe its reaction; the entries still outstanding were not confirmed stored")
     }
 
     /* a zero timer is not now, so a zero grace is decided before any timer */
     if 0 >= cancellationGrace {
         if true == errors.Is(entryErr, context.Canceled) {
-            return instance.cancelledWithoutAGraceVerdict(entryErr, "async audit storage had its close cancelled by its caller before it began; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(entryErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller before it began; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
         }
 
         noGraceErr := closeContext.Err()
         if true == errors.Is(noGraceErr, context.Canceled) {
-            return instance.cancelledWithoutAGraceVerdict(noGraceErr, "async audit storage had its close cancelled by its caller with no grace left to observe a reaction in; the save in hand was cancelled, and the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(noGraceErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller with no grace left to observe a reaction in; the save in hand was cancelled, and the entries still outstanding were not confirmed stored")
         }
 
-        return instance.cancelledWithoutAGraceVerdict(noGraceErr, "async audit storage was closed with its budget already spent, or with less of it left than a grace is measured against; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(noGraceErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage was closed with its budget already spent, or with less of it left than a grace is measured against; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
     }
 
     drainedAfterCancellation := false
@@ -360,7 +361,7 @@ func (instance *AsyncStorage) drainAndStop(closeContext context.Context, entryEr
         drainedAfterCancellation = true
     case drainBudgetWithdrawn:
         if false == closeDeadlineReached(closeContext) {
-            return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage had its close cancelled by its caller while it waited for the save in hand to react to its cancellation; the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller while it waited for the save in hand to react to its cancellation; the entries still outstanding were not confirmed stored")
         }
 
         abandonCause = closeContext.Err()
@@ -437,9 +438,9 @@ func awaitDrain(drained <-chan struct{}, done <-chan struct{}, grace time.Durati
     }
 }
 
-/* counts what was outstanding, claiming nothing about what the delegate did with it */
-func (instance *AsyncStorage) cancelledWithoutAGraceVerdict(cause error, message string) error {
-    return exception.NewError(message, map[string]any{"outstanding": instance.outstandingEntries(), "queued": len(instance.queue)}, cause)
+/* counts what the cancellation found outstanding, claiming nothing about what the delegate did with it: a save may settle before the verdict is written */
+func cancelledWithoutAGraceVerdict(cause error, outstandingAtCancellation int64, queuedAtCancellation int, message string) error {
+    return exception.NewError(message, map[string]any{"outstanding": outstandingAtCancellation, "queued": queuedAtCancellation}, cause)
 }
 
 func closeDeadlineReached(closeContext context.Context) bool {

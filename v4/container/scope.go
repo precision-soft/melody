@@ -63,6 +63,7 @@ func newScope(containerInstance *container, plan *scopePlan) containercontract.S
         ownTypeRegistrationNamesByType: make(map[reflect.Type][]string),
         ownReplacesContainerService:    make(map[string]bool),
         ownCollectionPriorityByName:    make(map[string]int),
+        ownLeftOpenByName:              make(map[string]bool),
 
         creatingByName:             make(map[string]*creationState),
         dependencyGraph:            make(map[string]map[string]struct{}),
@@ -107,6 +108,10 @@ type scope struct {
     evictedCreatedInstances []any
     /* heldElsewhereInstances are the created instances the container or an installer held when they were filed: a provider that answered one hands the scope nothing to close */
     heldElsewhereInstances []any
+    /* handedOverInstances are the values installed ClosedWithScope, the scope's to close whoever else holds them */
+    handedOverInstances []any
+    /* leftOpenNodeKeys are the name nodes, which their type filings follow, of LeftOpenByScope registrations: the declaration is the registration's, so another one that answers the same value still closes it */
+    leftOpenNodeKeys map[string]struct{}
     /* filingAtClose is what the scope filed when it closed, kept while a creation is in flight, whose provider may answer one of those values */
     filingAtClose scopeFiling
     /* registrations made on this scope itself, layered over the plan */
@@ -114,6 +119,7 @@ type scope struct {
     ownTypeRegistrationNamesByType map[reflect.Type][]string
     ownReplacesContainerService    map[string]bool
     ownCollectionPriorityByName    map[string]int
+    ownLeftOpenByName              map[string]bool
     /* creatingByName and dependencyGraph are guarded by the container mutex, not this scope's; Close must never nil them */
     creatingByName  map[string]*creationState
     dependencyGraph map[string]map[string]struct{}
@@ -486,16 +492,14 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
     evictedByName, nameEvicted := any(nil), false
     if true == options.ClosedWithScope {
         if evictedValue, evicted := instance.createdInstances[serviceName]; true == evicted {
-            instance.evictedCreatedInstances = append(instance.evictedCreatedInstances, evictedValue)
+            instance.evictCreatedLocked(scopedNameNodeKey(serviceName), evictedValue)
             evictedByName, nameEvicted = evictedValue, true
         }
 
         instance.createdInstances[serviceName] = value
         instance.recordCreationOrderLocked(scopedNameNodeKey(serviceName))
 
-        /* the installer hands the scope the close an alias had left elsewhere */
-        installed := scopeFiling{evicted: []any{value}}
-        instance.heldElsewhereInstances = slices.DeleteFunc(instance.heldElsewhereInstances, installed.holds)
+        instance.handedOverInstances = append(instance.handedOverInstances, value)
     }
 
     /* a name overridden again under another type leaves the type it held before, which it makes ambiguous no more */
@@ -552,9 +556,10 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
 
         if true == options.ClosedWithScope {
             /* a type filing aliasing the name's evicted filing is the same instance, sent to the graveyard once */
-            aliasesEvictedName := true == nameEvicted && scopedNameNodeKey(serviceName) == instance.createdAliasNodeKeys[scopedTypeNodeKey(typeIdentityKey(overriddenType))]
+            aliasedNodeKey := instance.createdAliasNodeKeys[scopedTypeNodeKey(typeIdentityKey(overriddenType))]
+            aliasesEvictedName := true == nameEvicted && scopedNameNodeKey(serviceName) == aliasedNodeKey
             if evictedValue, evicted := instance.createdTypeInstances[overriddenType]; true == evicted && (false == aliasesEvictedName || false == sameServiceValue(evictedByName, evictedValue)) {
-                instance.evictedCreatedInstances = append(instance.evictedCreatedInstances, evictedValue)
+                instance.evictCreatedLocked(aliasedNodeKey, evictedValue)
             }
 
             instance.createdTypeInstances[overriddenType] = value
@@ -563,7 +568,20 @@ func (instance *scope) OverrideProtectedInstance(serviceName string, value any, 
         }
     }
 
+    if true == options.ClosedWithScope {
+        delete(instance.leftOpenNodeKeys, scopedNameNodeKey(serviceName))
+    }
+
     return nil
+}
+
+/* evictCreatedLocked sends a created value an override replaced to the graveyard, unless its registration left it open */
+func (instance *scope) evictCreatedLocked(nameNodeKey string, evictedValue any) {
+    if _, leftOpen := instance.leftOpenNodeKeys[nameNodeKey]; true == leftOpen {
+        return
+    }
+
+    instance.evictedCreatedInstances = append(instance.evictedCreatedInstances, evictedValue)
 }
 
 /* dropTypeFilingOfNameLocked removes the type filing a name's earlier override left, its created alias included; the value itself is still closed through the name's own filing or the graveyard */
@@ -629,10 +647,12 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     /* a scope its container already left behind cuts with the rule's default */
     closeFailureStackBytes := bound.Resolved[int]{Value: CloseFailureStackBytesRule().Default}
 
+    releaseContainer := func() {}
+
     containerInstance := instance.container.Load()
     if nil != containerInstance {
         closeFailureStackBytes = containerInstance.closeFailureStackBytes
-        containerInstance.mutex.RLock()
+        releaseContainer = containerInstance.lockForHeldValues()
         dependencyGraph = make(map[string]map[string]struct{}, len(instance.dependencyGraph))
         for dependentKey, dependencySet := range instance.dependencyGraph {
             copiedDependencies := make(map[string]struct{}, len(dependencySet))
@@ -642,9 +662,9 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
 
             dependencyGraph[dependentKey] = copiedDependencies
         }
-        containerInstance.mutex.RUnlock()
     }
 
+    /* the container stays locked until the scope is marked closed, so no value is filed between its answer and the close */
     instance.mutex.Lock()
 
     /* a later close waits for the first to finish, bounded by its own context, so a caller never reads the scope closed while its services still are closing */
@@ -652,6 +672,7 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
         closeFinishedChannel := instance.closeFinishedChannel
         closingGoroutine := instance.closingGoroutine
         instance.mutex.Unlock()
+        releaseContainer()
 
         /* a finished close answers its result before the context is read and before the re-entrance check, so a spent context or the goroutine that ran the first close reads that close's answer */
         select {
@@ -694,6 +715,11 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     createdAliasNodeKeys := instance.createdAliasNodeKeys
     evictedCreatedInstances := instance.evictedCreatedInstances
     heldElsewhereInstances := instance.heldElsewhereInstances
+    handedOverInstances := instance.handedOverInstances
+    leftOpenNodeKeys := instance.leftOpenNodeKeys
+    if nil != containerInstance {
+        heldElsewhereInstances = append(heldElsewhereInstances, instance.createdHeldByContainerLocked(containerInstance)...)
+    }
     creationOrderByNodeKey := instance.creationOrderByNodeKey
 
     instance.filingAtClose = instance.filingLocked()
@@ -704,22 +730,26 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     instance.createdAliasNodeKeys = nil
     instance.evictedCreatedInstances = nil
     instance.heldElsewhereInstances = nil
+    instance.handedOverInstances = nil
+    instance.leftOpenNodeKeys = nil
     instance.creationOrderByNodeKey = nil
     /* a closed scope is still reachable from a singleton's retained resolver, so the providers it registered, and what they capture, go with the close */
     instance.ownProviders = nil
     instance.ownTypeRegistrationNamesByType = nil
     instance.ownReplacesContainerService = nil
     instance.ownCollectionPriorityByName = nil
+    instance.ownLeftOpenByName = nil
     instance.container.Store(nil)
     instance.doneOnce.Do(func() {
         close(instance.doneChannel)
     })
 
-    /* the lock is released before anything is closed, with the scope already marked closed, so a Close reaching back reads a closed scope */
+    /* the locks are released before anything is closed, with the scope already marked closed, so a Close reaching back reads a closed scope */
     instance.mutex.Unlock()
+    releaseContainer()
 
     /* written before the deferred close of closeFinishedChannel, so a later close reads the first one's answer */
-    instance.closeErr = closeCreatedScopeInstances(context.WithValue(closeContext, scopeTeardownContextKey{scope: instance}, true), createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, heldElsewhereInstances, creationOrderByNodeKey, closeFailureStackBytes)
+    instance.closeErr = closeCreatedScopeInstances(context.WithValue(closeContext, scopeTeardownContextKey{scope: instance}, true), createdInstances, createdTypeInstances, createdAliasNodeKeys, dependencyGraph, evictedCreatedInstances, heldElsewhereInstances, handedOverInstances, leftOpenNodeKeys, creationOrderByNodeKey, closeFailureStackBytes)
     teardownReturned = true
 
     if nil != containerInstance {
@@ -729,6 +759,25 @@ func (instance *scope) closeWithin(closeContext context.Context) error {
     }
 
     return instance.closeErr
+}
+
+/* createdHeldByContainerLocked answers the created values the container holds by now, a type filing's among its name's: a provider that captured a shared value may have answered it before the container filed it. Both mutexes are held, the container's through lockForHeldValues. */
+func (instance *scope) createdHeldByContainerLocked(containerInstance *container) []any {
+    held := []any(nil)
+    collect := func(value any) {
+        if true == containerInstance.holdsValueLocked(value) {
+            held = append(held, value)
+        }
+    }
+
+    for _, createdValue := range instance.createdInstances {
+        collect(createdValue)
+    }
+    for _, evictedValue := range instance.evictedCreatedInstances {
+        collect(evictedValue)
+    }
+
+    return held
 }
 
 /* releaseFilingAtCloseLocked lets go of what a closed scope filed once no creation is in flight, asked at the close's end and as each creation settles; a creation that starts later reads nothing of it. The container mutex is held. */
@@ -781,6 +830,8 @@ func closeCreatedScopeInstances(
     dependencyGraph map[string]map[string]struct{},
     evictedCreatedInstances []any,
     heldElsewhereInstances []any,
+    handedOverInstances []any,
+    leftOpenNodeKeys map[string]struct{},
     creationOrderByNodeKey map[string]int,
     closeFailureStackBytes bound.Resolved[int],
 ) error {
@@ -866,6 +917,11 @@ func closeCreatedScopeInstances(
         heldElsewhere.add(heldElsewhereValue)
     }
 
+    handedOver := newHeldValueIndex(len(handedOverInstances))
+    for _, handedOverValue := range handedOverInstances {
+        handedOver.add(handedOverValue)
+    }
+
     closedPointers := make(map[pointerIdentity]struct{})
     closedValues := make(map[any]struct{})
     failures := make(map[string]string)
@@ -876,7 +932,11 @@ func closeCreatedScopeInstances(
     }
 
     closeCandidateValue := func(nodeKey string, value any) {
-        if true == heldElsewhere.holds(value) {
+        if _, leftOpen := leftOpenNodeKeys[nodeKey]; true == leftOpen {
+            return
+        }
+
+        if true == heldElsewhere.holds(value) && false == handedOver.holds(value) {
             return
         }
 
@@ -1255,6 +1315,7 @@ func (instance *scope) storeCreatedInstance(
     canonicalType reflect.Type,
     value any,
     heldByContainer bool,
+    leftOpenByScope bool,
 ) (any, bool, error) {
     instance.mutex.Lock()
     defer instance.mutex.Unlock()
@@ -1282,6 +1343,13 @@ func (instance *scope) storeCreatedInstance(
 
         if true == instance.ownedElsewhereLocked(value, heldByContainer) {
             instance.heldElsewhereInstances = append(instance.heldElsewhereInstances, value)
+        }
+
+        if true == leftOpenByScope {
+            if nil == instance.leftOpenNodeKeys {
+                instance.leftOpenNodeKeys = make(map[string]struct{})
+            }
+            instance.leftOpenNodeKeys[scopedNameNodeKey(serviceName)] = struct{}{}
         }
 
         instance.createdInstances[serviceName] = value

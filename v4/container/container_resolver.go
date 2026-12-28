@@ -36,6 +36,8 @@ type instanceStore struct {
     keep func(value any) (keptValue any, overrideWins bool, err error)
     /* holds answers whether the store already files the value under another name, nil for the container's own, which answers through holdsValueLocked */
     holds func(value any) bool
+    /* the registration declared LeftOpenByScope, so no value of its provider is closed or refused for its close door */
+    leftOpenByScope bool
 }
 
 /* guardedCreation is one creation the guard runs: the lookup, the build, the store and the creation-state map that coalesces concurrent resolutions. */
@@ -403,11 +405,11 @@ func (instance *container) serviceWithCreationGuardLocked(
 
     /* a refused or discarded value the container or the store holds under another name is that service's, closed by its own teardown */
     heldElsewhere := func() bool {
-        return true == instance.holdsValueLocked(createdValue) || (nil != creation.store.holds && true == creation.store.holds(createdValue))
+        return true == creation.store.leftOpenByScope || true == instance.holdsValueLocked(createdValue) || (nil != creation.store.holds && true == creation.store.holds(createdValue))
     }
 
     /* behind a provider declaring an interface the type was unknown at the registration, so a value carrying Close alone is refused here, closed once */
-    if nil == err && true == closeOnlyValueRefused(createdValue, createdCloser) {
+    if nil == err && false == creation.store.leftOpenByScope && true == closeOnlyValueRefused(createdValue, createdCloser) {
         refusedName := strings.TrimPrefix(creatingKey, scopedNameNodeKey(""))
 
         if true == heldElsewhere() {

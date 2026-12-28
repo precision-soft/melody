@@ -115,7 +115,7 @@ func (instance *scope) registerOnScope(
         )
     }
 
-    if true == typeCloseDoorRefused(serviceType) {
+    if false == options.LeftOpenByScope && true == typeCloseDoorRefused(serviceType) {
         return newCloseDoorRequiredError("the scoped service's type", serviceName, serviceType)
     }
 
@@ -230,6 +230,10 @@ func (instance *scope) registerOnScope(
 
     instance.ownProviders[serviceName] = provider
 
+    if true == options.LeftOpenByScope {
+        instance.ownLeftOpenByName[serviceName] = true
+    }
+
     if 0 != options.CollectionPriority {
         instance.ownCollectionPriorityByName[serviceName] = options.CollectionPriority
     }
@@ -251,6 +255,7 @@ func (instance *scope) registerOnScope(
             delete(instance.ownProviders, serviceName)
             delete(instance.ownReplacesContainerService, serviceName)
             delete(instance.ownCollectionPriorityByName, serviceName)
+            delete(instance.ownLeftOpenByName, serviceName)
 
             return registerTypeErr
         }
@@ -370,19 +375,26 @@ func (instance *scope) scopedTypeIdentityCollision(canonicalType reflect.Type, c
     return nil, false
 }
 
-/* scopedProviderByName yields the provider for a name: this scope's own registration first, then the immutable plan. */
-func (instance *scope) scopedProviderByName(serviceName string) (providerAny, bool) {
+/* scopedProvider is a scoped registration as a resolution reads it: its provider and its LeftOpenByScope declaration, read together */
+type scopedProvider struct {
+    provider        providerAny
+    leftOpenByScope bool
+}
+
+/* scopedProviderByName yields the registration of a name: this scope's own first, then the immutable plan. */
+func (instance *scope) scopedProviderByName(serviceName string) (scopedProvider, bool) {
     instance.mutex.RLock()
     provider, exists := instance.ownProviders[serviceName]
+    leftOpenByScope := instance.ownLeftOpenByName[serviceName]
     instance.mutex.RUnlock()
 
     if true == exists {
-        return provider, true
+        return scopedProvider{provider: provider, leftOpenByScope: leftOpenByScope}, true
     }
 
     provider, exists = instance.plan.providers[serviceName]
 
-    return provider, exists
+    return scopedProvider{provider: provider, leftOpenByScope: instance.plan.leftOpenByName[serviceName]}, exists
 }
 
 /* scopedTypeRegistrationNames yields the scoped services registered under a type, the scope's own first; a name found here resolves through the named path, so type and name reach one instance. */

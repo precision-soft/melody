@@ -3,9 +3,14 @@ package container
 import (
     "context"
     "errors"
+    "fmt"
     "reflect"
+    "slices"
+    "strings"
+    "sync"
     "sync/atomic"
     "testing"
+    "time"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
 )
@@ -465,4 +470,490 @@ func TestCreationGuard_ADiscardedAliasOfALiveServiceIsNotClosed(t *testing.T) {
             t.Fatalf("expected nothing kept with no creation in flight, got %v", filing)
         }
     })
+}
+
+func requireClosed(t *testing.T, closer containercontract.ContextCloser) {
+    t.Helper()
+
+    if closeErr := closer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("unexpected close error: %v", closeErr)
+    }
+}
+
+func TestScope_ACapturedValueTheContainerHoldsByTheCloseIsLeftOpen(t *testing.T) {
+    background := context.Background()
+
+    for name, file := range map[string]func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService){
+        "built by the container": func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService) {
+            _ = containerInstance.MustGet(background, "shared")
+        },
+        "built by the container through the scope": func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService) {
+            _ = scopeInstance.MustGet(background, "shared")
+        },
+        "installed on the container": func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService) {
+            containerInstance.MustOverrideInstance("shared", shared, OverrideOptions{})
+        },
+        "built and replaced on the container": func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService) {
+            _ = containerInstance.MustGet(background, "shared")
+            containerInstance.MustOverrideInstance("shared", &recordingScopedService{name: "replacement", recorder: shared.recorder}, OverrideOptions{})
+        },
+        "evicted from the scope": func(containerInstance containercontract.Container, scopeInstance containercontract.Scope, shared *recordingScopedService) {
+            scopeInstance.MustOverrideInstance("current", &recordingScopedService{name: "handed", recorder: shared.recorder}, OverrideOptions{ClosedWithScope: true})
+            _ = containerInstance.MustGet(background, "shared")
+        },
+    } {
+        for _, warmIndex := range []bool{true, false} {
+            t.Run(fmt.Sprintf("%s, warm index %v", name, warmIndex), func(t *testing.T) {
+                recorder := &scopedCloseRecorder{}
+                shared := &recordingScopedService{name: "shared", recorder: recorder}
+                containerInstance := NewContainer(ContainerConfig{})
+
+                MustRegister[*recordingScopedService](containerInstance, "shared", func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return shared, nil
+                }, RegisterOptions{TypeRegistrationDisabled: true})
+                MustRegisterScoped[*recordingScopedService](containerInstance, "current", func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return shared, nil
+                }, RegisterOptions{})
+                MustRegisterScoped[*recordingScopedService](containerInstance, "own", func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return &recordingScopedService{name: "own", recorder: recorder}, nil
+                }, RegisterOptions{TypeRegistrationDisabled: true})
+
+                scopeInstance := containerInstance.NewScope()
+                _ = MustFromResolverByType[*recordingScopedService](background, scopeInstance)
+                file(containerInstance, scopeInstance, shared)
+
+                if true == warmIndex {
+                    _ = scopeInstance.MustGet(background, "own")
+                }
+
+                requireClosed(t, scopeInstance)
+
+                if true == slices.Contains(recorder.recorded(), "shared") {
+                    t.Fatalf("expected the shared service left open, got %v", recorder.recorded())
+                }
+
+                if warmIndex != slices.Contains(recorder.recorded(), "own") {
+                    t.Fatalf("expected the scope's own service closed, got %v", recorder.recorded())
+                }
+
+                requireClosed(t, containerInstance)
+
+                closes := 0
+                for _, closed := range recorder.recorded() {
+                    if "shared" == closed {
+                        closes = closes + 1
+                    }
+                }
+                if 1 != closes {
+                    t.Fatalf("expected the shared service closed once by the container, got %d", closes)
+                }
+            })
+        }
+    }
+}
+
+func TestScope_ACapturedValueNoContainerHoldsIsClosedWithTheScope(t *testing.T) {
+    background := context.Background()
+    recorder := &scopedCloseRecorder{}
+    captured := &recordingScopedService{name: "captured", recorder: recorder}
+    containerInstance := NewContainer(ContainerConfig{})
+    MustRegisterScoped[*recordingScopedService](containerInstance, "current", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return captured, nil
+    }, RegisterOptions{})
+
+    scopeInstance := containerInstance.NewScope()
+    _ = scopeInstance.MustGet(background, "current")
+    requireClosed(t, scopeInstance)
+
+    requireRecorded(t, recorder, "after the scope's close", "captured")
+}
+
+func TestScope_AValueHandedToTheScopeIsClosedWithItWhenTheContainerFilesItLater(t *testing.T) {
+    background := context.Background()
+
+    for name, evict := range map[string]bool{"still installed": false, "evicted by a later installation": true} {
+        t.Run(name, func(t *testing.T) {
+            recorder := &scopedCloseRecorder{}
+            handed := &recordingScopedService{name: "handed", recorder: recorder}
+            containerInstance := NewContainer(ContainerConfig{})
+            MustRegister[*recordingScopedService](containerInstance, "shared", func(containercontract.Resolver) (*recordingScopedService, error) {
+                return handed, nil
+            }, RegisterOptions{TypeRegistrationDisabled: true})
+
+            scopeInstance := containerInstance.NewScope()
+            scopeInstance.MustOverrideInstance("handed", handed, OverrideOptions{ClosedWithScope: true})
+            _ = containerInstance.MustGet(background, "shared")
+
+            expected := []string{"handed"}
+            if true == evict {
+                scopeInstance.MustOverrideInstance("handed", &recordingScopedService{name: "later", recorder: recorder}, OverrideOptions{ClosedWithScope: true})
+                expected = []string{"later", "handed"}
+            }
+
+            requireClosed(t, scopeInstance)
+            requireRecorded(t, recorder, "after the scope's close", expected...)
+        })
+    }
+}
+
+func TestScope_ACapturedValueIsLeftOpenWhenTheContainerClosedFirst(t *testing.T) {
+    background := context.Background()
+    recorder := &scopedCloseRecorder{}
+    shared := &recordingScopedService{name: "shared", recorder: recorder}
+    containerInstance := NewContainer(ContainerConfig{})
+    MustRegister[*recordingScopedService](containerInstance, "shared", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegisterScoped[*recordingScopedService](containerInstance, "current", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+
+    scopeInstance := containerInstance.NewScope()
+    _ = scopeInstance.MustGet(background, "current")
+    _ = containerInstance.MustGet(background, "shared")
+
+    requireClosed(t, containerInstance)
+    requireClosed(t, scopeInstance)
+
+    requireRecorded(t, recorder, "after both closes", "shared")
+}
+
+func TestScope_ClosesWhileTheContainerFilesLeaveTheSharedServicesOpen(t *testing.T) {
+    background := context.Background()
+    recorder := &scopedCloseRecorder{}
+    shared := &recordingScopedService{name: "shared", recorder: recorder}
+    containerInstance := NewContainer(ContainerConfig{})
+    MustRegister[*recordingScopedService](containerInstance, "shared", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    MustRegisterScoped[*recordingScopedService](containerInstance, "current", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return shared, nil
+    }, RegisterOptions{TypeRegistrationDisabled: true})
+    _ = containerInstance.MustGet(background, "shared")
+
+    var waitGroup sync.WaitGroup
+    for worker := 0; worker < 8; worker++ {
+        filedName := fmt.Sprintf("filed.%d", worker)
+        MustRegister[*recordingScopedService](containerInstance, filedName, func(containercontract.Resolver) (*recordingScopedService, error) {
+            return nil, errors.New("only installed")
+        }, RegisterOptions{TypeRegistrationDisabled: true})
+
+        waitGroup.Add(1)
+        go func() {
+            defer waitGroup.Done()
+
+            for round := 0; round < 50; round++ {
+                scopeInstance := containerInstance.NewScope()
+                if _, getErr := scopeInstance.Get(background, "current"); nil != getErr {
+                    t.Errorf("unexpected resolution error: %v", getErr)
+                }
+                if overrideErr := containerInstance.OverrideInstance(filedName, &recordingScopedService{name: "filed", recorder: recorder}, OverrideOptions{}); nil != overrideErr {
+                    t.Errorf("unexpected override error: %v", overrideErr)
+                }
+
+                var closes sync.WaitGroup
+                closes.Add(1)
+                go func() {
+                    defer closes.Done()
+                    _ = scopeInstance.CloseWithContext(background)
+                }()
+                _ = scopeInstance.CloseWithContext(background)
+                closes.Wait()
+            }
+        }()
+    }
+    waitGroup.Wait()
+
+    requireRecorded(t, recorder, "after the scopes' closes")
+}
+
+func BenchmarkScope_CloseWithOneScopedService(b *testing.B) {
+    background := context.Background()
+
+    for name, coldIndex := range map[string]bool{"warm index": false, "cold index": true} {
+        b.Run(name, func(b *testing.B) {
+            containerInstance := NewContainer(ContainerConfig{})
+            recorder := &scopedCloseRecorder{}
+            heldNames := []string{"filed"}
+            for serviceIndex := 0; serviceIndex < 60; serviceIndex++ {
+                heldNames = append(heldNames, fmt.Sprintf("held.%d", serviceIndex))
+            }
+            for _, heldName := range heldNames {
+                MustRegister[*recordingScopedService](containerInstance, heldName, func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return &recordingScopedService{recorder: recorder}, nil
+                }, RegisterOptions{TypeRegistrationDisabled: true})
+                _ = containerInstance.MustGet(background, heldName)
+            }
+            MustRegisterScoped[*recordingScopedService](containerInstance, "own", func(containercontract.Resolver) (*recordingScopedService, error) {
+                return &recordingScopedService{recorder: recorder}, nil
+            }, RegisterOptions{TypeRegistrationDisabled: true})
+            filed := &recordingScopedService{recorder: recorder}
+
+            b.ReportAllocs()
+            for b.Loop() {
+                scopeInstance := containerInstance.NewScope()
+                _ = scopeInstance.MustGet(background, "own")
+                if true == coldIndex {
+                    containerInstance.MustOverrideInstance("filed", filed, OverrideOptions{})
+                }
+                _ = scopeInstance.CloseWithContext(background)
+                recorder.order = nil
+            }
+        })
+    }
+}
+
+type unidentifiedClosingValue struct {
+    recorder *scopedCloseRecorder
+    names    []string
+}
+
+func (instance unidentifiedClosingValue) CloseWithContext(context.Context) error {
+    instance.recorder.record(instance.names[0])
+
+    return nil
+}
+
+func leftOpenDoors() map[string]func(containerInstance containercontract.Container) (containercontract.ScopedRegistrar, func() containercontract.Scope) {
+    return map[string]func(containerInstance containercontract.Container) (containercontract.ScopedRegistrar, func() containercontract.Scope){
+        "the container's door": func(containerInstance containercontract.Container) (containercontract.ScopedRegistrar, func() containercontract.Scope) {
+            return containerInstance.(containercontract.ScopedRegistrar), containerInstance.NewScope
+        },
+        "the scope's door": func(containerInstance containercontract.Container) (containercontract.ScopedRegistrar, func() containercontract.Scope) {
+            scopeInstance := containerInstance.NewScope()
+
+            return scopeInstance.(containercontract.ScopedRegistrar), func() containercontract.Scope { return scopeInstance }
+        },
+    }
+}
+
+func TestScope_AServiceDeclaredLeftOpenIsNeverClosedByTheScope(t *testing.T) {
+    background := context.Background()
+
+    for door, open := range leftOpenDoors() {
+        for name, use := range map[string]func(scopeInstance containercontract.Scope, recorder *scopedCloseRecorder){
+            "resolved by name": func(scopeInstance containercontract.Scope, _ *scopedCloseRecorder) {
+                _ = scopeInstance.MustGet(background, "declared")
+                _ = scopeInstance.MustGet(background, "declared.unidentified")
+            },
+            "resolved by type": func(scopeInstance containercontract.Scope, _ *scopedCloseRecorder) {
+                _ = MustFromResolverByType[*recordingScopedService](background, scopeInstance)
+                _ = MustFromResolverByType[unidentifiedClosingValue](background, scopeInstance)
+            },
+            "evicted by the installation of its name": func(scopeInstance containercontract.Scope, recorder *scopedCloseRecorder) {
+                _ = MustFromResolverByType[*recordingScopedService](background, scopeInstance)
+                _ = MustFromResolverByType[unidentifiedClosingValue](background, scopeInstance)
+                scopeInstance.MustOverrideInstance("declared", &recordingScopedService{name: "handed", recorder: recorder}, OverrideOptions{ClosedWithScope: true})
+                scopeInstance.MustOverrideInstance("declared.unidentified", unidentifiedClosingValue{recorder: recorder, names: []string{"handed unidentified"}}, OverrideOptions{ClosedWithScope: true})
+            },
+        } {
+            t.Run(door+", "+name, func(t *testing.T) {
+                recorder := &scopedCloseRecorder{}
+                containerInstance := NewContainer(ContainerConfig{})
+                registrar, scopeOf := open(containerInstance)
+                MustRegisterScoped[*recordingScopedService](registrar, "declared", func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return &recordingScopedService{name: "shared", recorder: recorder}, nil
+                }, RegisterOptions{LeftOpenByScope: true})
+                MustRegisterScoped[unidentifiedClosingValue](registrar, "declared.unidentified", func(containercontract.Resolver) (unidentifiedClosingValue, error) {
+                    return unidentifiedClosingValue{recorder: recorder, names: []string{"shared unidentified"}}, nil
+                }, RegisterOptions{LeftOpenByScope: true})
+
+                scopeInstance := scopeOf()
+                use(scopeInstance, recorder)
+                requireClosed(t, scopeInstance)
+
+                recorded := recorder.recorded()
+                slices.Sort(recorded)
+                expected := []string{}
+                if "evicted by the installation of its name" == name {
+                    expected = []string{"handed", "handed unidentified"}
+                }
+                if false == slices.Equal(expected, recorded) {
+                    t.Fatalf("expected the closes %v, got %v", expected, recorded)
+                }
+            })
+        }
+    }
+}
+
+func TestScope_AnAliasDeclaredLeftOpenLeavesTheScopesOwnServiceToItsRegistration(t *testing.T) {
+    background := context.Background()
+
+    for door, open := range leftOpenDoors() {
+        for name, order := range map[string][]string{
+            "the owner first": {"owner", "alias"},
+            "the alias first": {"alias", "owner"},
+        } {
+            t.Run(door+", "+name, func(t *testing.T) {
+                recorder := &scopedCloseRecorder{}
+                registrar, scopeOf := open(NewContainer(ContainerConfig{}))
+                MustRegisterScoped[*recordingScopedService](registrar, "owner", func(containercontract.Resolver) (*recordingScopedService, error) {
+                    return &recordingScopedService{name: "owned", recorder: recorder}, nil
+                }, RegisterOptions{})
+                MustRegisterScoped[containercontract.ContextCloser](registrar, "alias", func(resolver containercontract.Resolver) (containercontract.ContextCloser, error) {
+                    return MustFromResolver[*recordingScopedService](background, resolver, "owner"), nil
+                }, RegisterOptions{LeftOpenByScope: true})
+
+                scopeInstance := scopeOf()
+                for _, serviceName := range order {
+                    _ = scopeInstance.MustGet(background, serviceName)
+                }
+                requireClosed(t, scopeInstance)
+
+                requireRecorded(t, recorder, "the scope's close", "owned")
+            })
+        }
+    }
+}
+
+func TestScope_ACloseThatCreatedNothingLeavesTheIndexBuiltForTheNext(t *testing.T) {
+    containerInstance := NewContainer(ContainerConfig{}).(*container)
+
+    requireClosed(t, containerInstance.NewScope())
+
+    if nil == containerInstance.heldValues {
+        t.Fatal("expected the first close to build the index, so the next one takes the container's lock for reading")
+    }
+
+    built := containerInstance.heldValues
+    closed := make(chan error, 1)
+    scopeInstance := containerInstance.NewScope()
+
+    containerInstance.mutex.RLock()
+    defer containerInstance.mutex.RUnlock()
+
+    go func() {
+        closed <- scopeInstance.CloseWithContext(context.Background())
+    }()
+
+    select {
+    case closeErr := <-closed:
+        if nil != closeErr || built != containerInstance.heldValues {
+            t.Fatalf("expected the second close to read the index the first one built, got %v", closeErr)
+        }
+    case <-time.After(5 * time.Second):
+        t.Fatal("expected the second close to share the container's lock with a reader")
+    }
+}
+
+func TestScope_AValueDeclaredLeftOpenAndHandedToTheScopeIsClosedWithIt(t *testing.T) {
+    background := context.Background()
+
+    for name, handedFirst := range map[string]bool{"handed first": true, "declared first": false} {
+        t.Run(name, func(t *testing.T) {
+            recorder := &scopedCloseRecorder{}
+            shared := &recordingScopedService{name: "shared", recorder: recorder}
+            containerInstance := NewContainer(ContainerConfig{})
+            MustRegisterScoped[*recordingScopedService](containerInstance, "declared", func(containercontract.Resolver) (*recordingScopedService, error) {
+                return shared, nil
+            }, RegisterOptions{TypeRegistrationDisabled: true, LeftOpenByScope: true})
+
+            scopeInstance := containerInstance.NewScope()
+            if false == handedFirst {
+                _ = scopeInstance.MustGet(background, "declared")
+            }
+            scopeInstance.MustOverrideInstance("handed", shared, OverrideOptions{ClosedWithScope: true})
+            _ = scopeInstance.MustGet(background, "declared")
+
+            requireClosed(t, scopeInstance)
+            requireRecorded(t, recorder, "after the scope's close", "shared")
+        })
+    }
+}
+
+func TestScope_ADiscardedValueDeclaredLeftOpenIsNotClosed(t *testing.T) {
+    background := context.Background()
+
+    for name, discard := range map[string]func(scopeInstance containercontract.Scope) error{
+        "beaten by an override": func(scopeInstance containercontract.Scope) error {
+            return scopeInstance.OverrideInstance("declared", &recordingScopedService{name: "override"}, OverrideOptions{})
+        },
+        "answered to a closed scope": func(scopeInstance containercontract.Scope) error {
+            return scopeInstance.CloseWithContext(background)
+        },
+    } {
+        t.Run(name, func(t *testing.T) {
+            recorder := &scopedCloseRecorder{}
+            containerInstance := NewContainer(ContainerConfig{})
+            var scopeInstance containercontract.Scope
+            MustRegisterScoped[*recordingScopedService](containerInstance, "declared", func(containercontract.Resolver) (*recordingScopedService, error) {
+                return &recordingScopedService{name: "shared", recorder: recorder}, discard(scopeInstance)
+            }, RegisterOptions{TypeRegistrationDisabled: true, LeftOpenByScope: true})
+
+            scopeInstance = containerInstance.NewScope()
+            _, _ = scopeInstance.Get(background, "declared")
+            requireClosed(t, scopeInstance)
+
+            requireRecorded(t, recorder, "after the discard")
+        })
+    }
+}
+
+func TestScope_AValueCarryingCloseAloneIsAdmittedWhenDeclaredLeftOpen(t *testing.T) {
+    background := context.Background()
+
+    for door, open := range leftOpenDoors() {
+        t.Run(door, func(t *testing.T) {
+            pool := &closeOnlyPool{}
+            registrar, scopeOf := open(NewContainer(ContainerConfig{}))
+            MustRegisterScoped[*closeOnlyPool](registrar, "pool", func(containercontract.Resolver) (*closeOnlyPool, error) {
+                return pool, nil
+            }, RegisterOptions{LeftOpenByScope: true})
+            MustRegisterScoped[closeOnlyPoolReader](registrar, "pool.reader", func(containercontract.Resolver) (closeOnlyPoolReader, error) {
+                return pool, nil
+            }, RegisterOptions{LeftOpenByScope: true})
+
+            scopeInstance := scopeOf()
+            for _, serviceName := range []string{"pool", "pool.reader"} {
+                if answered, getErr := scopeInstance.Get(background, serviceName); nil != getErr || pool != answered {
+                    t.Fatalf("expected the pool of %q, got %v %v", serviceName, answered, getErr)
+                }
+            }
+            requireClosed(t, scopeInstance)
+
+            if 0 != pool.closes {
+                t.Fatalf("expected the pool left open, got %d closes", pool.closes)
+            }
+        })
+    }
+}
+
+func TestRegister_AContainerRegistrationRefusesLeftOpenByScope(t *testing.T) {
+    containerInstance := NewContainer(ContainerConfig{})
+    registerErr := Register[*recordingScopedService](containerInstance, "shared", func(containercontract.Resolver) (*recordingScopedService, error) {
+        return &recordingScopedService{}, nil
+    }, RegisterOptions{LeftOpenByScope: true})
+
+    if nil == registerErr || false == strings.Contains(registerErr.Error(), "LeftOpenByScope") {
+        t.Fatalf("expected the option refused by name, got %v", registerErr)
+    }
+
+    if true == containerInstance.Has("shared") {
+        t.Fatalf("expected nothing registered")
+    }
+}
+
+func TestRegisterScoped_ARefusedRegistrationLeavesNoLeftOpenDeclaration(t *testing.T) {
+    background := context.Background()
+
+    for door, open := range leftOpenDoors() {
+        t.Run(door, func(t *testing.T) {
+            recorder := &scopedCloseRecorder{}
+            registrar, scopeOf := open(NewContainer(ContainerConfig{}))
+            provider := func(containercontract.Resolver) (*recordingScopedService, error) {
+                return &recordingScopedService{name: "own", recorder: recorder}, nil
+            }
+            MustRegisterScoped[*recordingScopedService](registrar, "first", provider, RegisterOptions{})
+
+            if registerErr := RegisterScoped[*recordingScopedService](registrar, "second", provider, RegisterOptions{LeftOpenByScope: true}); nil == registerErr {
+                t.Fatalf("expected the second registration of the type refused")
+            }
+            MustRegisterScoped[*recordingScopedService](registrar, "second", provider, RegisterOptions{TypeRegistrationDisabled: true})
+
+            scopeInstance := scopeOf()
+            _ = scopeInstance.MustGet(background, "second")
+            requireClosed(t, scopeInstance)
+            requireRecorded(t, recorder, "after the scope's close", "own")
+        })
+    }
 }

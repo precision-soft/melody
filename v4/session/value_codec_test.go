@@ -1,7 +1,9 @@
 package session
 
 import (
+    "encoding/json"
     "errors"
+    "math"
     "strings"
     "testing"
 
@@ -96,5 +98,102 @@ func TestStoredValues_TheFileStorageEntryEncodesItsValuesAsEncodeValuesDoes(t *t
     encodedValues := strings.TrimSuffix(strings.TrimPrefix(string(document), `{"_melody":4,"values":`), "}")
     if false == strings.Contains(string(entry), `"data":`+encodedValues+`,`) {
         t.Fatalf("expected the snapshot entry to carry %s, got %s", encodedValues, entry)
+    }
+}
+
+func TestEncodeValues_RefusesWhatDecodeValuesCannotReadBack(t *testing.T) {
+    nested := any("leaf")
+    for depth := 0; depth < 10_000; depth++ {
+        nested = []any{nested}
+    }
+
+    for name, testCase := range map[string]struct {
+        value    any
+        expected string
+    }{
+        "a number no float64 holds":            {value: []any{json.Number("1e999")}, expected: "number too large to be read back"},
+        "a negative number no float64 holds":   {value: json.Number("-1e999"), expected: "number too large to be read back"},
+        "a raw number no float64 holds":        {value: json.RawMessage(`{"amount":1e999}`), expected: "number too large to be read back"},
+        "a value nested past the readable depth": {value: nested, expected: "failed to encode the session values"},
+        "a number at the bound":                {value: json.Number("1e308")},
+        "a number rounded to zero":             {value: json.Number("1e-999")},
+        "a text that reads as such a number":   {value: "1e999"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            encoded, encodeErr := EncodeValues(map[string]any{"value": testCase.value})
+            if "" == testCase.expected {
+                if nil != encodeErr {
+                    t.Fatalf("unexpected encode error: %v", encodeErr)
+                }
+
+                if _, decodeErr := DecodeValues(encoded, nil, nil); nil != decodeErr {
+                    t.Fatalf("expected the values read back, got %v", decodeErr)
+                }
+
+                return
+            }
+
+            if nil == encodeErr || false == strings.Contains(encodeErr.Error(), testCase.expected) {
+                t.Fatalf("expected the refusal %q, got %v", testCase.expected, encodeErr)
+            }
+
+            for cause := encodeErr; nil != cause; cause = errors.Unwrap(cause) {
+                if true == strings.Contains(cause.Error(), "1e999") {
+                    t.Fatalf("expected the refusal to leave the value out, got %v", cause)
+                }
+            }
+        })
+    }
+}
+
+type quotingMarshaler struct {
+    err error
+}
+
+func (instance quotingMarshaler) MarshalJSON() ([]byte, error) {
+    return nil, instance.err
+}
+
+func TestEncodeValues_ItsRefusalLeavesTheValueOutAndKeepsACauseThatCannotQuoteIt(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        value any
+        cause string
+    }{
+        "a malformed number":     {value: json.Number("secret-token-123")},
+        "a malformed raw message": {value: json.RawMessage("secret-token-123")},
+        "a marshaler that fails": {value: quotingMarshaler{err: errors.New("could not encode secret-token-123")}},
+        "a marshaler that answers an error of json": {value: quotingMarshaler{err: &json.UnsupportedValueError{Str: "secret-token-123"}}},
+        "a type without a form":  {value: map[string]any{"secret-token-123": func() {}}, cause: "json: unsupported type: func()"},
+        "a value without a form": {value: math.Inf(1), cause: "json: unsupported value: +Inf"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            _, encodeErr := EncodeValues(map[string]any{"value": testCase.value})
+            if nil == encodeErr || false == strings.Contains(encodeErr.Error(), "failed to encode the session values") {
+                t.Fatalf("expected the refusal, got %v", encodeErr)
+            }
+
+            deepest := ""
+            for cause := errors.Unwrap(encodeErr); nil != cause; cause = errors.Unwrap(cause) {
+                deepest = cause.Error()
+                if true == strings.Contains(deepest, "secret-token-123") {
+                    t.Fatalf("expected the refusal to leave the value out, got %q", deepest)
+                }
+            }
+
+            if testCase.cause != deepest {
+                t.Fatalf("expected the cause %q, got %q", testCase.cause, deepest)
+            }
+        })
+    }
+}
+
+func BenchmarkEncodeValues(b *testing.B) {
+    values := map[string]any{"userId": "42", "roles": []any{"ROLE_USER", "ROLE_EDITOR"}, "csrf": strings.Repeat("a", 64), "cart": map[string]any{"items": []any{map[string]any{"id": 1, "quantity": 2}, map[string]any{"id": 7, "quantity": 1}}, "total": 129.5}}
+
+    b.ReportAllocs()
+    for b.Loop() {
+        if _, encodeErr := EncodeValues(values); nil != encodeErr {
+            b.Fatal(encodeErr)
+        }
     }
 }

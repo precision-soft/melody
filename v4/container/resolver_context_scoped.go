@@ -64,7 +64,7 @@ func (instance *resolverContext) scopedServiceByName(
     ctx context.Context,
     scopeInstance *scope,
     serviceName string,
-    provider providerAny,
+    registration scopedProvider,
     canonicalType reflect.Type,
 ) (any, error) {
     return instance.containerInstance.serviceWithCreationGuardLocked(
@@ -93,12 +93,13 @@ func (instance *resolverContext) scopedServiceByName(
 
                 return value, exists
             },
-            create: scopedProviderCreateFunc(provider),
+            create: scopedProviderCreateFunc(registration.provider),
             store: instanceStore{
                 keep: func(value any) (any, bool, error) {
-                    return scopeInstance.storeCreatedInstance(serviceName, canonicalType, value, instance.containerInstance.holdsValueLocked(value))
+                    return scopeInstance.storeCreatedInstance(serviceName, canonicalType, value, instance.containerInstance.holdsValueLocked(value), registration.leftOpenByScope)
                 },
-                holds: scopeInstance.holdsValue,
+                holds:           scopeInstance.holdsValue,
+                leftOpenByScope: registration.leftOpenByScope,
             },
             suspendsScope:    false,
             scopeDoneChannel: scopeInstance.doneChannel,
