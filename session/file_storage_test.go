@@ -1,6 +1,7 @@
 package session
 
 import (
+    "encoding/json"
     "errors"
     "math"
     "os"
@@ -1580,4 +1581,81 @@ func TestFileStorage_SaveAndDeleteReturnOnACyclicChainFromAValue(t *testing.T) {
             t.Error("expected the delete to carry the value's failure")
         }
     })
+}
+
+func TestFileStorage_AValueNestedPastTheReadableDepthIsRefusedAtItsSave(t *testing.T) {
+    for depth, isKept := range map[int]bool{9_997: true, 9_998: false, 10_000: false} {
+        path := filepath.Join(t.TempDir(), "session.json")
+        storage, openErr := NewFileStorageFromPath(path)
+        if nil != openErr {
+            t.Fatalf("depth %d: unexpected open error: %v", depth, openErr)
+        }
+
+        if saveErr := storage.Save("kept", map[string]any{"user": "a"}, time.Hour); nil != saveErr {
+            t.Fatalf("depth %d: unexpected save error: %v", depth, saveErr)
+        }
+
+        var nested any
+        if decodeErr := json.Unmarshal([]byte(strings.Repeat("[", depth)+strings.Repeat("]", depth)), &nested); nil != decodeErr {
+            t.Fatalf("depth %d: unexpected decode error: %v", depth, decodeErr)
+        }
+
+        saveErr := storage.Save("nested", map[string]any{"value": nested}, time.Hour)
+        if isKept != (nil == saveErr) {
+            t.Fatalf("depth %d: expected kept %v, got %v", depth, isKept, saveErr)
+        }
+
+        if closeErr := storage.Close(); nil != closeErr {
+            t.Fatalf("depth %d: unexpected close error: %v", depth, closeErr)
+        }
+
+        reopened, reopenErr := NewFileStorageFromPath(path)
+        if nil != reopenErr {
+            t.Fatalf("depth %d: unexpected reopen error: %v", depth, reopenErr)
+        }
+
+        if _, exists, loadErr := reopened.Load("kept"); nil != loadErr || false == exists {
+            t.Fatalf("depth %d: expected the other session kept, got %v %v", depth, exists, loadErr)
+        }
+
+        _ = reopened.Close()
+    }
+}
+
+func TestFileStorage_ANumberTooLargeToBeReadBackIsRefusedAtItsSave(t *testing.T) {
+    for number, isKept := range map[json.Number]bool{"1": true, "1e308": true, "1e999": false, "-1e999": false} {
+        path := filepath.Join(t.TempDir(), "session.json")
+        storage, openErr := NewFileStorageFromPath(path)
+        if nil != openErr {
+            t.Fatalf("%s: unexpected open error: %v", number, openErr)
+        }
+
+        if saveErr := storage.Save("kept", map[string]any{"user": "a"}, time.Hour); nil != saveErr {
+            t.Fatalf("%s: unexpected save error: %v", number, saveErr)
+        }
+
+        saveErr := storage.Save("number", map[string]any{"value": []any{number}}, time.Hour)
+        if isKept != (nil == saveErr) {
+            t.Fatalf("%s: expected kept %v, got %v", number, isKept, saveErr)
+        }
+
+        if nil != saveErr && true == strings.Contains(saveErr.Error(), "1e999") {
+            t.Fatalf("%s: expected the refusal to leave the value out, got %v", number, saveErr)
+        }
+
+        if closeErr := storage.Close(); nil != closeErr {
+            t.Fatalf("%s: unexpected close error: %v", number, closeErr)
+        }
+
+        reopened, reopenErr := NewFileStorageFromPath(path)
+        if nil != reopenErr {
+            t.Fatalf("%s: unexpected reopen error: %v", number, reopenErr)
+        }
+
+        if _, exists, loadErr := reopened.Load("kept"); nil != loadErr || false == exists {
+            t.Fatalf("%s: expected the other session kept, got %v %v", number, exists, loadErr)
+        }
+
+        _ = reopened.Close()
+    }
 }

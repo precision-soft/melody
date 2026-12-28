@@ -217,6 +217,7 @@ func containerNameStore(
             }
 
             containerInstance.instances[serviceName] = value
+            containerInstance.heldValues = nil
             containerInstance.builtServiceNames[serviceName] = struct{}{}
             containerInstance.recordCreationOrderLocked(containerNameNodeKey(serviceName))
             containerInstance.recordHeldIdentitiesLocked(containerNameNodeKey(serviceName), value)
@@ -243,6 +244,7 @@ func containerTypeStore(
             }
 
             containerInstance.typeInstances[canonicalTargetType] = value
+            containerInstance.heldValues = nil
             containerInstance.recordCreationOrderLocked(containerTypeNodeKey(canonicalTargetType))
             containerInstance.recordHeldIdentitiesLocked(containerTypeNodeKey(canonicalTargetType), value)
 
