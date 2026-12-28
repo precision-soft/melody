@@ -16,9 +16,33 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.10]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.11]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
+
+### Session: a session held past the tombstone retention is not written back once its entry is gone
+
+**What changed.** [`Manager`](../session/manager.go) looks up in the storage a session held longer than the tombstone retention, 5 minutes by default, before it saves or rotates it, and refuses it with `ErrSessionDeleted` when its entry is gone. A live stream wrote the session back when it closed, and a user who had signed out meanwhile was signed in again by the old cookie. Shipped in `v3.14.11`.
+
+**Symptom.** A request that runs longer than the retention and ends after its session was deleted, expired or was evicted does not save it, and the response path expires the browser cookie: the user signs in again.
+
+**Remedy.** None is needed for a session that was signed out. Where a long request must outlive the session's own lifetime, give the session a longer one, or save it during the request; `MELODY_HTTP_SESSION_TOMBSTONE_RETENTION` sizes the window.
+
+### Cli: a line whose argument hides the flags after it is refused
+
+**What changed.** `Root.Run` and `DispatchCommand` [refuse](../cli/argument_order.go) a line in which an empty argument, a lone `-`, or an argument such as `-5` is followed by what the engine then does not read. The engine dropped the rest and reported nothing, so `--dry-run` after an empty quoted variable was lost and the command ran for real. Shipped in `v3.14.11`.
+
+**Symptom.** A script that passes an unset variable in quotes before other arguments fails with `a command line argument that is empty, a lone dash or a dash before something other than a letter hides the arguments after it`.
+
+**Remedy.** Put the flags first, then `--`, then such an argument; leave an empty variable out of the line. An empty, `-` or negative value written after the flag that takes it is read as before.
+
+### Http: an error answer drops the headers of the answer that failed
+
+**What changed.** The [kernel](../http/kernel.go) removes from the writer, before it writes an error answer, the headers the failed handler had set for its own body: its length, encoding, range, disposition, validators, digests, `Expires`, `Content-Location` and any lifetime above zero in the cache headers. A `416` keeps its `Content-Range` and a `412` its `ETag`. A length cut the error short, and a shared cache could keep the error under the good answer's tag. A response's `Vary` is merged with the writer's instead of replacing it. Shipped in `v3.14.11`.
+
+**Symptom.** An error answer no longer carries an `ETag`, a `Content-Disposition` or a cache lifetime the handler set on the writer before it failed, and a `Vary` set by a middleware stays on the answer beside the response's own.
+
+**Remedy.** Set the headers meant for the error on the error's own response, where they are kept.
 
 ### Container: a scope no longer closes a value it did not build
 
@@ -52,6 +76,14 @@ release the application is built with. A chain that never leaves the origin keep
 **Symptom.** A request whose redirects pass through another origin and come back, a sign-in bounce through an identity provider for one, reaches every hop after the other origin without the headers the client attaches: without the credentials, so the origin answers as to an anonymous caller, and without every other configured or per-request header as well, an `Accept`, a `User-Agent` or a correlation id among them, so the hop can also negotiate another representation.
 
 **Remedy.** A caller that means a credential to follow such a chain follows it by hand: build the client with `WithoutRedirects()`, read the `Location` of the 3xx it answers, judge the target, and send the next request with the credential it chose for that origin. A client built with a base url refuses a request whose url leaves that base url's origin, so the hop to another origin goes through a client built without one.
+
+### Bunorm: a bulk migration on MySQL refuses a connection whose character sets differ
+
+**What changed.** `MigrateDecrypt` of [`integrations/bunorm/v3/encrypt`](../../integrations/bunorm/v3/encrypt/README.md) refuses, before the first row, a connection whose `character_set_client` the server converts to another `character_set_connection`, and one whose `character_set_connection` is `binary` over a text column that is not `utf8mb4` or `utf8mb3`. `MigrateEncrypt` refuses the first kind over a text column. A rune the second set cannot hold was stored as `?` over the only copy of the plaintext, under any `sql_mode`. Shipped in `integrations/bunorm/v3` `v3.6.10`.
+
+**Symptom.** A migration that ran before stops with `migrate decrypt would write through a connection whose character_set_client`, or `migrate encrypt would read through` one, and names both sets.
+
+**Remedy.** Align the two in the DSN; `charset=utf8mb4` sets both.
 
 ### OpenTelemetry: the integration builds with go 1.26
 

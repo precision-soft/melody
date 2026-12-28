@@ -502,6 +502,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
                 reportedErr = newLoggedOccurrence(recoveredErr)
             }
 
+            dropHeadersOfTheFailedAnswer(writer, reportedErr)
             exceptionEvent := instance.newKernelExceptionEvent(runtimeInstance, melodyRequest, reportedErr)
             _, eventKernelExceptionErr := eventDispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelException, exceptionEvent)
             instance.logEventDispatchError(requestLogger, "kernel exception error", eventKernelExceptionErr)
@@ -688,9 +689,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
                 if nil != instance.notFoundHandler {
                     response, err := instance.notFoundHandler(runtimeInstance, writer, request)
-                    if nil != err {
+                    if false == internal.IsNilInterface(err) {
                         reportedErr := logHandlerError(requestLogger, "not found handler error", err, request.HttpRequest())
 
+                        dropHeadersOfTheFailedAnswer(writer, reportedErr)
                         kernelExceptionEvent := instance.newKernelExceptionEvent(runtimeInstance, request, reportedErr)
                         instance.dispatchEventKernelException(kernelExceptionEvent, runtimeInstance, requestLogger, eventDispatcher)
 
@@ -761,6 +763,10 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         })
 
         response, finalHandlerErr := finalHandler(runtimeInstance, writer, melodyRequest)
+        /* a typed nil is a request handled */
+        if true == internal.IsNilInterface(finalHandlerErr) {
+            finalHandlerErr = nil
+        }
 
         finalHandlerErr = normalizeBodyLimitError(finalHandlerErr)
 
@@ -770,6 +776,7 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         if nil != finalHandlerErr {
             reportedErr := logHandlerError(requestLogger, "controller handler error", finalHandlerErr, request)
 
+            dropHeadersOfTheFailedAnswer(writer, reportedErr)
             kernelExceptionEvent := instance.newKernelExceptionEvent(runtimeInstance, melodyRequest, reportedErr)
             instance.dispatchEventKernelException(kernelExceptionEvent, runtimeInstance, requestLogger, eventDispatcher)
 

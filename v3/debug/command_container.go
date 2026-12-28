@@ -532,7 +532,7 @@ func emptyErrorContextJsonForFormat(option output.Option) string {
 
 /* unrepresentableErrorContextForFormat answers a context json.Marshal refuses in the format's grammar: in json an object carrying the rendering under a key, so the field always parses; in the table the bare rendering. */
 func unrepresentableErrorContextForFormat(contextValue any, option output.Option) string {
-    rendered := fmt.Sprintf("%v", contextValue)
+    rendered := internal.RenderTextValue(contextValue)
 
     if output.FormatTable == option.Format {
         return truncateErrorContextForFormat(rendered, option)

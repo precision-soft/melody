@@ -5,7 +5,9 @@ import (
     "errors"
     "fmt"
     "math"
+    "reflect"
     "runtime/debug"
+    "slices"
     "strconv"
     "strings"
     "time"
@@ -215,7 +217,7 @@ func (instance *Relay) batchFailureOutcome(deliverErr error, refreshErr error) e
         "outbox relay batch failed after its lease refresh had already failed",
         exceptioncontract.Context{
             "lock":         instance.config.LockName,
-            "refreshError": refreshErr.Error(),
+            "refreshError": errorText(refreshErr),
         },
         deliverErr,
     )
@@ -297,8 +299,8 @@ func (instance *Relay) holdUnreached(ctx context.Context, failedId int64, failur
 
         keepLease()
 
-        holdErr := instance.resolve(ctx, func(resolutionContext context.Context) error {
-            return instance.config.Repository.Reschedule(resolutionContext, held.Id, held.Attempts, failure.retryAt, heldError, held.ClaimToken)
+        holdErr := instance.resolveNaming(ctx, heldError, func(resolutionContext context.Context, lastError string) error {
+            return instance.config.Repository.Reschedule(resolutionContext, held.Id, held.Attempts, failure.retryAt, lastError, held.ClaimToken)
         })
         if nil != holdErr {
             return exception.NewError(
@@ -365,7 +367,7 @@ func (instance *Relay) deliver(runtimeInstance runtimecontract.Runtime, pending 
         )
     }
 
-    if nil != decodeErr {
+    if nil != decodeErr && false == isTypedNil(decodeErr) {
         /* an undecodable row is poison and can never succeed, so it goes straight to the dead state rather than being retried forever */
         storedError := storedLastError("decode: ", decodeErr)
 
@@ -381,6 +383,10 @@ func (instance *Relay) deliver(runtimeInstance runtimecontract.Runtime, pending 
     var sendErr error
     sendPanic, sendPanicStack := runContainedWithStack(func() {
         sendErr = instance.config.Transport.Send(runtimeInstance, envelope)
+        /* a typed nil is a message sent */
+        if true == isTypedNil(sendErr) {
+            sendErr = nil
+        }
     })
 
     storedErrorPrefix := ""
@@ -417,8 +423,8 @@ func (instance *Relay) deliver(runtimeInstance runtimecontract.Runtime, pending 
     availableAt := time.Now().Add(instance.nextBackoff(attempts))
 
     rescheduleErr := resolutionWriteOutcome(
-        instance.resolve(ctx, func(resolutionContext context.Context) error {
-            return instance.config.Repository.Reschedule(resolutionContext, pending.Id, attempts, availableAt, storedError, pending.ClaimToken)
+        instance.resolveNaming(ctx, storedError, func(resolutionContext context.Context, lastError string) error {
+            return instance.config.Repository.Reschedule(resolutionContext, pending.Id, attempts, availableAt, lastError, pending.ClaimToken)
         }),
         storedError,
     )
@@ -441,10 +447,40 @@ func (instance *Relay) resolve(ctx context.Context, write func(resolutionContext
     return write(resolutionContext)
 }
 
+/* refusesTheText answers whether the server refused a character: mysql error 1366, or postgres 22P05 for one its encoding lacks */
+func refusesTheText(writeErr error) bool {
+    return nil != writeErr && slices.ContainsFunc(exception.BuildCauseChain(writeErr, 8), func(link string) bool {
+        return true == strings.Contains(link, "Error 1366") || true == strings.Contains(link, "22P05")
+    })
+}
+
+/* resolveNaming is resolve for a write that carries an error text: a last_error column of a narrow character set refuses the text and the row's resolution with it, so a refused write is made once more in ascii */
+func (instance *Relay) resolveNaming(ctx context.Context, lastError string, write func(resolutionContext context.Context, lastError string) error) error {
+    writeErr := instance.resolve(ctx, func(resolutionContext context.Context) error {
+        return write(resolutionContext, lastError)
+    })
+
+    asciiError := strings.Map(func(character rune) rune {
+        if utf8.RuneSelf <= character {
+            return '?'
+        }
+
+        return character
+    }, lastError)
+
+    if false == refusesTheText(writeErr) || asciiError == lastError {
+        return writeErr
+    }
+
+    return instance.resolve(ctx, func(resolutionContext context.Context) error {
+        return write(resolutionContext, asciiError)
+    })
+}
+
 /* markDead dead-letters a row through resolve and, once it is marked, writes one WARNING naming it with the stored error: the row left the at-least-once path, and last_error is otherwise its only trace. The record runs contained, since the logger is the application's collaborator. */
 func (instance *Relay) markDead(runtimeInstance runtimecontract.Runtime, pending Pending, attempts int, storedError string) error {
-    markErr := instance.resolve(runtimeInstance.Context(), func(resolutionContext context.Context) error {
-        return instance.config.Repository.MarkDead(resolutionContext, pending.Id, attempts, storedError, pending.ClaimToken)
+    markErr := instance.resolveNaming(runtimeInstance.Context(), storedError, func(resolutionContext context.Context, lastError string) error {
+        return instance.config.Repository.MarkDead(resolutionContext, pending.Id, attempts, lastError, pending.ClaimToken)
     })
     if nil != markErr {
         return markErr
@@ -473,9 +509,24 @@ func (instance *Relay) markDead(runtimeInstance runtimecontract.Runtime, pending
 /* maximumStoredErrorLength bounds what goes into the row's last_error column. The narrowest schema the store's own EnsureSchema can produce maps the field to a VARCHAR whose default length is 255, and a resolution write refused for an over-long diagnostic would lose the resolution itself — the row would silently re-surface after the visibility timeout with nothing recorded. */
 const maximumStoredErrorLength = 250
 
+func isTypedNil(err error) bool {
+    reflected := reflect.ValueOf(err)
+    switch reflected.Kind() {
+    case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Chan, reflect.Func:
+        return reflected.IsNil()
+    default:
+        return false
+    }
+}
+
+/* errorText reads an error of the application's under a recover: asked for no depth, the chain is the error's own text, and none for a typed nil */
+func errorText(err error) string {
+    return strings.Join(exception.BuildCauseChain(err, 0), "")
+}
+
 /* storedLastError renders a delivery failure for the row's last_error column with its cause chain, since a melody error's string is its message alone and the broker's verdict would be lost. */
 func storedLastError(prefix string, err error) string {
-    parts := append([]string{prefix + err.Error()}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
+    parts := append([]string{prefix + errorText(err)}, exception.BuildCauseChain(errors.Unwrap(err), 8)...)
 
     rendered := strings.Join(parts, " <- ")
     if maximumStoredErrorLength < len(rendered) {

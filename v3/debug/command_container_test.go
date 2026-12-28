@@ -2197,3 +2197,17 @@ func TestSanitizeErrorContextValue_RendersAMapWhoseOwnMarshalerFailsAsTheMarkerN
         }
     }
 }
+
+func TestUnrepresentableErrorContextForFormat_AStructHoldingAMapThatContainsItselfIsRendered(t *testing.T) {
+    type holder struct{ Meta map[string]any }
+
+    cyclic := map[string]any{}
+    cyclic["self"] = cyclic
+
+    for _, format := range []output.Format{output.FormatJson, output.FormatTable} {
+        rendered := unrepresentableErrorContextForFormat(holder{Meta: cyclic}, output.Option{Format: format})
+        if false == strings.Contains(rendered, "cycle") {
+            t.Fatalf("%v: expected the cycle marker, got %s", format, rendered)
+        }
+    }
+}

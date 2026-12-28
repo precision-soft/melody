@@ -15,6 +15,15 @@ func addVary(response httpcontract.Response, field string) {
     }
 
     headers := response.Headers()
+    if nil == headers {
+        headers = make(nethttp.Header)
+    }
+
+    addVaryField(headers, field)
+    response.SetHeaders(headers)
+}
+
+func addVaryField(headers nethttp.Header, field string) {
     for _, existing := range headers.Values("Vary") {
         for _, token := range strings.Split(existing, ",") {
             trimmedToken := strings.TrimSpace(token)
@@ -24,10 +33,5 @@ func addVary(response httpcontract.Response, field string) {
         }
     }
 
-    if nil == headers {
-        headers = make(nethttp.Header)
-    }
-
     headers.Add("Vary", field)
-    response.SetHeaders(headers)
 }

@@ -3,6 +3,7 @@ package security
 import (
     "bytes"
     "io"
+    "math"
     nethttp "net/http"
     "strconv"
     "time"
@@ -31,7 +32,7 @@ type HmacTokenSourceConfig struct {
     HeaderName string
     Leeway     time.Duration
 
-    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's ExpiresAt may sit, since the nonce guard remembers each nonce until its envelope expires. Zero leaves the horizon unbounded; a negative value is refused. */
+    /* MaxFutureExpiry caps how far past the verifier's clock an envelope's ExpiresAt may sit, since the nonce guard remembers each nonce until 30 seconds past its envelope's expiry. Zero leaves the horizon unbounded; a negative value is refused. */
     MaxFutureExpiry time.Duration
 
     /* ServiceIdentity, when set, turns on audience enforcement: an envelope whose signed Audience differs is refused. Empty skips the audience check. */
@@ -255,7 +256,7 @@ func (instance *HmacTokenSource) verifyTimeWindow(envelope hmacEnvelope, now tim
 
     expiry := time.Unix(envelope.ExpiresAt, 0)
 
-    /* the nonce guard remembers the nonce until exp+leeway, so an unbounded expiry would pin memory; a zero maxFutureExpiry leaves it unbounded */
+    /* the nonce guard remembers the nonce past exp+leeway, so an unbounded expiry would pin memory; a zero maxFutureExpiry leaves it unbounded */
     if 0 < instance.maxFutureExpiry && true == expiry.After(now.Add(instance.maxFutureExpiry)) {
         return exception.NewError("internal-auth envelope expiry is too far in the future", nil, nil)
     }
@@ -297,6 +298,9 @@ func (instance *HmacTokenSource) verifyBody(envelope hmacEnvelope, request httpc
     return nil
 }
 
+/* nonceClockMargin outlives the envelope on an instance whose clock is behind the one that remembered the nonce */
+const nonceClockMargin = 30 * time.Second
+
 func (instance *HmacTokenSource) guardNonce(runtimeInstance runtimecontract.Runtime, keyId string, envelope hmacEnvelope) error {
     if "" == envelope.Nonce {
         return exception.NewError("internal-auth envelope is missing a nonce", nil, nil)
@@ -306,6 +310,11 @@ func (instance *HmacTokenSource) guardNonce(runtimeInstance runtimecontract.Runt
     if 0 >= ttl {
         /* the nonce guard does not record a non-positive ttl, so an envelope at the edge of the window is refused rather than admitted unremembered, and so replayable */
         return exception.NewError("internal-auth envelope is too close to expiry to guard against replay", nil, nil)
+    }
+
+    /* saturated: an expiry with no cap would wrap to a negative ttl, which the guard does not record */
+    if ttl <= math.MaxInt64-nonceClockMargin {
+        ttl += nonceClockMargin
     }
 
     seen, rememberErr := instance.nonceGuard.Remember(runtimeInstance, hmacNonceGuardKey(keyId, envelope.Nonce), ttl)

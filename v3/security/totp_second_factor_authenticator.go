@@ -207,13 +207,13 @@ func (instance *TotpSecondFactorAuthenticator) codeValidityWindow() time.Duratio
     period := uint64(resolved.Period)
     skew := uint64(resolved.Skew)
 
-    /* the window covers every span a code verifies, (2*skew+1) periods, computed in uint64 and saturated: a period that wrapped time.Duration to a non-positive value would make the guard skip recording and disable replay protection */
+    /* the window covers every span a code verifies, (2*skew+1) periods, and one more for an instance whose clock is behind, computed in uint64 and saturated: a period that wrapped time.Duration to a non-positive value would make the guard skip recording and disable replay protection */
     const maxSeconds = uint64(math.MaxInt64 / int64(time.Second))
-    if skew > (maxSeconds-1)/2 {
+    if skew > (maxSeconds-2)/2 {
         return time.Duration(math.MaxInt64)
     }
 
-    steps := 2*skew + 1
+    steps := 2*skew + 2
     if period > maxSeconds/steps {
         return time.Duration(math.MaxInt64)
     }

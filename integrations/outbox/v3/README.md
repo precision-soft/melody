@@ -18,7 +18,9 @@ Claiming is atomic through `SELECT ... FOR UPDATE SKIP LOCKED`, so the backing d
 
 ## The table
 
-`Store.EnsureSchema` creates the `melody_outbox` table for demos and tests (production schemas belong in `bunorm/migrate` migrations):
+`Store.EnsureSchema` creates the `melody_outbox` table for demos and tests (production schemas belong in `bunorm/migrate` migrations). In a migration of your own, declare `id` as the primary key, or give it an index that begins with it: on MySQL the claim reaches its rows through that index. Over a table with neither, a claim can scan the table and wait for rows another transaction holds.
+
+Its columns:
 
 | Column              | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 |---------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|

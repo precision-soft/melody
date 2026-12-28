@@ -9,6 +9,7 @@ import (
     "net"
     nethttp "net/http"
     "net/url"
+    "regexp"
     "strings"
     "sync"
     "time"
@@ -578,7 +579,7 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
     /* the link is rebuilt whatever its Err holds, so no shape of *url.Error reaches the record unsanitized */
     cause := err
     if urlErr, ok := err.(*url.Error); true == ok {
-        cause = &url.Error{Op: urlErr.Op, URL: sanitizeUrlForDiagnostics(urlErr.URL), Err: urlErr.Err}
+        cause = &url.Error{Op: urlErr.Op, URL: sanitizeUrlForDiagnostics(urlErr.URL), Err: withoutQuotedUrl(urlErr.Err)}
     }
 
     return exception.NewError(
@@ -589,6 +590,136 @@ func newRequestFailedError(method string, requestUrl *url.URL, err error) error 
         },
         cause,
     )
+}
+
+/* redactedLinksLimit bounds the links one failure is copied from; the rest of a longer chain is left out of the record */
+const redactedLinksLimit = 64
+
+var absoluteUrlPrefix = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+/* absoluteUrlPattern stops at a space or a quote, neither of which net/url leaves in a url it writes */
+var absoluteUrlPattern = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"]+`)
+
+/* redactedError is a link whose text, or a link's below it, holds a url, said again without the url's secret; Is and As answer for the error itself */
+type redactedError struct {
+    text     string
+    original error
+    causes   []error
+}
+
+func (instance *redactedError) Error() string {
+    return instance.text
+}
+
+func (instance *redactedError) Unwrap() []error {
+    return instance.causes
+}
+
+func (instance *redactedError) Is(target error) bool {
+    return exception.ChainIs(instance.original, target)
+}
+
+func (instance *redactedError) As(target any) bool {
+    return exception.ChainAs(instance.original, target)
+}
+
+func (instance *redactedError) Context() exceptioncontract.Context {
+    provider, isProvider := instance.original.(exceptioncontract.ContextProvider)
+    if false == isProvider {
+        return nil
+    }
+
+    return provider.Context()
+}
+
+/* url.Error reads both off its Err by type assertion */
+func (instance *redactedError) Timeout() bool {
+    timing, isTiming := instance.original.(interface{ Timeout() bool })
+
+    return true == isTiming && true == timing.Timeout()
+}
+
+func (instance *redactedError) Temporary() bool {
+    temporary, isTemporary := instance.original.(interface{ Temporary() bool })
+
+    return true == isTemporary && true == temporary.Temporary()
+}
+
+/* withoutQuotedUrl answers the error itself when no link of it holds a url, and otherwise its links said again without the secrets: a transport's own request leaves its *url.Error inside, and net/http quotes the Location it could not parse */
+func withoutQuotedUrl(err error) error {
+    remaining := redactedLinksLimit
+
+    return redactLinks(err, &remaining)
+}
+
+func redactLinks(err error, remaining *int) error {
+    if nil == err {
+        return nil
+    }
+    *remaining--
+
+    /* asked for no depth, the chain is the error's own text, read under a recover: a cancellation cause is the application's */
+    text := strings.Join(exception.BuildCauseChain(err, 0), "")
+    redactedText := redactUrlsOf(err, text)
+    changed := text != redactedText
+
+    links := linksOf(err)
+    causes := make([]error, 0, len(links))
+    for _, link := range links {
+        if true == internal.IsNilInterface(link) {
+            continue
+        }
+
+        if 0 >= *remaining {
+            changed = true
+
+            break
+        }
+
+        cause := redactLinks(link, remaining)
+        if redacted, isRedacted := cause.(*redactedError); true == isRedacted && redacted != link {
+            changed = true
+        }
+        causes = append(causes, cause)
+    }
+
+    if false == changed {
+        return err
+    }
+
+    return &redactedError{text: redactedText, original: err, causes: causes}
+}
+
+/* linksOf reads the causes under a recover, answering none for an error whose Unwrap panics */
+func linksOf(err error) (links []error) {
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            links = nil
+        }
+    }()
+
+    switch wrapper := err.(type) {
+    case interface{ Unwrap() error }:
+        return []error{wrapper.Unwrap()}
+    case interface{ Unwrap() []error }:
+        return wrapper.Unwrap()
+    }
+
+    return nil
+}
+
+/* a relative url carries no scheme to be found by, so a text quoting one has every quoted span redacted */
+func redactUrlsOf(err error, text string) string {
+    urlErr, isUrlErr := err.(*url.Error)
+    if (true == isUrlErr && nil != urlErr && false == absoluteUrlPrefix.MatchString(urlErr.URL)) || true == strings.Contains(text, "failed to parse Location header") {
+        return redactQuotedSpans(text)
+    }
+
+    return absoluteUrlPattern.ReplaceAllStringFunc(text, func(match string) string {
+        absoluteUrl := strings.TrimRight(match, ".,:;)]}'")
+
+        return sanitizeUrlForDiagnostics(absoluteUrl) + match[len(absoluteUrl):]
+    })
 }
 
 /* buildRequest turns the caller's options into a net/http request. The caller's context is bound here, since the per-request credential header names are planted in the request context and a later WithContext would drop them from the redirect policy's reach. */
@@ -808,7 +939,7 @@ func sanitizeUrlParseError(err error) string {
     return err.Error()
 }
 
-/* redactQuotedSpans replaces the text between each pair of double quotes, and an unclosed quote's tail, with the redaction */
+/* redactQuotedSpans replaces the text between each pair of double quotes, and an unclosed quote's tail, with the redaction; a quote the text escapes, as %q writes one, closes nothing */
 func redactQuotedSpans(text string) string {
     var redacted strings.Builder
 
@@ -824,7 +955,7 @@ func redactQuotedSpans(text string) string {
         redacted.WriteString(internal.RedactedQueryValue)
 
         rest := text[quoteStart+1:]
-        quoteEnd := strings.Index(rest, "\"")
+        quoteEnd := closingQuoteIndex(rest)
         if 0 > quoteEnd {
             return redacted.String()
         }
@@ -832,6 +963,22 @@ func redactQuotedSpans(text string) string {
         redacted.WriteString("\"")
         text = rest[quoteEnd+1:]
     }
+}
+
+func closingQuoteIndex(text string) int {
+    for index := 0; index < len(text); index = index + 1 {
+        if '\\' == text[index] {
+            index = index + 1
+
+            continue
+        }
+
+        if '"' == text[index] {
+            return index
+        }
+    }
+
+    return -1
 }
 
 /* streamClientForRequest drops the whole-request Timeout for the streaming path, since it would force-close a long-lived body mid-read. The header phase stays bounded by the transport, the body belongs to the caller or its context, and an explicit per-request timeout is still honored. */

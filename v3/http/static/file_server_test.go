@@ -4125,3 +4125,15 @@ func TestFileServer_AnOpenedPathIsRecordedBounded(t *testing.T) {
         }
     }
 }
+
+func TestNewFileServer_EmbeddedAdmitsAPublicDirectoryAsTheFilesystemModeWritesIt(t *testing.T) {
+    for _, publicDirectory := range []string{"public", "./public", "public/"} {
+        config := NewFileServerConfig(ModeEmbedded, publicDirectory, "", "", false, 0, false)
+        server := NewFileServer(NewOptions(config, "", fstest.MapFS{"public/a.txt": &fstest.MapFile{Data: []byte("a")}}))
+
+        statusCode, _, _, served := server.Serve(testhelper.NewHttpTestRequest(http.MethodGet, "http://example.com/a.txt"), logging.NewNopLogger())
+        if false == served || http.StatusOK != statusCode {
+            t.Fatalf("%s: expected the file served, got %v and %d", publicDirectory, served, statusCode)
+        }
+    }
+}

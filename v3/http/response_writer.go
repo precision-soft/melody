@@ -5,6 +5,8 @@ import (
     "io"
     "net"
     nethttp "net/http"
+    "strconv"
+    "strings"
 
     "github.com/precision-soft/melody/v3/exception"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
@@ -41,9 +43,16 @@ func WriteToHttpResponseWriter(
 
     headers := response.Headers()
     if nil != headers {
-        /* Set-Cookie is appended, since each line is a separate cookie; other named keys replace the writer's values */
+        /* a named key replaces the writer's values; Set-Cookie is appended, each line being a cookie, and Vary merged, each field being true of the answer */
         for key, values := range headers {
-            if "Set-Cookie" != nethttp.CanonicalHeaderKey(key) {
+            canonicalKey := nethttp.CanonicalHeaderKey(key)
+            if "Vary" == canonicalKey {
+                mergeVary(responseWriter.Header(), values)
+
+                continue
+            }
+
+            if "Set-Cookie" != canonicalKey {
                 responseWriter.Header().Del(key)
             }
 
@@ -79,12 +88,80 @@ func WriteToHttpResponseWriter(
         return nil
     }
 
+    /* net/http hands a reader to the connection without holding it to the declared length, so a file that grew meanwhile, wrapped or not, would run into the next answer. A body in memory cannot grow: a length declared below it is a mistake, which net/http answers with an error */
+    if _, isInMemory := bodyReader.(interface{ Len() int }); false == isInMemory {
+        if declaredLength, parseErr := strconv.ParseInt(responseWriter.Header().Get("Content-Length"), 10, 64); nil == parseErr && 0 <= declaredLength {
+            bodyReader = io.LimitReader(bodyReader, declaredLength)
+        }
+    }
+
     _, err := io.Copy(responseWriter, bodyReader)
     if nil != err {
         return err
     }
 
     return nil
+}
+
+func mergeVary(headers nethttp.Header, values []string) {
+    for _, value := range values {
+        for _, field := range strings.Split(value, ",") {
+            if trimmedField := strings.TrimSpace(field); "" != trimmedField {
+                addVaryField(headers, trimmedField)
+            }
+        }
+    }
+}
+
+/* the headers a handler set for the answer it failed to give describe a body the error answer does not have */
+func dropHeadersOfTheFailedAnswer(writer nethttp.ResponseWriter, failure error) {
+    /* two statuses describe the resource in a header of their own */
+    kept := ""
+    if httpException := exception.AsHttpException(failure); nil != httpException {
+        switch httpException.StatusCode() {
+        case nethttp.StatusRequestedRangeNotSatisfiable:
+            kept = "Content-Range"
+        case nethttp.StatusPreconditionFailed:
+            kept = "Etag"
+        }
+    }
+
+    headers := writer.Header()
+    for _, name := range []string{"Content-Length", "Content-Encoding", "Content-Range", "Content-Disposition", "Accept-Ranges", "Etag", "Last-Modified", "Expires", "Digest", "Content-Digest", "Repr-Digest", "Content-Location"} {
+        if kept != name {
+            headers.Del(name)
+        }
+    }
+
+    if "0" != strings.TrimSpace(headers.Get("X-Accel-Expires")) {
+        headers.Del("X-Accel-Expires")
+    }
+
+    for _, name := range []string{"Cache-Control", "Cdn-Cache-Control", "Cloudflare-Cdn-Cache-Control", "Surrogate-Control"} {
+        keepCacheRestrictions(headers, name)
+    }
+}
+
+/* what restricts a cache stays true of the error, a lifetime above zero does not */
+func keepCacheRestrictions(headers nethttp.Header, headerName string) {
+    restrictions := make([]string, 0)
+    for _, directive := range strings.Split(strings.ToLower(strings.Join(headers.Values(headerName), ",")), ",") {
+        /* one limited to a header, private="Set-Cookie", is kept whole-answer, the stricter reading */
+        name, value, _ := strings.Cut(strings.TrimSpace(directive), "=")
+        switch name {
+        case "no-store", "no-cache", "private", "must-revalidate", "proxy-revalidate", "no-transform":
+            restrictions = append(restrictions, name)
+        case "max-age", "s-maxage":
+            if "0" == strings.Trim(value, "\" ") {
+                restrictions = append(restrictions, name+"=0")
+            }
+        }
+    }
+
+    headers.Del(headerName)
+    if 0 < len(restrictions) {
+        headers.Set(headerName, strings.Join(restrictions, ", "))
+    }
 }
 
 type headerCommitRecorder interface {

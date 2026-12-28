@@ -123,7 +123,7 @@ func (instance *TablePrinter) Print(
                 sort.Strings(keys)
 
                 for _, key := range keys {
-                    _, _ = fmt.Fprintf(writer, "  %s: %s\n", escapeLine(key), escapeLine(fmt.Sprintf("%v", warning.Details[key])))
+                    _, _ = fmt.Fprintf(writer, "  %s: %s\n", escapeLine(key), escapeLine(internal.RenderTextValue(warning.Details[key])))
                 }
             }
         }
@@ -164,7 +164,7 @@ func (instance *TablePrinter) printSortedDetails(writer io.Writer, details map[s
     sort.Strings(keys)
 
     for _, key := range keys {
-        _, _ = fmt.Fprintf(writer, "%s%s: %s\n", indent, escapeLine(key), escapeLine(fmt.Sprintf("%v", details[key])))
+        _, _ = fmt.Fprintf(writer, "%s%s: %s\n", indent, escapeLine(key), escapeLine(internal.RenderTextValue(details[key])))
     }
 }
 

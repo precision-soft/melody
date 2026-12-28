@@ -3,6 +3,7 @@ package audit
 import (
     "encoding/json"
     "reflect"
+    "slices"
     "strconv"
     "strings"
     "time"
@@ -55,16 +56,16 @@ func (instance Change) MarshalJSON() ([]byte, error) {
 }
 
 func ChangeSet(before any, after any) []Change {
-    return changeSetWithIgnore(before, after, nil)
+    return changeSetWithIgnore(before, after, nil, nil)
 }
 
-func changeSetWithIgnore(before any, after any, ignore map[string]struct{}) []Change {
+func changeSetWithIgnore(before any, after any, ignore map[string]struct{}, unwrittenPaths map[string][]int) []Change {
     var changes []Change
 
     /* the root pointers are seen from the start, since `type Node struct { *Node }` can lead back to the model */
     seen := map[embedVisitKey]struct{}{}
 
-    collectChanges(&changes, structValue(before, seen, false), structValue(after, seen, true), ignore, false, seen, nil, nil)
+    collectChanges(&changes, structValue(before, seen, false), structValue(after, seen, true), ignore, false, seen, nil, nil, unwrittenPaths)
 
     /* never nil: a nil slice marshals to null, which a reader of the changes array cannot tell from an absent change set */
     if 0 == len(changes) {
@@ -80,7 +81,7 @@ type embedVisitKey struct {
     after   bool
 }
 
-func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue reflect.Value, ignore map[string]struct{}, forceRedact bool, seen map[embedVisitKey]struct{}, rowPaths map[string]struct{}, path []int) {
+func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue reflect.Value, ignore map[string]struct{}, forceRedact bool, seen map[embedVisitKey]struct{}, rowPaths map[string]struct{}, path []int, unwrittenPaths map[string][]int) {
     var structType reflect.Type
     if true == beforeValue.IsValid() {
         structType = beforeValue.Type()
@@ -125,12 +126,16 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
             }
 
             embedRedact := forceRedact || "redact" == field.Tag.Get("audit")
-            collectChanges(changes, embeddedBefore, embeddedAfter, ignore, embedRedact, seen, rowPaths, appendIndex(path, index))
+            collectChanges(changes, embeddedBefore, embeddedAfter, ignore, embedRedact, seen, rowPaths, appendIndex(path, index), unwrittenPaths)
             continue
         }
 
         name, skip := auditFieldName(field)
         if true == skip {
+            continue
+        }
+
+        if _, unwritten := unwrittenPaths[indexPathKey(appendIndex(path, index))]; true == unwritten {
             continue
         }
 
@@ -162,6 +167,9 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
         }
         if true == newUsable {
             newValue = afterValue.Field(index).Interface()
+        }
+        if true == oldUsable && true == newUsable {
+            newValue = embedAsWritten(beforeValue.Field(index), afterValue.Field(index), appendIndex(path, index), unwrittenPaths).Interface()
         }
 
         if false == redact {
@@ -196,6 +204,68 @@ func collectChanges(changes *[]Change, beforeValue reflect.Value, afterValue ref
 
         *changes = append(*changes, Change{Field: name, Old: oldValue, oldPresent: true})
     }
+}
+
+/* embedAsWritten answers an embed recorded whole with the row's own value in each column the UPDATE leaves out, on a copy, never the caller's model */
+func embedAsWritten(before reflect.Value, after reflect.Value, path []int, unwrittenPaths map[string][]int) reflect.Value {
+    written := after
+    copied := false
+
+    for _, unwrittenPath := range unwrittenPaths {
+        if len(unwrittenPath) <= len(path) || false == slices.Equal(path, unwrittenPath[:len(path)]) {
+            continue
+        }
+
+        if false == copied {
+            written = reflect.New(after.Type()).Elem()
+            written.Set(after)
+            copied = true
+        }
+
+        keepRowValue(before, written, unwrittenPath[len(path):])
+    }
+
+    return written
+}
+
+func keepRowValue(before reflect.Value, written reflect.Value, path []int) {
+    for _, index := range path {
+        for reflect.Pointer == written.Kind() {
+            if false == written.CanSet() {
+                return
+            }
+
+            owned := reflect.New(written.Type().Elem())
+            if false == written.IsNil() {
+                owned.Elem().Set(written.Elem())
+            } else if false == before.IsValid() || (reflect.Pointer == before.Kind() && true == before.IsNil()) {
+                return
+            }
+            written.Set(owned)
+            written = owned.Elem()
+        }
+
+        for true == before.IsValid() && reflect.Pointer == before.Kind() {
+            before = before.Elem()
+        }
+
+        written = written.Field(index)
+        if true == before.IsValid() {
+            before = before.Field(index)
+        }
+    }
+
+    if false == written.CanSet() {
+        return
+    }
+
+    if false == before.IsValid() {
+        written.SetZero()
+
+        return
+    }
+
+    written.Set(before)
 }
 
 func isAuditableEmbed(field reflect.StructField) bool {

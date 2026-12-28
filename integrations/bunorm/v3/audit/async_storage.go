@@ -3,6 +3,7 @@ package audit
 import (
     "context"
     "errors"
+    "fmt"
     "sync"
     "sync/atomic"
     "time"
@@ -273,6 +274,7 @@ func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) err
 
     /* what the worker held at the cancellation is the figure every answer below counts against, read as one snapshot with the failures */
     outstandingAtCancellation, failedAtCancellation := instance.counterSnapshot()
+    queuedAtCancellation := len(instance.queue)
 
     instance.workerCancel()
 
@@ -282,26 +284,26 @@ func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) err
     }
 
     if true == budgetWithdrawn {
-        return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage had its close cancelled by its caller during the drain; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller during the drain; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
     }
 
     /* the deadline carries its own error as the cause, so errors.Is reads context.DeadlineExceeded off the answer */
     if true == budgetSpentDuringDrain {
-        return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage reached its close deadline during the drain, its budget already spent before the save in hand could be given a grace to observe its reaction; the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage reached its close deadline during the drain, its budget already spent before the save in hand could be given a grace to observe its reaction; the entries still outstanding were not confirmed stored")
     }
 
     /* with a zero grace no reaction can be observed, so the answer names the spent budget and the entries not confirmed stored; this is decided before any timer, since a timer of zero is not "now". A context that has ended carries its own error as the cause; one its caller had cancelled at entry is answered as cancelled before the close began, and one its caller cancelled since as the caller's withdrawal with no grace left */
     if 0 >= cancellationGrace {
         if true == errors.Is(entryErr, context.Canceled) {
-            return instance.cancelledWithoutAGraceVerdict(entryErr, "async audit storage had its close cancelled by its caller before it began; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(entryErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller before it began; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
         }
 
         noGraceErr := closeContext.Err()
         if true == errors.Is(noGraceErr, context.Canceled) {
-            return instance.cancelledWithoutAGraceVerdict(noGraceErr, "async audit storage had its close cancelled by its caller with no grace left to observe a reaction in; the save in hand was cancelled, and the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(noGraceErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller with no grace left to observe a reaction in; the save in hand was cancelled, and the entries still outstanding were not confirmed stored")
         }
 
-        return instance.cancelledWithoutAGraceVerdict(noGraceErr, "async audit storage was closed with its budget already spent, or with less of it left than a grace is measured against; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
+        return cancelledWithoutAGraceVerdict(noGraceErr, outstandingAtCancellation, queuedAtCancellation, "async audit storage was closed with its budget already spent, or with less of it left than a grace is measured against; the save in hand was cancelled without a grace to observe its reaction, and the entries still outstanding were not confirmed stored")
     }
 
     /* the answer past this wait is still not nil when the worker DID react: the saves it reacted to were dead-lettered, which is what the counted verdict below says */
@@ -315,7 +317,7 @@ func (instance *AsyncStorage) CloseWithContext(closeContext context.Context) err
     case drainBudgetWithdrawn:
         /* a deadline reached during this stretch is the budget running out on a save that has not reacted, the abandonment the stretch's timer reports below; only a cancellation is the caller withdrawing it */
         if false == closeDeadlineReached(closeContext) {
-            return instance.cancelledWithoutAGraceVerdict(closeContext.Err(), "async audit storage had its close cancelled by its caller while it waited for the save in hand to react to its cancellation; the entries still outstanding were not confirmed stored")
+            return cancelledWithoutAGraceVerdict(closeContext.Err(), outstandingAtCancellation, queuedAtCancellation, "async audit storage had its close cancelled by its caller while it waited for the save in hand to react to its cancellation; the entries still outstanding were not confirmed stored")
         }
 
         abandonCause = closeContext.Err()
@@ -388,9 +390,9 @@ func awaitDrain(drained <-chan struct{}, done <-chan struct{}, grace time.Durati
     }
 }
 
-/* cancelledWithoutAGraceVerdict is the answer of a close that cancelled the worker with no stretch left to observe a reaction in — the budget spent before the storage was reached, or withdrawn by the caller during a stretch — and it counts what was outstanding rather than claiming anything about what the delegate did with it. A withdrawal carries the caller's context error as its cause, so errors.Is reads context.Canceled off the answer; a deadline reached during the drain or passed at entry carries context.DeadlineExceeded, a context cancelled at entry or since carries context.Canceled, and a remainder below the floor carries none while the context has not ended, context.DeadlineExceeded once its deadline passed before the close answered. */
-func (instance *AsyncStorage) cancelledWithoutAGraceVerdict(cause error, message string) error {
-    return exception.NewError(message, map[string]any{"outstanding": instance.outstandingEntries(), "queued": len(instance.queue)}, cause)
+/* cancelledWithoutAGraceVerdict counts what the cancellation found outstanding, claiming nothing about what the delegate did with it: a save may settle before the verdict is written */
+func cancelledWithoutAGraceVerdict(cause error, outstandingAtCancellation int64, queuedAtCancellation int, message string) error {
+    return exception.NewError(message, map[string]any{"outstanding": outstandingAtCancellation, "queued": queuedAtCancellation}, cause)
 }
 
 /* closeDeadlineReached reports whether the close context ended because its deadline passed rather than because its caller cancelled it: the first is the budget the caller declared running out, the second the caller withdrawing it */
@@ -428,7 +430,7 @@ func (instance *AsyncStorage) saveItem(item asyncEntry) (failed bool) {
         ))
     }()
 
-    if saveErr := instance.delegate.Save(instance.workerContext, item.table, item.entry); nil != saveErr {
+    if saveErr := instance.delegate.Save(instance.workerContext, item.table, item.entry); false == isNilInterface(saveErr) {
         instance.deadLetter(item.table, item.entry, saveErr)
 
         return true
@@ -453,6 +455,13 @@ func (instance *AsyncStorage) deadLetterThrough(logger loggingcontract.Logger, t
     if nil == logger {
         return
     }
+
+    /* the worker has no caller to contain a logger that panics */
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            logging.EmergencyLogger().Error("the logger of the async audit storage panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+        }
+    }()
 
     /* the record carries the failure's whole cause chain and context, not a flattened message, and the change-set as the trail would have stored it, already under the trail's redaction — see Recorder.deadLetter for both */
     logger.Error("async audit entry could not be stored; dead-lettering", exception.LogContext(saveErr, map[string]any{

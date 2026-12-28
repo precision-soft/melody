@@ -1062,3 +1062,63 @@ func TestConsumeFrom_AStoppedWorkerTakesNoFurtherDelivery(t *testing.T) {
         }
     }
 }
+
+type typedNilHandlerError struct{}
+
+func (instance *typedNilHandlerError) Error() string { return "typed nil" }
+
+type brokenErrorLogger struct{ loggingcontract.Logger }
+
+func (instance brokenErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestConsume_ATypedNilHandlerErrorIsAMessageHandledAndABrokenLoggerIsContained(t *testing.T) {
+    for name, answer := range map[string]func(run int) error{
+        "typed nil": func(int) error {
+            var failure *typedNilHandlerError
+
+            return failure
+        },
+        "logger that panics": func(run int) error {
+            if 1 == run {
+                return exception.NewError("the first attempt fails", nil, nil)
+            }
+
+            return nil
+        },
+    } {
+        serviceContainer := container.NewContainer()
+        serviceContainer.MustRegister(logging.ServiceLogger, func(containercontract.Resolver) (loggingcontract.Logger, error) {
+            return brokenErrorLogger{logging.NewNopLogger()}, nil
+        })
+        ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        defer cancel()
+        runtimeInstance := runtime.New(ctx, serviceContainer.NewScope(), serviceContainer)
+
+        transport := NewInMemoryTransport(8)
+        if sendErr := transport.Send(runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1})); nil != sendErr {
+            t.Fatalf("send: %v", sendErr)
+        }
+
+        runs := 0
+        locator := NewHandlerLocator()
+        RegisterHandler(locator, func(runtimecontract.Runtime, consumeTestMessage) error {
+            runs++
+
+            return answer(runs)
+        })
+
+        expected := 1
+        if "typed nil" != name {
+            expected = 2
+        }
+
+        command := NewConsumeCommand(NewManager("default", NewHandleMessageMiddleware(locator)), nil)
+        if consumeErr := command.newConsumeSession(runtimeInstance).consumeFrom(runtimeInstance, transport, int64(expected), 1); nil != consumeErr {
+            t.Fatalf("%s: consume: %v", name, consumeErr)
+        }
+
+        if expected != runs || 0 != len(transport.queue) {
+            t.Fatalf("%s: expected %d runs and an empty queue, got %d and %d", name, expected, runs, len(transport.queue))
+        }
+    }
+}

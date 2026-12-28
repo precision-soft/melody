@@ -8,6 +8,31 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v3.14.11] - 2026-12-28 - A Replayed Envelope or Code Is Refused on Every Instance
+
+### Fixed
+
+- **Behavioural change:** cli: `Root.Run` and `DispatchCommand` refuse a line in which an empty argument, a lone `-`, or an argument such as `-5` hides what follows it. The engine read such a line in part and reported nothing, so `--dry-run` after an empty quoted variable was lost and the command ran for real.
+- http: a file that grows while it is downloaded, a static file or an answer of the application that declares its `Content-Length`, is sent up to that length; the bytes appended meanwhile followed it on the connection, where a client could read them as the next answer.
+- messagebus, http, mailer: a typed nil error answered by a message handler, a messagebus middleware, a transport or an http handler, one behind the compression middleware, an access denied handler and an entry point included, is a success: a handled message was handled again and dead-lettered, a mail sent was reported as failed, and a request's answer was dropped for a `500`.
+- messagebus, lock: a logger that panics no longer ends the process of a consumer, of a leader gate started with `go gate.Run`, or of a backplane listener delivering through the server-sent event hub.
+- **Behavioural change:** http: an error answer drops the headers the failed handler had set on the writer for its own body, `Content-Length`, `Content-Encoding`, `Content-Range`, `Content-Disposition`, `Accept-Ranges`, `ETag`, `Last-Modified`, `Expires`, `Content-Location`, the digests and any lifetime above zero in `Cache-Control`, `CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Surrogate-Control` or `X-Accel-Expires`; a `416` keeps its `Content-Range` and a `412` its `ETag`: a length cut the error short, and a shared cache could keep it under the good answer's tag.
+- http: a response's `Vary` is merged with the writer's instead of replacing it: a handler's error behind the cors middleware lost `Vary: Origin`.
+- debug, cli: `debug:router`, `debug:container`, `debug:parameters` and the details of an error or a warning in the table format print a value that contains itself with the cycle as `<cycle>`, where the process ended with a stack overflow.
+- http/static: an embedded build accepts `MELODY_PUBLIC_DIR` written as `./public` or `public/`, as a build that reads the disk does.
+- cache: an entry of the in-memory backend read after the wall clock stepped back is promoted again, where the most read keys were the first evicted until the clock caught up.
+
+### Security
+
+- **Behavioural change:** session: a session held longer than the tombstone retention, a live stream's, is not saved or rotated once its entry is gone: a user who had signed out was signed in again by the old cookie when the stream closed. An entry that expired or was evicted meanwhile cannot be told from a sign-out and is refused too.
+- httpclient: a failed exchange no longer writes a url its cause quotes: a redirect whose `Location` does not parse, or a cancellation cause that names a url, left the query in the log.
+- config: an undefined key referenced in an `.env` file without braces is refused by its length, not its name: `DB_PASSWORD=s3cr$REST` wrote the rest of the password in the boot record.
+- security: a used HMAC envelope is remembered 30 seconds, and a used TOTP code one period, past the last moment it is good for: an instance whose clock ran behind the others accepted it once more from the shared guard.
+
+### Documentation
+
+- `README.md`: the quick start runs `go mod tidy` before `go run .`, which stopped at a missing `go.sum` entry.
+
 ## [v3.14.10] - 2026-12-28 - A Scope Leaves Shared Services Open
 
 ### Changed
@@ -1266,7 +1291,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.10...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.11...HEAD
+
+[v3.14.11]: https://github.com/precision-soft/melody/compare/v3.14.10...v3.14.11
 
 [v3.14.10]: https://github.com/precision-soft/melody/compare/v3.14.9...v3.14.10
 

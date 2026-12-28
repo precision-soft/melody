@@ -3,6 +3,7 @@ package messagebus
 import (
     "reflect"
 
+    "github.com/precision-soft/melody/v3/internal"
     messagebuscontract "github.com/precision-soft/melody/v3/messagebus/contract"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
 )
@@ -29,7 +30,7 @@ func NewSendMessageMiddleware(routingByType map[reflect.Type]TransportRouting) m
         }
 
         sendErr := routing.Transport.Send(runtimeInstance, envelopeInstance)
-        if nil != sendErr {
+        if false == internal.IsNilInterface(sendErr) {
             return envelopeInstance, sendErr
         }
 

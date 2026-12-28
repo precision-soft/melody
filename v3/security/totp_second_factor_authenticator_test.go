@@ -277,7 +277,7 @@ func TestTotpSecondFactor_RecoveryIgnoredWhenStoreUnsupported(t *testing.T) {
     }
 }
 
-/* L1: the replay window must mirror exactly the skew Verify accepts. A misconfigured huge skew is clamped to maxSkew (10) by totp.Config.Resolve, so the window is (2*10+1)*period, not a ~centuries-long span computed from the raw skew that would pin the accepted-code entry in an in-process guard effectively forever. */
+/* L1: the replay window must mirror exactly the skew Verify accepts. A misconfigured huge skew is clamped to maxSkew (10) by totp.Config.Resolve, so the window is (2*10+2)*period, not a ~centuries-long span computed from the raw skew that would pin the accepted-code entry in an in-process guard effectively forever. */
 func TestTotpSecondFactor_ReplayWindowMirrorsClampedSkew(t *testing.T) {
     authenticator := NewTotpSecondFactorAuthenticator(TotpSecondFactorAuthenticatorConfig{
         Primary:     &fixedAuthenticator{token: NewAuthenticatedToken("user-1", []string{"ROLE_USER"})},
@@ -285,7 +285,7 @@ func TestTotpSecondFactor_ReplayWindowMirrorsClampedSkew(t *testing.T) {
         Totp:        totp.Config{Period: 30, Skew: 1_000_000},
     })
 
-    expected := time.Duration(21*30) * time.Second
+    expected := time.Duration(22*30) * time.Second
     if window := authenticator.codeValidityWindow(); expected != window {
         t.Fatalf("expected the window to mirror the maxSkew-clamped skew (%v), got %v", expected, window)
     }

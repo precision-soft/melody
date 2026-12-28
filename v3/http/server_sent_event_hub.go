@@ -2,6 +2,7 @@ package http
 
 import (
     "context"
+    "fmt"
     "reflect"
     "sync"
     "sync/atomic"
@@ -11,6 +12,7 @@ import (
     "github.com/precision-soft/melody/v3/exception"
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
     "github.com/precision-soft/melody/v3/internal"
+    "github.com/precision-soft/melody/v3/logging"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
 )
 
@@ -546,6 +548,8 @@ func logServerSentEventHubError(
         return
     }
 
+    defer containHubLoggerPanic()
+
     logger.Error(message, exception.LogContext(causeErr, context))
 }
 
@@ -554,5 +558,14 @@ func logServerSentEventHubWarning(logger loggingcontract.Logger, message string,
         return
     }
 
+    defer containHubLoggerPanic()
+
     logger.Warning(message, context)
+}
+
+/* containHubLoggerPanic keeps a logger that panics from ending the process: a backplane's listener, which delivers through the hub, has no caller to contain it */
+func containHubLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the server-sent event hub panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
 }
