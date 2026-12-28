@@ -85,6 +85,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
+#### guide
+
+- thirteen guides under `.documentation/guide/`, in the order of its `README.md`: installation, a tutorial, the migration from the third major, configuration, routes, services, commands, database, sign-in, messages, the outbox, tests and deployment. The gate compiles the application of every guide and runs its tests; the one-line changes the migration guide shows as a diff are not compiled.
+
 #### cli
 
 - `UPGRADE.md`: the `output.MetaConfig` field is written `Options`, as the code names it, where two places of the config-struct sections wrote `Option`.

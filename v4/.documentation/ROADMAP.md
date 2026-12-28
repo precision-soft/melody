@@ -7,4 +7,4 @@ Every item this document used to carry has shipped — static file serving with 
 ## Longer-term
 
 - Close remaining gaps
-    - On v4 (in development, tag planned Q1 2027; `v3.14.0` is the last feature release of v3), incrementally add framework capabilities that are aligned with Melody’s core principles (determinism, explicit wiring, clear boundaries), without expanding internal-only APIs into userland unintentionally. See [`../application/`](../application/) and [`../kernel/`](../kernel/).
+    - On v4 (in development, tag planned for the end of January 2027; `v3.14.0` is the last feature release of v3), incrementally add framework capabilities that are aligned with Melody’s core principles (determinism, explicit wiring, clear boundaries), without expanding internal-only APIs into userland unintentionally. See [`../application/`](../application/) and [`../kernel/`](../kernel/).

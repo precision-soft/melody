@@ -260,8 +260,8 @@ run_e2e_harness_checks() {
     local HARNESS_KEY_STRING=""
     if [[ "true" = "${VALIDATION_CACHE_ENABLED_BOOLEAN}" ]]; then
         HARNESS_KEY_STRING="$(validation_cache_key "lane e2e-harness" "unit .dev/e2e" \
-            "$(validation_cache_object_list .github/workflows/ci.yml .dev/validate/all.sh .example/migration v3/.example/migration v4/.example/migration v4/.example/config v4/.example/repository v4/.example/handler/product)" \
-            "$(validation_cache_closure_digest_list .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck)")"
+            "$(validation_cache_object_list .github/workflows/ci.yml .dev/validate/all.sh .example/migration v3/.example/migration v4/.example/migration v4/.example/config v4/.example/repository v4/.example/handler/product v4/.documentation/guide)" \
+            "$(validation_cache_closure_digest_list .dev/e2e .dev/e2e/v4lib .dev/validate/typecheck v4/.example)")"
     fi
 
     run_cached_unit "e2e-harness" ".dev/e2e" "${HARNESS_KEY_STRING}" \

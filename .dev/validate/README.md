@@ -97,6 +97,7 @@ Every integration module built against the framework version its own `go.mod` pi
 
 `v4/.documentation/DEFAULTS.md` against the code. `defaults.sh [--draft]`.
 
+- `.dev/validate/typecheck/guide` builds the application of every guide in `v4/.documentation/guide/` from its fenced blocks, each named by the line before it, over the application of `INSTALLATION.md`, in a temporary workspace over the repository's modules, and runs `go vet` and the guide's own tests. A `go` block that names no file and a guide `README.md` does not list are refused. A `diff` block is not compiled.
 - `.dev/validate/typecheck/defaults` reads every v4-line module through go/types and enumerates every `bound.Rule` and `bound.BackoffRule` literal, boot-warning code, file mode, env key, and door candidate of a configuration struct (bools, own enumerations, `*Disabled` fields, bound limits, and the wide fields: functions, strings, string lists, `*tls.Config`, interfaces, written off in `defaults.wide-fields`).
 - Refuses an enumerated default with no row and a row naming nothing; a row without its door, a `none` door without a reason; an `env:` door on a protection row whose reason does not say the key hardens it; a door candidate no row names and no `defaults.not-doors` line writes off; a limit whose default cell does not hold its rule's constant default; a repeated key and a malformed row.
 - Not checked: slices, maps and other pointers as door candidates, the wide-fields reasons, a non-constant default, a backoff curve, a cell's prose past its figure.

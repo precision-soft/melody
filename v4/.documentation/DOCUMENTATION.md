@@ -124,6 +124,23 @@ Purpose: API-driven documentation for a package and its subpackages.
 
 These documents must be short, factual, and scoped strictly to the package and its subpackages.
 
+### [`.documentation/guide/`](./guide/)
+
+Purpose: task-driven guides for a newcomer, each followed from an empty folder to a result the reader can see.
+
+Include:
+
+- In [`README.md`](./guide/README.md), the reading order as a numbered list of links, every guide in it once
+- One `#` heading, and under it one paragraph that says what the reader has at the end
+- Every command the reader types and, where it proves the step, the output it answers
+- Whole files: the line before the block ends with the path in a code span and a colon, as in ``Create `main.go`:``. Every guide starts from the application of [`INSTALLATION.md`](./guide/INSTALLATION.md), or from the guides its "Start from" line links
+- The version a step needs, where the newest release does not have it yet
+
+Exclude:
+
+- Go fragments that belong to no file, since [`typecheck/guide`](../../.dev/validate/typecheck/guide/) compiles every guide's application and runs its tests against the repository's own modules
+- Option lists and edge cases (they belong in `package/`)
+
 ### Documents outside the archetypes
 
 `CHANGELOG.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, the GitHub templates under `.github/`, and the per-integration `README.md` files carry no archetype of their own: the changelog follows Keep a Changelog, the GitHub documents follow GitHub's conventions, and an integration README documents its module the way the example README documents the example — context, features, configuration, operational notes. The global rules below apply to all of them.
