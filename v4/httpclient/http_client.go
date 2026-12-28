@@ -1263,7 +1263,7 @@ func redactQuotedSpans(text string) string {
         redacted.WriteString(internal.RedactedQueryValue)
 
         rest := text[quoteStart+1:]
-        quoteEnd := strings.Index(rest, "\"")
+        quoteEnd := closingQuoteIndex(rest)
         if 0 > quoteEnd {
             return redacted.String()
         }
@@ -1271,6 +1271,23 @@ func redactQuotedSpans(text string) string {
         redacted.WriteString("\"")
         text = rest[quoteEnd+1:]
     }
+}
+
+/* closingQuoteIndex passes over a quote the text escapes, as %q writes one */
+func closingQuoteIndex(text string) int {
+    for index := 0; index < len(text); index = index + 1 {
+        if '\\' == text[index] {
+            index = index + 1
+
+            continue
+        }
+
+        if '"' == text[index] {
+            return index
+        }
+    }
+
+    return -1
 }
 
 /* clientForRequest answers the client for one exchange, buffered or streamed: the client's own timeout when the request leaves it out, no deadline when it is unlimited, and the request's value otherwise. */

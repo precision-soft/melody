@@ -39,6 +39,7 @@ func refuseArgumentThatHidesTheRest(arguments []string, flags []clicontract.Flag
 
         if true == strings.HasPrefix(argument, "-") && false == isFlagShaped(argument) {
             for _, following := range arguments[index+1:] {
+                following = strings.TrimSpace(following)
                 if "--" == following {
                     return nil
                 }

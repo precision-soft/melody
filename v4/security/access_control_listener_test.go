@@ -855,6 +855,52 @@ func TestAccessControlListener_WhenTheEntryPointAnswersATypedNilResponse_FailsCl
     }
 }
 
+func TestAccessControlListener_ATypedNilErrorOfTheEntryPointIsNoError(t *testing.T) {
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    entryPoint := &accessControlListenerTestEntryPoint{
+        response: httpPkg.TextResponse(nethttp.StatusTeapot, "sign in"),
+        err:      (*exception.Error)(nil),
+    }
+
+    firewall := NewCompiledFirewall(CompiledFirewallConfig{
+        TokenSource:                 &doorTokenSource{},
+        Name:                        "main",
+        Matcher:                     NewPathPrefixMatcher("/"),
+        MatcherDescription:          "m",
+        AccessControl:               NewAccessControl([]AccessControlRule{accesscontrol.NewRawPrefixRule("/admin", accesscontrol.RuleConfig{Attributes: []string{"ROLE_ADMIN"}})}),
+        AccessDecisionManager:       &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+        EntryPoint:                  entryPoint,
+        LoginPath:                   "/admin/login",
+        LoginHandler:                &doorLoginHandler{},
+        LogoutPath:                  "/admin/logout",
+        LogoutHandler:               &doorLogoutHandler{},
+        RoleHierarchySource:         SourceFirewall,
+        AccessDecisionManagerSource: SourceFirewall,
+        AccessControlSource:         SourceFirewall,
+        EntryPointSource:            SourceFirewall,
+    })
+
+    securityContext := NewSecurityContext(firewall, NewAnonymousToken())
+    SecurityContextSetOnRuntime(runtimeInstance, securityContext)
+
+    registry := NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil)
+    RegisterKernelAccessControlListener(kernel, registry)
+
+    request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if nil == requestEvent.Response() || nethttp.StatusTeapot != requestEvent.Response().StatusCode() {
+        t.Fatalf("expected the entry point's answer served, got %v and %v", requestEvent.Response(), requestEvent.Refusal())
+    }
+}
+
 func TestAccessControlListener_ADeniedHandlerAnsweringATypedNilIsRefusedNotServed(t *testing.T) {
     kernel := newTestKernel()
     runtimeInstance := newTestRuntime()

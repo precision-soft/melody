@@ -45,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### typed nil errors
 
-- A typed nil error answered by a messagebus middleware, a subscription, an `OnSessionPersisted` callback, an access denied handler or a handler behind `CompressionMiddleware` is no error: the message was handed back after it was handled, the `200` became a `500`, the answer went out uncompressed.
+- A typed nil error answered by a messagebus middleware, a subscription, an `OnSessionPersisted` callback, an access denied handler, an entry point or a handler behind `CompressionMiddleware` is no error: the message was handed back after it was handled, the `200` became a `500`, the answer went out uncompressed.
 
 #### boot refusals
 
@@ -61,7 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### httpclient
 
-- a failed exchange no longer writes a url its cause quotes: a redirect whose `Location` does not parse, or a request a transport of the application's made itself, left the query in the log.
+- a failed exchange no longer writes a url its cause quotes: a redirect whose `Location` does not parse, or a request a transport of the application's made itself, left the query in the log; a quote inside such a url does not end what is redacted.
 
 #### cache
 

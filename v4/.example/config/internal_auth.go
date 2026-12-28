@@ -21,7 +21,7 @@ const (
     internalCallerSecret      = "melody-example-internal-shared-secret-0001"
     internalCallerRole        = "ROLE_SERVICE"
 
-    /* the nonce guard holds each nonce until its envelope expires, so the horizon bounds that memory */
+    /* the nonce guard holds each nonce until past its envelope's expiry, so the horizon bounds that memory */
     internalEnvelopeMaxFutureExpiry = 5 * time.Minute
 )
 

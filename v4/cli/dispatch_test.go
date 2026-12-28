@@ -398,6 +398,8 @@ func TestDispatchCommand_CarriesTheApplicationVersion(t *testing.T) {
     }
 }
 
+type plainFlag struct{ clicontract.Flag }
+
 func TestDispatchCommandAndRoot_AnArgumentNeverHidesAFlagAfterIt(t *testing.T) {
     for name, testCase := range map[string]struct {
         line    []string
@@ -409,11 +411,13 @@ func TestDispatchCommandAndRoot_AnArgumentNeverHidesAFlagAfterIt(t *testing.T) {
         "empty before an argument":   {line: []string{"--dry-run", "", "orders"}, refused: true},
         "lone dash":                  {line: []string{"-", "--dry-run"}, refused: true},
         "negative number":            {line: []string{"-5", "--dry-run"}, refused: true},
+        "negative, then a padded flag": {line: []string{"-5", " --dry-run "}, refused: true},
         "negative number, then text": {line: []string{"-5", "orders"}},
         "empty at the end":           {line: []string{"--dry-run", "orders", ""}, dryRun: true},
         "several empty at the end":   {line: []string{"--dry-run", "orders", "", " ", ""}, dryRun: true},
         "empty value of a flag":      {line: []string{"--name", "", "--dry-run"}, dryRun: true},
         "dash as value of a flag":    {line: []string{"--name", "-", "--dry-run"}, dryRun: true},
+        "negative value of a flag":   {line: []string{"--limit", "-5", "--dry-run"}, dryRun: true},
         "after the terminator":       {line: []string{"--dry-run", "--", "", "-5", "--text"}, dryRun: true},
         "flag after an argument":     {line: []string{"orders", "--dry-run"}, dryRun: true},
     } {
@@ -422,7 +426,7 @@ func TestDispatchCommandAndRoot_AnArgumentNeverHidesAFlagAfterIt(t *testing.T) {
             command := &testCommand{
                 nameValue:        "probe",
                 descriptionValue: "probe",
-                flagsValue:       []clicontract.Flag{&clicontract.BoolFlag{Name: "dry-run"}, &clicontract.StringFlag{Name: "name"}},
+                flagsValue:       []clicontract.Flag{&clicontract.BoolFlag{Name: "dry-run"}, &clicontract.StringFlag{Name: "name"}, plainFlag{&clicontract.IntFlag{Name: "limit"}}},
                 runCallback: func(runtimeInstance containercontract.Runtime, commandContext *clicontract.CommandContext) error {
                     ran, dryRun = true, commandContext.Bool("dry-run")
 

@@ -3896,6 +3896,7 @@ func TestNewRequestFailedError_RedactsAUrlItsCauseQuotes(t *testing.T) {
         "formatted into a text":     fmt.Errorf("oauth2: %v", inner),
         "beside the text":           fmt.Errorf("calling http://h/token?client_secret=SECRET: %w", context.DeadlineExceeded),
         "in a url of its own":       &url.Error{Op: "parse", URL: "/callback?token=SECRET%zz", Err: url.EscapeError("%zz")},
+        "a location with a quote":   fmt.Errorf("failed to parse Location header %q: %v", `/a"b%zz?token=SECRET`, &url.Error{Op: "parse", URL: `/a"b%zz?token=SECRET`, Err: url.EscapeError("%zz")}),
         "an unparsable location":    errors.New(`failed to parse Location header "/callback?token=SECRET%zz": parse "/callback?token=SECRET%zz": invalid URL escape "%zz"`),
     } {
         err := newRequestFailedError("GET", requestUrl, &url.Error{Op: "Get", URL: "http://h/p", Err: cause})

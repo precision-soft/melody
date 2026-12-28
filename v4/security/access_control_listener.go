@@ -292,7 +292,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, c
                 /* IsNil: the entry point comes through NewCompiledFirewall unvalidated, and Start below dereferences it */
                 if false == exception.IsNil(entryPoint) {
                     response, startErr := entryPoint.Start(runtimeInstance, requestEvent.Request())
-                    if nil != startErr {
+                    if false == exception.IsNil(startErr) {
                         http.CloseDiscardedResponseBody(response, http.DiscardedBodyOptions{Logger: logging.LoggerFromRuntime(runtimeInstance)})
 
                         requestEvent.Refuse(startErr)

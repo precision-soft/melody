@@ -87,13 +87,11 @@ func allFlagNames(flags []clicontract.Flag) map[string]struct{} {
     return names
 }
 
-/* valueTakingFlagNames answers every spelling of the flags that take a value; a flag that cannot say whether it takes one reads as taking none */
 func valueTakingFlagNames(flags []clicontract.Flag) map[string]struct{} {
     names := make(map[string]struct{})
 
     for _, flag := range flags {
-        valueTaker, isValueTaker := flag.(interface{ TakesValue() bool })
-        if false == isValueTaker || false == valueTaker.TakesValue() {
+        if false == takesValue(flag) {
             continue
         }
 
@@ -105,6 +103,17 @@ func valueTakingFlagNames(flags []clicontract.Flag) map[string]struct{} {
     return names
 }
 
+/* takesValue asks TakesValue first, since the library's own flags answer IsBoolFlag only once parsed; without it the engine reads a value for every flag but one that says it is a bool flag */
+func takesValue(flag clicontract.Flag) bool {
+    if valueTaker, isValueTaker := flag.(interface{ TakesValue() bool }); true == isValueTaker {
+        return valueTaker.TakesValue()
+    }
+
+    boolFlag, isBoolFlag := flag.(interface{ IsBoolFlag() bool })
+
+    return false == isBoolFlag || false == boolFlag.IsBoolFlag()
+}
+
 /* expectsSeparateValue answers whether the library reads the next token as the value of this one: a flag of one or two dashes naming a value-taking flag, with no "=" */
 func expectsSeparateValue(argument string, valueFlagNames map[string]struct{}) bool {
     if 2 > len(argument) || false == strings.HasPrefix(argument, "-") {
@@ -112,7 +121,7 @@ func expectsSeparateValue(argument string, valueFlagNames map[string]struct{}) b
     }
 
     /* a value attached with "=" leaves a name no flag carries */
-    _, takesValue := valueFlagNames[strings.TrimPrefix(strings.TrimPrefix(argument, "-"), "-")]
+    _, isValueFlag := valueFlagNames[strings.TrimPrefix(strings.TrimPrefix(argument, "-"), "-")]
 
-    return takesValue
+    return isValueFlag
 }
