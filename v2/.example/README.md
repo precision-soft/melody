@@ -33,7 +33,7 @@ For convenience, the example ships with a few predefined users:
 - `editor` / `editor` — `ROLE_USER`, `ROLE_EDITOR`
 - `admin` / `admin` — `ROLE_USER`, `ROLE_EDITOR`, `ROLE_ADMIN`
 
-Passwords are stored as **bcrypt hashes** ([`security/password_hasher.go`](./security/password_hasher.go)): `security.HashPassword` at seeding and in the user handlers, `security.PasswordMatches` (`bcrypt.CompareHashAndPassword`) at login. The hash is salted, so the same password produces a different stored value on every boot; the credentials above are the stable contract, not the bytes in the table.
+Passwords are stored as **bcrypt hashes** ([`security/password_hasher.go`](./security/password_hasher.go)): `security.MustHashPassword` at seeding, `security.HashPassword` in the user handlers, `security.PasswordMatches` (`bcrypt.CompareHashAndPassword`) at login. The hash is salted, so the same password produces a different stored value on every boot; the credentials above are the stable contract, not the bytes in the table.
 
 **These accounts are seeded into an empty table in every environment, and their passwords are in this README.** They are a development convenience, not accounts to deploy: an application built from this example removes them, or changes their passwords, before it serves anyone. (The third major's example seeds them in development only.)
 
@@ -58,7 +58,7 @@ The example lives entirely under the [`./.example/`](./) directory and follows a
 ├── migration/        # the one migration set that owns this example's schema on mysql, in one DDL migration
 ├── page/             # HTML page templates
 ├── presenter/        # HTTP error / response presenters
-├── repository/       # repository interfaces + in-memory implementations
+├── repository/       # repository interfaces with an in-memory and a database-backed implementation each (the catalog journal is database-backed only), plus the seed data and the helpers both share
 ├── route/            # named route constants and patterns
 ├── security/         # session auth wiring (login/logout handlers, entry point, access denied handler, token resolver, password hasher, api-key request matcher)
 ├── service/          # application services (CategoryService, CurrencyService, ProductService, UserService)
@@ -86,6 +86,11 @@ The [`config/`](./config/) package keeps [`main.go`](./main.go) small by groupin
 - [`parameter.go`](./config/parameter.go) — `RegisterParameters`: registers `melody.cron.*` parameters from `APP_CRON_*` env vars plus the example's own `app.*` parameters
 - [`service.go`](./config/service.go) — `RegisterServices`: container wiring for repositories, services, and the cache serializer
 - [`middleware.go`](./config/middleware.go) — example-specific HTTP middleware (`NewTimingMiddleware`)
+- [`cron.go`](./config/cron.go) — the `cron.Configuration` both cron commands share, plus the instantiated commands the in-process runner invokes
+- [`database.go`](./config/database.go) — the bun manager registry, built only when the configuration published a database host
+- [`redis.go`](./config/redis.go) — the rueidis client, the cache backend and the rate limiter; an unset address leaves all three absent
+- [`bootstrap_resolver.go`](./config/bootstrap_resolver.go) — reads a parameter before the container exists, which lets the two files above decide whether to wire an integration at all
+- [`session_cookie.go`](./config/session_cookie.go) — the session cookie's policy
 
 ### Cron integration
 
@@ -170,11 +175,12 @@ Two details are worth reading in the source rather than guessed at:
 
 It only:
 
+- opens the signal context, which is what gives the process its graceful-shutdown window on the first `SIGINT` or `SIGTERM` — a second signal during a hung shutdown forces it down
 - constructs the Melody application using:
     - `embeddedEnvFiles` (from `embedded_env_*`)
     - `embeddedPublicFiles` (from `embedded_static_*`)
 - calls `config.Configure(app)`
-- runs the application
+- runs the application under that context
 
 All wiring and integration logic lives outside `main.go`.
 

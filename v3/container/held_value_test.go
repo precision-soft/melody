@@ -498,3 +498,51 @@ func TestCreationGuard_ADiscardedAliasOfALiveServiceIsNotClosed(t *testing.T) {
         }
     })
 }
+
+func TestScope_AServiceBuiltAfterTheIndexGrowsItAndAnOverrideDropsIt(t *testing.T) {
+    recorder := &scopedCloseRecorder{}
+    containerInstance := NewContainer().(*container)
+
+    for _, serviceName := range []string{"pool.a", "pool.b"} {
+        MustRegister[*recordingScopedService](containerInstance, serviceName, recordingProvider(serviceName, recorder), WithoutTypeRegistration())
+        MustRegisterScoped[*recordingScopedService](containerInstance, serviceName+".current", aliasProvider(serviceName), WithoutTypeRegistration())
+    }
+
+    closeScopeOver := func(serviceName string) {
+        scopeInstance := containerInstance.NewScope()
+        if _, getErr := scopeInstance.Get(serviceName); nil != getErr {
+            t.Fatalf("unexpected resolution error of %q: %v", serviceName, getErr)
+        }
+
+        if closeErr := scopeInstance.Close(); nil != closeErr {
+            t.Fatalf("unexpected scope close error: %v", closeErr)
+        }
+    }
+
+    closeScopeOver("pool.a.current")
+    built := containerInstance.heldValues
+
+    closeScopeOver("pool.b.current")
+    if nil == built || built != containerInstance.heldValues {
+        t.Fatal("expected the build of a service to grow the index")
+    }
+
+    MustRegisterType[*comparableAlias](containerInstance, func(containercontract.Resolver) (*comparableAlias, error) {
+        return &comparableAlias{}, nil
+    })
+    if _, getErr := containerInstance.GetByType(reflect.TypeFor[*comparableAlias]()); nil != getErr || built != containerInstance.heldValues {
+        t.Fatalf("expected the build of a type to grow the index, got %v", getErr)
+    }
+
+    installed := &recordingScopedService{name: "installed", recorder: recorder}
+    if overrideErr := containerInstance.OverrideInstance("pool.a", installed); nil != overrideErr {
+        t.Fatalf("unexpected override error: %v", overrideErr)
+    }
+
+    if nil != containerInstance.heldValues {
+        t.Fatal("expected the override to drop the index")
+    }
+
+    closeScopeOver("pool.a.current")
+    requireRecorded(t, recorder, "after every scope")
+}

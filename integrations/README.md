@@ -2,7 +2,7 @@
 
 Integrations are optional modules that connect Melody to third-party systems (databases, Redis, message brokers, object storage, observability). Each integration is a **separate Go module** with its own version line, so you only pull in what you use.
 
-**v3 is the actively maintained release line.** New integration features land on v3 until the fourth major ships; v1/v2 bindings receive fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)). Every integration also has a **v4** binding, a release candidate (`v4.0.0-rc.1`) built against the fourth major of the framework; the object storage binding moved there from `awss3` to `aws/s3`.
+**v3 is the actively maintained line.** New integration features target the fourth major; v3 receives security and patch-level defect fixes, and v1/v2 bindings fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)). Every integration also has a **v4** binding, a release candidate (`v4.0.0-rc.1`) built against the fourth major of the framework; the object storage binding moved there from `awss3` to `aws/s3`.
 
 ## Available integrations
 
@@ -30,7 +30,7 @@ Some deliberately do not, and are wired by hand instead:
 | Integration                                                                      | Why no module                                                                                                                                                |
 |----------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`bunorm`](./bunorm/) (all majors)                                               | the core registry is built from application-owned `ProviderDefinition` values; register the `ManagerRegistry` and the default `Manager` as your own services |
-| [`bunorm/pgsql`](./bunorm/pgsql/) v1 / v2                                        | provider and advisory-lock `Locker` are registered by the application; the v3 and v4 bindings ship a module that registers the locker                        |
+| [`bunorm/pgsql`](./bunorm/pgsql/) v1 / v2                                        | the application registers the provider; the advisory-lock `Locker` and the module that registers it ship in the v3 and v4 bindings                           |
 | [`bunorm/mysql`](./bunorm/mysql/) v1 / v2                                        | the module ships only in the v3 binding (with `RegisterLockerService`) and the v4 binding (`ModuleConfig.Locker`)                                            |
 | [`rueidis`](./rueidis/) v1 / v2                                                  | the module ships only in the v3 and v4 bindings                                                                                                              |
 | [`bunorm/v3/audit`](./bunorm/v3/audit/), [`bunorm/v4/audit`](./bunorm/v4/audit/) | a `Recorder`/`Tracker` is constructed and held by application code, not resolved by name                                                                     |

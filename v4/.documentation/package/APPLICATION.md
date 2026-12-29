@@ -452,6 +452,7 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 
 - [`(*Application).RegisterConfiguration(name, configuration)`](../../application/application.go) — accepts exactly one name in this major, `loggingcontract.LoggingConfigurationName`; any other name panics at registration, because nothing can ever consume it
 - [`(*Application).RegisterParameter(name, value)`](../../application/application.go)
+- [`(*Application).RegisterSecretParameter(name, value)`](../../application/application.go) and [`(*Application).MarkParameterSecret(name)`](../../application/application.go) — see [`CONFIG.md`](CONFIG.md)
 - [`(*Application).MarkParameterPublic(name)`](../../application/application.go) — exempts a parameter, with the declared key feeding it, from `ApplicationConfig.SecretNamePatterns`, for a name a pattern marks that holds no credential, a module's key declared at `Boot` included; an explicit mark stands, and a name that names no parameter and no key at the end of the boot refuses it (see [CONFIG](CONFIG.md#secret-parameters))
 - [`(*Application).MarkParameterPublicOptional(name)`](../../application/application.go) — exempts a name as `MarkParameterPublic` does, a name that names nothing at the end of the boot dropped without a word, for a parameter or key some environments do not define
 - [`(*Application).RegisterService(name, factory, options)`](../../application/application_container.go)

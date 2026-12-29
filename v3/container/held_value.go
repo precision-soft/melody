@@ -6,7 +6,7 @@ import (
     "github.com/precision-soft/melody/v3/internal"
 )
 
-/* heldValueIndex is the identity of every value the container holds, as closeCreatedScopeInstances reads identity; built at the first question after a filing and dropped by the next filing */
+/* heldValueIndex is the identity of every value the container holds, as closeCreatedScopeInstances reads identity; built at the first question, grown by every build and dropped by an override, which takes a value away */
 type heldValueIndex struct {
     pointers    map[pointerIdentity]struct{}
     comparables map[any]struct{}

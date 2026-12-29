@@ -399,7 +399,7 @@ posture after their run each have a section above; `GetByType` now refuses after
 
 ### Cron: a relative path from a parameter is anchored at the project directory
 
-**What changed.** In `melody:cron:generate`, a relative path read from a parameter — `melody.cron.destination_file`, `melody.cron.logs_dir`, `melody.cron.heartbeat_path` — is resolved against `%kernel.project_dir%`, the way `MELODY_LOG_PATH`, `kernel.logs_dir` and `kernel.cache_dir` have always been. A relative path passed as a cli flag still resolves against the working directory.
+**What changed.** In `melody:cron:generate`, a relative path read from a parameter — `melody.cron.destination_file`, `melody.cron.logs_dir`, `melody.cron.heartbeat_path`, `melody.cron.binary` — is resolved against `%kernel.project_dir%`, the way `MELODY_LOG_PATH`, `kernel.logs_dir` and `kernel.cache_dir` have always been. A relative path passed as a cli flag still resolves against the working directory.
 
 **Symptom.** A deployment whose cron parameters carry relative paths and whose generator runs from a directory other than the project root writes its crontab and its log directory elsewhere than before — where they were always meant to go. The shipped defaults carry `%kernel.project_dir%` already and are unaffected, as are absolute paths and every flag.
 

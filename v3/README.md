@@ -13,13 +13,13 @@ The repository also contains a complete userland showcase under [`./.example/`](
 
 ## Getting started
 
-Install the module:
+In a Go module of your own (`go mod init <module path>` starts one), install it:
 
 ```bash
 go get github.com/precision-soft/melody/v3
 ```
 
-A minimal HTTP application:
+A minimal HTTP application, in a `main.go` beside its `go.mod`:
 
 ```go
 package main
@@ -45,7 +45,7 @@ func main() {
             writer nethttp.ResponseWriter,
             request melodyhttpcontract.Request,
         ) (melodyhttpcontract.Response, error) {
-            return melodyhttp.NewResponse(nethttp.StatusOK, []byte(`{"status":"ok"}`)), nil
+            return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
         },
     )
 
@@ -82,7 +82,7 @@ Melody is designed for teams that want:
 At a high level, a Melody application is assembled as follows:
 
 - **Application** ([code](./application/)) wires modules and services into a **container** ([code](./container/)).
-- A **runtime** ([code](./runtime/)) owns the lifecycle (boot/compile/run/shutdown) and creates request/command scopes.
+- A **runtime** ([code](./runtime/)) carries one request's or one command's context, scope and container to the code that runs in it; the application owns the lifecycle and opens the scopes.
 - **HTTP** ([code](./http/)) uses the runtime + container scopes to run middleware and dispatch handlers.
 - **CLI** ([code](./cli/)) runs commands inside the same runtime/container infrastructure.
 - Cross-cutting packages are wired as services: [logging](./logging/), [event](./event/), [validation](./validation/), [cache](./cache/), [session](./session/), [security](./security/).
@@ -266,7 +266,7 @@ Each package below links to its source folder and its package documentation.
   OpenAPI 3.0.3 document generation from routes and Go types.
 
 - **RUNTIME** — [code](./runtime/) | [docs](.documentation/package/RUNTIME.md)\
-  Application runtime lifecycle, boot/compile/run, and wiring orchestration.
+  The runtime handle a request or a command is handed: its context, its scope and the container.
 
 - **SECURITY** — [code](./security/) | [docs](.documentation/package/SECURITY.md)\
   Access control rules, authentication integration points, and security wiring.

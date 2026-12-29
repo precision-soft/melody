@@ -29,7 +29,7 @@ Resolution helpers are documented alongside the userland API in the [Container a
 
 ## Usage
 
-The example below validates a struct using `validate` tags. Constraints are comma-separated. Constraints with parameters use `name(key=value)`. The parser accepts a second spelling, `name=value`, which fills the single parameter `value` — that is what makes `regex=^[a-z]+$` below legal — so a one-parameter constraint has two equivalent forms.
+The example below validates a struct using `validate` tags. Constraints are comma-separated. Constraints with parameters use `name(key=value)`. The parser accepts a second spelling, `name=value`, which fills the single parameter `value` — `regex=^[a-z]+$` is the usual one — so a one-parameter constraint has two equivalent forms.
 
 ```go
 package main
@@ -149,8 +149,8 @@ func validateInput(input CreateUserInput) error {
     - `numeric`: [`ConstraintNumericErrorNotNumeric`](../../validation/constraint_numeric.go)
     - `alpha`: [`ConstraintAlphaErrorNotAlpha`](../../validation/constraint_alpha.go)
     - `alphanumeric`: [`ConstraintAlphanumericErrorNotAlphanumeric`](../../validation/constraint_alphanumeric.go)
-    - `greaterThan`: [`ConstraintGreaterThanErrorSmallerThan`](../../validation/constraint_greater_than.go)
-    - `lessThan`: [`ConstraintLessThanErrorGreaterThan`](../../validation/constraint_less_than.go)
+    - `greaterThan`: [`ConstraintGreaterThanErrorSmallerThan`, `ConstraintGreaterThanErrorNotNumeric`](../../validation/constraint_greater_than.go)
+    - `lessThan`: [`ConstraintLessThanErrorGreaterThan`, `ConstraintLessThanErrorNotNumeric`](../../validation/constraint_less_than.go)
     - `notEmpty`: [`ConstraintNotEmptyErrorEmpty`](../../validation/constraint_not_empty.go)
 
 ### Constraint implementations

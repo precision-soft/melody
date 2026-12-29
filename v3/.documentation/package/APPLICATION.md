@@ -12,7 +12,7 @@ It coordinates configuration resolution, container bootstrapping, module wiring 
 ## Subpackages
 
 - [`application/contract`](../../application/contract)
-  Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `HttpHandlerDecoratorModule`, `CliModule`, `EventModule`, `ConfigModule`).
+  Public module contracts (`Module`, `ModuleProvider`, `ParameterModule`, `ServiceModule`, `ScopedServiceModule`, `HttpModule`, `HttpMiddlewareModule`, `HttpMiddlewareRegistrar`, `HttpHandlerDecoratorModule`, `CliModule`, `EventModule`, `ConfigModule`) and `ProcessContext`.
 
 ## Responsibilities
 
@@ -341,12 +341,15 @@ func run(ctx context.Context, embeddedEnvFiles fs.FS, embeddedPublicFiles fs.FS)
 - [`(*Application).Boot()`](../../application/application.go)
 - [`(*Application).Run()`](../../application/application.go)
 - [`(*Application).Close()`](../../application/application_close.go)
+- [`(*Application).Configuration()`](../../application/application.go)
 - [`(*Application).ProcessRole()`](../../application/application.go) — the role this process resolved to, the same string `ServiceProcessRole` answers
 
 ### Registration APIs
 
 - [`(*Application).RegisterConfiguration(name, configuration)`](../../application/application.go) — accepts exactly one name in this major, `loggingcontract.LoggingConfigurationName`; any other name panics at registration, because nothing can ever consume it
 - [`(*Application).RegisterParameter(name, value)`](../../application/application.go)
+- [`(*Application).RegisterSecretParameter(name, value)`](../../application/application.go) and [`(*Application).MarkParameterSecret(name)`](../../application/application.go) — see [`CONFIG.md`](CONFIG.md)
+- [`(*Application).Register(serviceName, provider, options...)`](../../application/application_container.go), [`(*Application).MustRegister(serviceName, provider, options...)`](../../application/application_container.go) and [`(*Application).RegisterScoped(serviceName, provider, options...)`](../../application/application_container.go) — the container's registrar doors, which take its options
 - [`(*Application).RegisterService(name, factory)`](../../application/application_container.go)
 - [`(*Application).RegisterScopedService(serviceName, provider)`](../../application/application_container.go) — the scoped counterpart: what it registers is built on the first resolution through a scope and closed when that scope closes
 - [`(*Application).RegisterModule(module)`](../../application/application_module.go)
