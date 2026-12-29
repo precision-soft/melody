@@ -2,7 +2,7 @@
 
 Integrations are optional modules that connect Melody to third-party systems (databases, Redis, message brokers, object storage, observability). Each integration is a **separate Go module** with its own version line, so you only pull in what you use.
 
-**v3 is the actively maintained line.** New integration features land on v3; v1/v2 bindings receive fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)).
+**v3 is the actively maintained line.** New integration features target the fourth major; v3 receives security and patch-level defect fixes, and v1/v2 bindings fixes only (see the repository [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`SECURITY.md`](../SECURITY.md)).
 
 ## Available integrations
 
@@ -29,7 +29,7 @@ Some deliberately do not, and are wired by hand instead:
 | Integration                                    | Why no module                                                                                                                                                |
 |------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | [`bunorm`](./bunorm/) (all majors)             | the core registry is built from application-owned `ProviderDefinition` values; register the `ManagerRegistry` and the default `Manager` as your own services |
-| [`bunorm/pgsql`](./bunorm/pgsql/) (all majors) | provider and advisory-lock `Locker` are registered by the application; the MySQL sibling's v3 binding does ship one                                          |
+| [`bunorm/pgsql`](./bunorm/pgsql/) v1 / v2      | the application registers the provider; the advisory-lock `Locker` and the module (with `RegisterLockerService`) ship only in the v3 binding                 |
 | [`bunorm/mysql`](./bunorm/mysql/) v1 / v2      | the module (and `RegisterLockerService`) ships only in the v3 binding                                                                                        |
 | [`rueidis`](./rueidis/) v1 / v2                | the module and the `Register*Service` helpers ship only in the v3 binding                                                                                    |
 | [`bunorm/v3/audit`](./bunorm/v3/audit/)        | a `Recorder`/`Tracker` is constructed and held by application code, not resolved by name                                                                     |

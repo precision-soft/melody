@@ -141,7 +141,8 @@ app melody:messagebus:consume --transport=async --limit=100
 app melody:messagebus:consume --transport=async --concurrency=8
 ```
 
-The consumer loops over the transport, dispatches each received envelope to a handle-only bus, and acknowledges on success or negatively acknowledges (with requeue) on failure. It shuts down cooperatively on `SIGINT`/`SIGTERM` or when the runtime context is cancelled. The transport's lifecycle is owned by the container's ordered teardown, not the consumer — the consumer does **not** call `Close` on exit, so a transport shared between the dispatcher and the consumer in the same process keeps working after the consume command returns; `RegisterTransports` registers a `TransportsCloser` beside the map, resolved as a dependency of it, so the teardown closes every registered transport after everything that depends on the map, in deterministic name order. If the delivery channel closes without a cancelled context (for example a lost broker connection), the consumer returns an error rather than reporting a clean exit, so a supervisor can tell a crash from a graceful stop.
+The consumer loops over the transport, dispatches each received envelope to a handle-only bus, and acknowledges on success or negatively acknowledges (with requeue) on failure. The message is acknowledged before its scope closes, so a scoped service whose `Close` writes or commits and fails does so on a message the broker no longer redelivers: finish such work in the handler. It shuts down cooperatively on `SIGINT`/`SIGTERM` or when the runtime context is cancelled. The transport's lifecycle is owned by the container's ordered teardown, not the consumer — the consumer does **not** call `Close` on exit, so a transport shared between the dispatcher and the consumer in the same process keeps working after the consume command returns; `RegisterTransports` registers a `TransportsCloser` beside the map, resolved as a dependency of it, so the teardown closes every registered transport after everything that depends on the map, in deterministic name order. If the delivery channel closes without
+a cancelled context (for example a lost broker connection), the consumer returns an error rather than reporting a clean exit, so a supervisor can tell a crash from a graceful stop.
 
 By default the consumer handles one message at a time (so the broker's prefetch only buffers). Pass `--concurrency=N` to run N worker goroutines reading the same transport; per-transport `Ack`/`Nack` stay serialized, so this is safe. On shutdown the consumer waits a bounded grace period (default 30s, set with `ConsumeCommand.WithShutdownGrace`) for in-flight handlers to drain, then returns even if a handler is still running — handlers are not context-aware, so this stops a wedged handler from blocking shutdown forever. Messages already received but not yet acked are redelivered on the next run (at-least-once), so handlers must be idempotent.
 
@@ -214,10 +215,18 @@ A runnable end-to-end demonstration lives in the example application: [`messageb
 ### Container helpers (`messagebus`)
 
 - [`const ServiceBus`](../../messagebus/service_resolver.go)
+- [`const ServiceConsumeBus`](../../messagebus/service_resolver.go) — the bus the consume command prefers, `ServiceBus` when it is not registered
 - [`const ServiceHandlerLocator`](../../messagebus/service_resolver.go)
 - [`BusMustFromContainer(containercontract.Container) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
 - [`BusMustFromResolver(containercontract.Resolver) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
 - [`HandlerLocatorMustFromContainer(containercontract.Container) messagebuscontract.HandlerLocator`](../../messagebus/service_resolver.go)
 - [`HandlerLocatorMustFromResolver(containercontract.Resolver) messagebuscontract.HandlerLocator`](../../messagebus/service_resolver.go)
+- [`const ServiceTransports`](../../messagebus/service_resolver.go)
+- [`const ServiceRetryPolicy`](../../messagebus/service_resolver.go)
+- [`ConsumeBusFromResolver(containercontract.Resolver) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
+- [`RegisterTransports(registrar ServiceRegistrar, transports map[string]messagebuscontract.Transport)`](../../messagebus/service_resolver.go)
+- [`TransportsMustFromResolver(containercontract.Resolver) map[string]messagebuscontract.Transport`](../../messagebus/service_resolver.go)
+- [`RetryPolicyFromResolver(containercontract.Resolver) (RetryPolicy, bool)`](../../messagebus/service_resolver.go) — false when no retry policy is registered
+- [`NewConsumeCommandFromContainer() *ConsumeCommand`](../../messagebus/consume_command.go) — reads the bus, the transports and the retry policy from the container when it runs
 - [`const ServiceTransportsCloser`](../../messagebus/service_resolver.go)
 - [`type TransportsCloser`](../../messagebus/service_resolver.go) — owns the shutdown of every transport `RegisterTransports` registered; its `Close() error` is what the container's ordered teardown reaches, closing the transports in name order and joining failures with the transport named in each. The application builds it at boot and declares it a teardown dependency of the buses registered under `ServiceBus` and `ServiceConsumeBus`, so every service that publishes through a bus closes before the bus, and the bus before the transports it routes to, under the sequential and the parallel teardown alike: a bus routes through transport values its module captured, which no resolution records, and nothing has to be declared by hand

@@ -1615,6 +1615,11 @@ func (instance *cyclicChainError) Unwrap() error {
     return instance.next
 }
 
+/* the encoder of Go 1.27 walks a marshaler's whole chain for this sentinel, so the answer ends its walk before the cycle */
+func (instance *cyclicChainError) Is(target error) bool {
+    return errors.ErrUnsupported == target
+}
+
 func newCyclicChainError() *cyclicChainError {
     first := &cyclicChainError{}
     first.next = &cyclicChainError{next: first}

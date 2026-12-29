@@ -19,6 +19,8 @@ Import path: `github.com/precision-soft/melody/integrations/bunorm/v3`
     - Falls back to the **first** provider as default if none is marked.
 - A [`bunorm.Manager`](./manager.go) that owns a single Bun database handle and exposes `DefinitionName()`, `Database() *bun.DB`, and `Close() error`.
 - A [`bunorm.ReadWriteSplitter`](./split.go) that routes writes to a primary manager and reads to one or more replica managers held in the same registry.
+- Column encryption at rest, in [`./encrypt/`](./encrypt/README.md).
+- An audit trail of model changes, in [`./audit/`](./audit/README.md).
 
 ## Connection parameters
 

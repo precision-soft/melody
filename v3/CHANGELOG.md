@@ -8,6 +8,24 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v3.14.12] - 2026-12-29 - A Bearer Token That Names No User Is Anonymous
+
+### Fixed
+
+- container: the index of the values the container holds, asked when a scoped service is built, grows with each service built, where it was built again after every lazy service.
+- logging: a context nested past 9,990 levels, where it was 10,000, is cut with the depth marker: built with Go 1.27, the encoder refused the whole context at its own 10,000 levels.
+- **Behavioural change:** http: an error answer keeps an `Expires` the handler had set to `0` or to a date already past, which restricts a cache, where it was dropped with the lifetimes ahead.
+
+### Security
+
+- **Behavioural change:** security: `BearerTokenSource` answers the anonymous token for a bearer token whose final claims name no user: it was authenticated, and every such caller shared the one empty identity.
+
+### Documentation
+
+- `MESSAGEBUS.md`: a consumed message is acknowledged before its scope closes.
+- `UPGRADE.md`: a scoped service held by value that equals one the container holds stays open after the scope ends.
+- `README.md`: the quick start creates its module first, names the file and answers json with its content type, and the runtime is described as the handle it is; `HTTP.md`, `MESSAGEBUS.md`, `SESSION.md`, `LOGGING.md`, `MAILER.md`, `VALIDATION.md`, `APPLICATION.md` and `CACHE.md` name what an error answer drops, the consumer's container services, `NewManagerWithClock`, the depth a log context is cut at, the address and header names a message accepts, both codes of the numeric comparisons and the registration doors that were missing.
+
 ## [v3.14.11] - 2026-12-28 - A Replayed Envelope or Code Is Refused on Every Instance
 
 ### Fixed
@@ -1291,7 +1309,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.11...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.12...HEAD
+
+[v3.14.12]: https://github.com/precision-soft/melody/compare/v3.14.11...v3.14.12
 
 [v3.14.11]: https://github.com/precision-soft/melody/compare/v3.14.10...v3.14.11
 

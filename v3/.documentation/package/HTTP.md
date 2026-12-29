@@ -567,6 +567,7 @@ whether a request is marked.
 
 - Server-Sent Events handlers must return `(nil, nil)` after streaming; returning a non-nil response would make the kernel write a second header/body.
 - [`ServerSentEventHub.Broadcast`](../../http/server_sent_event_hub.go) is non-blocking and drops events for subscribers whose buffer is full; delivery is **at-most-once**. Size the subscribe buffer for the expected burst, or treat the stream as best-effort. [`ServerSentEventHub.DroppedEventCount`](../../http/server_sent_event_hub.go) returns the cumulative number of dropped events so the loss can be surfaced as a metric.
+- An error answer drops the headers the failed handler had set on the writer for its own body: length, encoding, range, disposition, validators, digests, `Content-Location`, an `Expires` still ahead and any cache lifetime above zero. A `416` keeps its `Content-Range` and a `412` its `ETag`. Set the headers meant for the error on the error's own response.
 - Route names must be unique. URL generation relies on a [`RouteRegistry`](../../http/contract/route_registry.go) entry for the route name.
 - An optional route parameter (`:param?`) is only legal as the **last** segment of a pattern, unless it carries a **non-empty default** — the default is always substituted, so the segment never drops. An omitted optional without one is dropped wherever it sits, while a match only ever ends early at the tail, so `/blog/:locale?/posts` would let [`UrlGenerator`](../../http/url_generator.go) mint `/blog/posts` — a path this router answers with a `404`. Registering the defaultless shape panics at the definition site; move the optional to the end, give it a non-empty default, or register the two patterns separately.
 - [`UrlGeneratorMustFromContainer`](../../http/service_resolver.go) is a fail-fast helper and will panic if `ServiceUrlGenerator` is missing or has an invalid type.
@@ -622,7 +623,7 @@ whether a request is marked.
 
 - Router and registry:
     - [`NewRouter()`](../../http/router.go)
-    - [`NewRouterWithRouteRegistry(httpcontract.RouteRegistry)`](../../http/router.go)
+    - [`NewRouterWithRouteRegistry(routeRegistry *RouteRegistry) *Router`](../../http/router.go)
     - [`NewRouteRegistry()`](../../http/route_registry.go)
     - [`NewRouteGroup(router httpcontract.Router, pathPrefix string) httpcontract.RouteGroup`](../../http/router_group.go)
     - [`NewRouteOptions(name string, methods []string, host string, schemes []string, requirements map[string]string, defaults map[string]string, locales []string, priority int, attributes map[string]any) httpcontract.RouteOptions`](../../http/route_option.go)

@@ -282,8 +282,8 @@ func (instance *jsonLogger) Enabled(level loggingcontract.Level) bool {
 var _ loggingcontract.Logger = (*jsonLogger)(nil)
 var _ loggingcontract.LevelReporter = (*jsonLogger)(nil)
 
-/* normalizeJsonContextMaxDepth bounds the recursive normalization, since a deep enough acyclic context would overflow the goroutine stack, a fatal error no recover reaches. It is a backstop: the shapes this package nests sit two or three levels down. */
-const normalizeJsonContextMaxDepth = 10000
+/* normalizeJsonContextMaxDepth bounds the recursive normalization, since a deep enough acyclic context would overflow the goroutine stack, a fatal error no recover reaches. It is a backstop: the shapes this package nests sit two or three levels down. It stays below the 10,000 levels past which the encoder of Go 1.27 refuses the whole context. */
+const normalizeJsonContextMaxDepth = 9_990
 
 /* the cycle and depth markers keep what reaches the encoder finite: a surviving cycle would route the record into the fmt fallback, and fmt has no cycle detection */
 const normalizeJsonContextCycleMarker = internal.TextCycleMarker

@@ -98,6 +98,51 @@ func TestBearerTokenSource_RejectsEmptySubjectOpaqueToken(t *testing.T) {
     }
 }
 
+type fixedClaimsValidator struct {
+    claims securitycontract.Claims
+}
+
+func (instance fixedClaimsValidator) Validate(runtimecontract.Runtime, string) (securitycontract.Claims, error) {
+    return instance.claims, nil
+}
+
+type fixedClaimsEnricher struct {
+    claims securitycontract.Claims
+}
+
+func (instance fixedClaimsEnricher) Enrich(runtimecontract.Runtime, securitycontract.Claims) (securitycontract.Claims, error) {
+    return instance.claims, nil
+}
+
+func TestBearerTokenSource_ATokenWithoutAUserIsAnonymous(t *testing.T) {
+    named := securitycontract.Claims{UserIdentifier: "user-9", Roles: []string{"ROLE_ADMIN"}}
+    unnamed := securitycontract.Claims{Roles: []string{"ROLE_ADMIN"}}
+
+    for name, testCase := range map[string]struct {
+        source        *BearerTokenSource
+        authenticated bool
+    }{
+        "the validator names no user":            {source: NewBearerTokenSource(fixedClaimsValidator{claims: unnamed})},
+        "the enricher drops the user":            {source: NewBearerTokenSourceWithEnricher(fixedClaimsValidator{claims: named}, fixedClaimsEnricher{claims: unnamed})},
+        "the enricher names the user":            {source: NewBearerTokenSourceWithEnricher(fixedClaimsValidator{claims: unnamed}, fixedClaimsEnricher{claims: named}), authenticated: true},
+        "the validator names the user by itself": {source: NewBearerTokenSource(fixedClaimsValidator{claims: named}), authenticated: true},
+    } {
+        t.Run(name, func(t *testing.T) {
+            runtimeInstance, logger := runtimeWithRecordingLogger()
+
+            token, resolveErr := testCase.source.Resolve(runtimeInstance, bearerRequest("any"))
+            if nil != resolveErr || testCase.authenticated != token.IsAuthenticated() {
+                t.Fatalf("expected authenticated %v, got %v with %v", testCase.authenticated, token.IsAuthenticated(), resolveErr)
+            }
+
+            refusals := len(logger.recordsAtLevel(loggingcontract.LevelInfo))
+            if (0 == refusals) != testCase.authenticated {
+                t.Fatalf("expected only the refusal filed at info, got %d records", refusals)
+            }
+        })
+    }
+}
+
 type scopeRoleEnricher struct{}
 
 func (instance scopeRoleEnricher) Enrich(runtimeInstance runtimecontract.Runtime, claims securitycontract.Claims) (securitycontract.Claims, error) {
