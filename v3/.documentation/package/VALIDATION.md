@@ -29,7 +29,7 @@ Resolution helpers are documented alongside the userland API in the [Container a
 
 ## Usage
 
-The example below validates a struct using `validate` tags. Constraints are comma-separated. Constraints with parameters use `name(key=value)`. The parser accepts a second spelling, `name=value`, which fills the single parameter `value` — that is what makes `regex=^[a-z]+$` below legal — so a one-parameter constraint has two equivalent forms.
+The example below validates a struct using `validate` tags. Constraints are comma-separated. Constraints with parameters use `name(key=value)`. The parser accepts a second spelling, `name=value`, which fills the single parameter `value` — `regex=^[a-z]+$` is the usual one — so a one-parameter constraint has two equivalent forms.
 
 ```go
 package main

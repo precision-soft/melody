@@ -21,7 +21,7 @@ import (
 
 ## Quick wiring
 
-See the [umbrella README](../README.md#configuration-parameters) for the full wiring walk-through (`cron.Configuration` registry, `RegisterDefaultParameters`, `NewGenerateCommand(configuration)`, parameter cascade, per-command overrides). The same examples apply verbatim with the v2 import paths above.
+See the [umbrella README](../README.md#configuration-parameters) for the full wiring walk-through (`cron.Configuration` registry, `RegisterDefaultParameters`, `NewGenerateCommand(configuration)`, parameter cascade, per-command overrides). The same examples apply with the v2 import paths above. The one exception is [Registering a custom template](../README.md#registering-a-custom-template), which calls `ValidateUserField`, `ValidateScheduleFields` and `JoinShellTokens`, exported by v3 alone.
 
 ## Module dependencies
 

@@ -123,6 +123,10 @@ app.RegisterModule(pgsql.NewModule(pgsql.ModuleConfig{Database: database, AsLock
 
 A process that wires two lock backends registers the second under a name of its own rather than calling this twice: the door claims the framework's one locker name, and the point of that name is that an application asks for "the locker" and receives whichever backend it configured.
 
+## Recognising a duplicate key
+
+[`pgsql.IsDuplicateKey(err)`](./pgsql_error.go) answers whether `err`, or any error it wraps, carries SQLSTATE `23505` (`unique_violation`), read from pgdriver's error or from any error exposing `SQLState()`. A repository uses it to turn a unique key's refusal into its own domain error instead of a 500.
+
 ## Advanced connector customization
 
 For driver options not exposed by the typed configs, use a post-build hook configured via [`pgsql.WithPostBuildHook`](./provider_option.go) with the [`pgsql.PostBuildHook`](./post_build_hook.go) signature. The hook runs during `Open`, after Melody defaults and typed configs are applied and before the SQL database is opened.
