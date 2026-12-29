@@ -119,7 +119,7 @@ func describeRecoveredValue(value any) (text string) {
         text = fmt.Sprintf("a value of type %T whose rendering panicked", value)
     }()
 
-    return renderTextValue(value)
+    return internal.RenderTextValue(value)
 }
 
 /* newRecoveredPanicError wraps a panic payload that carries no usable error with the stack of the panic still in flight, the one moment the origin of a runtime panic can be captured. */
@@ -262,7 +262,7 @@ func runExitStepShieldedWithin(budget time.Duration, stepName string, step func(
         defer func() {
             recoveredValue := recover()
             if nil != recoveredValue {
-                _, _ = fmt.Fprintf(os.Stderr, "melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeControlCharacters(renderTextValue(recoveredValue)))
+                _, _ = fmt.Fprintf(os.Stderr, "melody: panic while %s during the exit handler: %s\n", stepName, internal.EscapeControlCharacters(internal.RenderTextValue(recoveredValue)))
             }
 
             stepDone <- stepCompleted
@@ -301,7 +301,7 @@ func resolveRecoveredExitShielded(recovered any, exitCode int) (err *exception.E
         err = exception.NewEmergency(
             "recovered panic value could not be resolved",
             map[string]any{
-                "resolvePanic": renderTextValue(recoveredValue),
+                "resolvePanic": internal.RenderTextValue(recoveredValue),
             },
             nil,
         )

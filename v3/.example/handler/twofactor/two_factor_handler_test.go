@@ -402,7 +402,7 @@ func TestVerifyHandler_BurnsTheCodeForTheWholeValidityWindow(t *testing.T) {
         t.Fatalf("expected the code accepted, got %v, %v", response, handlerErr)
     }
 
-    if 1 != len(guard.ttlList) || totpCodeValidityWindow() != guard.ttlList[0] || 90*time.Second != guard.ttlList[0] {
-        t.Fatalf("expected the code burned once for the 90 s validity window, got %v", guard.ttlList)
+    if 1 != len(guard.ttlList) || totpCodeValidityWindow() != guard.ttlList[0] || 120*time.Second != guard.ttlList[0] {
+        t.Fatalf("expected the code burned once for the 90 s validity window and one period more, got %v", guard.ttlList)
     }
 }

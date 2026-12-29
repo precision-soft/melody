@@ -82,8 +82,21 @@ func (instance *Tracker) Update(ctx context.Context, entity string, entityId str
             return exception.NewError("audited update failed", map[string]any{"entity": entity}, updateErr)
         }
 
-        return instance.recorder.RecordUpdate(withTransactionForDatabase(ctx, tx, instance.database), entity, instance.resolveEntityId(entityId, model), before, model)
+        return instance.recorder.record(withTransactionForDatabase(ctx, tx, instance.database), OperationUpdate, entity, instance.resolveEntityId(entityId, model), before, model, skipUpdatePaths(instance.database, before))
     })
+}
+
+/* skipUpdatePaths answers the columns the UPDATE leaves out, so the entry never records a value the row does not take */
+func skipUpdatePaths(database *bun.DB, model any) map[string][]int {
+    paths := map[string][]int{}
+
+    for _, field := range database.Table(reflect.TypeOf(model).Elem()).DataFields {
+        if true == field.SkipUpdate() {
+            paths[indexPathKey(field.Index)] = field.Index
+        }
+    }
+
+    return paths
 }
 
 /* Delete records the identifier, the actor and the time, never the model's other fields, unless CaptureDeleteBeforeImage. */

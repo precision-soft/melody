@@ -791,3 +791,33 @@ func TestRouterCommand_TiedRowsFollowTheRegistrationOrderAndNotTheName(t *testin
         }
     }
 }
+
+func TestRouterCommand_AStructHoldingAMapThatContainsItselfIsRenderedInBothForms(t *testing.T) {
+    type holder struct{ Meta map[string]any }
+
+    cyclic := map[string]any{}
+    cyclic["self"] = cyclic
+
+    router := http.NewRouter()
+    router.HandleWithOptions(
+        "/probe",
+        func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            return nil, nil
+        },
+        http.NewRouteOptions("probe.route", []string{nethttp.MethodGet}, "", nil, nil, nil, nil, 0, map[string]any{"holder": holder{Meta: cyclic}}),
+    )
+
+    serviceContainer := container.NewContainer()
+    serviceContainer.MustRegister(http.ServiceRouter, func(resolver containercontract.Resolver) (httpcontract.Router, error) { return router, nil })
+
+    for _, argument := range []string{"--format=json", "--verbose"} {
+        rendered, runErr := runDebugCommand(&RouterCommand{}, newTestRuntime(serviceContainer), []string{argument})
+        if nil != runErr {
+            t.Fatalf("%s: expected the routes printed, got %v", argument, runErr)
+        }
+
+        if false == strings.Contains(rendered, "holder") {
+            t.Fatalf("%s: expected the attribute printed, got %s", argument, rendered)
+        }
+    }
+}

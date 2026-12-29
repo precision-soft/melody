@@ -214,7 +214,7 @@ func (instance *ParameterCommand) Run(
 
 /* redactedParameterValue keeps a secret parameter's value, and its length, out of the output while reporting whether it carries one. */
 func redactedParameterValue(value any, isSecret bool) string {
-    formattedValue := fmt.Sprintf("%v", value)
+    formattedValue := internal.RenderTextValue(value)
 
     if false == isSecret {
         return formattedValue

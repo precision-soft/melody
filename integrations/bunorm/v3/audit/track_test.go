@@ -649,3 +649,124 @@ func TestTracker_DeleteReadsTheBeforeImageIntoAModelHoldingNothingOfThePassedOne
         t.Fatalf("expected the stored map alone in the deleted row's image, got %s", changes)
     }
 }
+
+type skipUpdateArticle struct {
+    bun.BaseModel `bun:"table:article"`
+
+    Id        int64  `bun:"id,pk"`
+    Title     string `bun:"title"`
+    CreatedBy string `bun:"created_by,skipupdate"`
+}
+
+func TestTracker_UpdateLeavesOutAColumnTheStatementSkips(t *testing.T) {
+    scripted := &scriptedDatabase{rowColumns: []string{"id", "title", "created_by"}, rowValues: []driver.Value{int64(7), "old", "alice"}}
+    storage := &fakeStorage{}
+    tracker := NewTracker(bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New()), NewRecorderWithStorage(storage, NewRegistry("melody_audit")))
+
+    if updateErr := tracker.Update(context.Background(), "article", "", &skipUpdateArticle{Id: 7, Title: "new"}); nil != updateErr {
+        t.Fatal(updateErr)
+    }
+
+    changes := storage.saves[0].entries[0].Changes
+    if false == strings.Contains(changes, "title") || true == strings.Contains(changes, "created_by") {
+        t.Fatalf("expected the title alone, got %s", changes)
+    }
+}
+
+type SkipUpdateEmbed struct {
+    CreatedBy string `bun:"created_by,skipupdate"`
+    Note      string `bun:"note"`
+}
+
+type skipUpdateEmbeddedArticle struct {
+    bun.BaseModel `bun:"table:article"`
+
+    Id    int64  `bun:"id,pk"`
+    Title string `bun:"title"`
+    *SkipUpdateEmbed
+}
+
+func TestTracker_UpdateLeavesOutASkippedColumnOfAnEmbeddedPointer(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        embedded *SkipUpdateEmbed
+        note     string
+    }{
+        "nil": {note: `{"field":"note","old":"kept"}`},
+        "set": {embedded: &SkipUpdateEmbed{CreatedBy: "mallory", Note: "changed"}, note: `{"field":"note","old":"kept","new":"changed"}`},
+    } {
+        t.Run(name, func(t *testing.T) {
+            scripted := &scriptedDatabase{rowColumns: []string{"id", "title", "created_by", "note"}, rowValues: []driver.Value{int64(7), "old", "alice", "kept"}}
+            storage := &fakeStorage{}
+            tracker := NewTracker(bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New()), NewRecorderWithStorage(storage, NewRegistry("melody_audit")))
+
+            model := &skipUpdateEmbeddedArticle{Id: 7, Title: "new", SkipUpdateEmbed: testCase.embedded}
+            if updateErr := tracker.Update(context.Background(), "article", "", model); nil != updateErr {
+                t.Fatal(updateErr)
+            }
+
+            if changes := string(storage.saves[0].entries[0].Changes); true == strings.Contains(changes, "created_by") || false == strings.Contains(changes, testCase.note) {
+                t.Fatalf("expected the skipped column left out and %s recorded, got %s", testCase.note, changes)
+            }
+
+            if testCase.embedded != model.SkipUpdateEmbed || (nil != testCase.embedded && "mallory" != testCase.embedded.CreatedBy) {
+                t.Fatalf("expected the caller's model left alone, got %+v", model.SkipUpdateEmbed)
+            }
+        })
+    }
+}
+
+type SkipUpdateAddress struct {
+    City      string `bun:"city"`
+    CreatedBy string `bun:"created_by,skipupdate"`
+}
+
+type skipUpdatePrefixedArticle struct {
+    bun.BaseModel `bun:"table:article"`
+
+    Id      int64             `bun:"id,pk"`
+    Address SkipUpdateAddress `bun:"embed:address_"`
+}
+
+func TestTracker_UpdateRecordsAPrefixedEmbedAsTheRowHoldsIt(t *testing.T) {
+    for city, expected := range map[string]string{
+        "Cluj": `[]`,
+        "Iasi": `[{"field":"embed:address_","old":{"City":"Cluj","CreatedBy":"alice"},"new":{"City":"Iasi","CreatedBy":"alice"}}]`,
+    } {
+        t.Run(city, func(t *testing.T) {
+            scripted := &scriptedDatabase{rowColumns: []string{"id", "address_city", "address_created_by"}, rowValues: []driver.Value{int64(7), "Cluj", "alice"}}
+            storage := &fakeStorage{}
+            tracker := NewTracker(bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New()), NewRecorderWithStorage(storage, NewRegistry("melody_audit")))
+
+            model := &skipUpdatePrefixedArticle{Id: 7, Address: SkipUpdateAddress{City: city, CreatedBy: "mallory"}}
+            if updateErr := tracker.Update(context.Background(), "article", "", model); nil != updateErr {
+                t.Fatal(updateErr)
+            }
+
+            if changes := string(storage.saves[0].entries[0].Changes); expected != changes || "mallory" != model.Address.CreatedBy {
+                t.Fatalf("expected %s and the caller's model left alone, got %s and %+v", expected, changes, model.Address)
+            }
+        })
+    }
+}
+
+type skipUpdatePointerArticle struct {
+    bun.BaseModel `bun:"table:article"`
+
+    Id      int64              `bun:"id,pk"`
+    Address *SkipUpdateAddress `bun:"embed:address_"`
+}
+
+func TestTracker_UpdateToANilPrefixedEmbedKeepsTheSkippedColumn(t *testing.T) {
+    scripted := &scriptedDatabase{rowColumns: []string{"id", "address_city", "address_created_by"}, rowValues: []driver.Value{int64(7), "Cluj", "alice"}}
+    storage := &fakeStorage{}
+    tracker := NewTracker(bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New()), NewRecorderWithStorage(storage, NewRegistry("melody_audit")))
+
+    model := &skipUpdatePointerArticle{Id: 7}
+    if updateErr := tracker.Update(context.Background(), "article", "", model); nil != updateErr {
+        t.Fatal(updateErr)
+    }
+
+    if changes := string(storage.saves[0].entries[0].Changes); false == strings.Contains(changes, `"new":{"City":"","CreatedBy":"alice"}`) || nil != model.Address {
+        t.Fatalf("expected the column the statement leaves out kept, got %s", changes)
+    }
+}

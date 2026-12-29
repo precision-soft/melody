@@ -53,10 +53,11 @@ func main() {
 }
 ```
 
-An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, then call the endpoint (the HTTP server listens on `:8080` by default):
+An http process refuses to boot when its `.env` files contributed no key, since every built-in parameter has a development default, so the sample carries a one-line `.env` beside its `go.mod`. Run it, `go mod tidy` first so that `go.sum` holds what the framework imports, then call the endpoint (the HTTP server listens on `:8080` by default):
 
 ```bash
 echo 'MELODY_ENV=dev' > .env
+go mod tidy
 go run .
 curl http://localhost:8080/health
 # {"status":"ok"}

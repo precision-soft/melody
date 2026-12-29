@@ -78,6 +78,7 @@ func newSupervisedExampleV3(baseUrl string) supervisedExample {
         switchTarget:     "bob",
         loadBalancerHost: "example.melody.localhost.precision-soft.com",
         prometheusJob:    "melody-example",
+        nonceLeeway:      30 * time.Second,
     }
 }
 

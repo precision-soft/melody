@@ -36,7 +36,11 @@ func (instance *Manager) Send(runtimeInstance runtimecontract.Runtime, message m
         return validationErr
     }
 
-    return instance.transport.Send(runtimeInstance, message)
+    if sendErr := instance.transport.Send(runtimeInstance, message); false == internal.IsNilInterface(sendErr) {
+        return sendErr
+    }
+
+    return nil
 }
 
 func hasDeliverableRecipient(message mailercontract.Message) bool {

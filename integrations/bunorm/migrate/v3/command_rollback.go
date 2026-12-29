@@ -1,6 +1,9 @@
 package migrate
 
 import (
+    "sort"
+    "strings"
+
     clicontract "github.com/precision-soft/melody/v3/cli/contract"
     "github.com/precision-soft/melody/v3/cli/output"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
@@ -71,6 +74,12 @@ func (instance *RollbackCommand) runRollback(
         return identityErr
     }
 
+    missing, missingErr := migrator.MissingMigrations(ctx)
+    if nil != missingErr {
+        outputInstance.printWarning("could not check for applied migrations this binary does not register: " + missingErr.Error())
+    }
+    warnUnregisteredMigrations(outputInstance, missing)
+
     group, rollbackErr := migrator.Rollback(ctx)
     if nil != rollbackErr {
         /* bun hands the walked group back whole beside the failure, so which migrations were rolled back cannot be read from it; the group is reported so the operator checks those names in the migrations table */
@@ -130,4 +139,20 @@ func printRollbackGroupOnFailure(outputInstance *commandOutput, managerName stri
     })
 
     outputInstance.printMigrationsBlock("rollbackGroup", "ROLLBACK GROUP MIGRATIONS", names)
+}
+
+/* bun walks the last group among the migrations the binary registers, so an older binary undoes a group that is not the last one applied */
+func warnUnregisteredMigrations(outputInstance *commandOutput, missing migrate.MigrationSlice) {
+    if 0 == len(missing) {
+        return
+    }
+
+    names := make([]string, 0, len(missing))
+    for _, migration := range missing {
+        names = append(names, migration.Name)
+    }
+
+    sort.Strings(names)
+
+    outputInstance.printWarning("applied migrations this binary does not register stay applied: " + strings.Join(names, ", "))
 }

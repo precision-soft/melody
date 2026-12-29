@@ -1045,3 +1045,21 @@ func TestServerSentEventHub_ItsRecordsBoundTheTopic(t *testing.T) {
 
     assertBounded(t, publishLogger)
 }
+
+type brokenHubLogger struct{ loggingcontract.Logger }
+
+func (instance brokenHubLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func (instance brokenHubLogger) Warning(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestServerSentEventHub_ALoggerThatPanicsOnADroppedEventIsContained(t *testing.T) {
+    hub := NewServerSentEventHub()
+    hub.SetLogger(brokenHubLogger{})
+    _ = hub.Subscribe("topic", 1)
+
+    for index := 0; index < 3; index = index + 1 {
+        hub.DeliverLocal("topic", ServerSentEvent{Data: "now"})
+    }
+
+    logServerSentEventHubError(brokenHubLogger{}, "failed", errors.New("failed"), nil)
+}

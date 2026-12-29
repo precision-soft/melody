@@ -1503,3 +1503,123 @@ func TestRelay_TheHoldKeepsTheLease(t *testing.T) {
         t.Fatalf("expected a refresh before the failed row and before each of the two rows handed back, got %d", lock.refreshCalls)
     }
 }
+
+type narrowErrorRepository struct {
+    *fakeRepository
+    resolved []string
+}
+
+func (instance *narrowErrorRepository) judge(lastError string) error {
+    for _, character := range lastError {
+        if utf8.RuneSelf <= character {
+            return errors.New("Error 1366 (HY000): Incorrect string value")
+        }
+    }
+
+    instance.resolved = append(instance.resolved, lastError)
+
+    return nil
+}
+
+func (instance *narrowErrorRepository) Reschedule(_ context.Context, _ int64, _ int, _ time.Time, lastError string, _ string) error {
+    return instance.judge(lastError)
+}
+
+func (instance *narrowErrorRepository) MarkDead(_ context.Context, _ int64, _ int, lastError string, _ string) error {
+    return instance.judge(lastError)
+}
+
+func TestRelay_AnErrorTextTheColumnCannotHoldIsWrittenInAscii(t *testing.T) {
+    for name, maxAttempts := range map[string]int{"rescheduled": 3, "dead": 1} {
+        t.Run(name, func(t *testing.T) {
+            repository := &narrowErrorRepository{fakeRepository: &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}, {Id: 2, TypeName: "string", Payload: []byte("y")}}}}
+            relay := NewRelay(RelayConfig{Repository: repository, Transport: &failingCauseTransport{cause: errors.New("coada Știri e plină")}, Codec: &stringCodec{}, MaxAttempts: maxAttempts})
+
+            _, runErr := relay.RunOnce(relayTestRuntime())
+            if 2 != len(repository.resolved) || false == strings.Contains(repository.resolved[0], "coada ?tiri e plin?") {
+                t.Fatalf("expected both rows resolved in ascii, got %q and %v", repository.resolved, runErr)
+            }
+        })
+    }
+}
+
+type cutWriteRepository struct {
+    *fakeRepository
+    writes int
+}
+
+func (instance *cutWriteRepository) Reschedule(_ context.Context, _ int64, _ int, _ time.Time, _ string, _ string) error {
+    instance.writes++
+
+    return errors.New("invalid connection")
+}
+
+func TestRelay_AResolutionWriteThatFailedForAnotherReasonIsNotRepeated(t *testing.T) {
+    repository := &cutWriteRepository{fakeRepository: &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("x")}}}}
+    relay := NewRelay(RelayConfig{Repository: repository, Transport: &failingCauseTransport{cause: errors.New("coada Știri e plină")}, Codec: &stringCodec{}})
+
+    _, runErr := relay.RunOnce(relayTestRuntime())
+    if 1 != repository.writes || nil == runErr {
+        t.Fatalf("expected one write and its failure answered, got %d and %v", repository.writes, runErr)
+    }
+}
+
+type typedNilSendError struct{}
+
+func (instance *typedNilSendError) Error() string { return "typed nil" }
+
+type sendErrorList []error
+
+func (instance sendErrorList) Error() string { return "typed nil list" }
+
+type unrenderableSendError struct{ inner error }
+
+func (instance unrenderableSendError) Error() string { return "send: " + instance.inner.Error() }
+
+type answeringTransport struct {
+    *fakeTransport
+    answer error
+}
+
+func (instance answeringTransport) Send(runtimecontract.Runtime, messagebuscontract.Envelope) error {
+    return instance.answer
+}
+
+func TestRelay_ATypedNilSendErrorIsAMessageSentAndOneWhoseTextPanicsIsChargedToItsRow(t *testing.T) {
+    var typedNil *typedNilSendError
+    for name, testCase := range map[string]struct {
+        answer    error
+        published int
+    }{
+        "typed nil":        {answer: typedNil, published: 2},
+        "typed nil list":   {answer: sendErrorList(nil), published: 2},
+        "text that panics": {answer: unrenderableSendError{}},
+    } {
+        repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}, {Id: 2, TypeName: "string", Payload: []byte("b")}}}
+        relay := NewRelay(RelayConfig{Repository: repository, Transport: answeringTransport{fakeTransport: &fakeTransport{}, answer: testCase.answer}, Codec: &stringCodec{}})
+
+        published, runErr := relay.RunOnce(relayTestRuntime())
+        if nil != runErr || testCase.published != published || 2 != len(repository.calls) {
+            t.Fatalf("%s: expected %d published and both rows resolved, got %d, %+v, %v", name, testCase.published, published, repository.calls, runErr)
+        }
+    }
+}
+
+type typedNilDecodeCodec struct{ *stringCodec }
+
+func (instance typedNilDecodeCodec) Decode(typeName string, payload []byte) (any, error) {
+    var failure *typedNilSendError
+    message, _ := instance.stringCodec.Decode(typeName, payload)
+
+    return message, failure
+}
+
+func TestRelay_ATypedNilDecodeErrorIsAMessageDecoded(t *testing.T) {
+    transport := &fakeTransport{}
+    repository := &fakeRepository{due: []Pending{{Id: 1, TypeName: "string", Payload: []byte("a")}}}
+
+    published, runErr := NewRelay(RelayConfig{Repository: repository, Transport: transport, Codec: typedNilDecodeCodec{&stringCodec{}}}).RunOnce(relayTestRuntime())
+    if nil != runErr || 1 != published || 1 != len(transport.sent) {
+        t.Fatalf("expected the message published, got %d, %v, %v", published, transport.sent, runErr)
+    }
+}

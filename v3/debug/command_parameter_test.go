@@ -421,3 +421,12 @@ func TestParameterCommand_ATypedNilParameterIsSkippedRatherThanDereferenced(t *t
         }
     }
 }
+
+func TestRedactedParameterValue_AMapThatContainsItselfIsRendered(t *testing.T) {
+    cyclic := map[string]any{}
+    cyclic["self"] = cyclic
+
+    if rendered := redactedParameterValue(cyclic, false); "map[self:<cycle>]" != rendered {
+        t.Fatalf("expected the cycle marker, got %s", rendered)
+    }
+}

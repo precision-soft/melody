@@ -186,6 +186,8 @@ func (instance *InMemoryTransport) requeueAfter(
         logger = logging.EmergencyLogger()
     }
 
+    defer containLoggerPanic()
+
     select {
     case <-timer.C:
         requeue := instance.requeue

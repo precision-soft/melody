@@ -215,7 +215,7 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
                 /* IsNilInterface: the entry point comes through NewCompiledFirewall unvalidated, and Start below dereferences it */
                 if false == internal.IsNilInterface(entryPoint) {
                     response, startErr := entryPoint.Start(runtimeInstance, requestEvent.Request())
-                    if nil != startErr {
+                    if false == internal.IsNilInterface(startErr) {
                         exceptionEvent := http.NewKernelExceptionEvent(runtimeInstance, requestEvent.Request(), startErr)
 
                         _, eventSecurityAuthorizationDeniedErr = eventDispatcher.DispatchName(runtimeInstance, kernelcontract.EventKernelException, exceptionEvent)
@@ -278,6 +278,10 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, r
             /* IsNilInterface: the handler comes through NewCompiledFirewall unvalidated, and Handle dereferences it on the refusal path */
             if false == internal.IsNilInterface(accessDeniedHandler) {
                 response, handlerErr := accessDeniedHandler.Handle(runtimeInstance, requestEvent.Request(), decisionErr)
+                if true == internal.IsNilInterface(handlerErr) {
+                    handlerErr = nil
+                }
+
                 /* IsNilInterface: SetResponse would normalize a typed nil response to nil and serve the denial as a grant; the nil-response branch below catches the same typed nil */
                 if nil == handlerErr && false == internal.IsNilInterface(response) {
                     requestEvent.SetResponse(response)

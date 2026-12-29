@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.2.4] - 2026-12-28 - A Claim on MySQL Waits for No Other Row
+
+### Fixed
+
+- `relay.go`: a transport that sent the message, or a codec that decoded it, and answered a typed nil error, or a transport that failed with an error whose text panics, no longer ends the relay: the first is a success, the second is charged to its row.
+- `relay.go`: a failure whose text the `last_error` column cannot hold, on a MySQL table in `latin1` or `utf8mb3`, no longer fails the row's resolution: the write is made once more in ASCII. The row was sent again with no backoff until the delivery cap.
+- store: on MySQL a claim reaches the rows it marks through the index that begins with `id`, the primary key as `EnsureSchema` creates it, where a batch that was nearly the whole table scanned it and waited for a row another transaction held. A table with no such index is claimed as before.
+- store: a claim marks at most 10,000 rows in one statement, still inside its one transaction, where a larger list of ids made MySQL scan and lock the whole table.
+
 ## [v3.2.3] - 2026-11-07 - Dependency Advisories
 
 ### Security
@@ -74,7 +83,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   AMQP transport publishes as the message id, so a consumer can deduplicate the redelivery an at-least-once outbox can produce after a transport-success-then-crash. An optional core `lock/contract.Locker` (e.g. the Redis locker) additionally leases the relay so only one instance drains at a time; the lease is refreshed as the batch progresses (twice per `LockTtl`) and the run aborts if it can no longer be held, so a batch that outlives the ttl cannot be taken over and double-published mid-run. The exponential backoff is overflow-safe: a very large `MaxBackoff` and factor cannot wrap the duration negative and defeat the cap. Messages are stored and rebuilt through an application-supplied `MessageCodec`, and persistence sits behind a `Repository` interface that the `Store` implements, keeping the relay's retry/dead-letter logic unit-testable without a database. The reference design is Curatorium's `payment` outbox (15s base backoff, 12 attempts, Redis lease, dead-letter). Depends on the
   core `melody/v3` and `github.com/uptrace/bun`.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/outbox/v3.2.3...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/outbox/v3.2.4...HEAD
+
+[v3.2.4]: https://github.com/precision-soft/melody/compare/integrations/outbox/v3.2.3...integrations/outbox/v3.2.4
 
 [v3.2.3]: https://github.com/precision-soft/melody/compare/integrations/outbox/v3.2.2...integrations/outbox/v3.2.3
 

@@ -69,7 +69,7 @@ func (instance *defaultLogger) formatContext(context loggingcontract.Context) st
 
     pairs := make([]string, 0, len(context))
     for _, key := range keys {
-        pairs = append(pairs, key+"="+renderTextValue(context[key]))
+        pairs = append(pairs, key+"="+internal.RenderTextValue(context[key]))
     }
 
     return fmt.Sprintf("{%s}", instance.joinPairs(pairs))

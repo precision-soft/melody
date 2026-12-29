@@ -1145,7 +1145,7 @@ func TestChange_MarshalsAPresentZeroValue(t *testing.T) {
         t.Fatalf("expected the present zero to render, got %s", updatePayload)
     }
 
-    deleteChanges := changeSetWithIgnore(flagRow{Id: 1, Active: true}, nil, nil)
+    deleteChanges := changeSetWithIgnore(flagRow{Id: 1, Active: true}, nil, nil, nil)
 
     deletePayload, deleteErr := json.Marshal(deleteChanges)
     if nil != deleteErr {
@@ -1210,7 +1210,7 @@ func TestChangeSet_AnOptionFirstTagKeepsItsRecordedNameAndIsIgnoredByItsGoName(t
     before := optionFirst{Id: 1, Document: "{\"a\":1}", Counter: 1}
     after := optionFirst{Id: 1, Document: "{\"a\":2}", Counter: 2}
 
-    changes := changeSetWithIgnore(before, after, nil)
+    changes := changeSetWithIgnore(before, after, nil, nil)
     for _, name := range []string{"type:jsonb", "default:0"} {
         if _, found := findChange(changes, name); false == found {
             t.Fatalf("expected a change still recorded under %s, got %+v", name, changes)
@@ -1218,7 +1218,7 @@ func TestChangeSet_AnOptionFirstTagKeepsItsRecordedNameAndIsIgnoredByItsGoName(t
     }
 
     for _, ignoreName := range []string{"Document", "type:jsonb"} {
-        ignored := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}})
+        ignored := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, nil)
         if 1 != len(ignored) {
             t.Fatalf("expected only Counter recorded when %s is ignored, got %+v", ignoreName, ignored)
         }
@@ -1236,7 +1236,7 @@ func TestChangeSet_ATaggedColumnIsNotIgnoredByItsGoName(t *testing.T) {
         Status string `bun:"state"`
     }
 
-    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}})
+    changes := changeSetWithIgnore(taggedColumn{Id: 1, Status: "a"}, taggedColumn{Id: 1, Status: "b"}, map[string]struct{}{"Status": {}}, nil)
     if _, found := findChange(changes, "state"); false == found {
         t.Fatalf("expected the column ignored only by its recorded name, got %+v", changes)
     }
@@ -1256,13 +1256,13 @@ func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *te
     after := derivedColumns{Id: 1, LastLogin: "b", UpdatedAt: "b", Document: "b", PhoneNumber: "b", Status: "b"}
 
     for _, ignoreName := range []string{"last_login", "updated_at", "document", "phone_number", "LastLogin", "UpdatedAt"} {
-        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}})
+        changes := changeSetWithIgnore(before, after, map[string]struct{}{ignoreName: {}}, nil)
         if 4 != len(changes) {
             t.Fatalf("expected one field ignored as %s, got %+v", ignoreName, changes)
         }
     }
 
-    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}})
+    changes := changeSetWithIgnore(before, after, map[string]struct{}{"status": {}}, nil)
     if _, found := findChange(changes, "state"); false == found {
         t.Fatalf("expected a tagged column not ignored by a derived name, got %+v", changes)
     }

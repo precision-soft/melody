@@ -64,6 +64,8 @@ func NewFileServer(options *Options) *FileServer {
     if ModeEmbedded == options.fileServerConfig.mode {
         embeddedPublicDir := strings.TrimSpace(options.fileServerConfig.publicDir)
         if "" != embeddedPublicDir {
+            embeddedPublicDir = path.Clean(embeddedPublicDir)
+
             publicDirInfo, publicDirErr := fs.Stat(fileSystem, embeddedPublicDir)
             if nil != publicDirErr {
                 exception.Panic(

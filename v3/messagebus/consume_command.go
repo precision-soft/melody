@@ -2,6 +2,7 @@ package messagebus
 
 import (
     "context"
+    "fmt"
     "os"
     "os/signal"
     "runtime/debug"
@@ -16,6 +17,7 @@ import (
     exceptioncontract "github.com/precision-soft/melody/v3/exception/contract"
     "github.com/precision-soft/melody/v3/internal"
     "github.com/precision-soft/melody/v3/logging"
+    loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     messagebuscontract "github.com/precision-soft/melody/v3/messagebus/contract"
     "github.com/precision-soft/melody/v3/runtime"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
@@ -215,7 +217,7 @@ func (instance *consumeSession) consumeFrom(
     handlerRuntime := runtime.New(handlerContext, runtimeInstance.Scope(), runtimeInstance.Container())
 
     queue, receiveErr := transport.Receive(signalRuntime)
-    if nil != receiveErr {
+    if false == internal.IsNilInterface(receiveErr) {
         return receiveErr
     }
 
@@ -331,7 +333,7 @@ func (instance *consumeSession) consume(
 
     dispatchErr := instance.dispatchSafely(runtimeInstance, envelopeInstance)
     if nil == dispatchErr {
-        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
+        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); false == internal.IsNilInterface(ackErr) {
             instance.logError(runtimeInstance, "message ack failed", ackErr)
         }
 
@@ -347,7 +349,7 @@ func (instance *consumeSession) consume(
             retried = withReplacedStamp(retried, DelayStamp{Delay: delay})
         }
 
-        if nackErr := transport.Nack(runtimeInstance, retried, true); nil != nackErr {
+        if nackErr := transport.Nack(runtimeInstance, retried, true); false == internal.IsNilInterface(nackErr) {
             instance.logError(runtimeInstance, "message requeue failed", nackErr)
         }
 
@@ -357,14 +359,14 @@ func (instance *consumeSession) consume(
     instance.logError(runtimeInstance, "message handling exhausted retries", dispatchErr)
 
     if false == internal.IsNilInterface(instance.retryPolicy.FailureTransport) {
-        if sendErr := instance.retryPolicy.FailureTransport.Send(runtimeInstance, envelopeInstance); nil != sendErr {
+        if sendErr := instance.retryPolicy.FailureTransport.Send(runtimeInstance, envelopeInstance); false == internal.IsNilInterface(sendErr) {
             instance.logError(runtimeInstance, "could not route the exhausted message to the failure transport", sendErr)
 
             deadLetterAttempts := DeadLetterAttemptCount(envelopeInstance)
             if 0 < instance.retryPolicy.MaxDeadLetterAttempts && deadLetterAttempts+1 >= instance.retryPolicy.MaxDeadLetterAttempts {
                 instance.logError(runtimeInstance, "exhausted message dead-letter attempts; giving up requeue", sendErr)
 
-                if nackErr := transport.Nack(runtimeInstance, envelopeInstance, false); nil != nackErr {
+                if nackErr := transport.Nack(runtimeInstance, envelopeInstance, false); false == internal.IsNilInterface(nackErr) {
                     instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
                 }
 
@@ -375,14 +377,14 @@ func (instance *consumeSession) consume(
                 withReplacedStamp(envelopeInstance, DeadLetterAttemptStamp{Count: deadLetterAttempts + 1}),
                 DelayStamp{Delay: instance.failureRequeueDelay()},
             )
-            if nackErr := transport.Nack(runtimeInstance, requeued, true); nil != nackErr {
+            if nackErr := transport.Nack(runtimeInstance, requeued, true); false == internal.IsNilInterface(nackErr) {
                 instance.logError(runtimeInstance, "message requeue failed after failure transport rejection", nackErr)
             }
 
             return
         }
 
-        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); nil != ackErr {
+        if ackErr := transport.Ack(runtimeInstance, envelopeInstance); false == internal.IsNilInterface(ackErr) {
             instance.logError(runtimeInstance, "message ack failed", ackErr)
         }
 
@@ -390,13 +392,17 @@ func (instance *consumeSession) consume(
     }
 
     if logger := logging.LoggerFromRuntime(runtimeInstance); false == internal.IsNilInterface(logger) {
-        logger.Warning(
-            "no failure transport configured; the exhausted message is discarded unless the transport dead-letters it",
-            nil,
-        )
+        func() {
+            defer containLoggerPanic()
+
+            logger.Warning(
+                "no failure transport configured; the exhausted message is discarded unless the transport dead-letters it",
+                nil,
+            )
+        }()
     }
 
-    if nackErr := transport.Nack(runtimeInstance, envelopeInstance, false); nil != nackErr {
+    if nackErr := transport.Nack(runtimeInstance, envelopeInstance, false); false == internal.IsNilInterface(nackErr) {
         instance.logError(runtimeInstance, "message dead-letter failed", nackErr)
     }
 }
@@ -515,6 +521,13 @@ func (instance *consumeSession) failureRequeueDelay() time.Duration {
     return delay
 }
 
+/* containLoggerPanic keeps a logger that panics from ending the worker, whose settlement of the delivery follows the record */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the message bus panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}
+
 func (instance *consumeSession) logError(
     runtimeInstance runtimecontract.Runtime,
     message string,
@@ -525,6 +538,8 @@ func (instance *consumeSession) logError(
         /* these records include the only trace of a recovered panic outside the handler, so a runtime without a logger falls back rather than dropping them */
         logger = logging.EmergencyLogger()
     }
+
+    defer containLoggerPanic()
 
     logger.Error(message, exception.LogContext(err))
 }

@@ -4,6 +4,7 @@ import (
     "testing"
 
     mailercontract "github.com/precision-soft/melody/v3/mailer/contract"
+    runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
 )
 
 func TestManager_SendValidatesAndDelegates(t *testing.T) {
@@ -104,5 +105,25 @@ func TestManager_RejectsRecipientsWithOnlyEmptyEmails(t *testing.T) {
 
     if 0 != len(transport.Sent()) {
         t.Fatalf("expected nothing to be delivered when there is no deliverable recipient")
+    }
+}
+
+type typedNilSendError struct{}
+
+func (instance *typedNilSendError) Error() string { return "typed nil" }
+
+type typedNilTransport struct{ *InMemoryTransport }
+
+func (instance typedNilTransport) Send(runtimecontract.Runtime, mailercontract.Message) error {
+    var failure *typedNilSendError
+
+    return failure
+}
+
+func TestManager_ATypedNilSendErrorIsAMailSent(t *testing.T) {
+    message := mailercontract.Message{From: mailercontract.Address{Email: "a@example.com"}, To: []mailercontract.Address{{Email: "b@example.com"}}, Text: "t"}
+
+    if sendErr := NewManager(typedNilTransport{NewInMemoryTransport()}).Send(testRuntime(), message); nil != sendErr {
+        t.Fatalf("expected no error, got %v", sendErr)
     }
 }

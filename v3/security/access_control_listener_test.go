@@ -1161,3 +1161,68 @@ func TestAccessControlListener_AStaticFileAPublicRuleCoversStaysPublic(t *testin
         }
     }
 }
+
+func TestAccessControlListener_ATypedNilErrorOfTheDeniedHandlerIsNoError(t *testing.T) {
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    firewall := NewCompiledFirewall(
+        "main", nil, "m", nil, nil,
+        NewAccessControl(NewAccessControlRule("/admin", "ROLE_ADMIN")),
+        &accessControlListenerTestAccessDecisionManager{decideAllErr: errors.New("denied")},
+        nil, nil,
+        &accessControlListenerTestAccessDeniedHandler{response: httpPkg.TextResponse(nethttp.StatusForbidden, "denied"), err: (*exception.Error)(nil)},
+        "/admin/login", "/admin/logout", nil, nil,
+        SourceFirewall, SourceFirewall, SourceFirewall, SourceNone, SourceFirewall,
+    )
+
+    securityContext := NewSecurityContext(firewall, NewAuthenticatedToken("user", []string{"ROLE_USER"}))
+    SecurityContextSetOnRuntime(runtimeInstance, securityContext)
+
+    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    RegisterKernelAccessControlListener(kernel, registry)
+
+    request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if nil == requestEvent.Response() || nethttp.StatusForbidden != requestEvent.Response().StatusCode() {
+        t.Fatalf("expected the handler's 403 served, got %v", requestEvent.Response())
+    }
+}
+
+func TestAccessControlListener_ATypedNilErrorOfTheEntryPointIsNoError(t *testing.T) {
+    kernel := newTestKernel()
+    runtimeInstance := newTestRuntime()
+
+    firewall := NewCompiledFirewall(
+        "main", nil, "m", nil, nil,
+        NewAccessControl(NewAccessControlRule("/admin", "ROLE_ADMIN")),
+        &accessControlListenerTestAccessDecisionManager{decideAllErr: nil},
+        nil, &accessControlListenerTestEntryPoint{response: httpPkg.TextResponse(nethttp.StatusTeapot, "sign in"), err: (*exception.Error)(nil)}, nil,
+        "/admin/login", "/admin/logout", nil, nil,
+        SourceFirewall, SourceFirewall, SourceFirewall, SourceFirewall, SourceNone,
+    )
+
+    securityContext := NewSecurityContext(firewall, NewAnonymousToken())
+    SecurityContextSetOnRuntime(runtimeInstance, securityContext)
+
+    registry := NewFirewallRegistry(NewCompiledConfiguration([]*CompiledFirewall{firewall}, nil))
+    RegisterKernelAccessControlListener(kernel, registry)
+
+    request := newSecurityTestRequest("GET", "/admin", nil, runtimeInstance)
+    requestEvent := httpPkg.NewKernelRequestEvent(runtimeInstance, request)
+
+    _, err := kernel.EventDispatcher().DispatchName(runtimeInstance, "kernel.request", requestEvent)
+    if nil != err {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if nil == requestEvent.Response() || nethttp.StatusTeapot != requestEvent.Response().StatusCode() {
+        t.Fatalf("expected the entry point's answer served, got %v", requestEvent.Response())
+    }
+}

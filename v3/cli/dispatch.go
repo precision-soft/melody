@@ -63,5 +63,9 @@ func DispatchCommand(
         ExitErrHandler: inertExitHandler,
     }
 
+    if refusedErr := refuseArgumentThatHidesTheRest(arguments, flags); nil != refusedErr {
+        return refusedErr
+    }
+
     return engineCommand.Run(ctx, NormalizeVerbosityArguments(arguments))
 }

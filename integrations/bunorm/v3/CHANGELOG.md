@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.10] - 2026-12-28 - A Bulk Decrypt Keeps Every Rune and the Audit Trail Its Lines
+
+### Fixed
+
+- `audit`: a typed nil error answered by the delegate of an `AsyncStorage` is an entry stored, where it was also dead-lettered, and a logger that panics in its worker no longer ends the process.
+- `encrypt`: **Behavioural change**: `MigrateDecrypt` on MySQL refuses, before the first row and under any `sql_mode`, a connection whose `character_set_client` the server converts to another `character_set_connection`, where a rune the second cannot hold was stored as `?` over the only copy of the plaintext, under a strict mode too. So is one whose `character_set_connection` is `binary` over a text column that is not `utf8mb4` or `utf8mb3`, which stored garbled text, and `MigrateEncrypt` refuses the first kind over a text column, where it could seal other bytes than the column held. Align the two in the DSN; `charset=utf8mb4` sets both. A run over binary columns alone no longer needs a `utf8mb4` client.
+- `audit`: `Tracker.Update` no longer records a change of a column tagged `skipupdate`, which the statement leaves out, a column of a prefixed embed included.
+- `audit`: a `FileStorage.Save` after a write that was cut, on a full disk or by a crash, starts its own line. It continued the cut one, answered nil, and its entry was on a line no reader could parse.
+- `audit`: a close of the async storage cut without a grace reports the entries outstanding and queued at the cancellation, where a save that settled before the verdict was written lowered the count, to zero at times.
+
 ## [v3.6.9] - 2026-12-02 - Audit Ignores the Derived Column
 
 ### Fixed
@@ -277,7 +287,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dependencies pinned to `github.com/precision-soft/melody/v3` and other v3 module paths
 - README relative path links updated to reflect v3 directory structure
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.10...HEAD
+
+[v3.6.10]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...integrations/bunorm/v3.6.10
 
 [v3.6.9]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.8...integrations/bunorm/v3.6.9
 

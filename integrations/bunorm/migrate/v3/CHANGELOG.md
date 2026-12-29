@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.2.2] - 2026-12-28 - A Rollback Names the Migrations It Does Not Know
+
+### Fixed
+
+- `db:rollback` warns, naming them, of applied migrations this binary does not register: from an older release it undoes the group before the last one applied, and answered success alone. A check that fails is a warning too.
+
 ## [v3.2.1] - 2026-11-06 - Bounded Error Chain Search
 
 ### Fixed
@@ -100,7 +106,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Code duplicated into `integrations/bunorm/migrate/v3/`; v2 and v3 implementations maintained in parallel
 - `go.mod` — dependencies: `github.com/precision-soft/melody/integrations/bunorm/v3 v3.0.0`, `github.com/precision-soft/melody/v3 v3.0.0`
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v3.2.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v3.2.2...HEAD
+
+[v3.2.2]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v3.2.1...integrations/bunorm/migrate/v3.2.2
 
 [v3.2.1]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v3.2.0...integrations/bunorm/migrate/v3.2.1
 

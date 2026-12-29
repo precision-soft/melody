@@ -292,8 +292,10 @@ func newScriptedMigrator(t *testing.T, responses []scriptedSqlResponse) (*Migrat
         }
     }
 
+    responses = append(responses, scriptedSqlResponse{fragment: "SELECT @@SESSION.character_set_client", columns: []string{"client", "connection"}, rows: [][]driver.Value{{"utf8mb4", "utf8mb4"}}})
+
     if false == answersSqlMode {
-        responses = append(responses, scriptedSqlResponse{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4"}}})
+        responses = append(responses, scriptedSqlResponse{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{"STRICT_TRANS_TABLES", "utf8mb4", "utf8mb4"}}})
     }
 
     stub := &scriptedSqlDriver{responses: responses}

@@ -129,7 +129,7 @@ func (instance *httpConfiguration) SessionTtl() time.Duration {
     return instance.sessionTtl
 }
 
-/* SessionTombstoneRetention is how long a deleted session id keeps refusing a write-back, DefaultSessionTombstoneRetention when MELODY_HTTP_SESSION_TOMBSTONE_RETENTION says nothing: a request that outlives it can save the deleted session back with the pre-logout identity. Zero and negative fail the boot, since they would disarm the logout defence. */
+/* SessionTombstoneRetention is how long a deleted session id keeps refusing a write-back, DefaultSessionTombstoneRetention when MELODY_HTTP_SESSION_TOMBSTONE_RETENTION says nothing: a request that outlives it has its session looked up before the save, and is refused when the entry is gone. Zero and negative fail the boot, since they would disarm the logout defence. */
 func (instance *httpConfiguration) SessionTombstoneRetention() time.Duration {
     return instance.sessionTombstoneRetention
 }

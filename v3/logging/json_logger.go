@@ -286,7 +286,7 @@ var _ loggingcontract.LevelReporter = (*jsonLogger)(nil)
 const normalizeJsonContextMaxDepth = 10000
 
 /* the cycle and depth markers keep what reaches the encoder finite: a surviving cycle would route the record into the fmt fallback, and fmt has no cycle detection */
-const normalizeJsonContextCycleMarker = "<cycle>"
+const normalizeJsonContextCycleMarker = internal.TextCycleMarker
 const normalizeJsonContextDepthMarker = "<depth limit>"
 
 /* the plain shapes the walk descends into; a defined type over one of them is converted, which keeps the backing pointer the cycle keying reads */

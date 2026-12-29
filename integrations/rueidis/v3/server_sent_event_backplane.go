@@ -5,12 +5,14 @@ import (
     "crypto/rand"
     "encoding/hex"
     "encoding/json"
+    "fmt"
     "sync"
     "time"
 
     "github.com/precision-soft/melody/integrations/rueidis/v3/internal/shareddial"
     "github.com/precision-soft/melody/v3/exception"
     melodyhttp "github.com/precision-soft/melody/v3/http"
+    "github.com/precision-soft/melody/v3/logging"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     "github.com/redis/rueidis"
 )
@@ -200,6 +202,8 @@ func (instance *ServerSentEventBackplane) logError(message string, err error) {
         return
     }
 
+    defer containLoggerPanic()
+
     instance.logger.Error(message, exception.LogContext(err))
 }
 
@@ -224,3 +228,10 @@ func newBackplaneOrigin() string {
 }
 
 var _ melodyhttp.ServerSentEventBackplane = (*ServerSentEventBackplane)(nil)
+
+/* containLoggerPanic keeps a logger that panics from ending the process: the listener has no caller to contain it */
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the redis sse backplane panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
+    }
+}

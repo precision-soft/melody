@@ -625,7 +625,7 @@ func TestMigrateDecrypt_RefusesANarrowCharsetUnderANonStrictSession(t *testing.T
         "gb18030 non-strict":       {charset: "gb18030", sqlMode: ""},
         "a binary type non-strict": {charset: nil, sqlMode: ""},
     } {
-        responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{testCase.sqlMode, "utf8mb4"}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", testCase.charset}})...)
+        responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{testCase.sqlMode, "utf8mb4", "utf8mb4"}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", testCase.charset}})...)
         migrator, stub := newScriptedMigrator(t, responses)
 
         _, runErr := migrator.MigrateDecrypt(context.Background(), TableSpec{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}})
@@ -644,7 +644,7 @@ func TestMigrateDecrypt_RefusesANarrowCharsetUnderANonStrictSession(t *testing.T
 }
 
 func TestMigrateEncrypt_IsNotRefusedByTheDecryptSessionCheck(t *testing.T) {
-    responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{"", "utf8"}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", "latin1"}})...)
+    responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{"", "utf8", "utf8"}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", "latin1"}})...)
     migrator, stub := newScriptedMigrator(t, responses)
 
     if _, runErr := migrator.MigrateEncrypt(context.Background(), TableSpec{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}}); nil != runErr {
@@ -669,7 +669,7 @@ func TestMigrateDecrypt_RefusesAConnectionCharsetThatIsNotUtf8mb4UnderANonStrict
         "utf8 strict":        {clientCharset: "utf8mb3", sqlMode: "STRICT_TRANS_TABLES"},
         "utf8mb4 non-strict": {clientCharset: "UTF8MB4", sqlMode: ""},
     } {
-        responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client"}, rows: [][]driver.Value{{testCase.sqlMode, testCase.clientCharset}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", "utf8mb4"}})...)
+        responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{testCase.sqlMode, testCase.clientCharset, testCase.clientCharset}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", "utf8mb4"}})...)
         migrator, stub := newScriptedMigrator(t, responses)
 
         _, runErr := migrator.MigrateDecrypt(context.Background(), TableSpec{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}})
@@ -746,5 +746,63 @@ func TestMigrateDecrypt_LiveAConnectionCharsetThatIsNotUtf8mb4IsRefusedUnderANon
 
     if sealed != liveEmails(t, sqlDb, table, "id")[0] {
         t.Fatal("expected the stored seal byte-identical after the refusal")
+    }
+}
+
+func TestMigrateDecrypt_JudgesWhatTheConnectionDoesToTheText(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        client        string
+        connection    string
+        sqlMode       string
+        columnCharset any
+        refusal       string
+    }{
+        "converted to latin1, strict":           {client: "utf8mb4", connection: "latin1", sqlMode: "STRICT_TRANS_TABLES", columnCharset: "utf8mb4", refusal: "can change the text under any sql_mode"},
+        "converted to latin1, a binary column":  {client: "utf8mb4", connection: "latin1", sqlMode: "STRICT_TRANS_TABLES", refusal: "can change the text under any sql_mode"},
+        "read as latin1, strict":                {client: "latin1", connection: "utf8mb4", sqlMode: "STRICT_TRANS_TABLES", columnCharset: "utf8mb4", refusal: "can change the text under any sql_mode"},
+        "utf-8 bytes into latin1, strict":       {client: "utf8mb4", connection: "binary", sqlMode: "STRICT_TRANS_TABLES", columnCharset: "latin1", refusal: "which reads them as other text"},
+        "utf-8 bytes into utf16":                {client: "binary", connection: "binary", sqlMode: "STRICT_TRANS_TABLES", columnCharset: "utf16", refusal: "which reads them as other text"},
+        "the bytes kept as binary":              {client: "utf8mb4", connection: "binary", columnCharset: "utf8mb4"},
+        "latin1 both, a binary column, relaxed": {client: "latin1", connection: "latin1"},
+        "latin1 both, a text column, relaxed":   {client: "latin1", connection: "latin1", columnCharset: "utf8mb4", refusal: "through a connection of character set latin1"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            responses := append([]scriptedSqlResponse{{fragment: "sql_mode", columns: []string{"sql_mode", "character_set_client", "character_set_connection"}, rows: [][]driver.Value{{testCase.sqlMode, testCase.client, testCase.connection}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", testCase.columnCharset}})...)
+            migrator, stub := newScriptedMigrator(t, responses)
+
+            _, runErr := migrator.MigrateDecrypt(context.Background(), TableSpec{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}})
+            if "" == testCase.refusal {
+                if nil != runErr {
+                    t.Fatalf("expected the run admitted, got %v", runErr)
+                }
+
+                return
+            }
+
+            if nil == runErr || false == strings.Contains(runErr.Error(), testCase.refusal) || true == readTheTable(stub) {
+                t.Fatalf("expected %q before the table is read, got %v", testCase.refusal, runErr)
+            }
+        })
+    }
+}
+
+func TestMigrateEncrypt_RefusesAConnectionThatConvertsTheText(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        columnCharset any
+        refused       bool
+    }{
+        "a text column":   {columnCharset: "utf8mb4", refused: true},
+        "a binary column": {},
+    } {
+        t.Run(name, func(t *testing.T) {
+            responses := append([]scriptedSqlResponse{{fragment: "SELECT @@SESSION.character_set_client", columns: []string{"client", "connection"}, rows: [][]driver.Value{{"latin1", "utf8mb4"}}}}, judgeTable(accountsColumns, accountsPrimary, [][]driver.Value{{"notes", testCase.columnCharset}})...)
+            migrator, stub := newScriptedMigrator(t, responses)
+
+            _, runErr := migrator.MigrateEncrypt(context.Background(), TableSpec{Table: "accounts", PrimaryKey: "id", Columns: []string{"notes"}})
+            refused := nil != runErr && true == strings.Contains(runErr.Error(), "could seal other bytes than the column holds")
+            if testCase.refused != refused || (true == refused && true == readTheTable(stub)) {
+                t.Fatalf("expected refused %v before the table is read, got %v", testCase.refused, runErr)
+            }
+        })
     }
 }

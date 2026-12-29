@@ -335,6 +335,7 @@ func writeResponse(
         }
 
         closeDiscardedResponseBody(response, logger)
+        dropHeadersOfTheFailedAnswer(writer, nil)
 
         response = renderErrorResponse(runtimeInstance, request, nethttp.StatusInternalServerError, "internal server error", nil)
     }
@@ -403,6 +404,7 @@ func writeResponse(
                     logSessionPersistenceEvent(runtimeInstance, loggingcontract.LevelError, "failed to save session", err, sessionInstance.Id(), request)
 
                     closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+                    dropHeadersOfTheFailedAnswer(writer, nil)
 
                     response = EmptyResponse(nethttp.StatusInternalServerError)
                 } else {

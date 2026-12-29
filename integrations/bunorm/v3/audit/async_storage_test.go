@@ -941,6 +941,44 @@ func (instance *contextHonouringStorage) Save(ctx context.Context, table string,
 }
 
 /* a spent budget gives the save in hand no grace to react to its cancellation, so whether it IGNORED it is not measurable; the delegate here honours the cancellation, and the answer says only what a spent budget can say: cancelled, and not confirmed stored, the save in hand counted. */
+func TestAsyncStorage_CloseCountsWhatWasOutstandingAtTheCancellationThoughItSettledSince(t *testing.T) {
+    honouring := &contextHonouringStorage{entered: make(chan struct{}), release: make(chan struct{})}
+    storage := NewAsyncStorage(honouring, 4)
+    defer close(honouring.release)
+
+    for _, entityId := range []string{"1", "2"} {
+        if saveErr := storage.Save(context.Background(), "audit", Entry{Entity: "order", EntityId: entityId}); nil != saveErr {
+            t.Fatalf("the entry was not queued: %v", saveErr)
+        }
+    }
+
+    select {
+    case <-honouring.entered:
+    case <-time.After(2 * time.Second):
+        t.Fatalf("the delegate was never reached; there is no save in hand")
+    }
+
+    workerCancel := storage.workerCancel
+    storage.workerCancel = func() {
+        workerCancel()
+        storage.wait.Wait()
+    }
+
+    spentContext, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+    defer cancel()
+
+    closeErr := storage.CloseWithContext(spentContext)
+
+    var reported *exception.Error
+    if false == errors.As(closeErr, &reported) {
+        t.Fatalf("expected the cut close reported, got %v", closeErr)
+    }
+
+    if int64(2) != reported.Context()["outstanding"] || 1 != reported.Context()["queued"] {
+        t.Fatalf("expected the entries counted as the cancellation found them, got %v", reported.Context())
+    }
+}
+
 func TestAsyncStorage_CloseWithASpentDeadlineOverAnHonouringSaveDoesNotClaimItWasIgnored(t *testing.T) {
     honouring := &contextHonouringStorage{entered: make(chan struct{}), release: make(chan struct{})}
     storage := NewAsyncStorage(honouring, 4)
@@ -2060,5 +2098,38 @@ func TestAsyncStorage_ACancellationAfterTheCloseBeganIsNotReportedAsBeforeIt(t *
     }
     if true == strings.Contains(closeErr.Error(), "before it began") || false == strings.Contains(closeErr.Error(), "cancelled by its caller") {
         t.Fatalf("expected the caller's withdrawal after the close began, got: %v", closeErr)
+    }
+}
+
+type typedNilSaveError struct{}
+
+func (instance *typedNilSaveError) Error() string { return "typed nil" }
+
+type answeringStorage struct{ answer error }
+
+func (instance answeringStorage) Save(context.Context, string, ...Entry) error { return instance.answer }
+
+type brokenErrorLogger struct{ loggingcontract.Logger }
+
+func (instance brokenErrorLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func TestAsyncStorage_ATypedNilSaveErrorIsStoredAndABrokenLoggerIsContained(t *testing.T) {
+    var typedNil *typedNilSaveError
+    for name, testCase := range map[string]struct {
+        answer error
+        failed uint64
+    }{
+        "typed nil":          {answer: typedNil},
+        "logger that panics": {answer: errors.New("database down"), failed: 1},
+    } {
+        storage := NewAsyncStorage(answeringStorage{answer: testCase.answer}, 4).WithLogger(brokenErrorLogger{melodylogging.NewNopLogger()})
+        if saveErr := storage.Save(context.Background(), DefaultTable, Entry{Entity: "user"}); nil != saveErr {
+            t.Fatalf("%s: save: %v", name, saveErr)
+        }
+        _ = storage.Close()
+
+        if testCase.failed != uint64(storage.Failed()) {
+            t.Fatalf("%s: expected %d failed, got %d", name, testCase.failed, storage.Failed())
+        }
     }
 }
