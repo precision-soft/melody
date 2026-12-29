@@ -73,6 +73,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - the error of a rendered envelope shows no password of a url or a dsn, in its message, its details and its cause, on the output as on the `[error]` line; a detail that has no JSON form, or that holds itself, is named instead of losing the document or ending the process, and an error in a detail, in a list or in a map is written as its message.
 - a command that panics has its scope closed, as one that fails has: a service of the scope with work left to write lost it. The panic stays the run's verdict, and a close that has not returned after 5 seconds is abandoned, whatever a longer `ScopeTeardownTimeout` says, named on the error output.
 - `debug:container`: an error held in another error's context is shown as its message, not as an empty object.
+- the table format prints a warning's detail that contains itself with the cycle as `<cycle>`, where the process ended with a stack overflow.
 
 #### wiring
 
@@ -97,6 +98,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A journal whose generation was started under a clock that ran ahead rotates by `MaxAge` again: while the origin is later than now the age counts, in the memory of the process, from the first record that met it, where it never came until that date. Processes that each live less than `MaxAge` rotate by `MaxBytes` alone until then, and not at all where it is unlimited.
 - the line a fatal exit writes on the standard error names the `.env` keys the refusal is about, ` (.env: APP_CURRENCY)` at its end: a mistyped key or a value outside its rule was named in the journal alone, and the terminal said that a declared key is refused without saying which. An `.env` file that cannot be read or parsed is named the same way, ` (.env.local)`, or ` (.env.local: DB_PASSWORD)` where the key is known. The names only, never a value. The journal carries the key of such a line under `environmentKey`, or `environmentKeys`, where it was `key` and `keys`.
+- `JsonLoggerConfig.ContextNormalizationDepth` is 9,990 when left out, where it was 10,000: built with Go 1.27, the encoder refused a whole context at its own 10,000 levels.
 
 #### config
 
@@ -148,9 +150,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The warning for a failed compaction of the file storage's journal carries the cause chain, and is written once until a compaction succeeds, where every save past the threshold repeated it.
 - **Behavioural change**: `EncodeValues`, and with it the `Save` of the file and the redis storage, refuses values that hold a number no `float64` holds, a `json.Number` of `1e999` from a body decoded with `UseNumber` say. The save was accepted, after which the next construction of the file storage failed on the whole file, and the redis storage could not read that session back.
 - the refusal of session values that cannot be encoded no longer quotes them: a malformed `json.Number`, or a marshaler's own error, reached the journal with the value it held.
+- under Go 1.27, whose `encoding/json` names the encoded value by its pointer, the refusal of session values with no JSON form keeps its reason, the type or the value named, where it answered none.
 - `FileStorage.Save` refuses a value nested past what its snapshot encodes, 9,996 levels, where the save was accepted and the next close and construction of the storage failed.
 - `Manager.RegenerateSession` records an id the storage's fence refused to rotate under the cause the fence gave, a sign-out or a rotation, so a later save of the copy is answered as the storage answers it.
 - session/storagetest: a storage with `Config.WritesFenced` is held to refusing the rotation of an id already gone while its fence stands; without the refusal a request in flight on one instance carries a session another instance ended onto a fresh id.
+
+#### serializer
+
+- under Go 1.27, `DecodeExactJson` and `JsonSerializer.Deserialize` hand an unnamed struct that promotes an unmarshaler its original bytes, as `encoding/json` does there; a key in another case was left out first.
+- `DecodeExactJson` and `JsonSerializer.Deserialize` refuse a target that holds itself, `var target any; target = &target`, which under Go 1.27 ended the process with a stack overflow.
+- under Go 1.27, `DecodeExactJson` and `JsonSerializer.Deserialize` read a field whose tag name holds a quote or a symbol under the name that `encoding/json` writes it, and hand a type that decodes itself through `UnmarshalJSONFrom` its original bytes. A target with a field under the new `embed` option of a tag is refused.
 
 #### openapi
 

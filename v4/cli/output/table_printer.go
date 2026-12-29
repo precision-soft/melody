@@ -10,6 +10,7 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/textvalue"
 )
 
 /* escapeLine keeps a single-line channel single-line and inert on a terminal: summaries, titles, warnings and error texts may carry client-written values, and an embedded carriage return or escape sequence would forge what the report says. The escaping is visible, \x1b where the terminal would have obeyed it. */
@@ -139,7 +140,7 @@ func (instance *TablePrinter) Print(
                 sort.Strings(keys)
 
                 for _, key := range keys {
-                    _, _ = fmt.Fprintf(writer, "  %s: %s\n", escapeLine(key), escapeLine(fmt.Sprintf("%v", warning.Details[key])))
+                    _, _ = fmt.Fprintf(writer, "  %s: %s\n", escapeLine(key), escapeLine(textvalue.Render(warning.Details[key])))
                 }
             }
         }
@@ -180,7 +181,7 @@ func (instance *TablePrinter) printSortedDetails(writer io.Writer, details map[s
     sort.Strings(keys)
 
     for _, key := range keys {
-        _, _ = fmt.Fprintf(writer, "%s%s: %s\n", indent, escapeLine(key), escapeLine(fmt.Sprintf("%v", details[key])))
+        _, _ = fmt.Fprintf(writer, "%s%s: %s\n", indent, escapeLine(key), escapeLine(textvalue.Render(details[key])))
     }
 }
 

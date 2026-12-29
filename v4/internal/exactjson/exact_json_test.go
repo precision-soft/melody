@@ -390,8 +390,27 @@ func TestDecode_AnInvalidTagNameAndATaggedUnexportedEmbeddedStructFollowEncoding
     var exactInvalid, plainInvalid invalidTag
     _ = Decode([]byte(`{"Field":"v"}`), &exactInvalid)
     _ = json.Unmarshal([]byte(`{"Field":"v"}`), &plainInvalid)
-    if plainInvalid != exactInvalid || "v" != exactInvalid.Field {
-        t.Fatalf("expected an invalid tag name to leave the Go name, got %+v against %+v", exactInvalid, plainInvalid)
+    if plainInvalid != exactInvalid {
+        t.Fatalf("expected an invalid tag name read as encoding/json reads it, got %+v against %+v", exactInvalid, plainInvalid)
+    }
+
+    type refusedByOneVersion struct {
+        Quoted     string `json:"na\"me,omitempty"`
+        Symbol     string `json:"prix€"`
+        Apostrophe string `json:"it's"`
+        Escaped    string `json:"a\\b,string"`
+        Plain      string `json:"plain name"`
+    }
+
+    written := refusedByOneVersion{Quoted: "q", Symbol: "s", Apostrophe: "a", Escaped: "e", Plain: "p"}
+    encoded, encodeErr := json.Marshal(written)
+    if nil != encodeErr {
+        t.Fatalf("unexpected encode error: %v", encodeErr)
+    }
+
+    var read refusedByOneVersion
+    if decodeErr := Decode(encoded, &read); nil != decodeErr || written != read {
+        t.Fatalf("expected what encoding/json wrote read back whole, got %+v %v of %s", read, decodeErr, encoded)
     }
 
     type hidden struct {
@@ -520,6 +539,49 @@ func TestDecode_AnUnnamedTargetWhosePointerDecodesItselfReceivesItsOriginalBytes
     }
 }
 
+func TestDecode_AFieldUnderTheEmbedOptionIsRefusedWhereItIsHonoured(t *testing.T) {
+    type holder struct {
+        Name  string `json:"name"`
+        Inner struct {
+            Member int `json:"member"`
+        } `json:",embed"`
+    }
+
+    var target holder
+    decodeErr := Decode([]byte(`{"name":"a","member":1}`), &target)
+    if true == embedOptionHonoured() {
+        if nil == decodeErr || false == strings.Contains(decodeErr.Error(), "embed option") {
+            t.Fatalf("expected the target refused, got %+v %v", target, decodeErr)
+        }
+
+        return
+    }
+
+    if nil != decodeErr || "a" != target.Name {
+        t.Fatalf("expected the option ignored as encoding/json ignores it, got %+v %v", target, decodeErr)
+    }
+}
+
+func TestDecode_ATargetThatHoldsItselfIsRefusedAtAnyDepth(t *testing.T) {
+    type holder struct {
+        Inner any `json:"inner"`
+    }
+
+    var cycle any
+    cycle = &cycle
+
+    decodeErr := Decode([]byte(`{"inner":{"a":1}}`), &holder{Inner: &cycle})
+    if nil == decodeErr || false == strings.Contains(decodeErr.Error(), "must not hold itself") {
+        t.Fatalf("expected a target that holds itself refused, got %v", decodeErr)
+    }
+
+    held := "before"
+    var target any = &held
+    if keptErr := Decode([]byte(`"after"`), &target); nil != keptErr || "after" != held {
+        t.Fatalf("expected a pointer an interface holds decoded into, got %q %v", held, keptErr)
+    }
+}
+
 func TestDecode_ASelfReferentialInterfaceEnds(t *testing.T) {
     var cycle any
     cycle = &cycle
@@ -605,7 +667,37 @@ func (instance *ExactPromotedDecoder) UnmarshalJSON(payload []byte) error {
     return nil
 }
 
-func TestDecode_AnUnnamedFieldThatPromotesADecoderIsDecodedFieldByFieldAsJsonUnmarshalDecodesIt(t *testing.T) {
+func TestDecode_AnUnnamedFieldThatPromotesADecoderIsDecodedAsJsonUnmarshalDecodesIt(t *testing.T) {
+    type holder struct {
+        Field struct {
+            ExactPromotedDecoder
+        } `json:"field"`
+    }
+
+    for _, member := range []string{`{"name":"exact"}`, `{"NAME":"other case"}`} {
+        var exact, plain holder
+        payload := []byte(`{"field":` + member + `}`)
+        exactErr := Decode(payload, &exact)
+        plainErr := json.Unmarshal(payload, &plain)
+        if nil != exactErr || nil != plainErr {
+            t.Fatalf("%s: unexpected errors %v and %v", member, exactErr, plainErr)
+        }
+
+        if plain.Field.received != exact.Field.received {
+            t.Fatalf("%s: expected the promoted decoder handed %q, as json.Unmarshal hands it, got %q", member, plain.Field.received, exact.Field.received)
+        }
+
+        if "other case" == exact.Field.Name {
+            t.Fatalf("%s: expected the key in another case ignored", member)
+        }
+    }
+}
+
+func TestDecode_AnUnnamedFieldThatPromotesADecoderThroughAPointerIsDecodedFieldByField(t *testing.T) {
+    if true == unnamedStructDecodesItself() {
+        t.Skip("this encoding/json hands the field to the promoted decoder, whose pointer is nil")
+    }
+
     type holder struct {
         Field struct {
             *ExactPromotedDecoder

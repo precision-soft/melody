@@ -41,7 +41,7 @@ type JsonLoggerConfig struct {
     /* CauseChainDepth is how many links of an error's cause chain LogError writes; 8 when left out, at least 1, unlimited refused since a chain can be cyclic. */
     CauseChainDepth bound.Count
 
-    /* ContextNormalizationDepth is how deep a record's context is walked before the rest is written as a depth marker; 10000 when left out, from 1 to 10000, unlimited refused since a deeper walk can overflow the goroutine stack. */
+    /* ContextNormalizationDepth is how deep a record's context is walked before the rest is written as a depth marker; 9990 when left out, below the 10000 levels past which the encoder of Go 1.27 refuses the whole context, from 1 to 10000, unlimited refused since a deeper walk can overflow the goroutine stack. */
     ContextNormalizationDepth bound.Count
 }
 
@@ -49,7 +49,7 @@ var jsonLoggerCauseChainDepthRule = causeChainDepthRule("JsonLoggerConfig.CauseC
 
 var jsonLoggerContextNormalizationDepthRule = bound.Rule[int]{
     Name:    "JsonLoggerConfig.ContextNormalizationDepth",
-    Default: normalizeJsonContextMaxDepth,
+    Default: normalizeJsonContextDefaultDepth,
     Minimum: 1,
     Maximum: normalizeJsonContextMaxDepth,
 }
@@ -358,6 +358,8 @@ var _ loggingcontract.Logger = (*jsonLogger)(nil)
 
 /* a deep enough acyclic context would overflow the goroutine stack, a fatal error no recover reaches */
 const normalizeJsonContextMaxDepth = 10000
+
+const normalizeJsonContextDefaultDepth = 9_990
 
 /* the cycle and depth markers keep what reaches the encoder finite: a surviving cycle would route the record into the fmt fallback, and fmt has no cycle detection */
 const normalizeJsonContextCycleMarker = textvalue.CycleMarker

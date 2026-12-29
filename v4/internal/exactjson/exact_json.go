@@ -37,6 +37,9 @@ func Decode(payload []byte, target any) error {
 
     walker := &exactWalker{input: payload, output: make([]byte, 0, len(payload))}
     walker.value(targetValue.Type(), targetValue)
+    if "" != walker.refusal {
+        return exception.NewError(walker.refusal, exceptioncontract.Context{"type": targetValue.Type().String()}, nil)
+    }
 
     return json.Unmarshal(walker.output, target)
 }
@@ -171,7 +174,7 @@ func topLevelMembers(payload []byte) ([]objectMember, error) {
     }
 }
 
-/* maximumFollowedIndirections bounds the pointers and interfaces one value is followed through, a target's own cycle ending as a value copied whole */
+/* maximumFollowedIndirections bounds the pointers and interfaces one value is followed through, a target followed past them holding itself */
 const maximumFollowedIndirections = 64
 
 /* exactWalker copies a valid json document member by member, leaving out the struct members whose key is no field's exact name; it never reparses what it copied, so its cost is the document's length */
@@ -179,6 +182,9 @@ type exactWalker struct {
     input    []byte
     position int
     output   []byte
+
+    /* why the target cannot be decoded into */
+    refusal string
 }
 
 func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.Value) {
@@ -190,9 +196,17 @@ func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.
         return
     }
 
-    /* a target can hold an interface that points back at itself, which json.Unmarshal stops following */
+    /* a target can hold an interface that points back at itself */
     for followed := 0; ; followed++ {
-        if true == decodesItself(targetType) || maximumFollowedIndirections < followed {
+        if maximumFollowedIndirections < followed {
+            /* encoding/json of Go 1.27 follows such a target until the stack is gone, which no recover reaches */
+            instance.refusal = "the exact json target must not hold itself"
+            instance.copyValue()
+
+            return
+        }
+
+        if true == decodesItself(targetType) {
             instance.copyValue()
 
             return
@@ -261,6 +275,10 @@ func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.
 
 func (instance *exactWalker) structObject(structType reflect.Type, structValue reflect.Value) {
     fields := structFields(structType)
+    if _, embeds := fields[embedOptionKey]; true == embeds {
+        /* the members such a field takes are not known by an exact name */
+        instance.refusal = "the exact json target must not hold a field under the json embed option"
+    }
 
     instance.output = append(instance.output, '{')
     instance.position++
@@ -466,19 +484,50 @@ func unquoteKey(quoted []byte) string {
     return key
 }
 
+type promotedDecoderProbe struct {
+    reached bool
+}
+
+func (instance *promotedDecoderProbe) UnmarshalJSON([]byte) error {
+    instance.reached = true
+
+    return nil
+}
+
+/* unnamedStructDecodesItself answers whether the encoding/json of the build hands an unnamed struct to the unmarshaler it promotes, as Go 1.27 does and Go 1.26 does not */
+var unnamedStructDecodesItself = sync.OnceValue(func() bool {
+    var holder struct {
+        Field struct {
+            promotedDecoderProbe
+        }
+    }
+
+    return nil == json.Unmarshal([]byte(`{"Field":{}}`), &holder) && true == holder.Field.reached
+})
+
 func decodesItself(targetType reflect.Type) bool {
     if reflect.Pointer == targetType.Kind() || reflect.Interface == targetType.Kind() {
         return true == targetType.Implements(jsonUnmarshalerType) || true == targetType.Implements(textUnmarshalerType)
     }
 
-    /* json.Unmarshal looks at the methods of a value through its address, which it takes for a named type alone, so an unnamed struct that promotes an unmarshaler is decoded field by field */
-    if "" == targetType.Name() {
+    if "" == targetType.Name() && false == unnamedStructDecodesItself() {
         return false
     }
 
     pointerType := reflect.PointerTo(targetType)
 
-    return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType)
+    return true == pointerType.Implements(jsonUnmarshalerType) || true == pointerType.Implements(textUnmarshalerType) || true == decodesItselfFromDecoder(pointerType)
+}
+
+/* decodesItselfFromDecoder answers whether the type is an UnmarshalerFrom of the encoding/json/v2 of Go 1.27, which the module names by its method since Go 1.26 has no such package */
+func decodesItselfFromDecoder(pointerType reflect.Type) bool {
+    method, found := pointerType.MethodByName("UnmarshalJSONFrom")
+    if false == found {
+        return false
+    }
+
+    /* the first parameter of a method read off a concrete type is its receiver */
+    return 2 == method.Type.NumIn() && "*jsontext.Decoder" == method.Type.In(1).String() && 1 == method.Type.NumOut() && reflect.TypeFor[error]() == method.Type.Out(0)
 }
 
 type structField struct {
@@ -499,6 +548,7 @@ func structFields(structType reflect.Type) map[string]structField {
         index      []int
     }
 
+    embeds := false
     var collected []structField
     current := []pending{}
     next := []pending{{structType: structType}}
@@ -537,9 +587,9 @@ func structFields(structType reflect.Type) map[string]structField {
                     continue
                 }
 
-                name, _, _ := strings.Cut(tag, ",")
-                if false == IsValidTagName(name) {
-                    name = ""
+                name := TagName(field)
+                if true == slices.Contains(strings.Split(tag, ",")[1:], "embed") && true == embedOptionHonoured() {
+                    embeds = true
                 }
 
                 index := make([]int, len(explored.index)+1)
@@ -603,17 +653,57 @@ func structFields(structType reflect.Type) map[string]structField {
         start = end
     }
 
+    if true == embeds {
+        fields[embedOptionKey] = structField{}
+    }
     structFieldsCache.Store(structType, fields)
 
     return fields
 }
 
-/* IsValidTagName is encoding/json's rule for a tag name; a name it refuses leaves the field under its Go name */
-func IsValidTagName(name string) bool {
-    if "" == name {
-        return false
+/* embedOptionKey marks a struct with a field under the embed option; no json name holds a quote of its own */
+const embedOptionKey = `"embed"`
+
+/* embedOptionHonoured answers whether the encoding/json of the build reads the embed option of a tag, as Go 1.27 does */
+var embedOptionHonoured = sync.OnceValue(func() bool {
+    var holder struct {
+        Field struct {
+            Member int `json:"member"`
+        } `json:",embed"`
     }
 
+    return nil == json.Unmarshal([]byte(`{"member":1}`), &holder) && 1 == holder.Field.Member
+})
+
+/* TagName answers the name a field's json tag gives it, empty where the field keeps its Go name. The versions of encoding/json differ on a name that holds a quote, a backslash or a symbol, so such a tag is asked of the one the build runs. */
+func TagName(field reflect.StructField) string {
+    tag := field.Tag.Get("json")
+    name, _, _ := strings.Cut(tag, ",")
+    if "" == name || true == isPlainTagName(name) {
+        return name
+    }
+
+    probeType := reflect.StructOf([]reflect.StructField{{Name: tagNameProbe, Type: reflect.TypeFor[string](), Tag: field.Tag}})
+    probe := reflect.New(probeType).Elem()
+    probe.Field(0).SetString("set")
+
+    encoded, encodeErr := json.Marshal(probe.Interface())
+    if nil != encodeErr {
+        return ""
+    }
+
+    keys, keysErr := TopLevelKeys(encoded)
+    if nil != keysErr || 1 != len(keys) || tagNameProbe == keys[0] {
+        return ""
+    }
+
+    return keys[0]
+}
+
+const tagNameProbe = "ExactJsonTagNameProbe"
+
+/* isPlainTagName answers whether every version of encoding/json takes the name as it is written */
+func isPlainTagName(name string) bool {
     for _, character := range name {
         switch {
         case true == strings.ContainsRune("!#$%&()*+-./:;<=>?@[]^_{|}~ ", character):

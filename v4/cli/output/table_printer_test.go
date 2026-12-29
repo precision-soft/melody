@@ -820,3 +820,22 @@ func TestTablePrinter_EscapesTheVersionHeaderValues(t *testing.T) {
         t.Fatalf("expected the version header values escaped, got %q", buffer.String())
     }
 }
+
+func TestTablePrinter_ADetailThatContainsItselfIsPrinted(t *testing.T) {
+    detail := map[string]any{"subject": "order"}
+    detail["self"] = detail
+
+    for name, envelope := range map[string]Envelope{
+        "error":   {Error: &Error{Message: "failed", Details: map[string]any{"detail": detail}}},
+        "cause":   {Error: &Error{Message: "failed", Cause: &ErrorCause{Message: "why", Details: map[string]any{"detail": detail}}}},
+        "warning": {Warnings: []Warning{{Message: "noted", Details: map[string]any{"detail": detail}}}},
+    } {
+        t.Run(name, func(t *testing.T) {
+            buffer := &bytes.Buffer{}
+            printErr := NewTablePrinter(TablePrinterConfig{}).Print(buffer, envelope, Options{Verbose: true})
+            if nil != printErr || false == strings.Contains(buffer.String(), "subject:order") {
+                t.Fatalf("expected the detail printed, got %v and %q", printErr, buffer.String())
+            }
+        })
+    }
+}

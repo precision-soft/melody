@@ -901,21 +901,21 @@ func TestJsonLogger_ContextDepthBound_IsAppliedExactlyWhereItIsDeclared(t *testi
     }
 
     logger, buffer := testNewJsonLogger()
-    logger.Error("message", buildNestedContext(normalizeJsonContextMaxDepth-2))
+    logger.Error("message", buildNestedContext(normalizeJsonContextDefaultDepth-2))
 
     if false == strings.Contains(buffer.String(), `"cause":"at the bound"`) {
         t.Fatalf("expected the error just above the bound to render as its message, got %q", buffer.String())
     }
 
     logger, buffer = testNewJsonLogger()
-    logger.Error("message", buildNestedContext(normalizeJsonContextMaxDepth-1))
+    logger.Error("message", buildNestedContext(normalizeJsonContextDefaultDepth-1))
 
     if false == strings.Contains(buffer.String(), `"cause":"at the bound"`) {
         t.Fatalf("expected the error at the floor to render as its message, got %q", buffer.String())
     }
 
     logger, buffer = testNewJsonLogger()
-    logger.Error("message", buildNestedContext(normalizeJsonContextMaxDepth))
+    logger.Error("message", buildNestedContext(normalizeJsonContextDefaultDepth))
 
     if false == strings.Contains(buffer.String(), `"level":`+testEncodedJsonString(t, normalizeJsonContextDepthMarker)) {
         t.Fatalf("expected the container below the bound to be replaced by the depth marker, got %q", buffer.String())
@@ -1777,7 +1777,7 @@ func TestJsonLogger_NamesAPanicWhoseNamingPanicsByItsType(t *testing.T) {
 
 func TestJsonLogger_ContainsAContextErrorWhoseErrorPanicsAtTheDepthFloor(t *testing.T) {
     nested := any(map[string]any{"cause": &panickingMessageError{}})
-    for level := 0; level < normalizeJsonContextMaxDepth-1; level++ {
+    for level := 0; level < normalizeJsonContextDefaultDepth-1; level++ {
         nested = map[string]any{"level": nested}
     }
 

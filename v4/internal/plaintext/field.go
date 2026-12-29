@@ -75,12 +75,8 @@ func collectJsonFields(structType reflect.Type) []jsonField {
                     continue
                 }
 
-                name, options, _ := strings.Cut(tag, ",")
-
-                /* a name encoding/json refuses leaves the field under its Go name, untagged, as the encoder writes it */
-                if "" != name && false == exactjson.IsValidTagName(name) {
-                    name = ""
-                }
+                _, options, _ := strings.Cut(tag, ",")
+                name := exactjson.TagName(structField)
 
                 index := make([]int, len(entry.index)+1)
                 copy(index, entry.index)

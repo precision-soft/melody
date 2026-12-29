@@ -3,6 +3,7 @@ package session
 import (
     "encoding/json"
     "reflect"
+    "strings"
     "errors"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -53,10 +54,10 @@ func EncodeValues(values map[string]any) ([]byte, error) {
     return encoded, nil
 }
 
-/* withoutSessionData keeps the cause of an encode refusal only where json itself names a type or a value it has no form for: a malformed json.Number is quoted whole, and what a marshaler answers may say anything, a json error of its own included. */
+/* withoutSessionData keeps the cause of an encode refusal only where json itself names a type or a value it has no form for: a malformed json.Number is quoted whole, and what a marshaler answers may say anything, a json error of its own included. The encoder of Go 1.27 names the values by their pointer. */
 func withoutSessionData(encodeErr error) error {
     var marshalerErr *json.MarshalerError
-    if true == exception.ChainAs(encodeErr, &marshalerErr) && reflect.TypeFor[storedValues]() == marshalerErr.Type {
+    if true == exception.ChainAs(encodeErr, &marshalerErr) && (reflect.TypeFor[storedValues]() == marshalerErr.Type || reflect.TypeFor[*storedValues]() == marshalerErr.Type) {
         encodeErr = marshalerErr.Err
     }
 
@@ -70,11 +71,16 @@ func withoutSessionData(encodeErr error) error {
     }
 
     var unsupportedValueErr *json.UnsupportedValueError
-    if true == exception.ChainAs(encodeErr, &unsupportedValueErr) {
+    if true == exception.ChainAs(encodeErr, &unsupportedValueErr) && true == namesNoSessionData(unsupportedValueErr.Str) {
         return unsupportedValueErr
     }
 
     return nil
+}
+
+/* the encoder of Go 1.27 also answers, for a map key it cannot write, the path to it, whose keys are session data */
+func namesNoSessionData(reason string) bool {
+    return "+Inf" == reason || "-Inf" == reason || "NaN" == reason || true == strings.HasPrefix(reason, "encountered a cycle")
 }
 
 /* encoding/json writes a json.Number or a raw message no float64 holds and refuses to read it back, a depth past its own being refused as it is encoded; the decode error quotes the number, which is session data, so it is not kept as the cause */

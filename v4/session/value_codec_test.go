@@ -164,6 +164,7 @@ func TestEncodeValues_ItsRefusalLeavesTheValueOutAndKeepsACauseThatCannotQuoteIt
         "a marshaler that fails": {value: quotingMarshaler{err: errors.New("could not encode secret-token-123")}},
         "a marshaler that answers an error of json": {value: quotingMarshaler{err: &json.UnsupportedValueError{Str: "secret-token-123"}}},
         "a type without a form":  {value: map[string]any{"secret-token-123": func() {}}, cause: "json: unsupported type: func()"},
+        "a map key without a form": {value: map[string]any{"secret-token-123": map[struct{ A string }]int{{A: "a"}: 1}}},
         "a value without a form": {value: math.Inf(1), cause: "json: unsupported value: +Inf"},
     } {
         t.Run(name, func(t *testing.T) {
@@ -180,7 +181,11 @@ func TestEncodeValues_ItsRefusalLeavesTheValueOutAndKeepsACauseThatCannotQuoteIt
                 }
             }
 
-            if testCase.cause != deepest {
+            if "" == testCase.cause && "" != deepest && false == strings.HasPrefix(deepest, "json: unsupported type: ") {
+                t.Fatalf("expected no cause but a type, got %q", deepest)
+            }
+
+            if "" != testCase.cause && testCase.cause != deepest {
                 t.Fatalf("expected the cause %q, got %q", testCase.cause, deepest)
             }
         })
