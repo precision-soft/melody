@@ -14,6 +14,8 @@ This integration is v3-only (`github.com/precision-soft/melody/integrations/awss
 go get github.com/precision-soft/melody/integrations/awss3/v3
 ```
 
+The module declares `go 1.26.0`, above the framework's `go 1.25.0`: an application that requires it builds with go 1.26 or later.
+
 ```go
 import awss3 "github.com/precision-soft/melody/integrations/awss3/v3"
 ```

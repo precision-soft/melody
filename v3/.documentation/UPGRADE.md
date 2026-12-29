@@ -16,13 +16,13 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.11]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.12]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
 ### Security: a bearer token that names no user is anonymous
 
-**What changed.** [`BearerTokenSource`](../security/bearer_token_source.go) answers the anonymous token when the final claims, the validator's or the enricher's, carry an empty `UserIdentifier`. The token was authenticated, with its roles, and every such caller shared the one empty identity.
+**What changed.** [`BearerTokenSource`](../security/bearer_token_source.go) answers the anonymous token when the final claims, the validator's or the enricher's, carry an empty `UserIdentifier`. The token was authenticated, with its roles, and every such caller shared the one empty identity. Shipped in `v3.14.12`.
 
 **Symptom.** An application whose own [`TokenValidator`](../security/contract/token_validator.go) or [`TokenEnricher`](../security/contract/token_enricher.go) leaves `UserIdentifier` empty sees its bearer requests refused as anonymous, with `bearer token rejected: the validator or the enricher answered no user identifier` in the log at info. The opaque and the JWT validators of the package already refused such a token, so only an enricher that drops the user meets it there.
 
@@ -46,7 +46,7 @@ Every entry below is the consequence of fixing a defect, not a preference: each 
 
 ### Http: an error answer drops the headers of the answer that failed
 
-**What changed.** The [kernel](../http/kernel.go) removes from the writer, before it writes an error answer, the headers the failed handler had set for its own body: its length, encoding, range, disposition, validators, digests, `Expires`, `Content-Location` and any lifetime above zero in the cache headers. A `416` keeps its `Content-Range` and a `412` its `ETag`. A length cut the error short, and a shared cache could keep the error under the good answer's tag. A response's `Vary` is merged with the writer's instead of replacing it. Shipped in `v3.14.11`.
+**What changed.** The [kernel](../http/kernel.go) removes from the writer, before it writes an error answer, the headers the failed handler had set for its own body: its length, encoding, range, disposition, validators, digests, `Content-Location`, an `Expires` still ahead and any lifetime above zero in the cache headers. A `416` keeps its `Content-Range` and a `412` its `ETag`. A length cut the error short, and a shared cache could keep the error under the good answer's tag. A response's `Vary` is merged with the writer's instead of replacing it. Shipped in `v3.14.11`, which dropped an `Expires` of `0` or already past too; `v3.14.12` keeps it.
 
 **Symptom.** An error answer no longer carries an `ETag`, a `Content-Disposition` or a cache lifetime the handler set on the writer before it failed, and a `Vary` set by a middleware stays on the answer beside the response's own.
 

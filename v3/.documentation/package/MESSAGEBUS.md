@@ -215,10 +215,18 @@ A runnable end-to-end demonstration lives in the example application: [`messageb
 ### Container helpers (`messagebus`)
 
 - [`const ServiceBus`](../../messagebus/service_resolver.go)
+- [`const ServiceConsumeBus`](../../messagebus/service_resolver.go) — the bus the consume command prefers, `ServiceBus` when it is not registered
 - [`const ServiceHandlerLocator`](../../messagebus/service_resolver.go)
 - [`BusMustFromContainer(containercontract.Container) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
 - [`BusMustFromResolver(containercontract.Resolver) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
 - [`HandlerLocatorMustFromContainer(containercontract.Container) messagebuscontract.HandlerLocator`](../../messagebus/service_resolver.go)
 - [`HandlerLocatorMustFromResolver(containercontract.Resolver) messagebuscontract.HandlerLocator`](../../messagebus/service_resolver.go)
+- [`const ServiceTransports`](../../messagebus/service_resolver.go)
+- [`const ServiceRetryPolicy`](../../messagebus/service_resolver.go)
+- [`ConsumeBusFromResolver(containercontract.Resolver) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
+- [`RegisterTransports(registrar ServiceRegistrar, transports map[string]messagebuscontract.Transport)`](../../messagebus/service_resolver.go)
+- [`TransportsMustFromResolver(containercontract.Resolver) map[string]messagebuscontract.Transport`](../../messagebus/service_resolver.go)
+- [`RetryPolicyFromResolver(containercontract.Resolver) (RetryPolicy, bool)`](../../messagebus/service_resolver.go) — false when no retry policy is registered
+- [`NewConsumeCommandFromContainer() *ConsumeCommand`](../../messagebus/consume_command.go) — reads the bus, the transports and the retry policy from the container when it runs
 - [`const ServiceTransportsCloser`](../../messagebus/service_resolver.go)
 - [`type TransportsCloser`](../../messagebus/service_resolver.go) — owns the shutdown of every transport `RegisterTransports` registered; its `Close() error` is what the container's ordered teardown reaches, closing the transports in name order and joining failures with the transport named in each. The application builds it at boot and declares it a teardown dependency of the buses registered under `ServiceBus` and `ServiceConsumeBus`, so every service that publishes through a bus closes before the bus, and the bus before the transports it routes to, under the sequential and the parallel teardown alike: a bus routes through transport values its module captured, which no resolution records, and nothing has to be declared by hand

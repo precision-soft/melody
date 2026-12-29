@@ -14,13 +14,13 @@ Melody is a Go framework focused on building **HTTP applications and CLI command
 
 ## Getting started
 
-Install the v3 module:
+In a Go module of your own (`go mod init <module path>` starts one), install the v3 module:
 
 ```bash
 go get github.com/precision-soft/melody/v3
 ```
 
-A minimal HTTP application:
+A minimal HTTP application, in a `main.go` beside its `go.mod`:
 
 ```go
 package main
@@ -46,7 +46,7 @@ func main() {
             writer nethttp.ResponseWriter,
             request melodyhttpcontract.Request,
         ) (melodyhttpcontract.Response, error) {
-            return melodyhttp.NewResponse(nethttp.StatusOK, []byte(`{"status":"ok"}`)), nil
+            return melodyhttp.JsonResponse(nethttp.StatusOK, map[string]string{"status": "ok"})
         },
     )
 
@@ -89,7 +89,7 @@ Melody is designed for teams that want:
 At a high level, a Melody application is assembled as follows:
 
 - **Application** ([code](./application/)) wires modules and services into a **container** ([code](./container/)).
-- A **runtime** ([code](./runtime/)) owns the lifecycle (boot/compile/run/shutdown) and creates request/command scopes.
+- A **runtime** ([code](./runtime/)) carries one request's or one command's context, scope and container to the code that runs in it; the application owns the lifecycle and opens the scopes.
 - The **kernel** ([code](./kernel/)) is the compiled heart handed to both fronts: it holds the container, the clock and the event dispatcher, and dispatches the kernel events a request travels through.
 - **HTTP** ([code](./http/)) uses the runtime + container scopes to run middleware and dispatch handlers.
 - **CLI** ([code](./cli/)) runs commands inside the same runtime/container infrastructure.
@@ -102,7 +102,7 @@ Melody ships as three parallel Go module lines, with a fourth in development:
 | Version line | Module path                                              | Released              | Latest       | Status                                                                                                                                                                | Supported until                          |
 |--------------|----------------------------------------------------------|-----------------------|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------|
 | v4           | `github.com/precision-soft/melody/v4`                    | **Q1 2027** (planned) | v4.0.0-rc.1  | Release candidate, on the [`v4` branch](https://github.com/precision-soft/melody/tree/v4), for early testing; the deprecations v3 accumulates are removed there       | —                                        |
-| **v3**       | `github.com/precision-soft/melody/v3` ([`./v3/`](./v3/)) | 2026-03-08            | **v3.14.11** | **Stable, actively maintained — use this for new projects.** v3.14.0 is its last feature release; security fixes, patch-level defect fixes and deprecations land here | set the day v4 ships, 18 months after it |
+| **v3**       | `github.com/precision-soft/melody/v3` ([`./v3/`](./v3/)) | 2026-03-08            | **v3.14.12** | **Stable, actively maintained — use this for new projects.** v3.14.0 is its last feature release; security fixes, patch-level defect fixes and deprecations land here | set the day v4 ships, 18 months after it |
 | v2           | `github.com/precision-soft/melody/v2` ([`./v2/`](./v2/)) | 2026-02-17            | v2.13.7      | Feature-frozen since 2026-08-18 (`v2.13.0`)                                                                                                                           | **2027-09-08**                           |
 | v1           | `github.com/precision-soft/melody` (repository root)     | 2026-01-17            | v1.19.7      | Feature-frozen since 2026-08-18 (`v1.19.0`)                                                                                                                           | **2027-08-17**                           |
 
@@ -283,7 +283,7 @@ Each package below links to its source folder and its package documentation.
   Structured logging contracts and framework logging conventions.
 
 - **RUNTIME** — [code](./runtime/) | [docs](.documentation/package/RUNTIME.md)\
-  Application runtime lifecycle, boot/compile/run, and wiring orchestration.
+  The runtime handle a request or a command is handed: its context, its scope and the container.
 
 - **SECURITY** — [code](./security/) | [docs](.documentation/package/SECURITY.md)\
   Access control rules, authentication integration points, and security wiring.

@@ -149,8 +149,8 @@ func validateInput(input CreateUserInput) error {
     - `numeric`: [`ConstraintNumericErrorNotNumeric`](../../validation/constraint_numeric.go)
     - `alpha`: [`ConstraintAlphaErrorNotAlpha`](../../validation/constraint_alpha.go)
     - `alphanumeric`: [`ConstraintAlphanumericErrorNotAlphanumeric`](../../validation/constraint_alphanumeric.go)
-    - `greaterThan`: [`ConstraintGreaterThanErrorSmallerThan`](../../validation/constraint_greater_than.go)
-    - `lessThan`: [`ConstraintLessThanErrorGreaterThan`](../../validation/constraint_less_than.go)
+    - `greaterThan`: [`ConstraintGreaterThanErrorSmallerThan`, `ConstraintGreaterThanErrorNotNumeric`](../../validation/constraint_greater_than.go)
+    - `lessThan`: [`ConstraintLessThanErrorGreaterThan`, `ConstraintLessThanErrorNotNumeric`](../../validation/constraint_less_than.go)
     - `notEmpty`: [`ConstraintNotEmptyErrorEmpty`](../../validation/constraint_not_empty.go)
 
 ### Constraint implementations

@@ -151,6 +151,7 @@ The returned session is a **new object marked modified**, and the one passed in 
 - [`session.NewManager(storage, ttl)`](../../session/manager.go) — does not own the storage; `Close` leaves it open
 - [`session.NewManagerWithTombstoneRetention(storage, ttl, tombstoneRetention)`](../../session/manager.go) — sizes the write-back refusal window to the deployment; refuses a zero or negative window with a panic
 - [`session.NewManagerOwningStorage(storage, ttl)`](../../session/manager.go) — closes the storage when the manager is closed
+- [`session.NewManagerWithClock(storage, ttl, tombstoneRetention, clockInstance)`](../../session/manager.go) — the retention window named and every instant read from the injected clock
 - [`session.NewInMemoryStorage()`](../../session/in_memory_storage.go)
 - [`session.NewInMemoryStorageWithCleanupInterval(cleanupInterval)`](../../session/in_memory_storage.go)
 - [`session.NewInMemoryStorageWithClock(cleanupInterval, clockInstance)`](../../session/in_memory_storage.go) — every expiry instant and the sweep's tick from the injected clock
