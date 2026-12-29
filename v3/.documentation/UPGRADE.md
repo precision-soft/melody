@@ -20,6 +20,14 @@ This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANG
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
 
+### Security: a bearer token that names no user is anonymous
+
+**What changed.** [`BearerTokenSource`](../security/bearer_token_source.go) answers the anonymous token when the final claims, the validator's or the enricher's, carry an empty `UserIdentifier`. The token was authenticated, with its roles, and every such caller shared the one empty identity.
+
+**Symptom.** An application whose own [`TokenValidator`](../security/contract/token_validator.go) or [`TokenEnricher`](../security/contract/token_enricher.go) leaves `UserIdentifier` empty sees its bearer requests refused as anonymous, with `bearer token rejected: the validator or the enricher answered no user identifier` in the log at info. The opaque and the JWT validators of the package already refused such a token, so only an enricher that drops the user meets it there.
+
+**Remedy.** Name the user, or the machine the token stands for, in `UserIdentifier`; an enricher that builds its claims anew copies it from the claims it was handed.
+
 ### Session: a session held past the tombstone retention is not written back once its entry is gone
 
 **What changed.** [`Manager`](../session/manager.go) looks up in the storage a session held longer than the tombstone retention, 5 minutes by default, before it saves or rotates it, and refuses it with `ErrSessionDeleted` when its entry is gone. A live stream wrote the session back when it closed, and a user who had signed out meanwhile was signed in again by the old cookie. Shipped in `v3.14.11`.
@@ -48,7 +56,7 @@ Every entry below is the consequence of fixing a defect, not a preference: each 
 
 **What changed.** A scope closes only what its providers built. A scoped service whose provider answers a service the container holds by then, or a value installed on the scope with an override, leaves it to its holder, where the end of the scope closed it. A provider's value the container discards, because an override won or the scope or the container closed meanwhile, is left open too when another service holds it. Shipped in `v3.14.10`.
 
-**Symptom.** A scoped provider that installs a value of its own on the scope and answers that value finds it still open after the scope ends.
+**Symptom.** A scoped provider that installs a value of its own on the scope and answers that value finds it still open after the scope ends. So does a service held by value, not by pointer, whose scoped value equals one the container holds: the two cannot be told apart, so register a service with a `Close` by its pointer.
 
 **Remedy.** Answer the value from the provider without installing it, or assert the scope to [`OverrideServiceWithOptions`](../container/contract/override.go) and install the value with [`ClosedWithScope()`](../container/override_option.go).
 

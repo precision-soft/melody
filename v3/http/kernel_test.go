@@ -4179,6 +4179,26 @@ func TestKernel_ACyclicChainFromTheRequestBodyIsAnsweredWithABadRequest(t *testi
     }
 }
 
+func TestKernel_AnErrorAnswerKeepsAnExpiryThatAlreadyPassed(t *testing.T) {
+    past := time.Now().Add(-time.Hour).UTC().Format(nethttp.TimeFormat)
+    future := time.Now().Add(time.Hour).UTC().Format(nethttp.TimeFormat)
+
+    for expires, expected := range map[string]string{"0": "0", "-1": "-1", past: past, future: ""} {
+        router := NewRouter()
+        router.Handle(nethttp.MethodGet, "/gone", func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            writer.Header().Set("Expires", expires)
+
+            return nil, errors.New("failed")
+        })
+
+        recorder := httptest.NewRecorder()
+        NewKernel(router).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/gone", nil))
+        if expected != recorder.Header().Get("Expires") {
+            t.Fatalf("Expires %q: expected %q on the error, got %q", expires, expected, recorder.Header().Get("Expires"))
+        }
+    }
+}
+
 func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) {
     prepare := func(writer nethttp.ResponseWriter) {
         writer.Header().Set("Content-Length", "10")

@@ -8,6 +8,21 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Fixed
+
+- container: the index of the values the container holds, asked when a scoped service is built, grows with each service built, where it was built again after every lazy service.
+- logging: a context nested past 9,990 levels, where it was 10,000, is cut with the depth marker: built with Go 1.27, the encoder refused the whole context at its own 10,000 levels.
+- http: an error answer keeps an `Expires` the handler had set to `0` or to a date already past, which restricts a cache, where it was dropped with the lifetimes ahead.
+
+### Security
+
+- **Behavioural change:** security: `BearerTokenSource` answers the anonymous token for a bearer token whose final claims name no user: it was authenticated, and every such caller shared the one empty identity.
+
+### Documentation
+
+- `MESSAGEBUS.md`: a consumed message is acknowledged before its scope closes.
+- `UPGRADE.md`: a scoped service held by value that equals one the container holds stays open after the scope ends.
+
 ## [v3.14.11] - 2026-12-28 - A Replayed Envelope or Code Is Refused on Every Instance
 
 ### Fixed
