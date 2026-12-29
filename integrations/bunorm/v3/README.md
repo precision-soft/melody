@@ -24,7 +24,7 @@ Import path: `github.com/precision-soft/melody/integrations/bunorm/v3`
 
 ## Connection parameters
 
-A provider opens a database from an explicit [`bunorm.ConnectionParameters`](./connection_parameters.go) value (`Host`, `Port`, `Database`, `User`, `Password`) — the caller reads these from config/environment and passes them in. `SafeContext()` returns the parameters with the password omitted, suitable for logging.
+A provider opens a database from an explicit [`bunorm.ConnectionParameters`](./connection_parameters.go) value (`Host`, `Port`, `Database`, `User`, `Password`) — the caller reads these from config/environment and passes them in. The example reads the values from the application's configuration, where every key of the `.env` artifacts is a parameter under its own name: melody never exports those keys to the process environment, so `os.Getenv` does not see them. `SafeContext()` returns the parameters with the password omitted, suitable for logging.
 
 The [`bunorm.Provider`](./provider.go) contract is a single method:
 
@@ -47,11 +47,10 @@ The pattern is:
 package main
 
 import (
-    "os"
-
     melodybunorm "github.com/precision-soft/melody/integrations/bunorm/v3"
     melodymysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v3"
     applicationcontract "github.com/precision-soft/melody/v3/application/contract"
+    "github.com/precision-soft/melody/v3/config"
     "github.com/precision-soft/melody/v3/container"
     containercontract "github.com/precision-soft/melody/v3/container/contract"
     "github.com/precision-soft/melody/v3/logging"
@@ -69,17 +68,19 @@ func RegisterDatabaseServices(registrar applicationcontract.ServiceRegistrar) {
     registrar.RegisterService(
         ServiceManagerRegistryId,
         func(resolver containercontract.Resolver) (*melodybunorm.ManagerRegistry, error) {
+            configuration := config.ConfigMustFromResolver(resolver)
+
             return melodybunorm.NewManagerRegistry(
                 logging.LoggerMustFromResolver(resolver),
                 melodybunorm.ProviderDefinition{
                     Name:     ManagerPrimaryName,
                     Provider: melodymysql.NewProvider(),
                     Params: melodybunorm.ConnectionParameters{
-                        Host:     os.Getenv("DB_HOST"),
-                        Port:     os.Getenv("DB_PORT"),
-                        Database: os.Getenv("DB_DATABASE"),
-                        User:     os.Getenv("DB_USER"),
-                        Password: os.Getenv("DB_PASSWORD"),
+                        Host:     configuration.MustGet("DB_HOST").MustString(),
+                        Port:     configuration.MustGet("DB_PORT").MustString(),
+                        Database: configuration.MustGet("DB_DATABASE").MustString(),
+                        User:     configuration.MustGet("DB_USER").MustString(),
+                        Password: configuration.MustGet("DB_PASSWORD").MustString(),
                     },
                     IsDefault: true,
                 },
@@ -87,11 +88,11 @@ func RegisterDatabaseServices(registrar applicationcontract.ServiceRegistrar) {
                     Name:     ManagerAdminName,
                     Provider: melodymysql.NewProvider(),
                     Params: melodybunorm.ConnectionParameters{
-                        Host:     os.Getenv("ADMIN_DB_HOST"),
-                        Port:     os.Getenv("ADMIN_DB_PORT"),
-                        Database: os.Getenv("ADMIN_DB_DATABASE"),
-                        User:     os.Getenv("ADMIN_DB_USER"),
-                        Password: os.Getenv("ADMIN_DB_PASSWORD"),
+                        Host:     configuration.MustGet("ADMIN_DB_HOST").MustString(),
+                        Port:     configuration.MustGet("ADMIN_DB_PORT").MustString(),
+                        Database: configuration.MustGet("ADMIN_DB_DATABASE").MustString(),
+                        User:     configuration.MustGet("ADMIN_DB_USER").MustString(),
+                        Password: configuration.MustGet("ADMIN_DB_PASSWORD").MustString(),
                     },
                 },
             )

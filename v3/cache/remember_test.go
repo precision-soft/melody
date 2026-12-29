@@ -350,15 +350,16 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
     )
 
     releaseCallbackChannel := make(chan struct{})
+    callbackEnteredChannel := make(chan struct{}, 1)
 
     var callbackCalls int64
     callback := func(ctx context.Context) (any, error) {
-        atomic.AddInt64(&callbackCalls, 1)
+        if 1 == atomic.AddInt64(&callbackCalls, 1) {
+            callbackEnteredChannel <- struct{}{}
+        }
         <-releaseCallbackChannel
         return "value", nil
     }
-
-    startTime := time.Now()
 
     resultChannelA := make(chan error, 1)
     go func() {
@@ -374,7 +375,12 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
         resultChannelA <- err
     }()
 
-    time.Sleep(10 * time.Millisecond)
+    select {
+    case <-callbackEnteredChannel:
+    case <-time.After(10 * time.Second):
+        close(releaseCallbackChannel)
+        t.Fatalf("expected caller A to enter the callback")
+    }
 
     resultChannelB := make(chan error, 1)
     go func() {
@@ -390,7 +396,18 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
         resultChannelB <- err
     }()
 
-    time.Sleep(20 * time.Millisecond)
+    var errB error
+    select {
+    case errB = <-resultChannelB:
+    case <-time.After(10 * time.Second):
+        close(releaseCallbackChannel)
+        t.Fatalf("expected caller B to time out while the callback is held")
+    }
+
+    if nil == errB || false == strings.Contains(errB.Error(), "timed out") {
+        close(releaseCallbackChannel)
+        t.Fatalf("expected timeout error for caller B, got %v", errB)
+    }
 
     resultChannelC := make(chan any, 1)
     resultChannelCErr := make(chan error, 1)
@@ -401,16 +418,35 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
             time.Minute,
             callback,
             NewDefaultRememberOption().
-                WithWaitTimeout(150*time.Millisecond).
+                WithWaitTimeout(10*time.Second).
                 WithCancelable(false),
         )
         resultChannelC <- value
         resultChannelCErr <- err
     }()
 
-    elapsedUntilRelease := time.Since(startTime)
-    if 120*time.Millisecond > elapsedUntilRelease {
-        time.Sleep(120*time.Millisecond - elapsedUntilRelease)
+    /* C must join the flight B left, not read the value stored after the release */
+    flightKey, _ := rememberSingleFlightKey(cacheManager, "product.3", false)
+    shard := getRememberInFlightShard(flightKey)
+    waiters := func() int64 {
+        shard.mutex.Lock()
+        defer shard.mutex.Unlock()
+
+        call, exists := shard.inFlightByKey[flightKey]
+        if false == exists {
+            return 0
+        }
+
+        return call.waitersCount.Load()
+    }
+
+    deadline := time.Now().Add(5 * time.Second)
+    for 2 != waiters() {
+        if true == time.Now().After(deadline) {
+            close(releaseCallbackChannel)
+            t.Fatalf("expected callers A and C parked on one flight, got %d", waiters())
+        }
+        time.Sleep(time.Millisecond)
     }
 
     close(releaseCallbackChannel)
@@ -418,11 +454,6 @@ func TestRemember_WaitTimeoutIsPerCaller_DoesNotPoisonInFlightCall(t *testing.T)
     errA := <-resultChannelA
     if nil != errA {
         t.Fatalf("unexpected error for caller A: %v", errA)
-    }
-
-    errB := <-resultChannelB
-    if nil == errB {
-        t.Fatalf("expected timeout error for caller B")
     }
 
     errC := <-resultChannelCErr

@@ -72,6 +72,10 @@ provider := pgsql.NewProvider(pgsql.WithTlsConfig(&tls.Config{
 }))
 ```
 
+## Recognising a duplicate key
+
+[`pgsql.IsDuplicateKey(err)`](./pgsql_error.go) answers whether `err`, or any error it wraps, carries SQLSTATE `23505` (`unique_violation`), read from pgdriver's error or from any error exposing `SQLState()`. A repository uses it to turn a unique key's refusal into its own domain error instead of a 500.
+
 ## Advanced connector customization
 
 If you need driver options that are not exposed by [`TimeoutConfig`](./timeout_config.go) or other typed configs, use a post-build hook.

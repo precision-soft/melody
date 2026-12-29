@@ -21,7 +21,7 @@ The integration is split into independent Go modules so consumers can depend onl
 
 ## Connection parameters
 
-A provider opens a database from an explicit [`bunorm.ConnectionParameters`](./connection_parameters.go) value (`Host`, `Port`, `Database`, `User`, `Password`) carried on the [`bunorm.ProviderDefinition`](./provider_definition.go) as its `Params` field — the caller reads those values from config/environment and passes them in, rather than handing the provider parameter *names* to resolve for itself. `SafeContext()` returns the parameters with the password omitted, suitable for logging.
+A provider opens a database from an explicit [`bunorm.ConnectionParameters`](./connection_parameters.go) value (`Host`, `Port`, `Database`, `User`, `Password`) carried on the [`bunorm.ProviderDefinition`](./provider_definition.go) as its `Params` field — the caller reads those values from config/environment and passes them in, rather than handing the provider parameter *names* to resolve for itself. The example reads the values from the application's configuration, where every key of the `.env` artifacts is a parameter under its own name: melody never exports those keys to the process environment, so `os.Getenv` does not see them. `SafeContext()` returns the parameters with the password omitted, suitable for logging.
 
 The [`bunorm.Provider`](./provider.go) contract is a single method:
 
@@ -66,12 +66,12 @@ The pattern is:
 package main
 
 import (
-    "os"
     "time"
 
     bunmysql "github.com/precision-soft/melody/integrations/bunorm/mysql/v2"
     "github.com/precision-soft/melody/integrations/bunorm/v2"
     "github.com/precision-soft/melody/v2/application"
+    "github.com/precision-soft/melody/v2/config"
     "github.com/precision-soft/melody/v2/container"
     containercontract "github.com/precision-soft/melody/v2/container/contract"
     "github.com/precision-soft/melody/v2/logging"
@@ -89,6 +89,8 @@ func RegisterDatabaseServices(app *application.Application) {
     app.RegisterService(
         ServiceManagerRegistryId,
         func(resolver containercontract.Resolver) (*bunorm.ManagerRegistry, error) {
+            configuration := config.ConfigMustFromResolver(resolver)
+
             return bunorm.NewManagerRegistry(
                 logging.LoggerMustFromResolver(resolver),
                 bunorm.ProviderDefinition{
@@ -110,11 +112,11 @@ func RegisterDatabaseServices(app *application.Application) {
                             ),
                         ),
                     Params: bunorm.ConnectionParameters{
-                        Host:     os.Getenv("DB_HOST"),
-                        Port:     os.Getenv("DB_PORT"),
-                        Database: os.Getenv("DB_DATABASE"),
-                        User:     os.Getenv("DB_USER"),
-                        Password: os.Getenv("DB_PASSWORD"),
+                        Host:     configuration.MustGet("DB_HOST").MustString(),
+                        Port:     configuration.MustGet("DB_PORT").MustString(),
+                        Database: configuration.MustGet("DB_DATABASE").MustString(),
+                        User:     configuration.MustGet("DB_USER").MustString(),
+                        Password: configuration.MustGet("DB_PASSWORD").MustString(),
                     },
                     IsDefault: true,
                 },
@@ -122,11 +124,11 @@ func RegisterDatabaseServices(app *application.Application) {
                     Name:     ManagerAdminName,
                     Provider: bunmysql.NewProvider(),
                     Params: bunorm.ConnectionParameters{
-                        Host:     os.Getenv("ADMIN_DB_HOST"),
-                        Port:     os.Getenv("ADMIN_DB_PORT"),
-                        Database: os.Getenv("ADMIN_DB_DATABASE"),
-                        User:     os.Getenv("ADMIN_DB_USER"),
-                        Password: os.Getenv("ADMIN_DB_PASSWORD"),
+                        Host:     configuration.MustGet("ADMIN_DB_HOST").MustString(),
+                        Port:     configuration.MustGet("ADMIN_DB_PORT").MustString(),
+                        Database: configuration.MustGet("ADMIN_DB_DATABASE").MustString(),
+                        User:     configuration.MustGet("ADMIN_DB_USER").MustString(),
+                        Password: configuration.MustGet("ADMIN_DB_PASSWORD").MustString(),
                     },
                 },
             )

@@ -115,12 +115,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `post_build_hook.go` — `mysql.PostBuildHook` function type: `func(ctx context.Context, resolver containercontract.Resolver, driverConfig *driver.Config) error`; runs after defaults and typed configs, before SQL connector creation (enables `TLSConfig` mutation and other driver-level customization)
 - `provider_option.go` — `mysql.ProviderOption` builder type; `mysql.WithPostBuildHook(hook)` option constructor
-- `retry_config.go` — `RetryConfig` extracted into dedicated file
+- `retry_config.go` — `RetryConfig` and `DefaultRetryConfig()` extracted into dedicated file
 
 ### Changed
 
 - `provider.go` — `NewProvider()` and `NewProviderWithConfig()` now accept `...ProviderOption` variadic parameters
-- `provider.go` — removed exported `DefaultRetryConfig()` — retry config still configurable through `ProviderOption`
 - `README.md` — expanded with advanced connector customization examples
 
 ### Fixed
