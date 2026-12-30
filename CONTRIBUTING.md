@@ -6,15 +6,15 @@ This document describes local development, testing, and contribution rules for M
 
 Melody ships as three parallel Go module lines, with a fourth as a release candidate (see the [`README.md`](./README.md#versions--project-status)):
 
-- **v4** (`./v4/`) — release candidate `v4.0.0-rc.1` since 2026-12-15, the day its API froze. Its breaking changes are recorded in [`v4/.documentation/UPGRADE.md`](./v4/.documentation/UPGRADE.md) and its `CHANGELOG.md` under `[v4.0.0-rc.1]`; until `v4.0.0`, planned for Q1 2027, only defect repairs land.
-- **v3** (`./v3/`) — stable, actively maintained. **New features go here up to v3.14.0, its last feature release;** after it v3 receives security fixes and patch-level defect fixes, and new features target v4 (planned Q1 2027).
+- **v4** (`./v4/`) — release candidate `v4.0.0-rc.2`, its API frozen since 2026-12-15. Its breaking changes are recorded in [`v4/.documentation/UPGRADE.md`](./v4/.documentation/UPGRADE.md) and its `CHANGELOG.md` under `[v4.0.0-rc.1]`; until `v4.0.0`, planned for the end of January 2027, only defect repairs land, with the few additions the changelog marks as freeze exceptions.
+- **v3** (`./v3/`) — stable, actively maintained. **New features go here up to v3.14.0, its last feature release;** after it v3 receives security fixes and patch-level defect fixes, and new features target v4 (planned for the end of January 2027).
 - **v2** (`./v2/`) and **v1** (repository root) — maintenance mode.
 
 Rules for contributions:
 
 - **New features:** v3 only, up to v3.14.0; a feature proposed after it targets v4. Do not add features to v1 or v2.
 - **Bug fixes:** apply to v3. **Back-port to v1 and v2 whenever the defect is observable there and the fix fits a patch release** — no new public symbols, no signature changes, nothing breaking (a `**Behavioural change**` that closes a defect is admitted at patch level; a `**Breaking**` one is not). A fix that needs new API surface stays on v3, and a capability gap is not a defect: behavior that is merely poorer on a frozen line does not qualify. v1 and v2 receive such patch-level fixes through the support dates in [`README.md`](./README.md#versions--project-status) — 2027-08-17 for v1, 2027-09-08 for v2.
-- **Breaking changes:** instead of changing a v3 API in place, mark the old form with a `/* Deprecated: ... */` doc comment and keep it working; breaking changes accumulate toward v4 (planned Q1 2027).
+- **Breaking changes:** instead of changing a v3 API in place, mark the old form with a `/* Deprecated: ... */` doc comment and keep it working; breaking changes accumulate toward v4 (planned for the end of January 2027).
 - The versions are **intentionally duplicated** so each binds to one framework version. Do not try to consolidate or de-duplicate them — such pull requests will not be accepted.
 
 When a change touches multiple version lines, keep each line's edit self-contained and update each line's `CHANGELOG.md`.

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Fixed
 
 - `handler.go`: a typed nil error answered by `OnMessage` is a message handled, where it closed the connection, and a logger that panics in the read loop no longer ends the process. A broadcast event with a name and no data, which the hub now refuses, no longer reaches a client as an empty frame.
@@ -62,6 +66,8 @@ The first release candidate of this integration's fourth major, built against `g
 - `README.md`: the refusals answered before the hub name the `405` of a method other than `GET`.
 - the long GoDoc of `StreamHandlerConfig.IdleTimeout` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Send` and the module's `RegisterHttpRoutes`.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/websocket/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/websocket/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/websocket/v4.0.0-rc.1...integrations/websocket/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/websocket/v4.0.0-rc.1

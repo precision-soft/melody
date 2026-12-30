@@ -69,6 +69,24 @@ func (instance *UrlGenerator) GenerateUrl(routeName string, pathOptions httpcont
         return "", generateErr
     }
 
+    if definition, exists := instance.routeRegistry.RouteDefinitionForUrlGeneration(routeName); true == exists {
+        own, isOwn := definition.(*UrlGenerationRouteDefinition)
+        if true == isOwn && false == own.servedBehind(instance.publicBase.Scheme, instance.publicBase.Host) {
+            return "", exception.NewError(
+                "the route is not served behind the public url: it is bound to another host or scheme",
+                exceptioncontract.Context{
+                    "key":          config.HttpPublicUrlKey,
+                    "routeName":    routeName,
+                    "publicScheme": instance.publicBase.Scheme,
+                    "publicHost":   instance.publicBase.Host,
+                    "routeHost":    own.host,
+                    "routeSchemes": own.schemes,
+                },
+                nil,
+            )
+        }
+    }
+
     return composeReference(url.URL{Scheme: instance.publicBase.Scheme, Host: instance.publicBase.Host}, instance.publicBase.EscapedPath()+generatedPath, pathOptions), nil
 }
 

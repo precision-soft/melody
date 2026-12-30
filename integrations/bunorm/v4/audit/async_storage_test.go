@@ -2233,3 +2233,177 @@ func TestAsyncStorage_ATypedNilSaveErrorIsStoredAndAPanickingLoggerIsContained(t
         }
     }
 }
+
+const asyncStorageFromRuntimeServiceName = "audit.async.storage"
+
+func registerAsyncStorageFromRuntime(t *testing.T, serviceContainer containercontract.Container, delegate Storage, options containercontract.RegisterOptions) {
+    t.Helper()
+
+    registerErr := serviceContainer.Register(
+        asyncStorageFromRuntimeServiceName,
+        func(resolver containercontract.Resolver) (*AsyncStorage, error) {
+            return NewAsyncStorageFromRuntime(delegate, resolver.Runtime(), AsyncStorageConfig{BufferSize: bound.Of(4)}), nil
+        },
+        options,
+    )
+    if nil != registerErr {
+        t.Fatalf("register: %v", registerErr)
+    }
+}
+
+func assertFlushedUnderARunOfItsOwn(t *testing.T, storage *AsyncStorage, delegate *runtimeCapturingStorage, queuingRuntime containercontract.Runtime) {
+    t.Helper()
+
+    if saveErr := storage.Save(queuingRuntime, DefaultTable, []Entry{{Entity: "order", EntityId: "1", Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
+        t.Fatalf("save: %v", saveErr)
+    }
+
+    if closeErr := storage.CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    if 0 != storage.Failed() || 0 != storage.Dropped() {
+        t.Fatalf("expected the entry stored, failed %d dropped %d", storage.Failed(), storage.Dropped())
+    }
+
+    delegate.mutex.Lock()
+    defer delegate.mutex.Unlock()
+
+    if 1 != len(delegate.runtimes) {
+        t.Fatalf("expected one flush, got %d", len(delegate.runtimes))
+    }
+
+    if containercontract.KindRun != delegate.runtimes[0].Kind() {
+        t.Fatalf("expected the flush under a run runtime, got %v", delegate.runtimes[0].Kind())
+    }
+
+    if delegate.runtimes[0] == queuingRuntime || delegate.runtimes[0].Scope() == queuingRuntime.Scope() {
+        t.Fatalf("expected the flush under a scope of its own")
+    }
+}
+
+func TestNewAsyncStorageFromRuntime_AProviderBuildsTheStorageWithoutTheContainer(t *testing.T) {
+    installDefaultAsyncStorageLogger(t)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    delegate := &runtimeCapturingStorage{inner: NewFileStorage(filepath.Join(t.TempDir(), "audit.jsonl"), FileStorageConfig{})}
+    registerAsyncStorageFromRuntime(t, serviceContainer, delegate, containercontract.RegisterOptions{})
+
+    requestContext, endRequest := context.WithCancel(context.Background())
+    requestRuntime := runtime.NewRequest(requestContext, serviceContainer.NewScope())
+    storage := requestRuntime.Scope().MustGet(requestContext, asyncStorageFromRuntimeServiceName).(*AsyncStorage)
+    endRequest()
+
+    assertFlushedUnderARunOfItsOwn(t, storage, delegate, requestRuntime)
+}
+
+func TestNewAsyncStorageFromRuntime_AStorageBuiltAtBootIsRefusedNamingTheArgument(t *testing.T) {
+    installDefaultAsyncStorageLogger(t)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    registerAsyncStorageFromRuntime(t, serviceContainer, &runtimeCapturingStorage{}, containercontract.RegisterOptions{BuiltAtBoot: true})
+
+    bootRuntime, finishBoot := runtime.NewBoot(context.Background(), serviceContainer)
+    defer func() {
+        _ = finishBoot()
+    }()
+
+    _, resolveErr := bootRuntime.Scope().Get(bootRuntime.Context(), asyncStorageFromRuntimeServiceName)
+    if false == errors.Is(resolveErr, containercontract.ErrRuntimeKindRefused) {
+        t.Fatalf("expected the boot runtime refused as the parent of a flush run, got %v", resolveErr)
+    }
+}
+
+func TestNewAsyncStorageFromRuntime_AScopedStorageFlushesItsQueueWhenItsScopeCloses(t *testing.T) {
+    installDefaultAsyncStorageLogger(t)
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    delegate := &runtimeCapturingStorage{inner: NewFileStorage(filepath.Join(t.TempDir(), "audit.jsonl"), FileStorageConfig{})}
+
+    var built *AsyncStorage
+    registerErr := serviceContainer.RegisterScoped(
+        asyncStorageFromRuntimeServiceName,
+        func(resolver containercontract.Resolver) (*AsyncStorage, error) {
+            built = NewAsyncStorageFromRuntime(delegate, resolver.Runtime(), AsyncStorageConfig{BufferSize: bound.Of(8), BatchSize: bound.Of(1)})
+
+            return built, nil
+        },
+        containercontract.RegisterOptions{},
+    )
+    if nil != registerErr {
+        t.Fatalf("register: %v", registerErr)
+    }
+
+    requestRuntime := runtime.NewRequest(t.Context(), serviceContainer.NewScope())
+    storage := requestRuntime.Scope().MustGet(t.Context(), asyncStorageFromRuntimeServiceName).(*AsyncStorage)
+
+    /* the delegate is held, so the entries are still queued as the scope closes */
+    delegate.mutex.Lock()
+    for index := range 5 {
+        if saveErr := storage.Save(requestRuntime, DefaultTable, []Entry{{Entity: "order", EntityId: strconv.Itoa(index), Operation: OperationInsert}}, SaveOptions{}); nil != saveErr {
+            delegate.mutex.Unlock()
+            t.Fatalf("save: %v", saveErr)
+        }
+    }
+    go func() {
+        defer delegate.mutex.Unlock()
+
+        for {
+            built.mutex.RLock()
+            closing := built.closed
+            built.mutex.RUnlock()
+
+            if true == closing {
+                return
+            }
+
+            time.Sleep(time.Millisecond)
+        }
+    }()
+
+    if closeErr := requestRuntime.Scope().CloseWithContext(t.Context()); nil != closeErr {
+        t.Fatalf("close: %v", closeErr)
+    }
+
+    /* a close that finds nothing outstanding answers ahead of the worker's end */
+    built.wait.Wait()
+
+    delegate.mutex.Lock()
+    defer delegate.mutex.Unlock()
+
+    if 5 != len(delegate.runtimes) || 0 != built.Failed() {
+        t.Fatalf("expected the 5 queued entries stored, got %d and %d failed", len(delegate.runtimes), built.Failed())
+    }
+
+    if _, spawnErr := runtime.NewChildRun(t.Context(), runtime.NewRun(t.Context(), built.flushParentScope)); nil == spawnErr {
+        t.Fatalf("expected the scope the flushes opened from closed with the storage")
+    }
+}
+
+func TestNewAsyncStorageFromRuntime_ARefusedConfigurationOpensNoScope(t *testing.T) {
+    bootRuntime, finishBoot := runtime.NewBoot(context.Background(), container.NewContainer(container.ContainerConfig{}))
+    defer func() {
+        _ = finishBoot()
+    }()
+
+    /* the boot runtime refuses to open a scope, so an answer naming the bound says none was asked for */
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "AsyncStorageConfig.BufferSize" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["field"] {
+            t.Fatalf("expected the buffer size refused before a scope is opened, got %v", recoveredErr)
+        }
+    }()
+
+    NewAsyncStorageFromRuntime(newRecordingStorage(), bootRuntime, AsyncStorageConfig{BufferSize: bound.Of(-1)})
+}
+
+func TestNewAsyncStorageFromRuntime_RefusesANilRuntimeNamingTheArgument(t *testing.T) {
+    defer func() {
+        recoveredErr, isError := recover().(error)
+        if false == isError || "parentRuntime" != exception.LogContext(recoveredErr, exception.LogContextOptions{})["argument"] {
+            t.Fatalf("expected the nil runtime refused naming the argument, got %v", recoveredErr)
+        }
+    }()
+
+    NewAsyncStorageFromRuntime(newRecordingStorage(), nil, AsyncStorageConfig{})
+}

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Fixed
 
 - `storage.go`: a `Put` whose body fails with an error whose `Unwrap` chain reaches itself returns, where it never did.
@@ -20,7 +24,7 @@ The first release candidate of this integration's fourth major, built against `g
 - `storage.go`, `provider.go`, `module.go`: `StorageConfig` of `PutSpoolLimit`, what a `Put` may hold in memory, 16 MiB when left out as the constant was, at least 1, unlimited refused, and `MultipartAbortTimeout`, the bound of the detached abort, 10s when left out as the constant was, at least 1ms, unlimited refused; `EnsureBucketOptions` of `Region`; `ModuleConfig.Storage`.
 - `storage.go`: `Storage.Stat(runtime, key, options)` answers the object's `storagecontract.ObjectInfo` from one `HEAD`; `PresignedUrl` signs an upload link under `PresignOptions{Method: http.MethodPut}`; `Get` reads `GetOptions.Range` with one `GET` from the offset, a range past the end refused with `storagecontract.ErrRangeNotSatisfiable` before it; a negative range refused before any request; an absent key answers `storagecontract.ErrObjectNotFound` in the chain at `Get` and `Stat`, confirmed by one `HEAD` of the bucket after the object's 404, so a missing bucket answers a failure. See the framework's `UPGRADE.md`.
 - `module.go`, `service_resolver.go`: `ModuleConfig.BucketCheck`, a `BucketCheckConfig{Enabled, Region, BootFailure}`: enabled, the storage's provider ensures the bucket under the runtime of whoever resolves the storage before answering it, and the storage is built at boot with the declared mode, the zero value warning and the first use checking the bucket again; a bucket check without a client, and a `Region` or a `BootFailure` without `Enabled`, are refused naming the field.
-- `module.go`, `plaintext_endpoint.go`: the module is a `BootWarningModule`: it declares `aws.s3.plaintextEndpoint`, exported as `PlaintextEndpointBootWarningName`, and over a plaintext client off this machine adds the warning at boot, so `MELODY_BOOT_WARNINGS_IGNORED` accepts the code and silences it in the http and the cli process; a storage built with `NewStorage` honours the key at its first use.
+- `module.go`, `plaintext_endpoint.go`: the module is a `BootWarningModule`: it declares `aws.s3.plaintextEndpoint`, exported as `BootWarningNamePlaintextEndpoint`, and over a plaintext client off this machine adds the warning at boot, so `MELODY_BOOT_WARNINGS_IGNORED` accepts the code and silences it in the http and the cli process; a storage built with `NewStorage` honours the key at its first use.
 - `storage.go`: `StorageConfig.UnknownSizePartSize`, the part size of a `Put` of unknown size, 16 MiB by default, 5 MiB to 5 GiB, unlimited refused.
 - `storage.go`, `provider.go`, `service_resolver.go`: `StorageConfig.OperationTimeout` bounds each `Stat`, `Delete` and `PresignedUrl` and the module's bucket check, 30s by default, at least 1ms, unlimited admitted, and `EnsureBucketOptions.OperationTimeout` bounds `EnsureBucket` the same way, where an endpoint that never answered held each call through minio's dial and retries, about five minutes, and the boot bucket check as long; `Put` and `Get` stream under the caller's context alone.
 - `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
@@ -42,7 +46,6 @@ The first release candidate of this integration's fourth major, built against `g
 - **Breaking** — `storage.go`: `Storage.Get(runtime, key, storagecontract.GetOptions)` answers a `storagecontract.Object`, its `Info` read from the `HEAD` the get already sends, and `Storage.PresignedUrl(runtime, key, storagecontract.PresignOptions)` takes the expiry as a `bound.Duration`, 15 minutes when left out where `0` was refused by minio, and a value outside 1s to 7 days is refused naming `PresignOptions.Expiry`. See the framework's `UPGRADE.md`.
 - **Breaking** — `module.go`, `plaintext_endpoint.go`, `provider.go`: the module is named `aws.s3`, its boot warning `aws.s3.plaintextEndpoint`, and a `Config` prints as `aws.s3.Config{…}`, after the module's path, where they said `awss3`, so a journal filter on `awss3.plaintextEndpoint` matches nothing and `MELODY_BOOT_WARNINGS_IGNORED` naming it is refused at boot as an unknown code. The Go package stays `awss3`.
 - `plaintext_endpoint.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
-- **Breaking** — `plaintext_endpoint.go`: the boot warning name constant is `BootWarningNamePlaintextEndpoint`, where it was `PlaintextEndpointBootWarningName`; its value `aws.s3.plaintextEndpoint` does not change. See the core `UPGRADE.md`.
 - **Breaking** — `provider.go`, `storage.go`, `module.go`: `NewClient` answers an `*awss3.Client` wrapping the minio client, where it answered `*minio.Client`; `EnsureBucket`, `NewStorage` and `ModuleConfig.Client` take it, and `Client.Raw()` answers the `*minio.Client` for a call the module does not wrap, so minio's type reaches the frozen surface only there. A zero `Client{}` is refused as no client, naming the argument.
 
 ### Fixed
@@ -74,6 +77,8 @@ The first release candidate of this integration's fourth major, built against `g
 
 - `README.md`: the refusal of a `Region` or a `BootFailure` without `Enabled`; the GoDoc keeps one short line. The GoDoc of `PutSpoolLimit`, `UnknownSizePartSize` and `EnsureBucketOptions` keeps one short line too.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/aws/s3/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/aws/s3/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/aws/s3/v4.0.0-rc.1...integrations/aws/s3/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/aws/s3/v4.0.0-rc.1

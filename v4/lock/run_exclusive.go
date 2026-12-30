@@ -170,7 +170,7 @@ func RunExclusive(
     var joinOnce sync.Once
     joinRefresh := func() {
         joinOnce.Do(func() {
-            /* close before cancel, so a refresh failing because of the cancel reads as the run's end, not a lost lease; cancel before Wait, so a refresh blocked on an unresponsive backend is interrupted while the lock is still held */
+            /* close before cancel, so a refresh failing because of the cancel reads as the run's end, not a lost lease; cancel before Wait, so a refresh blocked on an unresponsive backend that reads its context is interrupted while the lock is still held */
             close(refreshDone)
             cancel()
             cancelRenewal()

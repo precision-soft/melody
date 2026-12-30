@@ -7,6 +7,7 @@ import (
     nethttp "net/http"
     "strconv"
     "strings"
+    "time"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -139,10 +140,23 @@ func dropHeadersOfTheFailedAnswer(writer nethttp.ResponseWriter, failure error) 
     }
 
     headers := writer.Header()
-    for _, name := range []string{"Content-Length", "Content-Encoding", "Content-Range", "Content-Disposition", "Accept-Ranges", "Etag", "Last-Modified", "Expires", "Digest", "Content-Digest", "Repr-Digest", "Content-Location"} {
+    for _, name := range []string{"Content-Length", "Content-Encoding", "Content-Range", "Content-Disposition", "Accept-Ranges", "Etag", "Last-Modified", "Digest", "Content-Digest", "Repr-Digest", "Content-Location"} {
         if kept != name {
             headers.Del(name)
         }
+    }
+
+    /* a value that is no date, 0 for one, reads as already expired */
+    expiredValues := make([]string, 0)
+    for _, expires := range headers.Values("Expires") {
+        if expiresAt, parseErr := nethttp.ParseTime(strings.TrimSpace(expires)); nil != parseErr || false == expiresAt.After(time.Now()) {
+            expiredValues = append(expiredValues, expires)
+        }
+    }
+
+    headers.Del("Expires")
+    for _, expires := range expiredValues {
+        headers.Add("Expires", expires)
     }
 
     if "0" != strings.TrimSpace(headers.Get("X-Accel-Expires")) {

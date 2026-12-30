@@ -183,6 +183,10 @@ func validateFirewallDoor(firewallName string, door firewallDoorDeclaration) err
         if "" == normalizedMethod || true == http.IsSafeMethod(normalizedMethod) {
             return firewallDoorRefusal("a security firewall door may not serve a safe or empty method: a state change on one is forgeable by a link", firewallName, field+"Methods", method)
         }
+
+        if false == internal.IsMethodToken(normalizedMethod) {
+            return firewallDoorRefusal("a security firewall door method must be one http method token", firewallName, field+"Methods", method)
+        }
     }
 
     if "" != door.targetPath && (false == strings.HasPrefix(door.targetPath, "/") || true == internal.IsExternalRedirectLocation(door.targetPath)) {

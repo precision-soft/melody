@@ -6351,3 +6351,203 @@ func TestClose_AnEvictedValueWithItsOwnDoorHeldUnderASecondNameIsClosedThroughTh
     requireRecorded(t, declared, "through the declared closer", "original", "override")
     requireRecorded(t, ownDoor, "through the value's own door")
 }
+
+type ownContextReentrantCloser struct {
+    serviceContainer containercontract.Container
+    answered         chan error
+}
+
+func (instance *ownContextReentrantCloser) CloseWithContext(closeContext context.Context) error {
+    ownContext, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+    defer cancel()
+
+    instance.answered <- instance.serviceContainer.CloseWithContext(ownContext)
+
+    return nil
+}
+
+func TestContainer_Close_WavesACloseReachedFromAWaveUnderItsOwnContextAnswersAtOnce(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    answered := make(chan error, 2)
+
+    for _, serviceName := range []string{"app.reentrant.first", "app.reentrant.second"} {
+        if registerErr := serviceContainer.Register(
+            serviceName,
+            func(resolver containercontract.Resolver) (*ownContextReentrantCloser, error) {
+                return &ownContextReentrantCloser{serviceContainer: serviceContainer, answered: answered}, nil
+            },
+            RegisterOptions{TypeRegistrationDisabled: true},
+        ); nil != registerErr {
+            t.Fatalf("unexpected register error: %v", registerErr)
+        }
+
+        if _, getErr := FromResolver[*ownContextReentrantCloser](t.Context(), serviceContainer, serviceName); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected the teardown to succeed, got %v", closeErr)
+    }
+
+    for range 2 {
+        if reentrantErr := <-answered; nil != reentrantErr {
+            t.Fatalf("expected the close reached from a wave to answer nil at once, got %v", reentrantErr)
+        }
+    }
+}
+
+func TestContainer_Close_TwoNamesHoldingEqualTextAreNoRing(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    registerText := func(serviceName string, dependencyName string) {
+        if registerErr := serviceContainer.Register(
+            serviceName,
+            func(resolver containercontract.Resolver) (string, error) {
+                if "" == dependencyName {
+                    return "hello", nil
+                }
+
+                if _, getErr := FromResolver[*closeOrderMiddle](t.Context(), resolver, dependencyName); nil != getErr {
+                    return "", getErr
+                }
+
+                return "hello", nil
+            },
+            RegisterOptions{TypeRegistrationDisabled: true},
+        ); nil != registerErr {
+            t.Fatalf("unexpected register error: %v", registerErr)
+        }
+    }
+
+    registerText("app.greeting", "")
+    registerText("app.farewell", "app.middle")
+
+    if registerErr := serviceContainer.Register(
+        "app.middle",
+        func(resolver containercontract.Resolver) (*closeOrderMiddle, error) {
+            if _, getErr := FromResolver[string](t.Context(), resolver, "app.greeting"); nil != getErr {
+                return nil, getErr
+            }
+
+            return &closeOrderMiddle{}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if _, getErr := FromResolver[string](t.Context(), serviceContainer, "app.farewell"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected no ring between two names holding equal text, got %v", closeErr)
+    }
+}
+
+type closeOrderMiddle struct{ name string }
+
+type closeOrderHandle struct{ descriptor int }
+
+type closeOrderWriter struct{ closed func(name string) }
+
+func (instance *closeOrderWriter) CloseWithContext(closeContext context.Context) error {
+    time.Sleep(50 * time.Millisecond)
+    instance.closed("writer")
+
+    return nil
+}
+
+func TestContainer_Close_AValueClosedUnderOneNameOutlivesTheDependentsOfItsOtherName(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+    shared := closeOrderHandle{descriptor: 7}
+
+    var mutex sync.Mutex
+    order := make([]string, 0, 2)
+    closed := func(name string) {
+        mutex.Lock()
+        defer mutex.Unlock()
+
+        order = append(order, name)
+    }
+
+    provider := func(resolver containercontract.Resolver) (closeOrderHandle, error) {
+        return shared, nil
+    }
+
+    if registerErr := serviceContainer.Register("app.handle", provider, RegisterOptions{TypeRegistrationDisabled: true, Closer: NewCloser(func(_ context.Context, _ closeOrderHandle) error {
+        closed("handle")
+
+        return nil
+    })}); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if registerErr := serviceContainer.Register("app.handle.alias", provider, RegisterOptions{TypeRegistrationDisabled: true}); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if registerErr := serviceContainer.Register(
+        "app.writer",
+        func(resolver containercontract.Resolver) (*closeOrderWriter, error) {
+            if _, getErr := FromResolver[closeOrderHandle](t.Context(), resolver, "app.handle.alias"); nil != getErr {
+                return nil, getErr
+            }
+
+            return &closeOrderWriter{closed: closed}, nil
+        },
+        RegisterOptions{TypeRegistrationDisabled: true},
+    ); nil != registerErr {
+        t.Fatalf("unexpected register error: %v", registerErr)
+    }
+
+    if _, getErr := FromResolver[closeOrderHandle](t.Context(), serviceContainer, "app.handle"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if _, getErr := FromResolver[*closeOrderWriter](t.Context(), serviceContainer, "app.writer"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.CloseWithContext(context.Background()); nil != closeErr {
+        t.Fatalf("expected the teardown to succeed, got %v", closeErr)
+    }
+
+    if false == slices.Equal([]string{"writer", "handle"}, order) {
+        t.Fatalf("expected the writer to close before the handle it uses under its other name, got %v", order)
+    }
+}
+
+func TestContainer_Close_WavesACloserThatEndsItsGoroutineIsReported(t *testing.T) {
+    serviceContainer := NewContainer(ContainerConfig{})
+
+    for _, serviceName := range []string{"app.goexit.first", "app.goexit.second"} {
+        if registerErr := serviceContainer.Register(
+            serviceName,
+            func(resolver containercontract.Resolver) (*namedGoexitCloser, error) {
+                return &namedGoexitCloser{name: serviceName}, nil
+            },
+            RegisterOptions{TypeRegistrationDisabled: true},
+        ); nil != registerErr {
+            t.Fatalf("unexpected register error: %v", registerErr)
+        }
+
+        if _, getErr := FromResolver[*namedGoexitCloser](t.Context(), serviceContainer, serviceName); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+    }
+
+    closeErr := serviceContainer.CloseWithContext(context.Background())
+    if nil == closeErr || false == strings.Contains(closeErr.Error(), "failed to close container services") {
+        t.Fatalf("expected the closers that never returned to be reported, got %v", closeErr)
+    }
+}
+
+type namedGoexitCloser struct{ name string }
+
+func (instance *namedGoexitCloser) CloseWithContext(closeContext context.Context) error {
+    runtime.Goexit()
+
+    return nil
+}

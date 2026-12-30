@@ -6,6 +6,7 @@ import (
     "encoding/json"
     "errors"
     "fmt"
+    "math"
     "strings"
     "sync/atomic"
     "testing"
@@ -633,6 +634,36 @@ func TestTickDedup_HoldFollowsTheEntryClass(t *testing.T) {
                 t.Fatalf("expected %s to be held %v, got %v", commandName, hold, ttls[index])
             }
         }
+    }
+}
+
+func TestTickDedup_AFixedTimeEntryIsHeldAtLeastAShortStall(t *testing.T) {
+    job := &countingCommand{commandName: "job:daily"}
+    entry := EntryConfig{Schedule: &Schedule{Minute: "0", Hour: "9"}}
+
+    for name, scenario := range map[string]struct {
+        window    time.Duration
+        threshold time.Duration
+        expected  time.Duration
+    }{
+        "under a short stall": {window: time.Minute, threshold: 2 * time.Minute, expected: 5 * time.Minute},
+        "past a short stall":  {window: 4 * time.Minute, threshold: 2 * time.Minute, expected: 6 * time.Minute},
+        "past the longest":    {window: math.MaxInt64, threshold: 2 * time.Minute, expected: math.MaxInt64},
+    } {
+        t.Run(name, func(t *testing.T) {
+            locker := &recordingTickLocker{inner: newSharedInMemoryLocker(clock.NewFrozenClock(tickDedupMinute))}
+            runner := newTickDedupRunner(job, entry, RunnerConfig{
+                ClockJumpResetThreshold: bound.Of(scenario.threshold),
+                TickDedup:               TickDedupConfig{Locker: locker, Window: bound.Of(scenario.window)},
+            })
+
+            _, _ = dispatchMinute(t, runner, newRunnerTestRuntime(context.Background()), tickDedupMinute)
+
+            ttls := locker.recordedTtls()
+            if 1 != len(ttls) || bound.Of(scenario.expected) != ttls[0] {
+                t.Fatalf("expected one tick held %v, got %v", scenario.expected, ttls)
+            }
+        })
     }
 }
 

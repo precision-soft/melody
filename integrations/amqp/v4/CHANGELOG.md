@@ -6,18 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Fixed
 
 - `server_sent_event_backplane.go`: a logger that panics in the listener no longer ends the process.
+- `transport.go`: a logger that panics on a delivery, one that does not decode say, no longer ends the consumer's process.
 - `connection.go`: a dial refused by a tls verifier's error whose `Unwrap` chain reaches itself returns, where it never did.
 - `connection.go`, `plaintext_dsn.go`: **Security**: a dsn whose unescaped password holds an `@` and, after it, a `/`, `?` or `#` is logged as `(redacted)`, the cause of its failed dial and the host of the `amqp.plaintextDsn` warning included; each carried the password from its first `@` on. The cause keeps the broker's answer or the system's error, which name no host. A dsn with an `@` unescaped in its virtual host or its query reads the same and is redacted too; written `%40` it is logged with its password alone left out. A dsn of another scheme still names the scheme it needs.
-- `transport.go`: a publish is no longer answered as unroutable for the return of an earlier one whose confirmation timed out, which made the outbox send a delivered message again and dead-lettered an original whose requeue had landed; the return is known by its exchange, its routing key and its message id, so two messages without an id to one target still read alike.
+- `transport.go`: a publish is no longer answered as unroutable for the return of an earlier one whose confirmation timed out, which made the outbox send a delivered message again and dead-lettered an original whose requeue had landed; the return is known by its exchange, its routing key and its message id, so two messages without an id to one target still read alike, and so does a message published again under its own id: the late return of its first publish has the second sent once more.
 - `transport.go`: **Behavioural change**: `NewTransport` refuses a `QueueSuffixConfig.DeadLetterQueue` that names a delay bucket's queue, `.delay.5000ms` beside the default buckets, where every channel failed on the second declare.
 - `README.md`: a `.dlq` is deleted for a new cap only with the queue's consumers stopped, since a message dead-lettered while the queue is missing is lost.
 
 ### Documentation
 
 - `README.md`: a message that ends the worker process is not counted against the retries, and how it is taken out; and how `Prefetch` is sized against the broker's acknowledgement timeout.
+- `README.md`: eight delay tiers ten times apart reach about three hours, not the wire limit.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 
@@ -33,7 +39,7 @@ The first release candidate of this integration's fourth major, built against `g
 - `transport.go`: `TransportConfig.ConfirmationTimeout` bounds the wait for the broker's confirmation once the write returned, the resolved `CallTimeout` when left out, at least 1ms and at most `CallTimeout`, unlimited refused; a confirmation that outlives it fails the send marked by `exception.MarkInfrastructureFailure`, and the turn wait and the write stay `CallTimeout`'s.
 - `module.go`, `service_resolver.go`: `ModuleConfig.ConnectionBuiltAtBoot` builds `service.amqp.connection` inside `Boot`, under the boot runtime, so an unreachable broker is known before the first request, and `ModuleConfig.ConnectionBootFailure` is its boot failure mode, `BootFailureWarns` when left out; a boot mode with no `Connection`, and a failure mode on a connection not built at boot, are refused at registration naming the field and what it requires.
 - `transport.go`: `HeaderNameMaximumLength`, 239, what a 255-byte amqp header key holds behind `ApplicationHeaderPrefix`; `NewTransport` refuses a `TransportConfig.Headers.MaxNameLength` above it naming the field, so a name of 240 to 255 bytes, which the messagebus rule admits, is refused at construction rather than failing inside the client at the publish.
-- `plaintext_dsn.go`, `connection.go`, `transport.go`, `server_sent_event_backplane.go`: a plain `amqp://` dsn whose host is not `localhost` or a loopback address is named by the warning `amqp.plaintextDsn` (`PlaintextDsnBootWarningName`) once per host of the provider, naming the host and never the dsn: `Provider.Open` writes it in the runtime's journal honouring `MELODY_BOOT_WARNINGS_IGNORED`, and a dialer from `Provider.Dialer` at a dial, in the journal of the first runtime its transport served, honouring the key too, or through a backplane's `ServerSentEventBackplaneConfig.Logger`; `Module.RegisterBootWarnings` declares the code, the module now a `BootWarningModule`.
+- `plaintext_dsn.go`, `connection.go`, `transport.go`, `server_sent_event_backplane.go`: a plain `amqp://` dsn whose host is not `localhost` or a loopback address is named by the warning `amqp.plaintextDsn` (`BootWarningNamePlaintextDsn`) once per host of the provider, naming the host and never the dsn: `Provider.Open` writes it in the runtime's journal honouring `MELODY_BOOT_WARNINGS_IGNORED`, and a dialer from `Provider.Dialer` at a dial, in the journal of the first runtime its transport served, honouring the key too, or through a backplane's `ServerSentEventBackplaneConfig.Logger`; `Module.RegisterBootWarnings` declares the code, the module now a `BootWarningModule`.
 - `transport.go`: `TransportConfig.DeadLetterMaxLength` (a `bound.Count`, at least 1) and `TransportConfig.DeadLetterTtl` (a `bound.Duration`, 1ms to the 32-bit millisecond limit, whole milliseconds) cap the `<queue>.dlq` queue, declared as its `x-max-length` and `x-message-ttl`; each is unlimited when left out and then declares no argument, so the default declare is unchanged; a cap beside `DeadLetterDisabled` is refused naming the field, and a `PRECONDITION_FAILED` declare of the `.dlq` names both fields under `fields`.
 - `ConnectionMustFromRuntime(runtimeInstance)`, the connection read through the runtime's scope under its context, for code that holds a runtime; a nil runtime is refused. `ConnectionMustFromResolver` stays the door of a provider.
 - This major includes every change of the third major up to v3.3.0; that history is in the third major's changelog, and the third-major fixes released after it are listed below as carried.
@@ -83,7 +89,6 @@ The first release candidate of this integration's fourth major, built against `g
 - `plaintext_dsn.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
 - `server_sent_event_backplane.go`: the logger guards that could never fire are removed, the logger being resolved to the emergency one at construction.
 - **Behavioural change**: `RegisterMessage` refuses a nil registry (`amqp message registry is nil`), an empty name (`amqp message name is empty`) and an interface type (`amqp message type is an interface…`) by panic naming them, where the nil registry panicked as a runtime fault and the other two were admitted and failed at the first decode.
-- **Breaking** — `plaintext_dsn.go`: the boot warning name constant is `BootWarningNamePlaintextDsn`, where it was `PlaintextDsnBootWarningName`, the prefix form the core uses; its value `amqp.plaintextDsn` does not change. See the core `UPGRADE.md`.
 - `module.go`: **Breaking**: `Module.RegisterCliCommands(kernelInstance, registrar)` adds the dead-letter replay command through the `applicationcontract.CliCommandRegistrar` it is handed and answers nothing, following the fourth major's `CliModule`.
 
 ### Removed
@@ -141,6 +146,8 @@ The first release candidate of this integration's fourth major, built against `g
 - `README.md`, `module.go`: under `BootFailureWarns` a cli process builds the connection at its first use, and `BootFailureFailsBoot` dials in every process, a command included; a broker that does not answer at all holds a boot that builds the connection for `ProviderConfig.DialTimeout`.
 - `README.md` carries the server-sent event backplane's configuration contract; its GoDoc keeps one short line. The readme also states what a later close of a connection answers, and the GoDoc of the transport, the provider and the replay keeps one short line.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/amqp/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/amqp/v4.0.0-rc.1...integrations/amqp/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/amqp/v4.0.0-rc.1

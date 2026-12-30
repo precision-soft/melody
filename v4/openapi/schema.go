@@ -1,9 +1,9 @@
 package openapi
 
 import (
-    "maps"
     "encoding"
     "encoding/json"
+    "maps"
     "reflect"
     "regexp"
     "slices"

@@ -18,9 +18,9 @@ import (
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
 )
 
-/* InMemoryTransportConfig configures the in-process transport; the zero value is the framework's. */
 const closeJournalGrace = 100 * time.Millisecond
 
+/* InMemoryTransportConfig configures the in-process transport; the zero value is the framework's. */
 type InMemoryTransportConfig struct {
     /* BufferSize is the queue's capacity; 64 when left out, 0 an unbuffered queue where a send waits for a receiver, unlimited refused. */
     BufferSize bound.Count

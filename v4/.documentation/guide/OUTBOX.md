@@ -7,8 +7,8 @@ Start from the application of [Database](DATABASE.md) and add the `mail` folder 
 If a process stops after it saves an order and before it sends the message, the email is never sent. With an outbox the message is a row in the same database, saved in the same transaction. A process of its own, the relay, reads the rows and sends them to RabbitMQ.
 
 ```bash
-go get github.com/precision-soft/melody/integrations/amqp/v4@v4.0.0-rc.1
-go get github.com/precision-soft/melody/integrations/outbox/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/integrations/amqp/v4@v4.0.0-rc.2
+go get github.com/precision-soft/melody/integrations/outbox/v4@v4.0.0-rc.2
 ```
 
 ## Describe the outbox

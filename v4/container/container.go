@@ -275,13 +275,13 @@ type container struct {
     teardownInWaves bool
     /* teardownFinished is the second closing state: isClosed refuses new creations for the whole teardown, and teardownFinished refuses every resolution once the last Close returned, so a service's own Close can still resolve its dependencies */
     teardownFinished bool
-    /* closeStateMutex guards closeFinishedChannel and closingGoroutine; closeErr is written before closeFinishedChannel closes and read after */
+    /* closeStateMutex guards closeFinishedChannel and closingGoroutines; closeErr is written before closeFinishedChannel closes and read after */
     closeStateMutex sync.Mutex
     /* made by the first close and closed when its teardown returned */
     closeFinishedChannel chan struct{}
-    /* the goroutine running the first close's teardown, so a close reached from a closing service answers at once instead of waiting on itself */
-    closingGoroutine uint64
-    closeErr         error
+    /* the goroutines running the first close's teardown, its waves' included, so a close reached from a closing service answers at once instead of waiting on itself */
+    closingGoroutines map[uint64]struct{}
+    closeErr          error
     /* teardownDeadline is the record of a teardown that ran past its deadline, nil otherwise; TeardownDeadlineOverrun answers it */
     teardownDeadline exceptioncontract.Context
     /* read and written under lazyHandleMutex alone, never under mutex */

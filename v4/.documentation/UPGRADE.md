@@ -1,12 +1,12 @@
 # UPGRADE
 
-This document records every change that can require an action from an application already running Melody: what changed, the symptom an upgrader sees, and the remedy. It keeps one section per major release, newest first; the minor and patch releases since the last one are gathered under `Unreleased` until the next major promotes them.
+This document records every change that can require an action from an application already running Melody: what changed, the symptom an upgrader sees, and the remedy. It keeps one section per major release and one per release candidate of the fourth, newest first; the minor and patch releases since the last one are gathered under `Unreleased` until the next major promotes them.
 
 It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the changelog is the exhaustive record of what moved, this document is the short list of what an upgrader has to do about it.
 
 ## Versioning policy for breaking changes
 
-**Before the tag.** Every compatibility break of the fourth major landed before its freeze, on 2026-12-15, the day of its first release candidate, `v4.0.0-rc.1`. This document lists each one under `v4.0.0-rc.1`, with the symptom an upgrader sees and the remedy; until `v4.0.0` a change to the major is a defect repair.
+**Before the tag.** Every compatibility break of the fourth major landed before its freeze, on 2026-12-15, the day of its first release candidate, `v4.0.0-rc.1`. This document lists each one under `v4.0.0-rc.1`, with the symptom an upgrader sees and the remedy; until `v4.0.0` a change to the major is a defect repair or an addition the changelog marks as a freeze exception.
 
 **After `v4.0.0`.** A PATCH repairs a defect, and nothing else ships until the first MINOR. A MINOR adds: a struct field, which is why configuration travels in structs, a function, an optional capability. No exported signature changes, no symbol leaves, and no default that protects is lowered.
 
@@ -43,6 +43,234 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 - `MELODY_ENV` and its values `dev` and `prod` stay abbreviated: they are operator-facing strings in every deployed `.env`, and a rename would be a silent misconfiguration, an unknown value, where a renamed Go name fails to compile.
 
 An upgrader who needs the old behaviour of any entry below pins the previous patch release; the remedies here are the supported path forward.
+
+## v4.0.0-rc.2
+
+This section is for an application already on `v4.0.0-rc.1`; one moving from the third major reads the next section first, then this one, whose rules `v3.14.11` already holds to where it says so. No exported name was removed and no signature changed.
+
+### Rc.2: a validate rule no value of its field can pass refuses the boot
+
+**What changed.** The boot of an application whose route declares its request type refuses a rule no value of the field's type can pass, `notBlank` on a `*time.Time` or `greaterThan=255` on a `uint8` say; a type bound without a declaration answers `ruleTypeMismatch` where it answered the constraint's own code, and a `regex` that does not compile answers `invalidPattern` for a value that is not a string too.
+
+**Symptom.** The boot ends with `a route's request type declares a validate tag no value can pass`, or a test that matched `isBlank`, `value must be a string` or `regexMismatch` on such a field reads the new code.
+
+**Remedy.** Fix the tag, as the `v4.0.0-rc.1` section on a declared request type with a wrong validate tag says.
+
+### Rc.2: a kernel parameter that holds its key as written is refused where its value is meant
+
+**What changed.** `wiring:generate` refuses a bind to a `kernel.*` parameter that holds its key as written, `kernel.namespace` or `kernel.secret` among them, and a template that reads one, `%kernel.namespace%:cache`, fails the configuration where the key is unset. Where the key was unset, both handed on an empty value.
+
+**Symptom.** `wiring:generate` or the boot ends naming the parameter, what reads it and the door to the value the application runs on.
+
+**Remedy.** Read the resolved value, `Kernel().Namespace()` or `config.NamespaceFromRuntime`, in a provider. Setting the key repairs the template, not the bind.
+
+### Rc.2: a second application under another encryption key is refused while the first is open
+
+**What changed.** Outside `MELODY_ENV=dev`, the encrypt module refuses the boot of an application that would take a cipher, a compartment or a seal binding away from another application still open in the process. The later one replaced the process-wide tables, and the earlier one then wrote under its key.
+
+**Symptom.** The boot ends with `two applications open in one process configure the encrypt module differently`, naming the compartment as `cipherName`, empty for the default one, or the `marker`; under a `CipherFactory` it is the cause of `a service built at boot cannot be built`.
+
+**Remedy.** Close the first application with `CloseWithContext` before booting the second, or run one per process; a suite that boots several outside `dev` closes each. Two applications that share the same keys are admitted when both take one `Cipher` instance, or when each cipher is `encrypt.NewCipher` directly over an `encrypt.NewStaticKeyProvider`: the keys behind any other `KeyProvider`, one that builds a static provider lazily included, cannot be compared, so the second application is refused under the same keys too. Where the keys come from the configuration, build the static provider in `ModuleConfig.CipherFactory`. Rows written by two applications that shared a process may be sealed under the other's key: open them with the other's key ring and write them again.
+
+### Rc.2: a route or a login that could never answer as written is refused
+
+**What changed.** `Router.Handle` refuses a pattern with an empty, `.` or `..` segment, `/api//users` say, a `Host` that is a url, a wildcard or a placeholder, an optional `_locale` under `Locales` without a default, and a requirement that is no regular expression by itself, `a)|(b` say. A login refuses a method that is no http method token, and every door refuses the path `//`. `GenerateUrl` answers an error for a route whose `Host` or `Schemes` the public url does not match, where it answered a url that route does not serve. The first three booted and never matched, or not the form without the locale; the requirement matched outside its anchors.
+
+**Symptom.** The boot ends naming the pattern and the segment, the host, `_locale` or the requirement, or the login field.
+
+**Remedy.** Write the pattern with one `/` between its segments, a group's prefix included; ask `GeneratePath` for a route of another host and put that host before it; write the host name alone; give `_locale` a value in `Defaults`; group the alternatives in the requirement, `(a|b)`; name one http method; write `/` for `//`.
+
+### Rc.2: a trusted proxies key of separators alone fails the boot
+
+**What changed.** `MELODY_HTTP_TRUSTED_PROXIES`, new in this release candidate, replaces the `TrustedProxies` the application names in Go; set to separators alone it fails the boot naming the key.
+
+**Symptom.** A deployment that renders the key from an empty list, `,` say, does not start.
+
+**Remedy.** Leave the key empty or unset to keep the application's list.
+
+### Rc.2: an outage of redis or of the database is answered 503
+
+**What changed.** The rueidis cache marks a store that could not answer as an infrastructure failure, every rueidis service marks `MISCONF` and `NOREPLICAS` as one, as it did `READONLY`, and `ManagerRegistry.MarkOutage` of bunorm reads a dial its host never answered and mysql's `Server shutdown in progress` as one.
+
+**Symptom.** A request that meets such an outage is answered `503` with `Retry-After` where it was answered `500`. An outbox relay under `LockerFailureOpen` goes on draining while its redis answers `MISCONF` or `NOREPLICAS`.
+
+**Remedy.** An alert or a client that matched the `500` of a stopped store reads the `503`.
+
+### Rc.2: a sign-in door answers 409 for a session another instance ended
+
+**What changed.** The rueidis session storage refuses to rotate an id already gone while the fence of its sign-out or rotation stands, with `session.ErrSessionDeleted`, and `session.ErrSessionRotated` too after a rotation, on whichever instance the request runs.
+
+**Symptom.** A sign-in in flight while the same session is signed out on another instance is answered `409`, where it signed in on a session that had been ended.
+
+**Remedy.** None for an application that ships the framework's doors; the client signs in again. A session storage of the application's own with `Config.WritesFenced` fails `storagetest` until it refuses such a rotation.
+
+### Rc.2: an outbox index postgresql holds as invalid refuses the boot
+
+**What changed.** `EnsureSchema` of the outbox refuses a claim index PostgreSQL marks invalid, which a failed or running `CREATE INDEX CONCURRENTLY` leaves behind. It was accepted, and every claim read the table without it.
+
+**Symptom.** The boot ends with `the outbox claim index is invalid`, under `outbox.ErrClaimIndexStale`.
+
+**Remedy.** Deploy once a running build has ended; drop an index whose build failed and create it again.
+
+### Rc.2: a dead-letter queue named as a delay bucket's queue is refused
+
+**What changed.** `NewTransport` of amqp refuses a `QueueSuffixConfig.DeadLetterQueue` equal to the suffix of one of the transport's delay buckets, `.delay.5000ms` beside the default ones. The broker refused the second declaration, so every channel failed.
+
+**Symptom.** The construction of the transport panics naming the suffix.
+
+**Remedy.** Choose another dead-letter queue suffix.
+
+### Rc.2: a session value holding a number too large to be read back is refused
+
+**What changed.** `session.EncodeValues`, and with it `Save` of the file and the redis storage, refuses values that hold a number no `float64` holds, `json.Number("1e999")` from a body decoded with `UseNumber` say. The save was accepted and the value could not be read back: the file storage refused its whole file at the next construction, the redis storage that session.
+
+**Symptom.** A save that carries such a number ends with `the session values hold a number too large to be read back`, answered `500`, and the stored session stays as it was.
+
+**Remedy.** Validate the number before it reaches the session, or store it as a text.
+
+### Rc.2: a scope leaves open a captured value the container holds by its close
+
+**What changed.** A scope closes only what its providers built. A scoped service whose provider answers a service the container holds, one the container built or installed after the capture included, or a value installed on the scope with an override, leaves it to its holder, where the end of the scope closed it. `v3.14.10` does the same for a value held by the time the provider answers. `RegisterOptions.LeftOpenByScope` declares the same for a value no container holds.
+
+**Symptom.** None where the container closes the value. A provider that installs a value on its scope and answers that same value relied on the scope to close it: the value now stays open, one for every scope. A value installed on the container only to be read there is now closed by the container's teardown instead of by the scope that built it.
+
+**Remedy.** Declare `LeftOpenByScope: true` on a scoped registration whose provider answers a value another owner closes; install a value a scope should close with `OverrideOptions{ClosedWithScope: true}`.
+
+### Rc.2: a module hook the boot would not call is refused
+
+**What changed.** `RegisterModule` refuses a module that has a hook's method, `RegisterCliCommands` or `RegisterSecurity` say, in another signature, or on the pointer while the module is registered by value. The method was passed over, and what it registers was missing with no message.
+
+**Symptom.** The boot exits with `the module "…" has a method … the boot would not call`, naming the signature the boot calls.
+
+**Remedy.** Give the method that signature, register the module by its pointer, or rename a method that is not meant as a hook.
+
+### Rc.2: a bearer token that names no user is refused
+
+**What changed.** [`BearerTokenSource`](../security/bearer_token_source.go) refuses a token whose validator, or whose `BearerTokenSourceConfig.Enricher`, answers claims with an empty `UserIdentifier`. It authenticated every such caller under the one empty identity, as the third major did up to `v3.14.11`; from `v3.14.12` the third major lets such a request through as anonymous, where this one refuses it. The framework's own validators refused a token without a user already.
+
+**Symptom.** Every request with a bearer token is answered `401`, and the journal holds `bearer token rejected: the validator or the enricher answered no user identifier`.
+
+**Remedy.** Carry the identifier over: an enricher changes the claims it is handed and answers them, rather than building new ones.
+
+### Rc.2: a message is acknowledged once its scope closed
+
+**What changed.** The consume command closes the scope of a message before it acknowledges the message, and a scope that fails to close fails the delivery, which is retried under the retry policy and then dead-lettered. The message was acknowledged first, so a scoped service that writes at its close lost that work when the write failed.
+
+**Symptom.** A handler runs again for a message whose scoped service failed to close; the acknowledgement waits for the close.
+
+**Remedy.** Keep handlers safe to run twice, as delivery at least once already asks. Return a failure from a service's close only when the work is not done.
+
+### Rc.2: a session held past the tombstone retention is not written back once it ended
+
+**What changed.** A session a request or a stream holds longer than the tombstone retention, five minutes by default, is looked up before it is saved or rotated, and refused under `session.ErrSessionDeleted` when its entry is gone. A stream that closed long after a sign-out stored the session again, and the old cookie signed the user in. `v3.14.11` does the same.
+
+**Symptom.** A long request whose session expired or was ended meanwhile does not store it, and its cookie is expired.
+
+**Remedy.** None.
+
+### Rc.2: a command line an argument would hide a part of is refused
+
+**What changed.** `cli.Root.Run` and `cli.DispatchCommand` refuse a line with anything but empty arguments after an empty argument or a lone `-`, or with a flag after an argument such as `-5`. The engine reads such a line in part, so the flags after it were lost without an error. `v3.14.11` does the same.
+
+**Symptom.** `a command line argument that is empty, a lone dash or a dash before something other than a letter hides the arguments after it`, with the position of the argument.
+
+**Remedy.** Put the flags first, then `--`, then the argument: `app replay --dry-run -- "$NAME"`.
+
+### Rc.2: an error answer drops the headers of the answer that failed
+
+**What changed.** The kernel removes from the writer, before it writes an error answer, the headers the failed handler had set for its own body: its length, encoding, range, disposition, validators, digests, `Content-Location`, an `Expires` still ahead and any lifetime above zero in the cache headers. A `416` keeps its `Content-Range` and a `412` its `ETag`. `v3.14.12` does the same; `v3.14.11` dropped any `Expires`.
+
+**Symptom.** An error answer no longer carries an `ETag`, a `Content-Disposition` or a cache lifetime the handler set on the writer before it failed.
+
+**Remedy.** Set the headers meant for the error on the error's own response, where they are kept.
+
+### Rc.2: a bulk migration on mysql refuses a connection whose character sets differ
+
+**What changed.** `MigrateDecrypt` of `integrations/bunorm/v4/encrypt` refuses, before the first row, a connection whose `character_set_client` the server converts to another `character_set_connection`, and `MigrateEncrypt` refuses it over a text column. A rune the second set cannot hold was stored as `?` over the only copy of the plaintext. `MigrateDecrypt` also refuses, under a `sql_mode` that is not strict, a connection or a text column that is not `utf8mb4`, and, under any mode, a `binary` connection over a text column that is not UTF-8. `integrations/bunorm/v3` `v3.6.10` does the same.
+
+**Symptom.** A migration that ran before stops and names the character sets it met.
+
+**Remedy.** Connect with `charset=utf8mb4`, which sets both, and run under `STRICT_TRANS_TABLES` where a column has another character set.
+
+### Rc.2: a session cookie name a browser would drop is refused
+
+**What changed.** `NewKernel` refuses a session cookie named `__Host-…` or `__Secure-…` beside `SessionCookieSecureNever`, and a `__Host-…` one beside a `Domain` or a `Path` other than `/`. Any other cookie of such a name is written `Secure` whatever the scheme. Every browser dropped the refused ones, so no session stuck.
+
+**Symptom.** The application does not start: `the session cookie's __Host- or __Secure- name asks for what the policy denies`.
+
+**Remedy.** Give the cookie a name without the prefix, or drop the setting the prefix forbids.
+
+### Rc.2: an api key authenticator names its user
+
+**What changed.** `NewApiKeyHeaderAuthenticator` refuses an empty `ApiKeyHeaderAuthenticatorConfig.UserIdentifier`, which signed in a principal with no name.
+
+**Symptom.** The application does not start: `the user identifier is empty in api key header authenticator`.
+
+**Remedy.** Set `UserIdentifier` to the name the audit and the log should show.
+
+### Rc.2: a mysql session that loses data is refused
+
+**What changed.** The mysql provider refuses, as it opens, a session whose `sql_mode` holds `NO_BACKSLASH_ESCAPES`, under which every backslash was stored twice, and one with `autocommit` off, under which a write outside a transaction was answered as done and lost. `MigrateEncrypt`, `MigrateReencrypt` and `MigrateDecrypt` refuse `autocommit` off on their own connection.
+
+**Symptom.** `Open` fails with `mysql database session refused`, or a bulk run with `migrate refuses a session with autocommit off`.
+
+**Remedy.** Where the server's default sets either, set `sql_mode` or `autocommit` in the `Params` of the `PostBuildHook`, and `autocommit=1` in the DSN of a bulk run. Text written under `NO_BACKSLASH_ESCAPES` holds the doubled backslashes until the application corrects it.
+
+### Rc.2: the files of a multipart form are removed when the request ends
+
+**What changed.** The files `net/http` spools for a multipart form that a handler parses are removed once the request ends. They stayed on disk.
+
+**Symptom.** Work that outlives the request, a goroutine or a queued message, no longer finds the uploaded file.
+
+**Remedy.** Copy the file before the handler returns.
+
+### Rc.2: an answer that fails after it began is cut
+
+**What changed.** A handler that wrote to the writer itself under a status below 400, and then panicked or returned an error, has its connection cut with `ErrAbortHandler`, after the failure is journaled. The client read a complete `200`.
+
+**Symptom.** A client sees a broken connection in place of a short answer, and a test over a recorder meets the panic of `ErrAbortHandler`.
+
+**Remedy.** Return the error before the first byte is written where the client should read an error answer.
+
+### Rc.2: the locale is published before `kernel.request`
+
+**What changed.** The request's locale is published before the `kernel.request` listeners run, so a refusal is rendered in the route's language.
+
+**Symptom.** A listener reads the route's locale where it read none, and a locale it chooses itself stands only where the route names none.
+
+**Remedy.** Name the locale in the route, or leave the choice to the listener on routes that name none.
+
+### Rc.2: the openapi document requires a struct held by value
+
+**What changed.** A struct field held by value is listed `required` when a property inside it is, as the validator already refused its absence.
+
+**Symptom.** A client generated from the document asks for the field.
+
+**Remedy.** Generate the clients again. Hold the struct by pointer where it is optional.
+
+### Rc.2: a rollback over migrations the binary does not register is refused
+
+**What changed.** `db:rollback` is refused when the last applied group holds migrations the binary does not register. It undid the group before and answered success. `db:status` lists them under `unregistered`.
+
+**Symptom.** `migrate: the last applied group holds migrations this binary does not register`, with their names.
+
+**Remedy.** Roll back with the release that applied them. `--force` undoes the earlier group anyway and clears the standing markers.
+
+### Rc.2: cron runs an entry for every minute it missed
+
+**What changed.** After a stall of at most five minutes, or a forward clock step of at most four, the runner evaluates every entry for each minute it missed, where the jump stays below `RunnerConfig.ClockJumpResetThreshold`; only the entries that pin a minute and an hour were caught up. A tick marker is held at least five minutes, whatever `TickDedup.Window` says below that.
+
+**Symptom.** An every-minute entry runs several times in a row after a stall. A locker that keeps a database connection for each lease holds up to five for such an entry.
+
+**Remedy.** Keep entries safe to run for a minute that has passed, and leave the locker's pool room for the leases.
+
+### Rc.2: a session nested past what the file storage encodes, and an event with no data, are refused
+
+**What changed.** `FileStorage.Save` refuses a session value nested past 9,996 levels, where the save was accepted and the next start on the file failed. The server-sent event hub drops an event that has a name and no data, a websocket client's included, and logs an error, where a websocket client received an empty frame.
+
+**Symptom.** The save answers `failed to encode the session values` or `failed to encode session storage file`. A client that waited for a named event with no data no longer receives it.
+
+**Remedy.** Store the value flatter. Give the event a text in `Data`.
 
 ## v4.0.0-rc.1
 
@@ -90,7 +318,7 @@ The sections below are grouped by the change they describe, not by the order an 
     - an event broadcast with a name and no data reaches no subscriber, a websocket client among them: give it a text in `Data`;
     - `Period` of the totp options is a `time.Duration`, where it was a number of seconds: `time.Duration(period) * time.Second` still compiles, a billion times too long;
     - a token enricher of the application's own answers claims that carry the `UserIdentifier` it was handed, or every bearer token is answered 401;
-    - [redis lock, limiter and queue names carry the namespace](#application-one-namespace-names-what-the-stores-share), so a replica of each major does not exclude the other.
+    - [redis lock and limiter names carry the namespace](#application-one-namespace-names-what-the-stores-share), so a replica of each major does not exclude the other.
 5. **Prepare what the majors share before the deploy.** On MySQL, where the third major did not run in UTC, [correct every `DATETIME` it wrote](#bunorm-mysql-every-time-is-written-in-utc), the application's own columns, the audit tables and the outbox alike, with the third major stopped. An amqp queue declared without `DeadLetter: true` is refused with `PRECONDITION_FAILED` until its `TransportConfig` sets `DeadLetterDisabled: true`. On a large audit table, [build the two indexes in a migration](#bunorm-audit-the-trail-is-indexed-and-a-file-line-drops-the-constant-id). Alter the outbox table, with [one statement per dialect](#outbox-the-third-majors-table-altered-in-one-pass), and on MySQL, where the third major did not run in UTC, move the times of its rows as that section says. The [migration guide](guide/MIGRATION.md#7-know-the-way-back-to-v3) says how to go back.
 6. **When replicas of both majors run at once**, keep a client on one of them for the length of the deploy: each major refuses the other's opaque tokens and holds its own sessions. Give each major a session file of its own: a process of the third major that starts on a file the fourth has opened fails with `failed to decode session storage file` and answers `500` to every request that reads a session. A redis lock and a [mysql lock](#bunorm-mysql-a-lock-name-carries-a-namespace-the-schema-by-default) of one name do not exclude each other across the majors, a pgsql lock does, and a consumer of the third major [drops a message's headers when it retries it](#messagebus-amqp-envelope-headers-cross-the-broker). Once the last relay of the third major has stopped, run the outbox table's `UPDATE` that sets `sent_at` again, never the one that moves the times.
 
@@ -191,7 +419,7 @@ The application registers every listener and debug command named above itself, a
 
 ### Naming: a name that says what the symbol is
 
-**What changed.** Eight names said something other than what their symbol does and take the name of what it is. Behaviour does not change.
+**What changed.** The names below said something other than what their symbol does and take the name of what it is. Behaviour does not change.
 
 | Was                                                                                                            | Now                                                                                |
 |----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
@@ -1109,7 +1337,7 @@ JSON web token minted before the upgrade carries no generation claim, so run the
 
 ### Security: the login door's limiter keys on the client the kernel's trusted proxy attests
 
-**What changed.** The login door's limiter, `LoginConfig.Limiter` with a `LimiterConfig` naming neither a `KeyExtractor` nor a `ClientIpResolver`, keys on [`middleware.KernelAttestedClientIp`](../http/middleware/client_ip.go), the client the serving kernel's `KernelConfig.ForwardedHeadersPolicy` attests, where it keyed on the direct peer. A policy that trusts no forwarded header, the default, keys as before. Every limiter an application builds (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `SimpleRateLimit`, `IpRateLimit`, the address fallback of `UserRateLimit`) keeps the direct peer or its own resolver.
+**What changed.** The login door's limiter, `LoginConfig.Limiter` with a `LimiterConfig` naming neither a `KeyExtractor` nor a `ClientIpResolver`, keys on [`middleware.KernelAttestedClientIp`](../http/middleware/client_ip.go), the client the serving kernel's `KernelConfig.ForwardedHeadersPolicy` attests, where it keyed on the direct peer. A policy that trusts no forwarded header, the default, keys as before. Every limiter an application builds (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `IpFixedWindowRateLimit`, `IpSlidingWindowRateLimit`, the address fallback of `UserRateLimit`) keeps the direct peer or its own resolver.
 
 **Symptom.** Behind a trusted proxy each client spends its own login budget, where every client shared the proxy's. The residual risk: every address in `TrustedProxies` can now name the client of the login throttle, so a list wider than the real proxies, a whole VPC or pod range trusted to detect https, lets any peer in it forge `X-Forwarded-For` for a fresh budget per request.
 
@@ -1922,7 +2150,7 @@ logger when `DiscardedBodyOptions.Logger` is left out, where a nil logger droppe
 
 ### Security: an access control states what a path no rule names gets
 
-**What changed.** `BuildAndCompile` and `Compile` refuse an access control in which no rule claims every path, `security access control holds no rule claiming every path, …`: the global control, naming `GlobalConfig.AccessControl`, since it answers every path outside the firewalls, and the control a firewall enforces after the merge, naming the firewall and `FirewallConfig.Override.AccessControl`. Such a path reached its handler without an authorization decision. The fallback is a segment or raw prefix rule on `/`, the empty raw prefix, a last `^/` regex rule, or, in a firewall behind a prefix matcher, a prefix rule claiming the firewall's whole prefix. An empty control, `security.NewAccessControl(nil)`, is refused the same way, where it was the open firewall.
+**What changed.** `MustBuild` refuses an access control in which no rule claims every path, `security access control holds no rule claiming every path, …`: the global control, naming `GlobalConfig.AccessControl`, since it answers every path outside the firewalls, and the control a firewall enforces after the merge, naming the firewall and `FirewallConfig.Override.AccessControl`. Such a path reached its handler without an authorization decision. The fallback is a segment or raw prefix rule on `/`, the empty raw prefix, which refuses `PUBLIC_ACCESS`, a last `^/` regex rule, or, in a firewall behind a prefix matcher, a prefix rule claiming the firewall's whole prefix. An empty control, `security.NewAccessControl(nil)`, is refused the same way, where it was the open firewall.
 
 **Symptom.** The boot panics with `security access control holds no rule claiming every path`.
 
@@ -2086,7 +2314,7 @@ that names none keeping `<namespace>:outbox:relay`. `Pending.Table` names the ta
 
 **Symptom.** `not enough arguments in call to outbox.NewStore` and `storeInstance.Enqueue`; `undefined: outbox.TableName`; a type implementing `outbox.Repository` no longer compiles, `ClaimDueMessages` having four parameters; `cannot use ctx (variable of interface type context.Context) as containercontract.Runtime value in argument to store.EnsureSchema`. On a table owned by the application's migrations, `could not claim due outbox messages` wrapping the database's unknown-column error for `transport`. Behaviour: a row enqueued with `Transport: "x"` and no relay configured `TransportName: "x"` is never published, and the relay that names none drains only the rows that name none.
 
-**Remedy.** `outbox.NewStore(database, codec, outbox.StoreConfig{})`, `store.Enqueue(ctx, tx, message, outbox.EnqueueOptions{})`, `outbox.DefaultTableName` or `store.TableName()` for the constant; a `Repository` of your own takes `outbox.ClaimOptions` and filters on `Transport`; `store.EnsureSchema(resolver.Runtime())` in the provider that builds the store, or under any runtime the caller holds; `outbox.ModuleConfig.StoreBuiltAtBoot` builds that store inside `Boot`, so the schema is ensured under the boot runtime, its failure following `StoreBootFailure`, rather than under the first request that resolves it. Alter a table of the third major, whether `EnsureSchema` or a migration created it, before the new binary is deployed — MySQL: `ALTER TABLE melody_outbox ADD COLUMN headers TEXT NULL, ADD COLUMN transport VARCHAR(64) NULL;`, PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL;` — and, with two
+**Remedy.** `outbox.NewStore(database, codec, outbox.StoreConfig{})`, `store.Enqueue(ctx, tx, message, outbox.EnqueueOptions{})`, `outbox.DefaultTableName` or `store.TableName()` for the constant; a `Repository` of your own takes `outbox.ClaimOptions` and filters on `Transport`; `store.EnsureSchema(resolver.Runtime())` in the provider that builds the store, or under any runtime the caller holds; `outbox.ModuleConfig.StoreBuiltAtBoot` builds that store inside `Boot`, so the schema is ensured under the boot runtime, its failure following `StoreBootFailure`, rather than under the first request that resolves it. Alter a table of the third major, whether `EnsureSchema` or a migration created it, before the new binary is deployed — MySQL: `ALTER TABLE melody_outbox ADD COLUMN headers LONGTEXT NULL, ADD COLUMN transport VARCHAR(64) NULL;`, PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL;` — and, with two
 relays, index `melody_outbox_claim (transport, status, id, available_at)`. Configure one relay per transport name. Stop every v3 relay on the table before a producer enqueues with `Transport` or `Headers`: a v3 relay claims the rows of every transport name, publishes them through its own transport and drops their headers.
 
 ### Messagebus, amqp: envelope headers cross the broker
@@ -2101,9 +2329,10 @@ relays, index `melody_outbox_claim (transport, status, id, available_at)`. Confi
 
 **What changed.** The [in-process cron runner](../../integrations/cron/v4/README.md#running-on-several-replicas) takes a per-tick lock for every due entry when the application registers `service.lock.locker` or names `RunnerConfig.TickDedup.Locker`, and keeps it for `TickDedup.Window` past the run, five minutes by default, plus `ClockJumpResetThreshold` for an entry that pins a minute and an hour. Each minute's document carries `skipped`. Over a locker that does not answer `lockcontract.SharedLeaseLocker`, the mysql, pgsql and in-memory ones, `Run` writes the warning `cron.tickDedup.lockerNotSharedLease` once; without a locker it writes `cron.tickDedup.noLocker` once; over a locker that cannot be asked it writes `cron.tickDedup.lockerAskFailed` and asks once more at the first tick that reaches the locker. Under `--once` every invocation is a `Run`. `lock.NewExclusiveCommand` is overlap protection: one run at a time, the lock released when the run returns; it never was once-per-tick.
 
-**Symptom.** On several replicas a job that ran once per replica runs once, the others listing it under `skipped`. A pool sized tightly sees extra held connections when the registered locker is the mysql or pgsql one, one per held tick, five per every-minute entry at the default window. During a locker outage scheduled runs fail with `cron: the tick dedup locker could not be reached` instead of running, and `--once` exits non-zero. An application with no locker logs one warning at `Run`, `cron runner has no tick dedup locker: …`; one over a session or an in-process locker logs `cron runner tick dedup locker is not a lease shared by the replicas: …`.
+**Symptom.** On several replicas a job that ran once per replica runs once, the others listing it under `skipped`. A pool sized tightly sees extra held connections when the registered locker is the mysql or pgsql one, one per held tick, up to six per every-minute entry at the default window. During a locker outage scheduled runs fail with `cron: the tick dedup locker could not be reached` instead of running, and `--once` exits non-zero. An application with no locker logs one warning at `Run`, `cron runner has no tick dedup locker: …`; one over a session or an in-process locker logs `cron runner tick dedup locker is not a lease shared by the replicas: …`.
 
-**Remedy.** Nothing for the intended behaviour. `EntryConfig{TickDedup: cron.EntryTickDedupConfig{Disabled: true}}` for a job that must run on every replica; `RunnerConfig{TickDedup: cron.TickDedupConfig{Disabled: true}}` for the third major's behaviour, which also silences the warning; `FailureMode: cron.TickDedupFailureRun` to run through an outage; a lease locker in `TickDedup.Locker`, or a shorter `Window`, where the registered one is a session locker: register the rueidis locker or name one in `RunnerConfig.TickDedup.Locker`; `MELODY_BOOT_WARNINGS_IGNORED=cron.tickDedup.lockerNotSharedLease` where a session locker is the choice, `cron.tickDedup.noLocker` where no locker is; a locker of the application's own, or a wrapper around one, whose leases are shared answers `LeasesAcrossReplicas`, a wrapper forwarding what it wraps; an application that registers the runner without `cron.NewModule` declares the codes through `cron.DeclareRunnerBootWarnings` from its own `BootWarningModule`.
+**Remedy.** Nothing for the intended behaviour. Stop every runner of the third major before the first of the fourth starts: it takes no per-tick lock, so beside one the same tick runs on both.
+`EntryConfig{TickDedup: cron.EntryTickDedupConfig{Disabled: true}}` for a job that must run on every replica; `RunnerConfig{TickDedup: cron.TickDedupConfig{Disabled: true}}` for the third major's behaviour, which also silences the warning; `FailureMode: cron.TickDedupFailureRun` to run through an outage; a lease locker in `TickDedup.Locker`, or a shorter `Window`, where the registered one is a session locker: register the rueidis locker or name one in `RunnerConfig.TickDedup.Locker`; `MELODY_BOOT_WARNINGS_IGNORED=cron.tickDedup.lockerNotSharedLease` where a session locker is the choice, `cron.tickDedup.noLocker` where no locker is; a locker of the application's own, or a wrapper around one, whose leases are shared answers `LeasesAcrossReplicas`, a wrapper forwarding what it wraps; an application that registers the runner without `cron.NewModule` declares the codes through `cron.DeclareRunnerBootWarnings` from its own `BootWarningModule`.
 A command wrapped in `lock.NewExclusiveCommand` for dedup keeps the wrapper only if overlapping runs must be serialised, or when an external scheduler launches it.
 
 ### Http: the server-sent event hub has one close, takes its logger at construction and clears through `ClearBackplane`
@@ -2382,7 +2611,7 @@ kernel](package/APPLICATION.md#http-kernel).
 **Symptom.** `too many arguments in call to output.NewMeta`, `output.NewError`, `output.NewListPayload`, `httpclient.NewResponse`, `httpclient.NewStreamResponse`, `security.NewActor`, `cache.NewItem` or `security.NewBearerTokenSource`; `not enough arguments in call to security.NewJsonEntryPoint`, `logging.NewReopenableFileWriter`, `lock.NewInMemoryLocker`, `mailer.NewManager` or `output.NewTablePrinter`; `too many arguments in call to http.NewRequest`; `undefined: output.NewDefaultTablePrinter` or `output.NewUnboundedTablePrinter`; `cannot use true (untyped bool constant) as applicationcontract.BootWarningConfig value` at `DeclareBootWarning`, and a registrar of the application's own that no longer implements `BootWarningRegistrar`; a width below 1 handed to the table printer panicking naming `TablePrinterConfig.MaxWidth`; a typed-nil impersonator or enricher refused with a context naming `field` where it named `argument`.
 
 **Remedy.** Move each value after the positional ones into the config field of its name and leave out the nil, zero or empty ones: `output.NewMeta(name, output.MetaConfig{Arguments: arguments, Options: option, StartedAt: startedAt})`, `output.NewListPayload(items, output.ListPayloadConfig{Total: total, Limit: option.Limit, Offset: option.Offset})`, `security.NewActor(identifier, actorType, security.ActorConfig{Roles: roles})`, `security.NewBearerTokenSource(validator, security.BearerTokenSourceConfig{})`, `security.NewJsonEntryPoint(security.JsonEntryPointConfig{})`, `logging.NewReopenableFileWriter(path, logging.ReopenableFileWriterConfig{})`, `http.NewRequest(httpRequest, runtimeInstance, http.RequestConfig{RouteParameters: parameters})`, `lock.NewInMemoryLocker(lock.InMemoryLockerConfig{})`, `mailer.NewManager(transport, mailer.ManagerConfig{})`, `output.NewTablePrinter(output.TablePrinterConfig{})` for the default printer, `{MaxWidth: bound.UnlimitedCount()}` for the unbounded one
-and `{MaxWidth: bound.Of(width)}` for a width, and `registrar.DeclareBootWarning(name, applicationcontract.BootWarningConfig{WrittenInCli: true})`.
+and `{MaxWidth: bound.Of(width)}` for a width, and `registrar.DeclareBootWarning(name, applicationcontract.BootWarningConfig{})`.
 
 ### Framework-only constructors left the surface
 
@@ -2404,7 +2633,7 @@ build them.
 - [`security.NewImpersonationTokenSource`](../security/impersonation_token_source.go): `Inner` and `Users` are `NewImpersonationTokenSource(inner, users, ImpersonationTokenSourceConfig{…})`.
 - [`security.NewApiKeyHeaderAuthenticator`](../security/api_key_authenticator.go) and [`security.NewApiKeyHeaderRule`](../security/rule.go): `ExpectedValue` is `NewApiKeyHeaderAuthenticator(expectedValue, config)` and `NewApiKeyHeaderRule(matcher, expectedValue, config)`; `HeaderName` stays in the struct and is `security.DefaultApiKeyHeaderName` (`X-Api-Key`) when empty instead of refused.
 - [`mailer.NewSmtpTransport`](../mailer/smtp_transport.go): `SmtpConfig.Address` is `NewSmtpTransport(address, SmtpConfig{…})`.
-- [`middleware.SimpleRateLimit`, `IpRateLimit` and `UserRateLimit`](../http/middleware/rate_limit.go): `QuickLimitConfig.RequestsPerMinute` is `SimpleRateLimit(limit, config)` and `IpRateLimit(limit, config)`; `UserLimitConfig.RequestsPerMinute` and `UserId` are `UserRateLimit(limit, userId, config)`, the budget counted per `Window`, one minute when left out.
+- [`middleware.IpFixedWindowRateLimit`, `IpSlidingWindowRateLimit` and `UserRateLimit`](../http/middleware/rate_limit.go): the budget is `IpFixedWindowRateLimit(limit, config)` and `IpSlidingWindowRateLimit(limit, config)`, and the budget and the user id extractor are `UserRateLimit(limit, userId, config)`, the budget counted per `Window`, one minute when left out.
 - `Provider.NewTransport`: `Queue` and `Registry` are `NewTransport(queue, registry, source, TransportConfig{…})`, the connection source the third argument.
 - `amqp.NewServerSentEventBackplane` and `Provider.NewServerSentEventBackplane`: `Hub` is `NewServerSentEventBackplane(hub, source, ServerSentEventBackplaneConfig{…})`.
 - [`outbox.NewRelay`](../../integrations/outbox/v4/relay.go): `Repository`, `Transport` and `Codec` are `NewRelay(repository, transport, codec, RelayConfig{…})`.
@@ -2524,7 +2753,7 @@ The consume command's retry grows exponentially: 1s, 2s, 4s… capped at 1h, whe
 
 **Symptom.** On a table managed by migrations and not altered, `Enqueue` fails first, inside the business transaction that calls it, then `ClaimDueMessages`, each with the database's unknown-column error, since the row model names `sent_at` in the insert and the claim's select.
 
-**Remedy.** Alter the table, whether `EnsureSchema` or a migration created it, BEFORE the new binary is deployed, so no business write meets the missing column: on PostgreSQL `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;` and on MySQL `ALTER TABLE melody_outbox ADD COLUMN sent_at DATETIME NULL;`, the type bun gives the table's other time columns there, then `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`. Run the `UPDATE` again once the last relay of the third major has stopped: that relay writes no send time, so a row it sent after the first `UPDATE` is never pruned.
+**Remedy.** Alter the table, whether `EnsureSchema` or a migration created it, BEFORE the new binary is deployed, so no business write meets the missing column: on PostgreSQL `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;` and on MySQL `ALTER TABLE melody_outbox ADD COLUMN sent_at DATETIME(6) NULL;`, the type bun gives the table's other time columns there, then `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`. Run the `UPDATE` again once the last relay of the third major has stopped: that relay writes no send time, so a row it sent after the first `UPDATE` is never pruned.
 
 ### Outbox: the third major's table, altered in one pass
 
@@ -2532,8 +2761,10 @@ The consume command's retry grows exponentially: 1s, 2s, 4s… capped at 1h, whe
 
 **Symptom.** Every `Enqueue` fails inside the business transaction that calls it with `could not enqueue outbox message`, and every claim with `could not claim due outbox messages`; under either, and under a failing `EnsureSchema`, `the outbox table lacks the columns the fourth major writes; alter it before the deploy` names the table, the missing columns and this section, the database's unknown-column error further down the cause chain.
 
-**Remedy.** One statement per dialect, under the table's configured name, before the deploy. PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL, ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;`, then `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, id, available_at);`. MySQL, in a maintenance window: `ALTER TABLE melody_outbox ADD COLUMN headers TEXT NULL, ADD COLUMN transport VARCHAR(64) NULL, ADD COLUMN sent_at DATETIME NULL, MODIFY COLUMN payload LONGBLOB NOT NULL, ADD INDEX melody_outbox_claim (transport, status, id, available_at);`. Then, on both, `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`, run again once the last relay of the third major has stopped, since the rows it sends in between carry no send time and are never pruned. A table that carries the earlier `melody_outbox_claim` on `(transport,
+**Remedy.** One statement per dialect, under the table's configured name, before the deploy. PostgreSQL: `ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL, ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ NULL;`, then `CREATE INDEX CONCURRENTLY IF NOT EXISTS melody_outbox_claim ON melody_outbox (transport, status, id, available_at);`. MySQL, in a maintenance window: `ALTER TABLE melody_outbox ADD COLUMN headers LONGTEXT NULL, ADD COLUMN transport VARCHAR(64) NULL, ADD COLUMN sent_at DATETIME(6) NULL, MODIFY COLUMN payload LONGBLOB NOT NULL, ADD INDEX melody_outbox_claim (transport, status, id, available_at);`. Then, on both, `UPDATE melody_outbox SET sent_at = created_at WHERE status = 'sent' AND sent_at IS NULL;`, run again once the last relay of the third major has stopped, since the rows it sends in between carry no send time and are never pruned. A table that carries the earlier `melody_outbox_claim` on `(transport,
 status, available_at)` drops it first, as its section says. Stop every relay of the third major on the table before a producer enqueues with `Transport` or `Headers`.
+
+The rows the third major left waiting name no transport, so only a relay without a `TransportName` publishes them: where every relay names one, they wait for ever and nothing is logged. Keep one relay without a name until `SELECT COUNT(*) FROM melody_outbox WHERE transport IS NULL AND status IN ('pending', 'inflight')` answers 0, or, once every process of the third major has stopped, name the transport on those rows.
 
 On MySQL, where the processes of the third major did not run in UTC, the times in the table are also moved. A column a migration made `TIMESTAMP` needs the same move: the server converts from the zone of the session, not from the one the process wrote in. The third major wrote its own wall clock, the fourth reads and writes UTC: east of UTC a waiting row would be sent late by the offset, west of it early, and where that offset is longer than the claim's visibility timeout, a relay of the third major running beside the fourth takes a row the fourth has in flight for one that is due and publishes it twice. An application whose `PostBuildHook` sets the driver's `Loc` to the process's zone, and keeps it, moves nothing. Otherwise stop every process of the third major that writes or relays the outbox, run this once, then start the fourth:
 
@@ -2688,7 +2919,7 @@ Put the zone the processes ran in. A zone given by name needs MySQL's time zone 
 
 ### Config: `Parameter.EnvironmentValue()` is `Template()`, and `%env(KEY)%` reads the declared default
 
-**What changed.** A key and the parameter it feeds are two tables of the configuration: the parameter holds the template `%env(KEY)%`, and `%env(KEY)%` reads the artifact's line when one sets the key, a blank line under a declared key's rule counting as unset, and the key's declared default otherwise, the framework's 33 keys included; it refused a key no artifact set even when the framework or a module declared a default. [`Parameter.EnvironmentValue()`](../config/contract/parameter.go) is renamed `Template()` and answers the template, `%env(KEY)%` for a keyed parameter where it answered the raw `.env` text or the default. A framework default is text: the four defaults that were a number or a boolean answer it as a string through `Value()`, as a value an artifact sets always did. A module key is resolved when it is declared. `debug:parameters` names the column `template`, in the table and in the JSON.
+**What changed.** A key and the parameter it feeds are two tables of the configuration: the parameter holds the template `%env(KEY)%`, and `%env(KEY)%` reads the artifact's line when one sets the key, a blank line under a declared key's rule counting as unset, and the key's declared default otherwise, the framework's own keys included; it refused a key no artifact set even when the framework or a module declared a default. [`Parameter.EnvironmentValue()`](../config/contract/parameter.go) is renamed `Template()` and answers the template, `%env(KEY)%` for a keyed parameter where it answered the raw `.env` text or the default. A framework default is text: the four defaults that were a number or a boolean answer it as a string through `Value()`, as a value an artifact sets always did. A module key is resolved when it is declared. `debug:parameters` names the column `template`, in the table and in the JSON.
 
 **Symptom.** `EnvironmentValue undefined`; an out-of-tree `configcontract.Parameter` no longer compiles; `Value().(int)` or `Value().(bool)` on a defaulted framework parameter panics; a reader of `environmentValue` in the JSON of `debug:parameters` finds nothing.
 
@@ -2715,9 +2946,9 @@ name is named with its successor in the `application.environment.processVariable
 
 **What changed.** The third major validated `LoginPath`, `LogoutPath`, `LoginHandler` and `LogoutHandler` and consumed none of them: a POST on the login path reached the router. A firewall now serves them on `kernel.request`, before access control. [`FirewallConfig`](../security/config/security_module.go) carries a [`LoginConfig`](../security/config/login_config.go) and a [`LogoutConfig`](../security/config/login_config.go), each declared by `Path` and `Handler` on its own, with `Methods` (`POST`), `TargetPath` (`/`), `CsrfDisabled` and `Name`, `Attributes`; `LoginConfig` also has `Authenticator`, `Limiter`, `LimiterConfig`. `LogoutInput` gains `Token`. See [the doors](package/SECURITY.md#sign-in-and-sign-out-doors).
 
-**Symptom.** `FirewallConfig{LoginPath: ...}` no longer compiles. Any route on a door's path, a `GET` page included, a parametrized or catch-all route too, fails the boot in the collision report, as a `firewallDoorRoute`, or as an `httpRoute` duplicate when the route has the door's very path and methods. A door outside its firewall's prefix, or inside an earlier firewall's, panics at boot. A `GET` on a door's path no longer reaches a handler, so a sign-out link answers 404 and a cross-site POST answers 403.
+**Symptom.** `FirewallConfig{LoginPath: ...}` no longer compiles. Any route on a door's path, a `GET` page included, a parametrized or catch-all route too, fails the boot in the collision report, as a `firewallDoorRoute`, or as an `httpRoute` duplicate when the route has the door's very path and methods. A door outside its firewall's prefix, or inside an earlier firewall's, panics at boot. A `GET` on a door's path no longer reaches a handler, so a sign-out link answers 404 and a cross-site POST answers 403. The application's middlewares no longer run for the sign-in and the sign-out, with no message: a middleware that refused a blocked client on the hand-written login route does not refuse it on the door.
 
-**Remedy.** Write `Login: securityconfig.LoginConfig{Path: "/login/check", Handler: handler, Limiter: limiter}`, `LimiterDisabled: true` in place of the limiter where one in front of the application meters the door, since a door that names neither is refused at boot, and `Logout: securityconfig.LogoutConfig{Path: "/logout", Handler: handler}`. Move a page off the door's path and delete the routes that signed in by hand, or drop the block and keep the routes. Sign out with a POST form. Move the credential reading into an [`Authenticator`](../security/contract/authenticator.go), which rotates the session for the handler, so the handler does not rotate it again.
+**Remedy.** Write `Login: securityconfig.LoginConfig{Path: "/login/check", Handler: handler, Limiter: limiter}`, `LimiterDisabled: true` in place of the limiter where one in front of the application meters the door, since a door that names neither is refused at boot, and `Logout: securityconfig.LogoutConfig{Path: "/logout", Handler: handler}`. Move a page off the door's path and delete the routes that signed in by hand, or drop the block and keep the routes. Sign out with a POST form. Move the credential reading into an [`Authenticator`](../security/contract/authenticator.go), which rotates the session for the handler, so the handler does not rotate it again. Move what a middleware did for these two paths to a `kernel.request` listener that runs before the firewall, at a priority above `security.KernelFirewallListenerPriority`, for a refusal, or to a `kernel.response` listener, for a header; or keep the hand-written routes, which the middlewares still cover.
 
 ### Http: one error mechanism, `kernel.exception` listeners; the error handler slot is gone
 
@@ -2828,7 +3059,7 @@ coalesce per type, and two types under one key lead two flights, each overwritin
 
 **Symptom.** The third major's `cacheInstance.Get(key)` and a `Serializer` or `Cache` of the application's own no longer compile; a callback whose result is `any` compiles as `Remember[any]`, and once it names its type the `value.(T)` after the call no longer compiles, `value` being no interface; `cachecontract.StoredValueNormalizer` is undefined; at run time, a key two call sites read as two types is recomputed on every alternation when the serializer refuses one type for the other, and under JSON, which refuses a mismatch of kind only, a struct written as another struct reads as a hit with the fields they do not share at zero.
 
-**Remedy.** Read through `value, exists, err := cache.Get[T](boundCache, key)`, and declare the callback's result type of `Remember` and drop the assertion that follows it; `cache.Get[any]` and `Remember[any]` keep the generic answer. A serializer implements `Deserialize(payload, target)` by decoding into the target, `json.Unmarshal(payload, target)` for JSON; one whose format carries its own type, gob, is shown below. A decorator that embeds `cachecontract.Cache` needs nothing; a full implementation adds `RoundTrip` and fills its read targets. Give each type its own key.
+**Remedy.** A `nil` the third major stored to remember an absence outlives the upgrade: read into a struct it is found, with every field empty and no error. Read such a key into a pointer, where it is a found nil, or clear it before the deploy. Read through `value, exists, err := cache.Get[T](boundCache, key)`, and declare the callback's result type of `Remember` and drop the assertion that follows it; `cache.Get[any]` and `Remember[any]` keep the generic answer. A serializer implements `Deserialize(payload, target)` by decoding into the target, `json.Unmarshal(payload, target)` for JSON; one whose format carries its own type, gob, is shown below. A decorator that embeds `cachecontract.Cache` needs nothing; a full implementation adds `RoundTrip` and fills its read targets. Give each type its own key.
 
 A format that records the type of the value, as gob does for an interface, decodes into an `any` and assigns the result to the target, refusing a type the target does not hold. Its `Serialize` turns a typed nil into the nil interface: once the callback of `Remember` names a pointer type, the absence it answers reaches the serializer as a nil pointer inside an interface, which gob refuses to encode, where the third major's callback answered the untyped nil.
 
@@ -3177,9 +3408,9 @@ As in the third major, a failure ahead of a `Required` listener that did not run
 
 **What changed.** [`messagebus.NewConsumeCommand(config)`](../messagebus/consume_command.go) is the body of the removed `NewConsumeCommandFromContainer`: it resolves the bus and the transports from the run's scope; the eager `NewConsumeCommand(bus, transports, config)` is removed. [`openapi.NewGenerateCommand()`](../openapi/generate_command.go) resolves the `Info` and the `Registry` the same way, the eager `NewGenerateCommand(info, registry)` and `NewGenerateCommandFromContainer` removed. `messagebus.ServiceRetryPolicy` and `RetryPolicyFromResolver` are removed: the retry policy of the framework's consume command is [`ApplicationConfig.MessageBus`](../application/application_new.go)`.Retry`, a `MessageBusConfig`, validated by `NewApplication`, where a policy registered in the container won over the command's config.
 
-**Symptom.** `too many arguments in call to messagebus.NewConsumeCommand`, `undefined: messagebus.NewConsumeCommandFromContainer`, `messagebus.ServiceRetryPolicy`, `messagebus.RetryPolicyFromResolver`, `openapi.NewGenerateCommandFromContainer`; at run time a retry policy registered in the container changes nothing.
+**Symptom.** `too many arguments in call to messagebus.NewConsumeCommand`, `undefined: messagebus.NewConsumeCommandFromContainer`, `messagebus.ServiceRetryPolicy`, `messagebus.RetryPolicyFromResolver`, `openapi.NewGenerateCommandFromContainer`; at run time a retry policy registered in the container changes nothing, and a consumer whose bus was handed to the constructor runs the middlewares of the bus registered as `messagebus.ServiceBus`, not its own.
 
-**Remedy.** Register the bus and the transports in the container (`messagebus.RegisterTransports`) and build `messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{…})`, or let the framework register it; move a registered retry policy to `application.ApplicationConfig{MessageBus: application.MessageBusConfig{Retry: policy}}`; write `openapi.NewGenerateCommand()`. Name the failure transport with `RetryPolicy.FailureTransportName`, the name it is registered under in `RegisterTransports`. A policy the container still carries under `service.messagebus.retry_policy` is read by nothing and named in the `messagebus.retryPolicyServiceIgnored` boot warning.
+**Remedy.** Register the bus the constructor was handed under `messagebus.ServiceConsumeBus`, as the [messages guide](guide/MESSAGES.md) shows, and the transports with `messagebus.RegisterTransports`; without that name the command consumes through `messagebus.ServiceBus`. Build `messagebus.NewConsumeCommand(messagebus.ConsumeCommandConfig{…})`, or let the framework register it; move a registered retry policy to `application.ApplicationConfig{MessageBus: application.MessageBusConfig{Retry: policy}}`; write `openapi.NewGenerateCommand()`. Name the failure transport with `RetryPolicy.FailureTransportName`, the name it is registered under in `RegisterTransports`. A policy the container still carries under `service.messagebus.retry_policy` is read by nothing and named in the `messagebus.retryPolicyServiceIgnored` boot warning.
 
 ### Messagebus: `Receive` answers a subscription, `Nack` takes a config
 
@@ -3611,8 +3842,8 @@ Publish a replacement with `melodyhttp.SetRequestSession(request, replacement)` 
 
 ### Http: a session storage outage can serve an empty session, opt-in
 
-**What changed.** [`httpcontract.SessionPolicy{EmptyOnOutage}`](../http/contract/kernel.go), installed through `KernelConfig.SessionPolicy`, and under an application through `ApplicationConfig.HttpKernel.SessionPolicy.EmptyOnOutage` or the new key `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE`, the key winning and a value that is not a boolean failing the boot naming the key, answers a reader of the session an empty [`session.UnavailableSession`](../session/unavailable_session.go) and no error when the storage cannot answer, where the default answers the marked error. The session has no id and keeps what the request writes for the request alone: the manager refuses to save or rotate it, marked, with `session.ErrSessionUnavailable` in the chain, and the response path writes no cookie and expires none, so the client finds its session when the storage answers again. One Warning record is filed for the request. An unmarked manager error stays an error, and the firewall's sign-in and sign-out doors
-refuse the empty session `503` as they refuse the outage. `configcontract.HttpConfiguration` declares `SessionEmptyOnOutage`.
+**What changed.** [`httpcontract.SessionPolicy{EmptyOnOutage}`](../http/contract/kernel.go), installed through `KernelConfig.SessionPolicy`, and under an application through `ApplicationConfig.HttpKernel.SessionPolicy.EmptyOnOutage`, the one field that turns it on, answers a reader of the session an empty [`session.UnavailableSession`](../session/unavailable_session.go) and no error when the storage cannot answer, where the default answers the marked error. The session has no id and keeps what the request writes for the request alone: the manager refuses to save or rotate it, marked, with `session.ErrSessionUnavailable` in the chain, and the response path writes no cookie and expires none, so the client finds its session when the storage answers again. One Warning record is filed for the request. An unmarked manager error stays an error, and the firewall's sign-in and sign-out doors
+refuse the empty session `503` as they refuse the outage. The new key `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE` admits a false value alone, which forces the `503` over the field; a true value, or one that is not a boolean, refuses the boot naming the key. `configcontract.HttpConfiguration` declares `SessionEmptyOnOutage`.
 
 **Symptom.** An out-of-tree `configcontract.HttpConfiguration` no longer compiles. With the policy off, one thing changes: a sign-in door without an `Authenticator` reads the session before its `Handler`, as the door with one does, so during a session storage outage it refuses `503` before the `Handler` runs, where the `Handler` ran and met the outage at its rotation.
 
@@ -3740,8 +3971,8 @@ expiry, and no expiry is written `unlimited`: a `0` is refused, as it is on the 
 
 ### Http: the static file server is built from one `Config` struct, and a negative max age is refused
 
-**What changed.** [`static.NewFileServer`](../http/static/file_server.go) and [`middleware.StaticMiddleware`](../http/middleware/static.go) take one [`static.Config`](../http/static/option.go) struct, `Mode`, `PublicDirectory`, `IndexFile`, `StripPrefix`, `CacheDisabled`, `CacheMaxAge`, `WeakEtag`, `AllowedDotPrefixList`, `ExcludedPathList`, `Root` and `FileSystem`, whose zero value serves `public` under `.` with `index.html`, an hour's max age and `.well-known` the one dot-prefixed element retrieved. The third major built a `FileServerConfig` of seven positional parameters, set its two lists after through `SetAllowedDotPrefixList` and `SetExcludedPathList`, and wrapped it in `Options` with the root and the filesystem; all of them are removed. `CacheMaxAge` is a [`bound.Count`](../bound/limit.go): left out it is 3600, a value is at least 0, which is always revalidate, and unlimited is refused, as is a max age beside `CacheDisabled`, each naming `Config.CacheMaxAge`; a negative value
-read as the default. `AllowedDotPrefixList` left nil is `[".well-known"]` and an empty list refuses every dot-prefixed path. The built-in server reads `MELODY_STATIC_CACHE_DISABLED` and `MELODY_STATIC_CACHE_MAX_AGE` (see [Static files: `MELODY_STATIC_CACHE_DISABLED`](#static-files-melody_static_cache_disabled-replaces-melody_static_enable_cache)).
+**What changed.** [`static.NewFileServer`](../http/static/file_server.go) and [`middleware.StaticMiddleware`](../http/middleware/static.go) take one [`static.Config`](../http/static/option.go) struct, `Mode`, `PublicDirectory`, `IndexFile`, `StripPrefix`, `CacheDisabled`, `CacheMaxAge`, `WeakEtag`, `AllowedDotPrefixes`, `ExcludedPaths`, `Root` and `FileSystem`, whose zero value serves `public` under `.` with `index.html`, an hour's max age and `.well-known` the one dot-prefixed element retrieved. The third major built a `FileServerConfig` of seven positional parameters, set its two lists after through `SetAllowedDotPrefixList` and `SetExcludedPathList`, and wrapped it in `Options` with the root and the filesystem; all of them are removed. `CacheMaxAge` is a [`bound.Count`](../bound/limit.go): left out it is 3600, a value is at least 0, which is always revalidate, and unlimited is refused, as is a max age beside `CacheDisabled`, each naming `Config.CacheMaxAge`; a negative value
+read as the default. `AllowedDotPrefixes` left nil is `[".well-known"]` and an empty list refuses every dot-prefixed path. The built-in server reads `MELODY_STATIC_CACHE_DISABLED` and `MELODY_STATIC_CACHE_MAX_AGE` (see [Static files: `MELODY_STATIC_CACHE_DISABLED`](#static-files-melody_static_cache_disabled-replaces-melody_static_enable_cache)).
 
 **Symptom.** `static.NewFileServerConfig`, `static.NewOptions` and the two setters no longer compile, and `StaticMiddleware` takes a `static.Config`. A negative `CacheMaxAge` panics at construction where it served an hour.
 
@@ -3855,7 +4086,7 @@ absent.
 
 ### Security, static: three boot warnings become refusals, and a protected rule needs a decision manager
 
-**What changed.** `BuildAndCompile` refuses what the third major named in a boot warning: a prefix firewall an earlier one claims whole, which the first matching firewall never let run, and a rule path or a firewall prefix holding a percent escape other than `%2F`, which claims only a resource whose name holds the percent sign. It also refuses a firewall whose access control holds a rule that is not `PUBLIC_ACCESS` while no decision manager reaches it, neither its own nor the global one; every request that rule matched answered 500. A `MELODY_STATIC_EXCLUDED_PATHS` entry holding such an escape is refused when the configuration resolves, in every mode. The codes `security.firewallShadowed`, `security.pathPercentEncoded` and `http.static.excludedPathPercentEncoded` are gone.
+**What changed.** `MustBuild` refuses what the third major named in a boot warning: a prefix firewall an earlier one claims whole, which the first matching firewall never let run, and a rule path or a firewall prefix holding a percent escape other than `%2F`, which claims only a resource whose name holds the percent sign. It also refuses a firewall whose access control holds a rule that is not `PUBLIC_ACCESS` while no decision manager reaches it, neither its own nor the global one; every request that rule matched answered 500. A `MELODY_STATIC_EXCLUDED_PATHS` entry holding such an escape is refused when the configuration resolves, in every mode. The codes `security.firewallShadowed`, `security.pathPercentEncoded` and `http.static.excludedPathPercentEncoded` are gone.
 
 **Symptom.** The boot panics with "security firewall is never selected" (`firewallName`, `shadowedBy`), "security declared path carries a percent escape" (`field`, `entry`), "security firewall access control holds a rule that is not PUBLIC_ACCESS and no access decision manager reaches the firewall" (`firewallName`, `ruleIndex`, `rule`), or "static excluded path carries a percent escape" (`MELODY_STATIC_EXCLUDED_PATHS`, `index`).
 
@@ -3868,7 +4099,7 @@ count is refused at the http boot. Beside a bounded count it is the boot warning
 
 **Symptom.** A command's journal, its stderr when `MELODY_LOG_PATH` is empty, carries the warning lines before its output. The configuration fails on "boot warning code may not be empty", "is listed twice" (`MELODY_BOOT_WARNINGS_IGNORED`, `index`, `code`); the boot panics on "boot warning code names no boot warning the framework or a module writes", with the same context and `codes`. An http process panics on the unlimited session pair. A configuration of the application's own implementing either contract no longer compiles.
 
-**Remedy.** List the codes a process should leave out; a module's code is accepted only while that module is registered. Bound the session ttl or the count, or register `session.storage` with a storage of your own. Add the two methods to your own configuration types.
+**Remedy.** List the codes a process should leave out; a module's code is accepted only while that module is registered. Bound the session ttl or the count, or register a storage of your own under `service.session.storage`. Add the two methods to your own configuration types.
 
 ### Container: a Lazy handle naming no service fails the boot
 
@@ -4034,11 +4265,11 @@ recorded and an override of those services reaches them.
 
 ### Http: the cors preflight max age is a bound count, the default doors are gone, and a nil service is refused
 
-**What changed.** [`cors.Config`](../http/cors/service.go)`.MaxAge` is a `bound.Count`: 86400 when left out, at least 0, unlimited refused, written as `Access-Control-Max-Age` on every preflight answer, 0 included, which tells the browser to cache nothing. `NewService(Config{})` is the third major's `DefaultService()`. `DefaultService`, `DefaultMiddleware` and `Restrictive(...string)` are removed; `RestrictiveService([]string)` stays as the credentialed preset. [`Middleware`](../http/cors/middleware.go), `RegisterListeners`, `RegisterRequestListener` and `RegisterResponseListener` refuse a nil service naming the door, where the third major read it as the default service.
+**What changed.** [`cors.Config`](../http/cors/service.go)`.MaxAge` is a `bound.Count`: 86400 when left out, at least 0, unlimited refused, written as `Access-Control-Max-Age` on every preflight answer, 0 included, which tells the browser to cache nothing. `NewService(Config{AllowOrigins: []string{cors.AllowOriginAll}})` is the third major's `DefaultService()`. `DefaultService`, `DefaultMiddleware` and `Restrictive(...string)` are removed; `RestrictiveService([]string)` stays as the credentialed preset. [`Middleware`](../http/cors/middleware.go), `RegisterListeners`, `RegisterRequestListener` and `RegisterResponseListener` refuse a nil service naming the door, where the third major read it as the default service.
 
 **Symptom.** `cors.Config{MaxAge: 600}`, `cors.DefaultService()`, `cors.DefaultMiddleware()` and `cors.Restrictive("https://a.example")` no longer compile; `cors.Middleware(nil)` panics. A `Config{}` that wrote no `Access-Control-Max-Age`, leaving the browser's own short default, now advertises a day, and a max age of 0 is written as `0` where it was left off the answer.
 
-**Remedy.** `MaxAge: bound.Of(600)`; `cors.NewService(cors.Config{})` for the default service and `cors.Middleware(cors.NewService(cors.Config{}))` for the default middleware; `cors.Middleware(cors.RestrictiveService([]string{"https://a.example"}))`; `MaxAge: bound.Of(0)` for a browser that asks again on every request.
+**Remedy.** `MaxAge: bound.Of(600)`; `cors.NewService(cors.Config{AllowOrigins: []string{cors.AllowOriginAll}})` for the default service and `cors.Middleware(cors.NewService(cors.Config{AllowOrigins: []string{cors.AllowOriginAll}}))` for the default middleware, since a `cors.Config{}` grants no origin; `cors.Middleware(cors.RestrictiveService([]string{"https://a.example"}))`; `MaxAge: bound.Of(0)` for a browser that asks again on every request.
 
 ### Http: a credentialed cors service refuses an origin without a scheme
 
@@ -4075,11 +4306,11 @@ evicts its least recently seen key (see "Http: a full limiter table evicts its l
 
 ### Http: the rate limit doors take the limiter positionally and a `RateLimitConfig` value read once, and the quick limit doors take a struct
 
-**What changed.** `RateLimitMiddleware(limiter, config)` and `RegisterRateLimitRequestListener(eventDispatcher, limiter, config)` take the limiter positionally, a nil or typed-nil one refused naming the argument and the door, and a [`RateLimitConfig`](../http/middleware/rate_limit.go) struct of exported fields, `KeyExtractor`, `OnLimitExceeded` and `ClientIpResolver`, by value, read once, when they are built, where the third major read the pointer on every request, so a setter changed the middleware in flight; the zero value is the default. `SimpleRateLimit` and `IpRateLimit` take a `QuickLimitConfig`, `RequestsPerMinute` and `ClientIpResolver`, and `UserRateLimit` a `UserLimitConfig`, `RequestsPerMinute`, `UserId` and `ClientIpResolver`; `RequestsPerMinute` below 1 is refused naming the field, where it read as one. `NewRateLimitConfig`, its accessors and setters and the three `WithResolver` doors are removed.
+**What changed.** `RateLimitMiddleware(limiter, config)` and `RegisterRateLimitRequestListener(eventDispatcher, limiter, config)` take the limiter positionally, a nil or typed-nil one refused naming the argument and the door, and a [`RateLimitConfig`](../http/middleware/rate_limit.go) struct of exported fields, `KeyExtractor`, `OnLimitExceeded` and `ClientIpResolver`, by value, read once, when they are built, where the third major read the pointer on every request, so a setter changed the middleware in flight; the zero value is the default. `IpFixedWindowRateLimit` and `IpSlidingWindowRateLimit` take the `limit` and a `QuickLimitConfig` of `Window`, `Limiter` and `ClientIpResolver`, and `UserRateLimit` the `limit`, the `userId` extractor and a `QuickLimitConfig`; a `limit` below 1 is refused naming the argument, where it read as one. `NewRateLimitConfig`, its accessors and setters and the three `WithResolver` doors are removed.
 
 **Symptom.** `NewRateLimitConfig(limiter, nil, nil)`, `config.SetClientIpResolver(resolver)`, `RateLimitMiddleware(nil)`, `RegisterRateLimitRequestListener(eventDispatcher, config)`, `SimpleRateLimit(60)` and `UserRateLimitWithResolver(60, userId, resolver)` no longer compile. A field written into the configuration after the door was built no longer reaches it.
 
-**Remedy.** `RateLimitMiddleware(limiter, middleware.RateLimitConfig{ClientIpResolver: resolver})`, `RegisterRateLimitRequestListener(eventDispatcher, limiter, middleware.RateLimitConfig{})`; `SimpleRateLimit(60, middleware.QuickLimitConfig{ClientIpResolver: resolver})`; `UserRateLimit(60, userId, middleware.QuickLimitConfig{ClientIpResolver: resolver})`. A middleware that needs another configuration is built again from it.
+**Remedy.** `RateLimitMiddleware(limiter, middleware.RateLimitConfig{ClientIpResolver: resolver})`, `RegisterRateLimitRequestListener(eventDispatcher, limiter, middleware.RateLimitConfig{})`; `IpFixedWindowRateLimit(60, middleware.QuickLimitConfig{ClientIpResolver: resolver})`; `UserRateLimit(60, userId, middleware.QuickLimitConfig{ClientIpResolver: resolver})`. A middleware that needs another configuration is built again from it.
 
 ### Http: the middleware pipeline takes value definitions in slices
 
@@ -4183,7 +4414,7 @@ matching the camelCase keys case-insensitively and ignoring the marker.
 
 **What changed.** The redis token store keys a token by `{<prefix>}:token:<hex SHA-256 of the token>`, where it keyed it by the token itself, so the keyspace, the user's index set, `MONITOR`, the slow log and a backup hold no credential. A token must carry at least 128 bits of entropy: the digest is unkeyed, and a guessable token is found from its digest by whoever reads the keyspace. There is no migration and no read of the earlier key: a token stored before the upgrade is not found again, and it lapses with its ttl. An entry carries the format version and is read by its exact keys, so the earlier entry, unmarked and spelled in PascalCase, is no token to the fourth major: `DeleteByUser` reads no owner from it and leaves it, and `PurgeExpired` prunes only the index members whose key is gone.
 
-**Symptom.** Every opaque bearer token issued before the upgrade is refused once, and its client signs in again; a monitoring script matching `…:token:<token>` finds nothing. A token stored with no expiry stays in redis, unreachable by `Lookup` and left by `DeleteByUser`. During a rolling upgrade, replicas of the two majors sharing one prefix do not find each other's tokens, so a client flaps between `200` and `401` while both serve, and a third-major `Delete(token)` does not remove the fourth-major record: deploy every replica at once, or accept the flapping for the rollout. A rollback to the third major makes the tokens still stored under their verbatim keys live credentials again, and those the fourth major issued unknown: revoke the users whose sessions must not return before rolling back.
+**Symptom.** Every opaque bearer token issued before the upgrade is refused once, and its client signs in again; a monitoring script matching `…:token:<token>` finds nothing. A token stored with no expiry stays in redis, unreachable by `Lookup` and left by `DeleteByUser`. During a rolling upgrade, replicas of the two majors sharing one prefix do not find each other's tokens, so a client flaps between `200` and `401` while both serve, and a third-major `Delete(token)` does not remove the fourth-major record: deploy every replica at once, or accept the flapping for the rollout. A `RevokeAll` on the fourth major does not reach the tokens of the third, which its replicas still running accept: revoke on both while both serve. A rollback to the third major makes the tokens still stored under their verbatim keys live credentials again, and those the fourth major issued unknown: revoke the users whose sessions must not return before rolling back.
 
 **Remedy.** None for the clients: they sign in again. A script reads the key as `hex(sha256(token))`. Remove the earlier keys stored with no expiry by hand: under `{<prefix>}:token:`, every key whose suffix is not 64 hexadecimal characters is one the third major wrote.
 
@@ -4238,7 +4469,7 @@ refused there naming its field, where the third major refused it only at `BuildA
 
 **Symptom.** `builder.SetGlobal(accessControl, nil, decisionManager, nil, nil)`, `AddStatelessFirewall(...)`, `AddFirewall` with nine arguments and `NewFirewallOverrideConfiguration().With...` no longer compile.
 
-**Remedy.** `builder.SetGlobal(securityconfig.GlobalConfig{AccessControl: accessControl, AccessDecisionManager: decisionManager})`; `builder.AddFirewall(name, matcher, source, securityconfig.FirewallConfig{Override: securityconfig.FirewallOverride{EntryPoint: entryPoint}})` for `AddStatelessFirewall(name, matcher, nil, source, NewFirewallOverrideConfiguration().WithEntryPoint(entryPoint))`, and the `Login` and `Logout` blocks in the `FirewallConfig` for a stateful one; `GlobalAccessControlDisabled: true` for `WithInheritGlobalAccessControl(false)`. A firewall that called `WithStateless(true)` declares no door.
+**Remedy.** `builder.SetGlobal(securityconfig.GlobalConfig{AccessControl: accessControl, AccessDecisionManager: decisionManager})`; `builder.AddFirewall(name, matcher, source, securityconfig.FirewallConfig{Override: securityconfig.FirewallOverride{EntryPoint: entryPoint}})` for `AddStatelessFirewall(name, matcher, nil, source, NewFirewallOverrideConfiguration().WithEntryPoint(entryPoint))`, its source declared `Stateless: true` where it is an `AuthenticatorTokenSource` or a `ResolverTokenSource`, since [a firewall whose source is not stateless is checked for forgery](#security-a-firewall-whose-token-source-is-stateless-is-not-checked-for-forgery) and refuses a write that also carries a session cookie or a foreign `Origin`; and the `Login` and `Logout` blocks in the `FirewallConfig` for a stateful one; `GlobalAccessControlDisabled: true` for `WithInheritGlobalAccessControl(false)`. A firewall that called `WithStateless(true)` declares no door.
 
 ### Security: totp refuses what it clamped, and verifies on the config's clock
 
@@ -4251,7 +4482,7 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 ### Security: a firewall no declared access control reaches is refused
 
-**What changed.** `BuildAndCompile` refuses a firewall that neither declares an access control nor inherits one: with `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl` (the third major's `AccessControlMergeOverrideOnly` too, removed since), and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`; `Compile` answers it as its error. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
+**What changed.** `MustBuild` refuses a firewall that neither declares an access control nor inherits one: with `GlobalAccessControlDisabled` without `FirewallOverride.AccessControl` (the third major's `AccessControlMergeOverrideOnly` too, removed since), and under the default merge when no global access control is declared either. The refusal names the firewall and `FirewallConfig.Override.AccessControl`. The third major compiled an empty control for the first two, named them in the `security.firewallAccessControlEmpty` boot warning, which is removed, and compiled the third in silence; all three authorized every path they claimed for every token.
 
 **Symptom.** The boot panics with "security firewall declares no access control and inherits none, so it would authorize every path it claims for every token", naming the firewall.
 
@@ -4300,11 +4531,11 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 ### Messagebus: the bus and the envelope take their lists as slices, and the handle middleware takes its options
 
-**What changed.** [`NewManager`](../messagebus/manager.go) takes the middlewares as a `[]messagebuscontract.Middleware`, nil for none, and refuses a nil middleware by its index, where a nil one panicked at the first dispatch. [`NewEnvelope`](../messagebus/envelope.go) takes the stamps as a slice, nil for none, and copies it. The `messagebuscontract.Envelope` contract carries `WithStamps(stamps []Stamp)`; the `messagebuscontract.Bus` contract's `Dispatch` takes its stamps in a `messagebuscontract.DispatchOptions`. [`NewHandleMessageMiddleware`](../messagebus/middleware_handle.go) takes the `HandleMiddlewareConfig` and refuses a nil locator; `NewHandleMessageMiddlewareWithOptions` is removed.
+**What changed.** [`NewManager`](../messagebus/manager.go) takes the middlewares as a `[]messagebuscontract.Middleware`, nil for none, and a `ManagerConfig` after them, and refuses a nil middleware by its index, where a nil one panicked at the first dispatch. [`NewEnvelope`](../messagebus/envelope.go) takes the stamps as a slice, nil for none, and copies it. The `messagebuscontract.Envelope` contract carries `WithStamps(stamps []Stamp)`; the `messagebuscontract.Bus` contract's `Dispatch` takes its stamps in a `messagebuscontract.DispatchOptions`. [`NewHandleMessageMiddleware`](../messagebus/middleware_handle.go) takes the `HandleMiddlewareConfig` and refuses a nil locator; `NewHandleMessageMiddlewareWithOptions` is removed.
 
 **Symptom.** `NewManager("default", a, b)`, `NewEnvelope(message)`, `envelope.WithStamp(a, b)`, `bus.Dispatch(runtimeInstance, message)` and `NewHandleMessageMiddleware(locator)` no longer compile, and neither does a `Bus` or an `Envelope` implemented with the variadic signatures.
 
-**Remedy.** `NewManager("default", []messagebuscontract.Middleware{a, b})`, `NewEnvelope(message, nil)`, `envelope.WithStamps([]messagebuscontract.Stamp{a, b})`, `bus.Dispatch(runtimeInstance, message, messagebuscontract.DispatchOptions{})`, `NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{})`; an implementation takes `options DispatchOptions` in `Dispatch` and adds `WithStamps`.
+**Remedy.** `NewManager("default", []messagebuscontract.Middleware{a, b}, messagebus.ManagerConfig{})`, `NewEnvelope(message, nil)`, `envelope.WithStamps([]messagebuscontract.Stamp{a, b})`, `bus.Dispatch(runtimeInstance, message, messagebuscontract.DispatchOptions{})`, `NewHandleMessageMiddleware(locator, messagebus.HandleMiddlewareConfig{})`; an implementation takes `options DispatchOptions` in `Dispatch` and adds `WithStamps`.
 
 ### Messagebus: the consume command is built from one struct, and the retry policy is bound limits whose zero value is the default
 
@@ -4313,7 +4544,8 @@ verified against, and refuses a `Totp` outside its ranges at construction.
 
 **Symptom.** `NewConsumeCommand(bus, transports)`, `NewConsumeCommandWithRetry(...)`, `NewConsumeCommandFromContainer()`, `.WithShutdownGrace(d)` and `RetryPolicy{MaxRetries: 2}` no longer compile. A `RetryPolicy{}` now retries three times with a 1s backoff and nacks an exhausted message without requeue at its fifth failed dead-letter routing.
 
-**Remedy.** `NewConsumeCommand(messagebus.ConsumeCommandConfig{Retry: messagebus.RetryPolicy{MaxRetries: bound.Of(2)}, ShutdownTimeout: bound.Of(10 * time.Second)})`; write `MaxRetries: bound.Of(0)` or `MaxDeadLetterAttempts: bound.UnlimitedCount()` for the third major's zero-valued readings, and `Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}` for its immediate requeue. Several transports of one type, one per queue, each registered by name and gathered into `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`: the boot refuses two registrations of one type, `duplicate registrations detected at boot (serviceType …)`.
+**Remedy.** A message waiting at the upgrade keeps the counts the third major wrote. One that carries a dead-letter attempt is routed to the failure transport without running its handler, which the third major ran again, and one already past `MaxDeadLetterAttempts` is rejected at the first routing that fails: on a queue declared with `DeadLetterDisabled` it is lost, with an error in the journal. Let the third major empty such a queue, or keep the failure transport reachable through the deploy. `NewConsumeCommand(messagebus.ConsumeCommandConfig{Retry: messagebus.RetryPolicy{MaxRetries: bound.Of(2)}, ShutdownTimeout: bound.Of(10 * time.Second)})`; write `MaxRetries: bound.Of(0)` or `MaxDeadLetterAttempts: bound.UnlimitedCount()` for the third major's zero-valued readings, and `Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}` for its immediate requeue.
+Several transports of one type, one per queue, each registered by name and gathered into `messagebus.ServiceTransports`, take `RegisterOptions{TypeRegistrationDisabled: true}`: the boot refuses two registrations of one type, `duplicate registrations detected at boot (serviceType …)`.
 
 ### Messagebus: the in-memory transport is built from one struct, with a 64-slot queue by default
 
@@ -4548,7 +4780,7 @@ took 1024; `Logger` the dead-letter logger, the emergency logger when nil, a typ
 
 ### Bunorm encrypt: the bulk command is built from one door, the cipher is installed by the module, and the key ring is a struct
 
-**What changed.** `UseCipher` and `UseCipherNamed` are removed: the [encrypt module](../../integrations/bunorm/v4/encrypt/module.go) is a `ServiceModule`, and `RegisterServices` installs `ModuleConfig.Cipher` for `EncryptedString` and `EncryptedDeterministicString` and each `CommandContextConfig.Cipher` under the context's `Name` for the columns bound through a `CipherReference`, in every process mode, and publishes the default cipher as `encrypt.ServiceCipher`, and an application registers the module once, as every module; a later application booted in the process replaces the whole cipher and binding tables of the earlier one. `ModuleConfig{Cipher}` with no database is legal and registers no command, and so is a context with a cipher and no database; a module with no `Cipher` and no `Contexts`, which registered nothing, is refused, and so are a repeated context name and a prebuilt database not of the MySQL dialect, judged before any cipher is installed; every refusal names the field.
+**What changed.** `UseCipher` and `UseCipherNamed` are removed: the [encrypt module](../../integrations/bunorm/v4/encrypt/module.go) is a `ServiceModule`, and `RegisterServices` installs `ModuleConfig.Cipher` for `EncryptedString` and `EncryptedDeterministicString` and each `CommandContextConfig.Cipher` under the context's `Name` for the columns bound through a `CipherReference`, in every process mode, and publishes the default cipher as `encrypt.ServiceCipher`, and an application registers the module once, as every module; a later application booted in the process replaces the whole cipher and binding tables of the earlier one, and outside `MELODY_ENV=dev` is refused while the earlier one is open and would lose a cipher or a binding. `ModuleConfig{Cipher}` with no database is legal and registers no command, and so is a context with a cipher and no database; a module with no `Cipher` and no `Contexts`, which registered nothing, is refused, and so are a repeated context name and a prebuilt database not of the MySQL dialect, judged before any cipher is installed; every refusal names the field.
 [`NewEncryptDatabaseCommand`](../../integrations/bunorm/v4/encrypt/encrypt_database_command.go) takes the cipher and an `EncryptDatabaseCommandConfig{Database, DatabaseFactory, CommandName}`, exactly one of the two database fields, both or neither refused naming them, `melody:encrypt:database` when `CommandName` is left out; `NewEncryptDatabaseCommandWithName`, `NewEncryptDatabaseCommandFromResolver` and `NewEncryptDatabaseCommandFromResolverWithName` are removed, [`Commands`](../../integrations/bunorm/v4/encrypt/command.go) takes the same cipher and config and `CommandsFromResolver` is removed. The deprecated `GoString` of `EncryptedString`, `EncryptedDeterministicString`, `EncryptedStringFor`, `EncryptedDeterministicStringFor` and `StaticKeyProvider` is removed: it was never reached, `Format` answers `%#v` and keeps the redaction. [`NewStaticKeyProvider`](../../integrations/bunorm/v4/encrypt/key_provider.go) takes a `KeyRing{CurrentKeyId, Keys}`, its refusals unchanged but naming
 `KeyRing.CurrentKeyId` or `KeyRing.Keys`. [`TableSpecification.BatchSize`](../../integrations/bunorm/v4/encrypt/migrate.go) is a `bound.Count`, 500 when left out, at least 1, unlimited refused, a run outside the rule refused before its first query naming the field, where a zero or negative size took 500; `--batch 0` still selects the default, and `--batch -1` is refused naming the flag.
 
@@ -4566,7 +4798,8 @@ cipher implemented outside the package, a column's `Value` and the `Migrator`'s 
 
 **Remedy.** Read and migrate such a column with the build that wrote it, or restore the damaged rows; a value that begins with `<ENC>` without the NUL glue, as bun's formatter leaves one inlined as a `string`, is still plaintext.
 
-**Binding, opt-in.** A marker implementing [`SealBindingReference`](../../integrations/bunorm/v4/encrypt/cipher_registry.go), declared in `ModuleConfig.SealBindings`, makes its `…For` columns write `gcm2`, a seal that opens through a column of that marker alone. `Cipher.Decrypt`, `EncryptedString`, `EncryptedDeterministicString` and a `…For` column of an unbound marker refuse such a seal with [`ErrSealBound`](../../integrations/bunorm/v4/encrypt/errors.go): `encrypted value is bound to a column and cannot be opened without its binding` is a bound seal read through a plain column type. A binary that predates the binding, the third major's included, reads a `gcm2` seal as text, so bind a column only once the roll-back target is this major. A bound column refuses `gcm1` seals and unmarked values; `SealBindingConfig.UnboundAdmitted` is the door that admits them while the column is migrated. To bind a column that holds values: deploy the marker and its declaration with `UnboundAdmitted:
+**Binding, opt-in.** A marker implementing [`SealBindingReference`](../../integrations/bunorm/v4/encrypt/cipher_registry.go), declared in `ModuleConfig.SealBindings`, makes its `…For` columns write `gcm2`, a seal that opens through a column of that marker alone. `Cipher.Decrypt`, `EncryptedString`, `EncryptedDeterministicString` and a `…For` column of an unbound marker refuse such a seal with [`ErrSealBound`](../../integrations/bunorm/v4/encrypt/errors.go): `encrypted value is bound to a column and cannot be opened without its binding` is a bound seal read through a plain column type. A binary that predates the binding does not open a `gcm2` seal: the third major refuses it from `integrations/bunorm/v3.6.6` on and reads it as text before that, so bind a column only once the roll-back target is this major. A bound column refuses `gcm1` seals and unmarked values; `SealBindingConfig.UnboundAdmitted` is the door that admits them while the column is migrated.
+To bind a column that holds values: deploy the marker and its declaration with `UnboundAdmitted:
 true`; run `melody:encrypt:database --table=<table> --column=<column> --mode=encrypt`, which reads the declaration by the column's `<table>.<column>`, or by `--seal-binding column=label` for a table spelled otherwise, seals each value without the marker under the binding and re-seals each `gcm1` seal under it with its key and mode kept; then deploy the declaration without `UnboundAdmitted`. A [`TableSpecification`](../../integrations/bunorm/v4/encrypt/migrate.go) a programmatic run is handed binds a column through `TableSpecification.SealBindings`; a column it leaves unbound stops at the first `gcm2` row with `ErrSealBound`.
 
 ### Websocket: the module declares its streams, one module per application
@@ -4583,7 +4816,7 @@ true`; run `melody:encrypt:database --table=<table> --column=<column> --mode=enc
 
 **Symptom.** In a process that boots several applications, a test suite among them, an application no longer reads a compartment or a binding only an earlier application declared: a column of such a compartment answers that no cipher is installed under its name, and a column of such a marker refuses its bound seals as undeclared.
 
-**Remedy.** Declare on each application's module every compartment and every binding its columns read.
+**Remedy.** Declare on each application's module every compartment and every binding its columns read. Since `v4.0.0-rc.2` this holds in `dev` alone, or once the earlier application closed: outside `dev` the later boot is refused.
 
 ### Rueidis: the provider is built from one struct whose zero value is the default, an absent retry is the default retry, and the library's own deadlines never govern a dial
 
@@ -4807,7 +5040,7 @@ unlimited window refused; `EntryConfig.Instances` is a `bound.Count`, 1 when lef
 
 *Carried from the third major, shipped with the v3.14.0 release train or a patch after it: an application already on it has met this section.*
 
-**What changed.** The default key of the rate limiters (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `SimpleRateLimit`, `IpRateLimit` and the address fallback of `UserRateLimit`, with or without a `ClientIpResolver`) aggregates an IPv6 client address to its /64. An IPv4 address, written bare or mapped into IPv6 (`::ffff:203.0.113.7`), keys on itself as before. One host is routinely handed a /64, so keyed on the /128 it could rotate its source address and receive a fresh budget for every request: 100 requests from 100 addresses of one /64 all passed a budget of 5. With a key ceiling set, the same host also filled the key table, after which every new client was refused.
+**What changed.** The default key of the rate limiters (`RateLimitMiddleware`, `RegisterRateLimitRequestListener`, `IpFixedWindowRateLimit`, `IpSlidingWindowRateLimit` and the address fallback of `UserRateLimit`, with or without a `ClientIpResolver`) aggregates an IPv6 client address to its /64. An IPv4 address, written bare or mapped into IPv6 (`::ffff:203.0.113.7`), keys on itself as before. One host is routinely handed a /64, so keyed on the /128 it could rotate its source address and receive a fresh budget for every request: 100 requests from 100 addresses of one /64 all passed a budget of 5. With a key ceiling set, the same host also filled the key table, after which every new client was refused.
 
 **Symptom.** IPv6 clients that share a /64 now share one budget, so a deployment whose clients sit behind one IPv6 network may see them refused sooner. `DefaultClientIp` and a `ClientIpResolver` still answer the address itself; only the key the limiter counts under changes.
 
@@ -5301,24 +5534,11 @@ A code path that asserted `SubscriberRegistrar` calls the two methods on the dis
 
 ### Debug: `NewMiddlewareCommand` takes the description and the build providers
 
-**What changed.** `debug.NewMiddlewareCommand` takes two channels: `MiddlewareDescriptionProvider`, which reports the pipeline as the selection and the ordering see it with no factory run, and `MiddlewareBuildProvider`, which produces the built chain; the framework's own wiring uses it. The one-provider form over `MiddlewareProvider`, and the name `NewMiddlewareCommandWithProviders` the two-provider form carried on the third major, are removed. A nil provider is refused by panic at construction, and a zero-value command answers a named refusal instead of calling a nil function.
+**What changed.** The constructor of `debug:middleware`, internal in this major, takes two channels: `MiddlewareDescriptionProvider`, which reports the pipeline as the selection and the ordering see it with no factory run, and `MiddlewareBuildProvider`, which produces the built chain; the framework's own wiring uses it. The one-provider form over `MiddlewareProvider`, and the name `NewMiddlewareCommandWithProviders` the two-provider form carried on the third major, are removed. A nil provider is refused by panic at construction, and a zero-value command answers a named refusal instead of calling a nil function.
 
-**Symptom.** A hand-wired command built with `NewMiddlewareCommand` over a `MiddlewareProvider`, or with `NewMiddlewareCommandWithProviders`, no longer compiles. An application that lets `Application.bootCli` register the debug family sees no change.
+**Symptom.** `undefined: debug.NewMiddlewareCommand` or `debug.NewMiddlewareCommandWithProviders` where an application wired the command by hand. An application that lets `Application.bootCli` register the debug family sees no change.
 
-**Remedy.** Rename `NewMiddlewareCommandWithProviders` to `NewMiddlewareCommand`. A command that handed in one provider hands in the two the application already has:
-
-```go
-debug.NewMiddlewareCommand(
-    func() ([]middlewarepipeline.MiddlewareDescription, *middlewarepipeline.MiddlewareBuildReport, error) {
-        return myPipeline.Describe(kernelInstance.Environment(), group)
-    },
-    func() ([]httpcontract.Middleware, error) {
-        middlewares, _, buildErr := myPipeline.Build(kernelInstance, group)
-
-        return middlewares, buildErr
-    },
-)
-```
+**Remedy.** Drop the hand-wired command: its constructor and its providers are internal in this major, and the application's boot registers `debug:middleware`.
 
 ### Debug: `debug:container` and `debug:middleware` describe by default and build under `--build`
 
@@ -6078,7 +6298,7 @@ its limit or window changes.
 
 **Symptom.** `unknown field OnError in struct literal of type rueidis.RateLimiterConfig`; `limiter.Reset(key)` no longer compiles; a failed reset no longer reaches a journal by itself. Every counter restarts once at the upgrade, and a monitoring script matching `melody:rate_limit:<key>` finds nothing: the default prefix is `<namespace>:rate_limiter:`, so a third-major replica sharing the store during a rolling deploy keeps its own string counters, the two majors counting apart until the last third-major replica stops.
 
-**Remedy.** Drop `OnError` and `Logger`; record the error `Reset` returns, `if resetErr := limiter.Reset(runtimeInstance, key); nil != resetErr { … }`; an application that counts failures wraps the limiter. Match `<prefix><name>:<key>`, the counter a hash whose `count` field holds the calls; a `KeyPrefix` set to the third major's prefix puts the two majors on one key, where the fourth major's call answers `WRONGTYPE` under its failure mode, so keep the default or a prefix of its own; nothing is needed for the counters, which start afresh.
+**Remedy.** Drop `OnError` and `Logger`; record the error `Reset` returns, `if resetErr := limiter.Reset(runtimeInstance, key); nil != resetErr { … }`; an application that counts failures wraps the limiter. Match `<prefix><name>:<key>`, the counter a hash whose `count` field holds the calls; a `KeyPrefix` set to the third major's prefix puts the two majors on one key where the application's own key opens with `<name>:`, and there the fourth major's call answers `WRONGTYPE` under its failure mode, so keep the default or a prefix of its own; nothing is needed for the counters, which start afresh.
 
 ### Rueidis cache: a negative ttl is refused, and a batch failure names one key deterministically
 
@@ -6088,7 +6308,7 @@ its limit or window changes.
 
 **Symptom.** A negative ttl used to store the entry **forever** — the one value the caller meant to be short-lived was the one value stored without end. A batch that failed named a different key on every call for the same wrong batch, and hid that the entries after it failed too. Against a redis cluster, a wipe deleted one node's share of the matching keys and reported success.
 
-**Remedy.** Zero still means no expiry, as both backends document, so only a genuinely negative duration is affected — usually a subtraction that went past the present. Anything that parsed the batch failure message should read `key`, `failedKeyCount` and `requestedCount` from the error context instead.
+**Remedy.** A negative ttl is usually a subtraction that went past the present. Zero, which meant no expiry on the third major, is refused too, as any ttl under a second is; no expiry is written `bound.UnlimitedDuration()`. Anything that parsed the batch failure message should read `key`, `failedKeyCount` and `requestedCount` from the error context instead.
 
 ### Cron: a module with runner commands and no configuration refuses the boot
 
@@ -6504,13 +6724,13 @@ See [`package/SESSION.md`](./package/SESSION.md) for what a rotation has to guar
 - `StaticExcludedPaths() []string` — `MELODY_STATIC_EXCLUDED_PATHS` (`kernel.static.excluded_paths`), the path prefixes the built-in file server declines before it looks at the disk, a comma-separated list empty by default. Since the built-in file server sits outside every middleware registered through `Use`, inside only the security headers, excluding a prefix is how an application takes a part of the url back — to put authentication in front of a directory, or to serve it from a root of its own.
 - `SessionTtl() bound.Resolved[time.Duration]` — `MELODY_HTTP_SESSION_TTL` (`kernel.http.session_ttl`), how long a stored session stays valid; 24h by default, `unlimited` for no expiry, and a value below one second fails the boot.
 - `SessionTombstoneRetention() bound.Resolved[time.Duration]` — `MELODY_HTTP_SESSION_TOMBSTONE_RETENTION` (`kernel.http.session_tombstone_retention`), how long a deleted session id keeps refusing a write-back, five minutes by default; a value below one second and `unlimited` fail the boot, because a window that refuses nothing is not a shorter window but a disarmed logout defence.
-- `ShutdownTimeout() bound.Resolved[time.Duration]` — `MELODY_HTTP_SHUTDOWN_TIMEOUT` (`kernel.http.shutdown_timeout`), see the shutdown section below.
+- `ShutdownTimeout() bound.Duration` — `MELODY_HTTP_SHUTDOWN_TIMEOUT` (`kernel.http.shutdown_timeout`) as the deployment set it, absent when unset, see the shutdown section below.
 
 The sibling `ExtendedHttpConfiguration` the third major asserted is removed.
 
 **Symptom.** A type of your own implementing `config/contract.HttpConfiguration` — a test double, or a configuration assembled in code rather than from `.env` artifacts — no longer compiles until it declares the four; the third major read such a type with the defaults.
 
-**Remedy.** Implement the four, answering no excluded path and the resolved `config.DefaultSessionTtl`, `config.DefaultSessionTombstoneRetention` and `config.DefaultHttpShutdownTimeout` where the configuration sets nothing, and the server limit methods of the section on the limit keys below. Return a copy of the excluded paths rather than the field itself: the configuration is read on every request while the caller is free to keep the slice it was handed.
+**Remedy.** Implement the four, answering no excluded path and the resolved `config.DefaultSessionTtl` and `config.DefaultSessionTombstoneRetention` where the configuration sets nothing, an absent `ShutdownTimeout`, and the server limit methods of the section on the limit keys below. Return a copy of the excluded paths rather than the field itself: the configuration is read on every request while the caller is free to keep the slice it was handed.
 
 ```go
 func (instance *CustomHttpConfiguration) StaticExcludedPaths() []string {
@@ -6815,8 +7035,8 @@ websocket.NewModule(websocket.ModuleConfig{
 - **`bunorm` audited delete.** [`Tracker.Delete`](../../integrations/bunorm/v4/audit/track.go) records the identifier, the actor and the time, and no field values, unless the entity opts in with [`EntityOptions.CaptureDeleteBeforeImage`](../../integrations/bunorm/v4/audit/config.go), which loads and locks the row before removing it; a delete that matched no row is not recorded. *Symptom:* a delete entry carries no old values where it carried the fields of the model handed in, and a delete of an absent row leaves no entry. *Remedy:* set `CaptureDeleteBeforeImage: true` on every entity whose deleted contents must be recoverable from the trail; with it, deleting a row that is already gone is an error.
 - **`bunorm` pgsql duplicate key.** [`pgsql.IsDuplicateKey`](../../integrations/bunorm/pgsql/v4/pgsql_error.go) answers on the typed SQLSTATE `23505` a PostgreSQL protocol error carries, read through the wrapping, instead of searching the error's text. *Symptom:* an error that carries no protocol error — a hand-written message containing "duplicate key", an error stringified across a process boundary — no longer matches. *Remedy:* keep the driver's error in the chain (`%w`, or an exception's cause) where the check has to see it.
 - **`cron` busybox day fields.** The user-less crontab dialect ([`template_crontab.go`](../../integrations/cron/v4/template_crontab.go)) refuses, with `ErrBusyboxDivergentDaySchedule`, a day-of-month and day-of-week pair that busybox crond runs as a different schedule than vixie crond and the in-process runner. *Symptom:* `melody:cron:generate` fails under that dialect for an entry it used to render. *Remedy:* restate the pair so both daemons read it the same, usually by leaving one of the two day fields at `*`.
-- **`cron` shutdown of a running job.** The runner's shutdown gives a running command the entry's `ShutdownTimeout` (the runner default is five minutes) to unwind after cancelling its context, then abandons it with its scope closed and reports it at warning ([`runner_command.go`](../../integrations/cron/v4/runner_command.go)); it used to wait for it without a bound when the entry set no `Timeout`. *Symptom:* a job that ignores its cancelled context no longer holds `melody:cron:run` or `--once` open past that window. *Remedy:* have the command return when its context is cancelled, or set a `GracefulTimeout` sized for its unwinding.
-- **`rueidis` call timeout.** Every round trip of the [`Locker`](../../integrations/rueidis/v4/lock.go), the [`NonceGuard`](../../integrations/rueidis/v4/nonce_guard.go), the `RedisTokenStore` and the server-sent event backplane is bounded by a call timeout of one second by default, capping the caller's context; reads used to run unbounded and writes until the connection's write timeout. *Symptom:* a call a slow store used to answer in more than a second is refused with the deadline in the error's chain; the token store names `TokenStoreConfig.CallTimeout` on it. *Remedy:* size the bound with `LockerConfig.CallTimeout`, `NonceGuardConfig.CallTimeout`, `TokenStoreConfig.CallTimeout` or `ServerSentEventBackplaneConfig.CallTimeout`.
+- **`cron` shutdown of a running job.** The runner's shutdown gives a running command the entry's `ShutdownTimeout` (the runner default is five minutes) to unwind after cancelling its context, then abandons it with its scope closed and reports it at warning ([`runner_command.go`](../../integrations/cron/v4/runner_command.go)); it used to wait for it without a bound when the entry set no `Timeout`. *Symptom:* a job that ignores its cancelled context no longer holds `melody:cron:run` or `--once` open past that window. *Remedy:* have the command return when its context is cancelled, or set a `ShutdownTimeout` sized for its unwinding.
+- **`rueidis` call timeout.** Every round trip of the [`Locker`](../../integrations/rueidis/v4/lock.go), the [`NonceGuard`](../../integrations/rueidis/v4/nonce_guard.go), the `TokenStore` and the server-sent event backplane is bounded by a call timeout of one second by default, capping the caller's context; reads used to run unbounded and writes until the connection's write timeout. *Symptom:* a call a slow store used to answer in more than a second is refused with the deadline in the error's chain; the token store names `TokenStoreConfig.CallTimeout` on it. *Remedy:* size the bound with `LockerConfig.CallTimeout`, `NonceGuardConfig.CallTimeout`, `TokenStoreConfig.CallTimeout` or `ServerSentEventBackplaneConfig.CallTimeout`.
 - **`amqp` backplane call timeout.** Each stretch of a server-sent event `Publish` over amqp, the wait for its turn and the write, is bounded by [`ServerSentEventBackplaneConfig.CallTimeout`](../../integrations/amqp/v4/server_sent_event_backplane.go), one second by default. *Symptom:* a broadcast a slow broker used to take in more than a second fails, and a write that outlives the timeout cuts an owned connection, which is redialed on the next publish. *Remedy:* set `CallTimeout` to the budget a broadcast may take, a `bound.Duration` in the fourth major (see the Amqp section under Unreleased).
 - **`amqp` delay buckets.** The transport refuses at construction a delay bucket below one millisecond or beyond the 32-bit millisecond wire limit ([`transport.go`](../../integrations/amqp/v4/transport.go)), as it already refused a descending pair. *Symptom:* a boot declaring such a bucket panics with `amqp transport delay buckets must be between 1ms and the 32-bit millisecond wire limit`. A bucket that is not a whole number of milliseconds (`1200µs`) is refused at construction too, where it shared a `1ms` queue with its neighbours. *Remedy:* keep every bucket inside that range, in whole milliseconds; a longer delay is not one the broker can hold.
 - **`websocket` plain requests.** A request to the stream route without `Connection: Upgrade` and `Upgrade: websocket` is answered `426 Upgrade Required` by the [`handler`](../../integrations/websocket/v4/handler.go) before the hub runs, takes no slot and writes no journal line. A handshake the library would refuse (`426`, `400` or `403`) is answered the same way. *Symptom:* a plain GET answers 426 where it took a slot, wrote a `websocket upgrade refused` warning and could answer 429 at a full hub. *Remedy:* nothing to change; a monitor that counted those warnings counts the 426 answers instead.
@@ -6847,7 +7067,7 @@ websocket.NewModule(websocket.ModuleConfig{
 **What changed.** `melody:wiring:generate` fails, naming the site, on the inputs it used to read as "nothing": an unknown `//melody:` directive (a mistyped `scoped` demoted a request-lifetime service to a never-closed singleton; a mistyped `ignore` registered the constructor it acknowledged), a `//melody:bind` assignment without the equals sign or with an empty half (the override beside the constructor silently fell back to a broader bind), a malformed exclude pattern (`path.Match`'s `ErrBadPattern` was read as "does not match", so the exclusion excluded nothing), an empty import path or directory on a package binding (an empty directory scanned the whole project tree as one package), and two constructors that would register the same container key (the generated file panicked at first boot while the generation had reported success). `//melody:ignore` now accepts a trailing reason, which is the spelling the refusal of unknown directives makes mandatory to honour, and a directive written
 with a blank after its slashes, `// melody:ignore`, is refused naming the line and the spelling it expected, where it was read as a plain comment and the constructor it meant to acknowledge was registered. An exclude that matched no constructor is reported like an unused bind, `--strict` fails on it, and a strict refusal carries every violation — binds, excludes, skipped constructors — in one error instead of the first found.
 
-**Symptom.** A generation that used to succeed over a tree carrying any of these now fails with an error naming the file and line, and a `--strict` pipeline with a dead exclude goes red. `wiring.Scan` takes a `ScanRequest`, `ProjectDirectory`, `PackageBinding` and the `BuildTags` `--tags` names, nil for none, mirroring `GenerateRequest`, so a positional call no longer compiles, `wiring.ScanWithBuildTags`, the name the third major gave the tagged form, is removed, and a nil binding is refused by name.
+**Symptom.** A generation that used to succeed over a tree carrying any of these now fails with an error naming the file and line, and a `--strict` pipeline with a dead exclude goes red. `undefined: wiring.Scan` and `wiring.ScanWithBuildTags`: a caller generates through `wiring.Generate`, whose `GenerateRequest.Config` carries the `BuildTags`.
 
 **Remedy.** Correct the named site: fix the directive spelling or drop the blank after its slashes, add the equals sign, terminate the character class, split the two constructors or route one through `//melody:ignore`. Every refusal is a defect the generated file would otherwise carry into boot — none of them is a new rule about correct input.
 
@@ -6958,9 +7178,9 @@ grammar is refused rather than surviving as literal text — nobody types `${...
 
 **What changed.** `MELODY_HTTP_SHUTDOWN_TIMEOUT` (`kernel.http.shutdown_timeout`) sets how long a stopping http server waits for the requests it has already admitted, defaulting to five seconds — the value the framework used to hardcode. It reaches the server through `config/contract.HttpConfiguration.ShutdownTimeout()`, and the same budget bounds the join of the `OnHttpShutdown` hooks and the drain of the request scopes. `HttpTimeoutConfiguration` and `HttpShutdownConfiguration` are deleted from the application package: nothing implemented either, nothing could inject one, and the branch that read them would have applied their zero values verbatim to the server had it ever become reachable.
 
-**Symptom.** A boot with `MELODY_HTTP_SHUTDOWN_TIMEOUT=0` or a negative value now fails with `http shutdown timeout must be positive`, where before the key did not exist. A type written against either deleted interface no longer compiles.
+**Symptom.** A boot with `MELODY_HTTP_SHUTDOWN_TIMEOUT=0` or a negative value now fails, naming the key, the cause `the limit is below its minimum`, where before the key did not exist. A type written against either deleted interface no longer compiles.
 
-**Remedy.** Set the key to whatever your supervisor's termination grace allows, or leave it unset for the previous five seconds. There is no replacement for the deleted interfaces: the per-request limits are fixed in this major and the shutdown wait is the parameter.
+**Remedy.** Set the key to whatever your supervisor's termination grace allows, or leave it unset for the previous five seconds. There is no replacement for the deleted interfaces: the server limits are keys and `ApplicationConfig` fields of their own in this major, and the shutdown wait is the parameter.
 
 ### Application: three boot doors close, and one refuses a name nothing consumes
 
@@ -7237,11 +7457,11 @@ sessionInstance.Set("profile", profile)
 
 *Carried from the third major, shipped with the v3.14.0 release train or a patch after it: an application already on it has met this section.*
 
-**What changed.** A path element beginning with a dot is refused, so a `.env` or `.git/config` left in the public directory is no longer served. `http/static.DefaultAllowedDotPrefix` (`.well-known`) is admitted, and `static.Config.AllowedDotPrefixList` names the others.
+**What changed.** A path element beginning with a dot is refused, so a `.env` or `.git/config` left in the public directory is no longer served. `http/static.DefaultAllowedDotPrefix` (`.well-known`) is admitted, and `static.Config.AllowedDotPrefixes` names the others.
 
 **Symptom.** The file server no longer serves a dot-prefixed file outside `.well-known/`. The request passes on as if the file were missing, and a warning `static serve dot prefixed path element` is logged.
 
-**Remedy.** Add each prefix that is meant to be public to `AllowedDotPrefixList`, `.well-known` with them; a served tree whose dot directories are all meant to be public, at any depth, takes the one entry `static.AllowedDotPrefixAll` (`"*"`).
+**Remedy.** Add each prefix that is meant to be public to `AllowedDotPrefixes`, `.well-known` with them; a served tree whose dot directories are all meant to be public, at any depth, takes the one entry `static.AllowedDotPrefixAll` (`"*"`).
 
 ### Http: a request whose `RawPath` no longer matches `Path` is refused
 

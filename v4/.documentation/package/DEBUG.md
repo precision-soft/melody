@@ -10,7 +10,7 @@ The commands are intended for diagnostics and local debugging (container service
 
 ## Responsibilities
 
-- Provide ready-to-register debug commands:
+- Name the debug commands the application registers:
     - container services (`debug:container`)
     - event listeners (`debug:events`)
     - HTTP router routes (`debug:router`)

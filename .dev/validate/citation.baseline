@@ -90,13 +90,11 @@ v4 ~ symbol ~ v4/.documentation/UPGRADE.md:config.DefaultSessionStorageTimeout ~
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:messagebus.ConsumeCommandFlagTransport ~ the pre-tag name of messagebus.ConsumeCommandTransportFlagName
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:middleware.UserLimitConfig ~ a pre-tag type removed; middleware.UserRateLimit takes middleware.QuickLimitConfig
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:migrate.DefaultManagerRegistryServiceId ~ the pre-tag name of migrate.DefaultManagerRegistryServiceName
-v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.AllowedDotPrefixList ~ the pre-tag name of static.Config.AllowedDotPrefixes
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.EncodingList ~ the pre-tag name of static.PrecompressedConfig.Encodings
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:static.ExcludedPathList ~ the pre-tag name of static.Config.ExcludedPaths
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:lock.DefaultInMemoryLockerPurgeInterval ~ the pre-tag name of lock.DefaultInMemoryLockerPurgeEvery
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:session.SessionMustFromRuntime ~ the pre-tag name of session.SessionManagerMustFromRuntime
 v4 ~ symbol ~ v4/.documentation/UPGRADE.md:storage.StorageMustFromRuntime ~ the third major's name of storage.MustFromRuntime
-v4 ~ symbol ~ v4/CHANGELOG.md:config.DefaultSessionStorageTimeout ~ a pre-tag twin removed; session.DefaultStorageTimeout is the one declaration
 
 v1 ~ symbol ~ integrations/cron/README.md:cron.TemplateNameK8s ~ the k8s template constant; the sentence naming it says "in the v3 binding only"
 v1 ~ symbol ~ integrations/cron/README.md:cli.DispatchCommand ~ the third major's in-process dispatch, through which the v3 binding's runner dispatches; the sentence naming it opens with "The v3 binding", and the first and second majors have no DispatchCommand

@@ -28,6 +28,7 @@ import (
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
 )
 
 func TestBackend_EveryDoorIsRuntimeFirstWithAPlainName(t *testing.T) {
@@ -1764,6 +1765,22 @@ func TestRoundTripError_AnsweredOnlyForADeadlineTheCallTimeoutCaused(t *testing.
     namedErr := backend.roundTripError(callTimedOut, "Get", context.DeadlineExceeded)
     if false == errors.Is(namedErr, ErrCallTimeout) || false == errors.Is(namedErr, context.DeadlineExceeded) || false == exception.ChainIs(namedErr, ErrCallTimeout) {
         t.Fatalf("expected the call timeout named, got %v", namedErr)
+    }
+}
+
+func TestRoundTripError_AClientPanicOverADeadlineIsNoOutage(t *testing.T) {
+    backend := &Backend{callTimeout: 50 * time.Millisecond}
+
+    callTimedOut, cancelCallTimedOut := context.WithTimeoutCause(context.Background(), time.Nanosecond, ErrCallTimeout)
+    defer cancelCallTimedOut()
+    <-callTimedOut.Done()
+
+    for name, cause := range map[string]error{"a deadline": context.DeadlineExceeded, "the call timeout": ErrCallTimeout} {
+        panicErr := exception.NewError("redis call panicked", nil, storefailure.NewCallPanic(cause))
+
+        if answeredErr := backend.roundTripError(callTimedOut, "Get", panicErr); error(panicErr) != answeredErr {
+            t.Fatalf("%s: expected the panic answered as it came, got %v", name, answeredErr)
+        }
     }
 }
 

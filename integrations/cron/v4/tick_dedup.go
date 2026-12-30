@@ -5,6 +5,7 @@ import (
     "crypto/sha256"
     "encoding/hex"
     "fmt"
+    "math"
     "runtime/debug"
     "slices"
     "strconv"
@@ -176,7 +177,7 @@ type resolvedEntryTickDedup struct {
     failureMode TickDedupFailureMode
 }
 
-/* resolveEntryTickDedup resolves one entry's posture over the runner's; its hold covers how late reconcileWallClock may evaluate it: up to the threshold for a fixed-time entry, up to a short stall for another. */
+/* resolveEntryTickDedup resolves one entry's posture over the runner's; its hold covers how late reconcileWallClock may evaluate it: up to the threshold for a fixed-time entry, never under a short stall for any. */
 func resolveEntryTickDedup(commandName string, config EntryTickDedupConfig, fixedTime bool, runner resolvedRunner) (resolvedEntryTickDedup, error) {
     window := runner.tickDedup.window
 
@@ -197,7 +198,8 @@ func resolveEntryTickDedup(commandName string, config EntryTickDedupConfig, fixe
     /* the armed minute runs until a short stall ends, not the whole window past it: a session locker pins a connection per held tick */
     hold := max(window, shortStallMinutes*time.Minute)
     if true == fixedTime {
-        hold = window + runner.clockJumpResetThreshold
+        /* the window is cut to what leaves room for the threshold, since neither has a maximum and their sum would wrap */
+        hold = max(min(window, math.MaxInt64-runner.clockJumpResetThreshold)+runner.clockJumpResetThreshold, shortStallMinutes*time.Minute)
     }
 
     return resolvedEntryTickDedup{

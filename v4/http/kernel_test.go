@@ -2208,6 +2208,67 @@ func TestKernel_APanickedCancellationIsFiledAsAReturnedOneIs(t *testing.T) {
     }
 }
 
+func TestKernel_APanickedClientFaultIsFiledAsAReturnedOneIs(t *testing.T) {
+    for name, scenario := range map[string]struct {
+        failure       error
+        expectStatus  int
+        expectWarning bool
+    }{
+        "a deliberate 4xx":        {failure: exception.Forbidden("not you"), expectStatus: nethttp.StatusForbidden, expectWarning: true},
+        "a wrapped 4xx":           {failure: fmt.Errorf("guard: %w", exception.Forbidden("not you")), expectStatus: nethttp.StatusForbidden, expectWarning: true},
+        "a 5xx":                   {failure: exception.NewHttpException(nethttp.StatusBadGateway, "upstream"), expectStatus: nethttp.StatusBadGateway},
+        "a 4xx beneath an outage": {failure: exception.MarkInfrastructureFailure(exception.Forbidden("not you")), expectStatus: nethttp.StatusServiceUnavailable},
+        "a plain error":           {failure: errors.New("exploded"), expectStatus: nethttp.StatusInternalServerError},
+    } {
+        t.Run(name, func(t *testing.T) {
+            for _, panics := range []bool{false, true} {
+                router := NewRouter()
+                router.Handle(
+                    "/guarded",
+                    func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                        if true == panics {
+                            panic(scenario.failure)
+                        }
+
+                        return nil, scenario.failure
+                    },
+                    RouteOptions{Methods: []string{nethttp.MethodGet}},
+                )
+
+                capture := &recordsCaptureLogger{}
+                serviceContainer := newHttpTestContainer()
+                serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, capture, container.OverrideOptions{})
+
+                recorder := httptest.NewRecorder()
+                NewKernel(router, KernelConfig{}).ServeHttp(serviceContainer).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/guarded", nil))
+
+                if scenario.expectStatus != recorder.Code {
+                    t.Fatalf("panics %v: expected the status %d, got %d", panics, scenario.expectStatus, recorder.Code)
+                }
+
+                records := capture.failureRecords()
+                if 1 != len(records) {
+                    t.Fatalf("panics %v: expected one record, got %v", panics, records)
+                }
+
+                expectLevel := loggingcontract.LevelError
+                if true == scenario.expectWarning {
+                    expectLevel = loggingcontract.LevelWarning
+                }
+
+                if expectLevel != records[0].level {
+                    t.Fatalf("panics %v: expected the level %v, got %v", panics, expectLevel, records[0].level)
+                }
+
+                _, hasStack := records[0].context["panicStack"]
+                if expectStack := true == panics && false == scenario.expectWarning; expectStack != hasStack {
+                    t.Fatalf("panics %v: expected a panic stack %v, got %v", panics, expectStack, hasStack)
+                }
+            }
+        })
+    }
+}
+
 func newContainerWithPanickingExceptionListener(t *testing.T, serviceContainer containercontract.Container) containercontract.Container {
     t.Helper()
 
@@ -7808,6 +7869,31 @@ func TestKernel_RemovesTheFilesAMultipartFormSpooled(t *testing.T) {
     }
 }
 
+func TestKernel_AnErrorAnswerKeepsAnExpiryThatAlreadyPassed(t *testing.T) {
+    past := time.Now().Add(-time.Hour).UTC().Format(nethttp.TimeFormat)
+    future := time.Now().Add(time.Hour).UTC().Format(nethttp.TimeFormat)
+
+    for expires, expected := range map[string]string{"0": "0", "-1": "-1", past: past, future: "", " " + future: "", past + "\n" + future: past, "0\n" + future: "0"} {
+        router := NewRouter()
+        router.Handle(
+            "/gone",
+            func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                for _, value := range strings.Split(expires, "\n") {
+                    writer.Header().Add("Expires", value)
+                }
+
+                return nil, exception.NotFound("gone")
+            },
+            RouteOptions{Methods: []string{nethttp.MethodGet}},
+        )
+
+        headers := serveKernelConfigTestRequest(NewKernel(router, KernelConfig{}), nethttp.MethodGet, "/gone").Header()
+        if expected != headers.Get("Expires") {
+            t.Fatalf("Expires %q: expected %q on the error, got %q", expires, expected, headers.Get("Expires"))
+        }
+    }
+}
+
 func TestKernel_AnErrorAnswerDropsTheHeadersOfTheAnswerThatFailed(t *testing.T) {
     prepare := func(writer nethttp.ResponseWriter) {
         for name, value := range map[string]string{
@@ -8013,5 +8099,41 @@ func TestKernel_AnErrorAnswerKeepsTheHeadersTrueOfTheError(t *testing.T) {
         if testCase.status != recorder.Code || testCase.expected != recorder.Header().Get(testCase.header) {
             t.Fatalf("%s: got %d with %q", name, recorder.Code, recorder.Header().Get(testCase.header))
         }
+    }
+}
+
+func TestKernel_HeadIsAnsweredByTheRouteAGetWouldTake(t *testing.T) {
+    answer := func(name string) httpcontract.Handler {
+        return func(runtimeInstance containercontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            response := TextResponse(nethttp.StatusOK, name)
+            response.Headers().Set("X-Route", name)
+
+            return response, nil
+        }
+    }
+
+    router := NewRouter()
+    router.Handle("/*rest...", answer("fallback"), RouteOptions{})
+    router.Handle("/items", answer("items"), RouteOptions{Methods: []string{nethttp.MethodGet}, Priority: 100})
+    router.Handle("/probe", answer("probe get"), RouteOptions{Methods: []string{nethttp.MethodGet}, Priority: 200})
+    router.Handle("/probe", answer("probe head"), RouteOptions{Methods: []string{nethttp.MethodHead}, Priority: 100})
+
+    for name, testCase := range map[string]struct {
+        path     string
+        disabled bool
+        expected string
+    }{
+        "a get route above a catch-all": {path: "/items", expected: "items"},
+        "a head route of its own":       {path: "/probe", expected: "probe head"},
+        "the catch-all alone":           {path: "/other", expected: "fallback"},
+        "the fallback disabled":         {path: "/items", disabled: true, expected: "fallback"},
+    } {
+        t.Run(name, func(t *testing.T) {
+            kernelInstance := NewKernel(router, KernelConfig{MethodPolicy: MethodPolicy{HeadFallbackDisabled: testCase.disabled}})
+
+            if route := serveKernelConfigTestRequest(kernelInstance, nethttp.MethodHead, testCase.path).Header().Get("X-Route"); testCase.expected != route {
+                t.Fatalf("expected %q to answer, got %q", testCase.expected, route)
+            }
+        })
     }
 }

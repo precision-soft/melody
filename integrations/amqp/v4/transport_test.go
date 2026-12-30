@@ -21,6 +21,7 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodymessagebus "github.com/precision-soft/melody/v4/messagebus"
     messagebuscontract "github.com/precision-soft/melody/v4/messagebus/contract"
@@ -3762,6 +3763,42 @@ func TestConnect_APanickingDialerIsAnsweredAsADialFailure(t *testing.T) {
     cause, isCause := errors.Unwrap(connectErr).(*exception.Error)
     if false == isCause || "amqp dialer panicked" != cause.Message() {
         t.Fatalf("expected the dialer's panic as the cause, got %v", errors.Unwrap(connectErr))
+    }
+}
+
+type brokenTransportLogger struct{ loggingcontract.Logger }
+
+func (instance brokenTransportLogger) Error(string, loggingcontract.Context) { panic("logger broke") }
+
+func (instance brokenTransportLogger) Warning(string, loggingcontract.Context) {
+    panic("logger broke")
+}
+
+func TestTransport_ALoggerThatPanicsOnADeliveryDoesNotEndTheConsumer(t *testing.T) {
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    container.MustRegister[loggingcontract.Logger](
+        serviceContainer,
+        logging.ServiceLogger,
+        func(resolver containercontract.Resolver) (loggingcontract.Logger, error) {
+            return brokenTransportLogger{logging.NewNopLogger()}, nil
+        },
+        container.RegisterOptions{},
+    )
+    runtimeInstance := runtime.NewRun(context.Background(), serviceContainer.NewScope())
+
+    registry := NewMessageRegistry()
+    RegisterMessage[reconnectMessage](registry, "amqp.test.logger")
+    instance := &Transport{queue: "orders", registry: registry, serializer: melodyserializer.NewJsonSerializer(), closeSignal: make(chan struct{})}
+
+    instance.logError(runtimeInstance, "amqp message decode failed, dead-lettering", errors.New("unknown type"))
+
+    deliveries := make(chan amqp091.Delivery, 1)
+    deliveries <- amqp091.Delivery{Headers: amqp091.Table{HeaderMessageType: "amqp.test.logger", ApplicationHeaderPrefix + "count": int64(1)}, Body: []byte("{}")}
+    close(deliveries)
+
+    out := make(chan messagebuscontract.Envelope, 1)
+    if reason := instance.forwardDeliveries(runtimeInstance, nil, 1, deliveries, out); forwardChannelLost != reason || 1 != len(out) {
+        t.Fatalf("expected the delivery forwarded past the panic of the logger, got %v and %d envelopes", reason, len(out))
     }
 }
 

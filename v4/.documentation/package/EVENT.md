@@ -168,6 +168,7 @@ A listener receives the event and writes to its payload, and the payload has no 
 - [`type SubscriberRegistration`](../../event/contract/event_dispatcher.go)
 - [`type EventDispatcher`](../../event/contract/event_dispatcher.go)
 - [`type ListenerConfig`](../../event/contract/event_dispatcher.go)
+- [`type ListenerFailureConfig`](../../event/contract/event_dispatcher.go) (`Required`, `MaySkipRequiredListeners`, `ReplacesResponseAfterFailure`) — `ListenerConfig.Failure`
 - [`type EventConfig`](../../event/contract/event_dispatcher.go)
 - [`type PropagationStopper`](../../event/contract/event.go)
 - [`type RegisteredEvent`](../../event/contract/event_dispatcher_inspector.go)
@@ -193,6 +194,7 @@ A listener receives the event and writes to its payload, and the payload has no 
     - [`(*EventDispatcher).DeclareEvent(eventName string, config eventcontract.EventConfig)`](../../event/event_dispatcher.go)
 - [`type EventDispatcherAdapter`](../../event/event_dispatcher_adapter.go)
     - [`NewEventDispatcherAdapter(eventcontract.EventDispatcher) *EventDispatcherAdapter`](../../event/event_dispatcher_adapter.go) — a nil dispatcher is refused
+- [`PriorFailureOf(containercontract.Runtime) error`](../../event/prior_failure.go) — the failure a tagged listener runs behind, nil in a dispatch nothing failed in
 - [`TagRunsAfterFailure`](../../event/tags.go) — `melody.runs_after_failure`, the tag of a listener that does not depend on the listeners ahead of it; it runs behind a failure on an event that lists it in `EventConfig.TagsToRunAfterFailure`, `kernel.terminate` among them
 - [`type RequiredListenerSkippedError`](../../event/required_listener_skipped_error.go) — built by the dispatcher alone; the cause joins the dispatch's failures, nil when none failed
 - [`const StoppedBeforeDispatch`](../../event/required_listener_skipped_error.go) (`"stoppedBeforeDispatch"`) — the `stoppedByListener` of that refusal for an event dispatched already stopped

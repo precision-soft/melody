@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Fixed
 
 - `provider.go`: a `PostBuildHook` that sets the driver's `Loc`, the setting that made times right under the third major, no longer shifts every time by the offset at each save: bun writes in the location the driver reads. A `Loc` bun cannot load by its name fails the open.
@@ -83,6 +87,8 @@ The first release candidate of this integration's fourth major, built against `g
 
 - the long GoDoc of `ModuleConfig`, `PostBuildHook`, `LockerConfig.ReleaseTimeout`, `LockerConfig.Namespace` and `ErrPostBuildHookDroppedTls` keeps one short line, the contract staying in `README.md`.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/mysql/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/mysql/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/bunorm/mysql/v4.0.0-rc.1...integrations/bunorm/mysql/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/mysql/v4.0.0-rc.1

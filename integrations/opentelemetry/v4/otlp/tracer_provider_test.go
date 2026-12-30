@@ -1,6 +1,7 @@
 package otlp
 
 import (
+    "bytes"
     "context"
     "crypto/ecdsa"
     "crypto/elliptic"
@@ -10,6 +11,7 @@ import (
     "encoding/pem"
     "errors"
     "fmt"
+    "io"
     "math"
     "math/big"
     "net"
@@ -22,6 +24,7 @@ import (
     "testing"
     "time"
 
+    "go.opentelemetry.io/otel/attribute"
     "go.opentelemetry.io/otel/trace"
     "google.golang.org/grpc"
     "google.golang.org/grpc/metadata"
@@ -413,5 +416,40 @@ func TestResourceAttributes_NamesTheVersionOnlyWhenOneIsSet(t *testing.T) {
     versioned := resourceAttributes(Config{ServiceName: "shop", ServiceVersion: "1.2.3"})
     if 2 != len(versioned) || "service.version" != string(versioned[1].Key) || "1.2.3" != versioned[1].Value.AsString() {
         t.Fatalf("expected the version named when set, got %v", versioned)
+    }
+}
+
+func TestNewTracerProvider_AnAttributeThatIsNotUtf8LosesNoSpanOfItsBatch(t *testing.T) {
+    var mutex sync.Mutex
+    var received []byte
+    collector := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        body, _ := io.ReadAll(request.Body)
+        mutex.Lock()
+        received = append(received, body...)
+        mutex.Unlock()
+    }))
+    defer collector.Close()
+
+    provider, providerErr := NewTracerProvider(tracerTestRuntime(), strings.TrimPrefix(collector.URL, "http://"), Config{Protocol: ProtocolHttp, Insecure: true})
+    if nil != providerErr {
+        t.Fatalf("build the provider: %v", providerErr)
+    }
+
+    tracer := provider.Tracer("test")
+    _, malformed := tracer.Start(context.Background(), "malformed", trace.WithAttributes(attribute.String("url.path", "/\xff")))
+    malformed.End()
+    _, neighbour := tracer.Start(context.Background(), "neighbour")
+    neighbour.End()
+
+    if shutdownErr := provider.Shutdown(context.Background()); nil != shutdownErr {
+        t.Fatalf("export the batch: %v", shutdownErr)
+    }
+
+    mutex.Lock()
+    defer mutex.Unlock()
+    for _, name := range []string{"malformed", "neighbour"} {
+        if false == bytes.Contains(received, []byte(name)) {
+            t.Fatalf("expected the span %q in the export", name)
+        }
     }
 }

@@ -79,10 +79,10 @@ This subpackage provides shared helpers that commands can use for consistent out
 
 - Flag names (string constants):
     - [`FormatFlagName`, `NoColorFlagName`, `VerboseFlagName`, `VerbosityFlagName`, `QuietFlagName`, `OrderFlagName`, `LimitFlagName`, `OffsetFlagName`, `TableMaxWidthFlagName`](../../cli/output/flag.go)
-    - [`output.MergeFlags(standard []clicontract.Flag, commandSpecific []clicontract.Flag) []clicontract.Flag`](../../cli/output/flag.go) — concatenates the two sets and, when the command-specific set is not empty, **panics on a duplicated flag name**, and on a nil flag — an empty set hands the standard set back unchecked: the parser resolves a name to the first declaration, so a command-specific flag reusing a standard name would be silently inert. Do not reuse the `FlagName*` names.
+    - [`output.MergeFlags(standard []clicontract.Flag, commandSpecific []clicontract.Flag) []clicontract.Flag`](../../cli/output/flag.go) — concatenates the two sets and, when the command-specific set is not empty, **panics on a duplicated flag name**, and on a nil flag — an empty set hands the standard set back unchecked: the parser resolves a name to the first declaration, so a command-specific flag reusing a standard name would be silently inert. Do not reuse the `*FlagName` names.
 
 - Output format and ordering:
-    - [`type Format`](../../cli/output/format.go) with constants [`FormatTable`, `FormatJson`](../../cli/output/format.go)
+    - [`type Format`](../../cli/output/format.go) with constants [`FormatTable`, `FormatJson`, `FormatJsonPretty`](../../cli/output/format.go)
     - [`type SortOrder`](../../cli/output/format.go) with constants [`SortOrderAscending`, `SortOrderDescending`](../../cli/output/format.go)
 
 - Flags and options:

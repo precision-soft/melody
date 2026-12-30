@@ -24,6 +24,7 @@ import (
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
 )
 
 const (
@@ -395,6 +396,10 @@ func (instance *TokenStore) runtimeCallContext(parentContext context.Context) (c
 func (instance *TokenStore) storeFailure(message string, errorContext map[string]any, parentContext context.Context, callContext context.Context, cause error) error {
     if nil == errorContext {
         errorContext = map[string]any{}
+    }
+
+    if true == storefailure.IsCallPanic(cause) {
+        return exception.NewError(message, errorContext, cause)
     }
 
     parentErr := parentContext.Err()

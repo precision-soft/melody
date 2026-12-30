@@ -16,6 +16,11 @@ func DoorPathIsLiteral(path string) bool {
         return true
     }
 
+    /* before the trim, which would leave "//" reading as the root */
+    if true == strings.Contains(path, "//") {
+        return false
+    }
+
     declaredPath := strings.TrimSuffix(path, "/")
     if stdpath.Clean(declaredPath) != declaredPath {
         return false

@@ -4475,6 +4475,62 @@ func runTheMinuteArmedBeforeAStall(t *testing.T, stall time.Duration, schedule *
     }
 }
 
+/* the loop is let go at 10:04:59.9 and again at 10:06:30, over the minutes armed for 10:00 and 10:05 */
+func runTwoStallsInARow(t *testing.T, anotherReplicaRanTheMinute bool) int64 {
+    t.Helper()
+
+    start := time.Date(2026, 12, 27, 9, 59, 59, 900_000_000, time.UTC)
+    missed := time.Date(2026, 12, 27, 10, 1, 0, 0, time.UTC)
+    wakes := []time.Time{start, start.Add(5 * time.Minute), missed.Add(5*time.Minute + 30*time.Second)}
+    schedule := &Schedule{Minute: "1"}
+
+    leaseClock := clock.NewFrozenClock(missed)
+    locker := newSharedInMemoryLocker(leaseClock)
+
+    if true == anotherReplicaRanTheMinute {
+        other := newTickDedupRunner(&countingCommand{commandName: "job"}, EntryConfig{Schedule: schedule}, RunnerConfig{TickDedup: TickDedupConfig{Locker: locker}})
+        if report, _ := dispatchMinute(t, other, newRunnerTestRuntime(context.Background()), missed); 1 != len(report.Ran) {
+            t.Fatalf("expected the replica on time to run its minute, got %d", len(report.Ran))
+        }
+    }
+
+    held := &countingCommand{commandName: "job"}
+    runner := newTickDedupRunner(held, EntryConfig{Schedule: schedule}, RunnerConfig{TickDedup: TickDedupConfig{Locker: locker}})
+    var mutex sync.Mutex
+    reads := 0
+    runner.now = func() time.Time {
+        mutex.Lock()
+        defer mutex.Unlock()
+        read := min(reads, len(wakes)-1)
+        reads++
+        if 0 < read && reads <= len(wakes) {
+            leaseClock.Advance(wakes[read].Sub(leaseClock.Now()))
+        }
+
+        return wakes[read]
+    }
+
+    ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+    defer cancel()
+    _ = runner.runLoop(newRunnerTestRuntime(ctx), time.UTC, nil)
+
+    if len(wakes) != reads {
+        t.Fatalf("expected the loop to wake twice, got %d clock reads", reads)
+    }
+
+    return int64(held.runCount.Load())
+}
+
+func TestRunnerCommand_AMinuteMissedInTheFirstOfTwoStallsRunsOnceAcrossReplicas(t *testing.T) {
+    if ran := runTwoStallsInARow(t, true); 0 != ran {
+        t.Errorf("the 10:01 tick another replica ran was run again %d times", ran)
+    }
+
+    if ran := runTwoStallsInARow(t, false); 1 != ran {
+        t.Errorf("expected the 10:01 tick nobody ran to run once, got %d", ran)
+    }
+}
+
 func TestRunnerCommand_AMinuteArmedBeforeAStallIsNotRunAgainAfterAnotherReplica(t *testing.T) {
     hourly := &Schedule{Minute: "1"}
     daily := &Schedule{Minute: "1", Hour: "10"}

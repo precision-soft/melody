@@ -502,6 +502,9 @@ func TestRouter_Handle_RefusesAMethodOrASchemeNoRequestCarries(t *testing.T) {
         "two methods in one": {options: RouteOptions{Methods: []string{"GET, POST"}}, message: "route method must be one http method token"},
         "empty scheme":       {options: RouteOptions{Schemes: []string{""}}, message: "route scheme must be http or https"},
         "foreign scheme":     {options: RouteOptions{Schemes: []string{"ftp"}}, message: "route scheme must be http or https"},
+        "host as a url":      {options: RouteOptions{Host: "https://api.example.com"}, message: "route host must be a host name, with a port or without"},
+        "wildcard host":      {options: RouteOptions{Host: "*.example.com"}, message: "route host must be a host name, with a port or without"},
+        "two hosts in one":   {options: RouteOptions{Host: "a.example.com b.example.com"}, message: "route host must be a host name, with a port or without"},
     } {
         t.Run(name, func(t *testing.T) {
             testhelper.AssertPanicsWithError(t, func() {
@@ -511,6 +514,16 @@ func TestRouter_Handle_RefusesAMethodOrASchemeNoRequestCarries(t *testing.T) {
     }
 
     NewRouter().Handle("/items", routeRegistryTestHandler(), RouteOptions{Methods: []string{" get ", "PROPFIND"}, Schemes: []string{"HTTPS", "http"}})
+    NewRouter().Handle("/items", routeRegistryTestHandler(), RouteOptions{Host: " Api.Example.com:8443 "})
+    NewRouter().Handle("/items", routeRegistryTestHandler(), RouteOptions{Host: "[::1]:8443"})
+}
+
+func TestRouter_Handle_RefusesAnOptionalLocaleWithoutADefault(t *testing.T) {
+    testhelper.AssertPanicsWithError(t, func() {
+        NewRouter().Handle("/:_locale?", routeRegistryTestHandler(), RouteOptions{Locales: []string{"en", "ro"}})
+    }, "route pattern makes _locale optional without a default, so the omitted form never matches")
+
+    NewRouter().Handle("/:_locale?", routeRegistryTestHandler(), RouteOptions{Locales: []string{"en", "ro"}, Defaults: map[string]string{"_locale": "en"}})
 }
 
 func TestRouter_Handle_RefusesACatchAllBeforeTheLastSegment(t *testing.T) {
@@ -530,6 +543,7 @@ func TestRouter_Handle_RefusesAnUnusableRequirement(t *testing.T) {
     }{
         "empty name":        {requirements: map[string]string{"": "[0-9]+"}, message: "route requirement parameter name may not be empty"},
         "empty pattern":     {requirements: map[string]string{"id": ""}, message: "route requirement pattern may not be empty"},
+        "escapes the group": {requirements: map[string]string{"id": "a)|(b"}, message: "route requirement regex is invalid"},
         "no such parameter": {requirements: map[string]string{"slug": "[a-z]+"}, message: "route requirement names a parameter the pattern does not carry"},
     } {
         t.Run(name, func(t *testing.T) {
@@ -1419,6 +1433,20 @@ func TestRouter_APercentSignInAStaticSegmentIsServedAndGeneratedEscaped(t *testi
     NewKernel(router, KernelConfig{}).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, generatedPath, nil))
     if 200 != recorder.Code {
         t.Fatalf("expected the generated path served, got %d", recorder.Code)
+    }
+}
+
+func TestRouter_Handle_RefusesAPatternWithASegmentNoServedPathCarries(t *testing.T) {
+    handler := func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+        return nil, nil
+    }
+
+    for _, pattern := range []string{"/api//users", "//users", "/a/./b", "/a/../b", "/a/..", "."} {
+        testhelper.AssertPanicsWithError(t, func() { NewRouter().Handle(pattern, handler, httpcontract.RouteOptions{}) }, "route pattern holds an empty, \".\" or \"..\" segment, which no served request path carries")
+    }
+
+    for _, pattern := range []string{"", "/", "//", "/a/", "/a//", "/.well-known/x", "/a...b"} {
+        NewRouter().Handle(pattern, handler, httpcontract.RouteOptions{})
     }
 }
 

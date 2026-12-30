@@ -381,41 +381,18 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         parameters := matchResult.Parameters
         routeAttributes := matchResult.RouteAttributes
 
-        if false == instance.policies.methodPolicy.HeadFallbackDisabled && nethttp.MethodHead == request.Method && nil == handler {
-            allowedMethodsValue, exists := routeAttributes[RouteAttributeMethods]
-            if true == exists {
-                allowedMethods, ok := allowedMethodsValue.([]string)
-                if true == ok && 0 < len(allowedMethods) {
-                    hasGet := false
-                    for _, allowedMethod := range allowedMethods {
-                        if nethttp.MethodGet == allowedMethod {
-                            hasGet = true
-                            break
-                        }
-                    }
+        if false == instance.policies.methodPolicy.HeadFallbackDisabled && nethttp.MethodHead == request.Method && true == headIsAnsweredAsGet(handler, routeAttributes) {
+            getMatchResult, _ := instance.router.Match(
+                nethttp.MethodGet,
+                matchPath,
+                request.Host,
+                scheme,
+            )
 
-                    if true == hasGet {
-                        getMatchResult, _ := instance.router.Match(
-                            nethttp.MethodGet,
-                            matchPath,
-                            request.Host,
-                            scheme,
-                        )
-
-                        if nil != getMatchResult {
-                            handler = getMatchResult.Handler
-                            parameters = getMatchResult.Parameters
-                            routeAttributes = getMatchResult.RouteAttributes
-                        }
-
-                        if nil == parameters {
-                            parameters = map[string]string{}
-                        }
-                        if nil == routeAttributes {
-                            routeAttributes = map[string]any{}
-                        }
-                    }
-                }
+            if nil != getMatchResult && nil != getMatchResult.Handler {
+                handler = getMatchResult.Handler
+                parameters = getMatchResult.Parameters
+                routeAttributes = getMatchResult.RouteAttributes
             }
         }
 
@@ -585,6 +562,8 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
                 if true == isClientCancellation(recoveredErr, melodyRequest.HttpRequest()) {
                     requestLogger.Warning(clientCancellationMessage, exception.LogContext(recoveredErr, exception.LogContextOptions{Extra: extra}))
+                } else if true == isDeliberateClientFault(recoveredErr) {
+                    requestLogger.Warning("unhandled http error", exception.LogContext(recoveredErr, exception.LogContextOptions{Extra: extra}))
                 } else {
                     /* captured inside the recovering defer, while the panic frames are live */
                     extra["panicStack"] = string(debug.Stack())
@@ -1270,4 +1249,14 @@ func (instance *Kernel) buildHandler(
     recordChainResponse func(httpcontract.Response),
 ) httpcontract.Handler {
     return wrapWithMiddlewaresRecording(handler, middlewares, recordChainResponse)
+}
+
+/* headIsAnsweredAsGet answers whether a HEAD goes to the route a GET would take: every matched route but one that names HEAD itself, a catch-all open to any method included, which would otherwise hide a GET route of a higher priority */
+func headIsAnsweredAsGet(handler httpcontract.Handler, routeAttributes map[string]any) bool {
+    methods, _ := routeAttributes[RouteAttributeMethods].([]string)
+    if nil == handler {
+        return true == slices.Contains(methods, nethttp.MethodGet)
+    }
+
+    return false == slices.Contains(methods, nethttp.MethodHead)
 }

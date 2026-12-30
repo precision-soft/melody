@@ -1098,10 +1098,9 @@ func (instance *Transport) warnDroppedRequeueHeaders(runtimeInstance containerco
         return
     }
 
-    logger := logging.LoggerFromRuntime(runtimeInstance)
-
     for _, name := range dropped {
-        logger.Warning(
+        instance.logWarning(
+            runtimeInstance,
             "amqp requeue header fails the header rule, dropped",
             map[string]any{"queue": instance.queue, "header": ApplicationHeaderPrefix + name},
         )
@@ -2140,10 +2139,9 @@ func (instance *Transport) warnSkippedApplicationHeaders(runtimeInstance contain
             continue
         }
 
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-
         if false == isText {
-            logger.Warning(
+            instance.logWarning(
+                runtimeInstance,
                 "amqp delivery header is not a string, skipped",
                 map[string]any{"queue": instance.queue, "header": key, "headerType": fmt.Sprintf("%T", value)},
             )
@@ -2151,7 +2149,8 @@ func (instance *Transport) warnSkippedApplicationHeaders(runtimeInstance contain
             continue
         }
 
-        logger.Warning(
+        instance.logWarning(
+            runtimeInstance,
             "amqp delivery header fails the header rule, skipped",
             map[string]any{"queue": instance.queue, "header": key},
         )
@@ -2533,7 +2532,17 @@ func messageTypeName(message any) string {
     return messageType.String()
 }
 
+func (instance *Transport) logWarning(runtimeInstance containercontract.Runtime, message string, warningContext map[string]any) {
+    defer containLoggerPanic("amqp transport")
+
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+
+    logger.Warning(message, warningContext)
+}
+
 func (instance *Transport) logError(runtimeInstance containercontract.Runtime, message string, err error) {
+    defer containLoggerPanic("amqp transport")
+
     logger := logging.LoggerFromRuntime(runtimeInstance)
 
     logger.Error(message, exception.LogContext(err, exception.LogContextOptions{}))

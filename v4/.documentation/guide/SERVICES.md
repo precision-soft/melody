@@ -166,7 +166,7 @@ func showBasket(
 }
 ```
 
-The compiler keeps the two kinds apart: a shared service cannot ask for a scoped one, because it would keep the data of one request for all the others.
+A shared service cannot ask for a scoped one, because it would keep the data of one request for all the others. The compiler does not see such a mistake: the container refuses it when the shared service is first built, with `service type is not registered`.
 
 Replace `main.go`:
 

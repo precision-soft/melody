@@ -12,6 +12,8 @@ func newUrlGenerationRouteDefinition(routeValue route) *UrlGenerationRouteDefini
         defaults:     routeValue.defaults,
         requirements: routeValue.requirements,
         locales:      routeValue.locales,
+        host:         routeValue.host,
+        schemes:      routeValue.schemes,
     }
 }
 
@@ -20,6 +22,13 @@ type UrlGenerationRouteDefinition struct {
     defaults     map[string]string
     requirements map[string]*regexp.Regexp
     locales      []string
+    host         string
+    schemes      []string
+}
+
+/* servedBehind judges a base as the router judges a request's scheme and host */
+func (instance *UrlGenerationRouteDefinition) servedBehind(scheme string, host string) bool {
+    return true == matchesScheme(instance.schemes, scheme) && true == matchesHost(instance.host, host)
 }
 
 func (instance *UrlGenerationRouteDefinition) Pattern() string {

@@ -129,7 +129,7 @@ func buildBus() (*melodymessagebus.Manager, *melodymessagebus.InMemoryTransport)
 
 The routing is built with [`NewRouting`](../../messagebus/routing.go) and [`RouteType[T]`](../../messagebus/routing.go) and handed to [`NewSendMessageMiddleware`](../../messagebus/middleware_send.go), which copies it. `RouteType[T]` and `RegisterHandler` refuse an interface `T`, since a route and a handler are looked up under the dispatched message's concrete type. `RouteType[T]` refuses a `T` already routed under another name or to another transport, a type travelling one transport, and admits the same route repeated; `RegisterHandler` refuses a nil locator by name. A handler receives the envelope beside the typed message, so it reads the message id and the redelivery count of the delivery it handles (`messagebus.MessageId(envelope)`).
 
-Consuming asynchronously is done with the [`ConsumeCommand`](../../messagebus/consume_command.go), registered as a CLI command:
+Consuming asynchronously is done with the [`ConsumeCommand`](../../messagebus/consume_command.go), which the framework registers as `melody:messagebus:consume` once the transports (`RegisterTransports`) and a bus are in the container:
 
 ```bash
 app melody:messagebus:consume --transport=async
@@ -224,6 +224,13 @@ A runnable end-to-end demonstration lives in the example application: [`example:
 ### Container helpers (`messagebus`)
 
 - [`const ServiceBus`](../../messagebus/service_resolver.go)
+- [`const ServiceConsumeBus`](../../messagebus/service_resolver.go) — the bus the consume command dispatches to, `ServiceBus` when it is not registered
+- [`const ServiceTransports`](../../messagebus/service_resolver.go) — the transports by name, which `--transport` names; with it and a bus registered, the framework registers `melody:messagebus:consume` itself
+- [`RegisterTransports(registrar ServiceRegistrar, transports map[string]messagebuscontract.Transport)`](../../messagebus/service_resolver.go)
+- [`ConsumeBusFromResolver(context.Context, containercontract.Resolver) (messagebuscontract.Bus, error)`](../../messagebus/service_resolver.go)
+- [`TransportsFromRuntime(containercontract.Runtime) (map[string]messagebuscontract.Transport, error)`](../../messagebus/service_resolver.go)
+- [`TransportsFromResolver(context.Context, containercontract.Resolver) (map[string]messagebuscontract.Transport, error)`](../../messagebus/service_resolver.go)
+- [`TransportsMustFromResolver(context.Context, containercontract.Resolver) map[string]messagebuscontract.Transport`](../../messagebus/service_resolver.go)
 - [`const ServiceHandlerLocator`](../../messagebus/service_resolver.go)
 - [`BusMustFromRuntime(containercontract.Runtime) messagebuscontract.Bus`](../../messagebus/service_resolver.go)
 - [`BusMustFromResolver(context.Context, containercontract.Resolver) messagebuscontract.Bus`](../../messagebus/service_resolver.go)

@@ -319,20 +319,24 @@ func (instance *Store) Enqueue(runtimeInstance containercontract.Runtime, execut
     return nil
 }
 
+/* limitedTo compiles against every bun an application may raise the module to: Limit takes an int up to v1.2 and an int64 from v1.3.0 on */
+func limitedTo[Query interface{ Limit(count Count) Query }, Count int | int64](query Query, limit int) Query {
+    return query.Limit(Count(limit))
+}
+
 /* one select per status, since an IN over both would walk the primary key through the sent history */
 func (instance *Store) claimCandidateIds(ctx context.Context, tx bun.Tx, now time.Time, transport string, afterId int64, limit int) ([]int64, error) {
     candidateIds := make([]int64, 0)
     for _, status := range []string{StatusPending, StatusInFlight} {
         statusIds := make([]int64, 0)
 
-        candidates := tx.NewSelect().
+        candidates := limitedTo(tx.NewSelect().
             TableExpr("?", instance.table).
             Column("id").
             Where("status = ?", status).
             Where("id > ?", afterId).
             Where("available_at <= ?", now).
-            Order("id ASC").
-            Limit(limit)
+            Order("id ASC"), limit)
         if "" == transport {
             candidates = candidates.Where("transport IS NULL")
         } else {
@@ -942,14 +946,13 @@ func (instance *Store) maintenanceBatch(
     }
 
     ids := make([]int64, 0)
-    selectErr := filter(instance.database.NewSelect().
+    selectErr := limitedTo(filter(instance.database.NewSelect().
         Model((*Message)(nil)).
         ModelTableExpr(aliasedTableExpression, instance.table).
         Column("id").
         Where("id > ?", lastId).
         Where("id <= ?", ceiling)).
-        Order("id ASC").
-        Limit(batchSize).
+        Order("id ASC"), batchSize).
         Scan(batchContext, &ids)
     if nil != selectErr {
         return 0, nil, instance.maintenanceBatchFailure(batchContext, exception.NewError(selectFailure, nil, selectErr))

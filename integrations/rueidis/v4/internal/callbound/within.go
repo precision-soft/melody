@@ -8,6 +8,7 @@ import (
     "os"
     "sync/atomic"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -158,7 +159,7 @@ func recovered[T any](call func() (T, error)) (value T, callErr error) {
             callErr = exception.NewError(
                 "redis call panicked",
                 map[string]any{"panicValue": fmt.Sprintf("%v", recoveredValue)},
-                exception.PanicCause(recoveredValue),
+                storefailure.NewCallPanic(exception.PanicCause(recoveredValue)),
             )
         }
     }()

@@ -227,6 +227,10 @@ The module exports no interface.
 | [`MessageCodec`](../../integrations/outbox/v4/codec.go)    | application    | an application encodes its own messages                                                    |
 | [`Repository`](../../integrations/outbox/v4/repository.go) | application    | the application stores its outbox; its doors are methods of the interface by verdict 11-18 |
 
+## Module `integrations/rueidis/v4`
+
+The module exports no interface.
+
 ## Module `integrations/websocket/v4`
 
 | Interface                                                        | Implemented by | Reason                                                       |

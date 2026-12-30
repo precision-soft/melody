@@ -524,6 +524,7 @@ var softDoorShapeExceptions = map[string]string{
     "NamespaceFromRuntime":               "a value with a default",
     "SupportedFormatVersionsFromRuntime": "a value with a default",
     "InfoFromResolver":                   "optional document metadata with a default",
+    "NewAsyncStorageFromRuntime":         "a constructor taking a runtime, which panics as NewAsyncStorage does",
 }
 
 func TestSourceWalk_EverySoftResolveDoorAnswersAValueAndAnError(t *testing.T) {

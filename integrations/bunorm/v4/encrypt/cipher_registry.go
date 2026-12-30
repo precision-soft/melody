@@ -86,6 +86,10 @@ func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]seal
     cipherRegistryMutex.Lock()
     defer cipherRegistryMutex.Unlock()
 
+    return replaceRegistriesLocked(ciphers, bindings)
+}
+
+func replaceRegistriesLocked(ciphers map[string]Cipher, bindings map[reflect.Type]sealBinding) uint64 {
     sealBindingRegistryMutex.Lock()
     defer sealBindingRegistryMutex.Unlock()
 
@@ -99,13 +103,27 @@ func replaceRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]seal
 /* a cipher built at boot lands only in the tables of the registration that asked for it, read under the same lock that replaced them */
 var registryGeneration uint64
 
-/* installBuiltCipher adds one cipher to the table of the given generation through a copy, so a reader holding the current table is undisturbed; a table another registration installed since answers false and gets nothing */
-func installBuiltCipher(generation uint64, name string, cipherInstance Cipher) bool {
+/* installBuiltCipher adds one cipher to the table of the given generation through a copy, so a reader holding the current table is undisturbed; a table another registration installed since answers false and gets nothing, and so does a cipher other than the one an open application reads under that name, which the refusal names */
+func installBuiltCipher(generation uint64, name string, cipherInstance Cipher, own *openRegistration) (bool, *exception.Error) {
     cipherRegistryMutex.Lock()
     defer cipherRegistryMutex.Unlock()
 
     if generation != registryGeneration {
-        return false
+        return false, nil
+    }
+
+    for _, registration := range openRegistrationsLocked() {
+        if own == registration {
+            continue
+        }
+
+        if installed, exists := registration.ciphers[name]; true == exists && false == sameCipher(installed, cipherInstance) {
+            return false, openApplicationRefusal(map[string]any{"cipherName": name})
+        }
+    }
+
+    if nil != own {
+        own.ciphers[name] = cipherInstance
     }
 
     ciphers := make(map[string]Cipher, len(cipherRegistry)+1)
@@ -116,7 +134,7 @@ func installBuiltCipher(generation uint64, name string, cipherInstance Cipher) b
     ciphers[name] = cipherInstance
     cipherRegistry = ciphers
 
-    return true
+    return true, nil
 }
 
 func swapRegistries(ciphers map[string]Cipher, bindings map[reflect.Type]sealBinding) func() {

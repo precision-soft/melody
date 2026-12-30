@@ -58,14 +58,17 @@ func resolveAuditLogger(logger loggingcontract.Logger, component string, field s
 }
 
 type AsyncStorage struct {
-    delegate  Storage
-    container containercontract.Container
-    queue     chan asyncEntry
-    batchSize int
-    logger    loggingcontract.Logger
-    wait      sync.WaitGroup
-    mutex     sync.RWMutex
-    closed    bool
+    delegate Storage
+    /* openFlushRun opens the run a flush saves under, over a scope of its own that the flush closes */
+    openFlushRun func(flushContext context.Context) (containercontract.Runtime, error)
+    /* flushParentScope is what the flush runs open from when the storage was built from a runtime; the worker closes it as it ends */
+    flushParentScope containercontract.Scope
+    queue            chan asyncEntry
+    batchSize        int
+    logger           loggingcontract.Logger
+    wait             sync.WaitGroup
+    mutex            sync.RWMutex
+    closed           bool
     /* closeDone closes once closeErr holds the first close's answer */
     closeDone chan struct{}
     closeErr  error
@@ -120,6 +123,43 @@ func NewAsyncStorage(delegate Storage, serviceContainer containercontract.Contai
         exception.Panic(exception.NewError("async audit storage container is nil", map[string]any{"argument": "serviceContainer"}, nil))
     }
 
+    instance := newAsyncStorage(delegate, config)
+    instance.openFlushRun = func(flushContext context.Context) (containercontract.Runtime, error) {
+        return runtime.NewRun(flushContext, serviceContainer.NewScope()), nil
+    }
+    instance.start()
+
+    return instance
+}
+
+/* NewAsyncStorageFromRuntime is NewAsyncStorage for a provider, which holds no container. Each flush runs under a child run of a run opened here from parentRuntime, the runtime resolver.Runtime() answers the provider, so a scoped storage still flushes what is queued when its own scope closes. The boot runtime opens no child run, so neither the storage nor a service that resolves it is registered with BuiltAtBoot. A nil runtime, a boot one, or one whose scope cannot open a child scope, panics naming the argument. */
+func NewAsyncStorageFromRuntime(delegate Storage, parentRuntime containercontract.Runtime, config AsyncStorageConfig) *AsyncStorage {
+    if true == exception.IsNil(delegate) {
+        exception.Panic(exception.NewError("async audit storage delegate is nil", nil, nil))
+    }
+
+    if true == exception.IsNil(parentRuntime) {
+        exception.Panic(exception.NewError("async audit storage runtime is nil", map[string]any{"argument": "parentRuntime"}, nil))
+    }
+
+    /* the configuration is judged first, since the worker alone closes the scope opened below */
+    instance := newAsyncStorage(delegate, config)
+
+    flushParent, openErr := runtime.NewChildRun(context.Background(), parentRuntime)
+    if nil != openErr {
+        exception.Panic(exception.NewError("async audit storage runtime cannot open the run of a flush", map[string]any{"argument": "parentRuntime"}, openErr))
+    }
+
+    instance.flushParentScope = flushParent.Scope()
+    instance.openFlushRun = func(flushContext context.Context) (containercontract.Runtime, error) {
+        return runtime.NewChildRun(flushContext, flushParent)
+    }
+    instance.start()
+
+    return instance
+}
+
+func newAsyncStorage(delegate Storage, config AsyncStorageConfig) *AsyncStorage {
     bufferSize, bufferSizeErr := bound.Resolve(config.BufferSize, asyncStorageBufferSizeRule)
     if nil != bufferSizeErr {
         exception.Panic(exception.FromError(bufferSizeErr))
@@ -134,20 +174,19 @@ func NewAsyncStorage(delegate Storage, serviceContainer containercontract.Contai
 
     workerContext, workerCancel := context.WithCancel(context.Background())
 
-    instance := &AsyncStorage{
+    return &AsyncStorage{
         delegate:      delegate,
-        container:     serviceContainer,
         queue:         make(chan asyncEntry, bufferSize.Value),
         batchSize:     batchSize.Value,
         logger:        logger,
         workerContext: workerContext,
         workerCancel:  workerCancel,
     }
+}
 
+func (instance *AsyncStorage) start() {
     instance.wait.Add(1)
     go instance.run()
-
-    return instance
 }
 
 /* Save queues the entries for the worker, or writes them through a delegate that rides the bound transaction; see the README. */
@@ -457,6 +496,10 @@ func (instance *AsyncStorage) outstandingEntries() int64 {
 func (instance *AsyncStorage) run() {
     defer instance.wait.Done()
 
+    if nil != instance.flushParentScope {
+        defer instance.closeFlushScope(instance.flushParentScope)
+    }
+
     var carried *asyncEntry
     for {
         var first asyncEntry
@@ -518,10 +561,18 @@ func (instance *AsyncStorage) saveBatch(table string, entries []Entry) (failed b
     }()
 
     /* the queuing runtime is never kept: its request may be over and its scope closed */
-    flushScope := instance.container.NewScope()
-    defer instance.closeFlushScope(flushScope)
+    flushRun, openErr := instance.openFlushRun(instance.workerContext)
+    if nil != openErr {
+        for _, entry := range entries {
+            instance.deadLetter(table, entry, openErr)
+        }
 
-    if saveErr := instance.delegate.Save(runtime.NewRun(instance.workerContext, flushScope), table, entries, SaveOptions{}); false == exception.IsNil(saveErr) {
+        return true
+    }
+
+    defer instance.closeFlushScope(flushRun.Scope())
+
+    if saveErr := instance.delegate.Save(flushRun, table, entries, SaveOptions{}); false == exception.IsNil(saveErr) {
         for _, entry := range entries {
             instance.deadLetter(table, entry, saveErr)
         }

@@ -24,6 +24,7 @@ import (
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisglob"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/redisnode"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
 )
 
 func TestRedisTokenStore_PutThenLookupRoundTrips(t *testing.T) {
@@ -1610,6 +1611,40 @@ func TestStoreFailure_NamesTheCallTimeoutOnlyWhenTheCallsOwnDeadlinePassed(t *te
     if "TokenStoreConfig.CallTimeout" != exceptionContextOf(store.storeFailure("m", nil, context.Background(), lapsedCall, clientDeadline))["bound"] {
         t.Fatalf("expected the call's passed deadline to name the call timeout")
     }
+}
+
+func TestStoreFailure_AClientPanicOverADeadlineIsNoOutage(t *testing.T) {
+    store := NewTokenStore(newTestConnection(&stubClient{}), TokenStoreConfig{})
+    lapsedCall := answeredDeadlineContext{Context: context.Background(), deadline: time.Now().Add(-time.Second)}
+
+    failure := store.storeFailure("m", nil, context.Background(), lapsedCall, storefailure.NewCallPanic(context.DeadlineExceeded))
+    if true == exception.IsInfrastructureFailure(failure) || nil != exceptionContextOf(failure)["bound"] {
+        t.Fatalf("expected the panic neither marked an outage nor named the call timeout, got %v", failure)
+    }
+
+    endedCaller, cancel := context.WithCancel(context.Background())
+    cancel()
+
+    if failure := store.storeFailure("m", nil, endedCaller, lapsedCall, storefailure.NewCallPanic(nil)); true == exception.IsInfrastructureFailure(failure) {
+        t.Fatalf("expected the panic of a call whose caller had ended to stay unmarked, got %v", failure)
+    }
+
+    sessionFailure := newSessionStorageForPanic().failure("Load", context.Background(), lapsedCall, storefailure.NewCallPanic(context.DeadlineExceeded))
+    if true == exception.IsInfrastructureFailure(sessionFailure) || nil != exceptionContextOf(sessionFailure)["bound"] {
+        t.Fatalf("expected the session storage to neither mark the panic nor name its call timeout, got %v", sessionFailure)
+    }
+
+    limiter := &RateLimiter{failureMode: RateLimiterFailureClosed}
+    for _, panicked := range []error{context.Canceled, context.DeadlineExceeded} {
+        limiterFailure := limiter.failure(context.Background(), lapsedCall, "key", storefailure.NewCallPanic(panicked), "cancelled", "deadline", "store")
+        if true == exception.IsInfrastructureFailure(limiterFailure) || nil != exceptionContextOf(limiterFailure)["bound"] || false == strings.Contains(limiterFailure.Error(), "store") {
+            t.Fatalf("expected the limiter to report a panic of the client as its own, got %v", limiterFailure)
+        }
+    }
+}
+
+func newSessionStorageForPanic() *SessionStorage {
+    return NewSessionStorage(newTestConnection(&stubClient{}), SessionStorageConfig{})
 }
 
 func TestStoreFailure_ACancelledCallerIsNamedOnce(t *testing.T) {

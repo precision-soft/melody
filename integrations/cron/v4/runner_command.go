@@ -580,9 +580,9 @@ func (instance *RunnerCommand) runLoop(runtimeInstance containercontract.Runtime
 
         instance.sweepWonTicks(runtimeInstance, now)
 
-        /* past a short stall the minute it ended in is judged: the armed one, run that late, would outlive the tick another replica won */
+        /* a late wake is judged by the minute it ended in, so every minute it missed is evaluated at once: left for the next wake, one missed twice would outlive the tick another replica won */
         target := nextWake
-        if currentMinute := now.Truncate(time.Minute); shortStallMinutes*time.Minute <= currentMinute.Sub(target) {
+        if currentMinute := now.Truncate(time.Minute); true == currentMinute.After(target) {
             target = currentMinute
         }
 

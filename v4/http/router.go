@@ -7,6 +7,7 @@ import (
     "sort"
     "strings"
     "sync/atomic"
+    "unicode"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/exception"
@@ -144,10 +145,17 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     for key, value := range options.Requirements {
         rejectUnusableRequirement(key, value, parameterNames, normalizedPattern)
 
+        /* compiled alone first: an unbalanced parenthesis is an error here, while inside the group below it would escape the anchors */
+        _, compileErr := regexp.Compile(value)
+
         /* the requirement must match the whole value, so it is wrapped in a non-capturing group before it is anchored: alternation binds looser than the anchors */
         patternValue := "^(?:" + value + ")$"
 
-        requiredRegex, compileErr := regexp.Compile(patternValue)
+        var requiredRegex *regexp.Regexp
+        if nil == compileErr {
+            requiredRegex, compileErr = regexp.Compile(patternValue)
+        }
+
         if nil != compileErr {
             exception.Panic(
                 exception.NewError(
@@ -178,9 +186,11 @@ func buildRouteValue(pattern string, handler httpcontract.Handler, options httpc
     rejectNonTrailingOptionalParameter(parts, normalizedPattern, defaults)
     rejectNonTrailingCatchAll(parts, normalizedPattern)
     rejectMalformedMethodsAndSchemes(options.Methods, options.Schemes, normalizedPattern)
+    rejectUnreachableHost(options.Host, normalizedPattern)
     rejectDuplicateParameterName(parts, normalizedPattern)
     rejectForeignParameterSyntax(parts, normalizedPattern)
     rejectPercentEscapedStaticSegment(parts, normalizedPattern)
+    rejectNonCanonicalSegment(parts, normalizedPattern)
     rejectIncoherentLocaleDeclaration(parts, normalizedPattern, options.Locales, defaults)
     rejectMalformedExposureAttributes(options.Attributes, options.Name, normalizedPattern)
     rejectReservedAttributes(options.Attributes, normalizedPattern)
@@ -366,6 +376,29 @@ func rejectPercentEscapedStaticSegment(parts []string, normalizedPattern string)
     }
 }
 
+/* the kernel answers a request path with such a segment 400 before any route is matched, so the route would be served to nobody */
+func rejectNonCanonicalSegment(parts []string, normalizedPattern string) {
+    /* the first part is what stands before the leading slash; "/" alone is the root */
+    segments := parts[1:]
+    if 1 == len(segments) && "" == segments[0] {
+        return
+    }
+
+    for _, segment := range segments {
+        if "" != segment && "." != segment && ".." != segment {
+            continue
+        }
+
+        exception.Panic(
+            exception.NewError(
+                "route pattern holds an empty, \".\" or \"..\" segment, which no served request path carries",
+                map[string]any{"pattern": normalizedPattern, "segment": segment},
+                nil,
+            ),
+        )
+    }
+}
+
 func isHexDigit(character byte) bool {
     return ('0' <= character && '9' >= character) || ('a' <= character && 'f' >= character) || ('A' <= character && 'F' >= character)
 }
@@ -400,6 +433,19 @@ func rejectIncoherentLocaleDeclaration(
                 map[string]any{
                     "pattern": normalizedPattern,
                     "default": defaults[RouteAttributeLocale],
+                    "locales": append([]string{}, locales...),
+                },
+                nil,
+            ),
+        )
+    }
+
+    if 0 < len(locales) && false == defaultCarriesLocale && true == slices.Contains(parts, ":"+RouteAttributeLocale+"?") {
+        exception.Panic(
+            exception.NewError(
+                "route pattern makes "+RouteAttributeLocale+" optional without a default, so the omitted form never matches",
+                map[string]any{
+                    "pattern": normalizedPattern,
                     "locales": append([]string{}, locales...),
                 },
                 nil,
@@ -747,10 +793,31 @@ func rejectUnusableRequirement(parameterName string, requirementPattern string, 
     )
 }
 
+/* rejectUnreachableHost refuses a host no request names, a url, a wildcard or a placeholder, which leaves the route unreachable */
+func rejectUnreachableHost(declaredHost string, normalizedPattern string) {
+    host := strings.TrimSpace(declaredHost)
+    if false == strings.ContainsAny(host, "/\\*?#@{}") && false == strings.ContainsFunc(host, func(character rune) bool {
+        return true == unicode.IsSpace(character) || true == unicode.IsControl(character)
+    }) {
+        return
+    }
+
+    exception.Panic(
+        exception.NewError(
+            "route host must be a host name, with a port or without",
+            map[string]any{
+                "pattern": normalizedPattern,
+                "host":    internal.BoundDiagnosticText(declaredHost),
+            },
+            nil,
+        ),
+    )
+}
+
 /* rejectMalformedMethodsAndSchemes refuses a method that is not one token and a scheme the server never answers, either of which leaves the route unreachable */
 func rejectMalformedMethodsAndSchemes(declaredMethods []string, declaredSchemes []string, normalizedPattern string) {
     for _, declaredMethod := range declaredMethods {
-        if true == isMethodToken(strings.TrimSpace(declaredMethod)) {
+        if true == internal.IsMethodToken(strings.TrimSpace(declaredMethod)) {
             continue
         }
 
@@ -783,25 +850,6 @@ func rejectMalformedMethodsAndSchemes(declaredMethods []string, declaredSchemes 
             ),
         )
     }
-}
-
-func isMethodToken(method string) bool {
-    if "" == method {
-        return false
-    }
-
-    for index := 0; index < len(method); index++ {
-        character := method[index]
-        if ('a' <= character && 'z' >= character) || ('A' <= character && 'Z' >= character) || ('0' <= character && '9' >= character) {
-            continue
-        }
-
-        if false == strings.ContainsRune("!#$%&'*+-.^_`|~", rune(character)) {
-            return false
-        }
-    }
-
-    return true
 }
 
 func (instance *Router) registerRouteInTree(root *routeTreeNode, patternSegments []string, routeIndex int) {

@@ -81,7 +81,9 @@ func TestReplaceRegistries_AnswersTheGenerationItInstalled(t *testing.T) {
     first := replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
     second := replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
 
-    if first+1 != second || false == installBuiltCipher(second, defaultCipherName, newFakeCipher()) || true == installBuiltCipher(first, defaultCipherName, newFakeCipher()) {
+    installedUnderCurrent, currentRefusal := installBuiltCipher(second, defaultCipherName, newFakeCipher(), nil)
+    installedUnderReplaced, replacedRefusal := installBuiltCipher(first, defaultCipherName, newFakeCipher(), nil)
+    if first+1 != second || false == installedUnderCurrent || true == installedUnderReplaced || nil != currentRefusal || nil != replacedRefusal {
         t.Fatalf("expected each replacement to answer its own generation, got %d then %d", first, second)
     }
 }

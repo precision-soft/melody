@@ -64,6 +64,8 @@ func TestBuilder_AddFirewall_RefusesAMalformedDoorNamingTheField(t *testing.T) {
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, Methods: []string{"options"}, LimiterDisabled: true}}, "FirewallConfig.Login.Methods"},
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, Methods: []string{"TRACE"}, LimiterDisabled: true}}, "FirewallConfig.Login.Methods"},
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, Methods: []string{""}, LimiterDisabled: true}}, "FirewallConfig.Login.Methods"},
+        {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, Methods: []string{"POST,PUT"}, LimiterDisabled: true}}, "FirewallConfig.Login.Methods"},
+        {FirewallConfig{Login: LoginConfig{Path: "//", Handler: handler, LimiterDisabled: true}}, "FirewallConfig.Login.Path"},
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, TargetPath: "https://elsewhere.example/", LimiterDisabled: true}}, "FirewallConfig.Login.TargetPath"},
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, TargetPath: "//elsewhere.example/", LimiterDisabled: true}}, "FirewallConfig.Login.TargetPath"},
         {FirewallConfig{Login: LoginConfig{Path: "/login", Handler: handler, TargetPath: "relative", LimiterDisabled: true}}, "FirewallConfig.Login.TargetPath"},

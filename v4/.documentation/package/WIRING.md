@@ -11,9 +11,7 @@ The wiring generator is responsible for:
 - rendering type-correct registration source that a normal build compiles ([`Generate`](../../wiring/generator.go)),
 - exposing the generation as the in-application command [`melody:wiring:generate`](../../wiring/generate_command.go).
 
-## Subpackages
-
-None. The package exposes `BindSet`/`PackageBinding`, the `Generate` entry point and the `GenerateCommand`.
+The package exposes `BindSet`/`PackageBinding`, the `Generate` entry point and the `GenerateCommand`.
 
 ## How it works
 
@@ -40,7 +38,7 @@ a field (a process service is built by whichever request resolves it first and w
 `melody:wiring:generate` is **not** auto-registered; wire it in the composition root against a `BindSet`, so it checks binds against the parameters the running configuration actually declares:
 
 ```go
-app.RegisterCliCommand(wiring.NewGenerateCommand(config.NewWiringBindSet(), wiring.GenerateConfig{}))
+app.RegisterCliCommand(wiring.NewGenerateCommand(config.NewWiringBindSet(), wiring.GenerateConfig{PackageName: "generated"}))
 ```
 
 The target — the package, the registration function, the scoped function and the build tags — is the `GenerateConfig` the command is built with, declared once beside the bind set and handed to the bootstrap program too, so the two write the same file; `--package`, `--function`, `--scoped-function` and `--tags` are not flags. [`Generate`](../../wiring/generator.go) owns the target's defaults and checks, so the command and a bootstrap program write the same file from the same config: `PackageName` [`DefaultGeneratePackageName`](../../wiring/generator.go) (`config`) when empty, `FunctionName` `RegisterGeneratedServices` when empty, `ScopedFunctionName` the registration function's name with `Scoped` appended when empty (emitted only when a constructor carries `//melody:scoped`). A constructor is kept out of the wiring by `//melody:ignore <reason>` on it; there is no exclude pattern.

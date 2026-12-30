@@ -4,15 +4,15 @@ Keep products in PostgreSQL: connect, create the table with a migration, read an
 
 Start from the application of [Installation and first application](INSTALLATION.md).
 
-Melody uses [Bun](https://bun.uptrace.dev) for SQL. MySQL works the same way, with the `bunorm/mysql/v4` module instead of `bunorm/pgsql/v4`.
+Melody uses [Bun](https://bun.uptrace.dev) for SQL. MySQL works the same way, with the `bunorm/mysql/v4` module instead of `bunorm/pgsql/v4`; the `docker` line, the port and the `CREATE TABLE` below are PostgreSQL's and change too.
 
 ## Start a database and add the modules
 
 ```bash
 docker run -d --name shop-postgres -e POSTGRES_DB=shop -e POSTGRES_USER=shop -e POSTGRES_PASSWORD=shop -p 127.0.0.1:5432:5432 postgres:17
-go get github.com/precision-soft/melody/integrations/bunorm/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/integrations/bunorm/v4@v4.0.0-rc.2
 go get github.com/precision-soft/melody/integrations/bunorm/pgsql/v4@v4.0.0-rc.1
-go get github.com/precision-soft/melody/integrations/bunorm/migrate/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/integrations/bunorm/migrate/v4@v4.0.0-rc.2
 ```
 
 Put the connection in `.env.local`, which is not in version control:
@@ -275,6 +275,8 @@ func (instance *Repository) Move(runtimeInstance melodycontainercontract.Runtime
 ```
 
 `RunInTransaction` commits when the function returns `nil` and undoes everything when it returns an error. In `Move`, the first product keeps its stock when the second one does not exist. The rows change in the order of their ids, so two moves in opposite directions wait for each other and do not block each other for good.
+
+A database that does not answer is reported as `500` here. To answer `503`, which tells the client to try again, return its errors through `instance.registry.MarkOutage("shop", err)`: it marks an outage and hands any other error back as it was.
 
 Create `product/module.go`:
 

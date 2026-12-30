@@ -67,7 +67,7 @@ func newExportClient() (*httpclient.HttpClient, error) {
     - [`UnlimitedCount() Count`](../../bound/limit.go)
     - `IsAbsent() bool`, `IsUnlimited() bool`, `Value() (T, bool)`, `String() string`
     - `MarshalText`, `UnmarshalText`, `MarshalJSON`, `UnmarshalJSON`
-- [`type Rule[T Unit]`](../../bound/resolve.go) — `Name`, `Default`, `Minimum`, `UnlimitedAdmitted`
+- [`type Rule[T Unit]`](../../bound/resolve.go) — `Name`, `Default`, `DefaultUnlimited`, `Minimum`, `Maximum`, `UnlimitedAdmitted`
 - [`type Resolved[T Unit]`](../../bound/resolve.go) — `Value`, `Unlimited`
 - [`Resolve[T Unit](limit Limit[T], rule Rule[T]) (Resolved[T], error)`](../../bound/resolve.go)
 - [`TimeoutMinimum`](../../bound/resolve.go), [`TtlMinimum`](../../bound/resolve.go)

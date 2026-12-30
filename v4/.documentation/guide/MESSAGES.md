@@ -46,7 +46,7 @@ A handler may run twice for one message, for example when a worker stops before 
 Without `APP_AMQP_DSN` the handler runs at once, in the same process, which is enough for development. With it, the message goes to RabbitMQ and a worker runs the handler.
 
 ```bash
-go get github.com/precision-soft/melody/integrations/amqp/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/integrations/amqp/v4@v4.0.0-rc.2
 ```
 
 Create `mail/module.go`:
@@ -151,15 +151,6 @@ func registerBus(
 	)
 }
 
-func (instance *Module) RegisterCliCommands(
-	kernelInstance melodykernelcontract.Kernel,
-	registrar melodyapplicationcontract.CliCommandRegistrar,
-) {
-	registrar.AddCliCommand(melodyapplicationcontract.CliCommandRegistration{
-		Command: melodymessagebus.NewConsumeCommand(melodymessagebus.ConsumeCommandConfig{}),
-	})
-}
-
 func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.Kernel) {
 	melodyhttp.HandleJson(
 		kernelInstance.HttpRouter(),
@@ -170,6 +161,8 @@ func (instance *Module) RegisterHttpRoutes(kernelInstance melodykernelcontract.K
 	)
 }
 ```
+
+Melody registers `melody:messagebus:consume` itself, since the module registers a bus and the transports; its retry policy is `ApplicationConfig.MessageBus.Retry`.
 
 Create `mail/order.go`:
 

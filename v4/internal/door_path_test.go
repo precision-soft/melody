@@ -12,6 +12,8 @@ func TestDoorPathIsLiteral_AnswersOnlyForAPathServedAsWritten(t *testing.T) {
         "login":          false,
         "/login/../x":    false,
         "/a//b":          false,
+        "//":             false,
+        "/login//":       false,
         "/login?next=1":  false,
         "/login#top":     false,
         "/%6Cogin":       false,

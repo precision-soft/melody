@@ -398,8 +398,22 @@ func computeProjectDirectory() (string, error) {
     return absoluteExecutableDirectory, nil
 }
 
+/* go run keeps the binary it linked at <GOCACHE>/<hh>/<hash>-d, and GOCACHE may have any name */
+func isGoRunCacheEntry(executableDirectory string) bool {
+    hash, isDirectoryEntry := strings.CutSuffix(filepath.Base(executableDirectory), "-d")
+    if false == isDirectoryEntry || 64 != len(hash) || "" != strings.Trim(hash, "0123456789abcdef") {
+        return false
+    }
+
+    return hash[:2] == filepath.Base(filepath.Dir(executableDirectory))
+}
+
 /* digits only, so /opt/go-builder/bin is not a go-build directory */
 func isGoRunExecutableDirectory(executableDirectory string) bool {
+    if true == isGoRunCacheEntry(executableDirectory) {
+        return true
+    }
+
     for _, segment := range strings.Split(executableDirectory, string(filepath.Separator)) {
         if false == strings.HasPrefix(segment, "go-build") {
             continue

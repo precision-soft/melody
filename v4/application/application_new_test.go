@@ -128,6 +128,7 @@ func TestIsGoRunExecutableDirectory_MatchesOnlyTheToolsTemporaryDirectories(t *t
         "/var/folders/x1/T/go-build1/b001/exe",
         "/tmp/go-build/b001/exe",
         "/root/.cache/go-build/77/77f7a6c161b2fd7fcb2ed10b4c769bbb65331d8d32f44f46148489c0a64cd13c-d",
+        "/ci/cache/07/0736d7eac1b0b02b23a0748fda0e2e61121eeaa0884dd9d4615c73534bfd1bee-d",
     }
 
     for _, directory := range matching {
@@ -138,6 +139,10 @@ func TestIsGoRunExecutableDirectory_MatchesOnlyTheToolsTemporaryDirectories(t *t
 
     nonMatching := []string{
         "/opt/go-builder/bin",
+        "/ci/cache/08/0736d7eac1b0b02b23a0748fda0e2e61121eeaa0884dd9d4615c73534bfd1bee-d",
+        "/ci/cache/07/0736d7eac1b0b02b23a0748fda0e2e61121eeaa0884dd9d4615c73534bfd1bee",
+        "/ci/cache/07/0736d7eac1b0b02b23a0748fda0e2e61121eeaa0884dd9d4615c73534bfd1be-d",
+        "/ci/cache/07/0736d7eac1b0b02b23a0748fda0e2e61121eeaa0884dd9d4615c73534bfd1bex-d",
         "/srv/go-build-artifacts/app",
         "/data/go-builds/bin",
         "/usr/local/bin",

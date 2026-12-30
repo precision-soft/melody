@@ -65,14 +65,14 @@ Melody does not read the environment variables of the process, so a container or
 
 ```dotenv
 MELODY_ENV=prod
-MELODY_SECRET=replace-with-the-output-of-openssl-rand-hex-32
+MELODY_SECRET=
 MELODY_LOG_PATH=
 MELODY_LOG_LEVEL=info
 MELODY_HTTP_PUBLIC_URL=https://shop.example.com
 MELODY_HTTP_SESSION_COOKIE_SECURE=always
 ```
 
-- `MELODY_SECRET` signs what the application hands out. In production the application does not start without one of at least 32 bytes. Make it with `openssl rand -hex 32` and use the same one on every instance.
+- `MELODY_SECRET` signs what the application hands out. In production the application does not start without one of at least 32 bytes. It is left empty above, so a file you forgot to fill is refused: put there the output of `openssl rand -hex 32`, the same on every instance.
 - An empty `MELODY_LOG_PATH` sends the log to the terminal, where Docker and systemd collect it. Without `MELODY_LOG_LEVEL` everything is written, down to `debug`.
 - Behind a proxy, every client seems to have the address of the proxy. From rc.2 on, set `applicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustForwardedHeaders = true` in `newApplication`, then add `MELODY_HTTP_TRUSTED_PROXIES` with the addresses of your own proxy, for example `10.0.0.0/8`. The application refuses to start with the key and without the Go switch. rc.1 does not know this key and refuses to start with it.
 
@@ -106,6 +106,8 @@ production.env
 var
 ```
 
+`golang:1.26` has to be at least the version on the `go` line of your `go.mod`, or `go mod download` refuses it. A newer Go writes its own version there: use its image, or run `go mod edit -go=1.26.0`, which is all melody needs.
+
 ```bash
 docker build --build-arg VERSION=1.0.0 -t shop:1.0.0 .
 docker run -d --name shop -p 8080:8080 -v "$PWD/production.env:/shop/.env.local:ro" shop:1.0.0
@@ -122,9 +124,9 @@ The file you mount must be readable by the user of the image, whose number is 65
 
 1. Run the migrations: `./app db:migrate`, if you use the [Database](DATABASE.md) guide. The old version still runs, so a migration only adds; remove a column one version later.
 2. Start the new version and wait until `/health` answers `200`. Both versions are connected to the database now, and each opens at most 50 connections; PostgreSQL admits 100 by default, so raise its limit or lower `MaxOpenConnections` before you run more instances.
-3. Stop the old one with `SIGTERM`, as `docker stop` and systemd do. It refuses new connections, finishes the requests it has, and closes the services. Give it more time than `MELODY_HTTP_SHUTDOWN_TIMEOUT` before you kill it.
+3. Stop the old one with `SIGTERM`, as `docker stop` and systemd do. It refuses new connections, finishes the requests it has, and closes the services. Before you kill it, give it more time than `MELODY_HTTP_SHUTDOWN_TIMEOUT` (5 seconds) and `MELODY_TEARDOWN_TIMEOUT` (10 seconds) together, for example `docker stop -t 20 shop`: the 10 seconds `docker stop` waits by default are not enough.
 
-Workers, such as `melody:messagebus:consume` and `melody:outbox:relay`, are the same image with another command. Stop and start them in the same way.
+Workers, such as `melody:messagebus:consume` and `melody:outbox:relay`, are the same image with another command. Stop and start them in the same way, but give them longer, for example `docker stop -t 45`: a message the consumer has in hand gets 30 seconds to finish before the services close. The relay cuts the send in hand and gives its row back.
 
 ## Check before you open the site
 

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Fixed
 
 - **Behavioural change** — `command_rollback.go`, `command_status.go`: `db:rollback` is refused, naming them, when the last applied group holds migrations this binary does not register, until run with `--force`; from an older release it undid the group before and answered success. `db:status` lists them under `unregistered`.
@@ -23,7 +27,7 @@ The first release candidate of this integration's fourth major, built against `g
 - **Behavioural change** — `command_migrate.go`, `option.go`: a `db:migrate` whose last migration ran but was not recorded writes a marker row, `ranNotRecorded:<migrations table>:<name>`, in the locks table, and while a marker stands the next `db:migrate` is refused before any `Up`, naming the migrations and the flag; `--force` (`MigrateForceFlagName`) deletes the markers and migrates. The marker is written detached from the command's context, under `CommandConfig.UnlockTimeout`, so a stop cancelling the run between the `Up` and the mark still leaves it; a marker that cannot be written is said in a warning.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `option.go`: `CommandConfig.UnlockTimeout`, the budget of the migration lock's release after a run and of a ran-but-not-recorded marker's write, 5s when left out as the constant was, at least 1ms, unlimited refused, a value outside the rule panicking at registration naming the field; a migration context inherits the base config's value unless its own `Command` sets one.
-- `option.go`: `DefaultManagerRegistryServiceId`, `DefaultManagerFlagName` and `DefaultCommandPrefix`, the defaults a `CommandConfig` field takes when left out.
+- `option.go`: `DefaultManagerRegistryServiceName`, `DefaultManagerFlagName` and `DefaultCommandPrefix`, the defaults a `CommandConfig` field takes when left out.
 - `parameter.go`, `module.go`: the keys `MELODY_BUNORM_MIGRATE_MIGRATIONS_TABLE` and `MELODY_BUNORM_MIGRATE_LOCKS_TABLE` name the two tables bun keeps, `bun_migrations` and `bun_migration_locks` when unset, one pair for every command of the process; the module declares them, `ModuleConfig.KeyDefaults` their defaults, `EnvironmentKeys(defaults)` for a host that builds the commands without it; a value that is not a plain identifier of at most 64 bytes fails the boot, the error's context naming the key, two keys naming one table are refused at the run before the database is opened, and every message that names a table names the configured one.
 - `module.go`: the module's name is the exported constant `ModuleName`, so an application names it as a constant.
 
@@ -42,7 +46,7 @@ The first release candidate of this integration's fourth major, built against `g
 - **Behavioural change** — `command_init.go`, `command_migrate.go`, `command_rollback.go`, `command_unlock.go`, `output.go`: a report the writer lost after the change landed is journaled and the run exits 0, as `db:create` does, where the run failed and invited a repeat; `db:status` keeps the refusal. See `UPGRADE.md`.
 - `base_command.go`, `command_create.go`, `database_identity.go`, `migrate.go`, `output.go`: the refusals are `exception.NewError`, the database is named `database`, and the error document reads the cause chain to `exception.DefaultCauseChainDepth`.
 - **Breaking** — `migrate.go`, `option.go`, `context.go`, `module.go`, `README.md`: `RunnerOption` is `RunnerOptions`, the struct `RunQueries`, `Up` and `Down` take per call, and `Options`, the struct the command constructors, `RegisterCommands` and `RegisterContextCommands` take, is `CommandConfig`; `ContextConfig.Options` and `ModuleConfig.Options` are `Command`; the unlock budget's refusal names `CommandConfig.UnlockTimeout`. No field and no behaviour changed.
-- **Breaking** — `option.go`: `DefaultManagerRegistryServiceId` is `service.bunorm.manager_registry`, where it was `service.database.manager.registry`, the container's one service-name grammar; a registry registered under the old name is named through `ManagerRegistryServiceId` or moved to the new one.
+- **Breaking** — `option.go`: `DefaultManagerRegistryServiceName` is `service.bunorm.manager_registry`, where it was `service.database.manager.registry`, the container's one service-name grammar; a registry registered under the old name is named through `ManagerRegistryServiceName` or moved to the new one.
 - **Breaking** with the framework: the fourth major's runtime is read from `v4/container/contract` and built through `v4/container/runtime`, a runtime resolving through its scope only; `runtime.New` and `Runtime.Container()` are gone. See the framework's `UPGRADE.md`.
 - `base_command.go`, `command_create.go`: the migration commands resolve the manager registry under their run's context, the fourth major's resolver form.
 - **Behavioural change** — `base_command.go`: the migration commands hand their run's runtime to the registry's `MigrationDatabase`, so a cancelled run refuses before the dial; every run is on the provider's migration connection, labelled `(dedicated migration connection)`, and releases its hold through `CloseMigrationDatabase`, which leaves a pool the registry shares by identity open.
@@ -54,7 +58,7 @@ The first release candidate of this integration's fourth major, built against `g
 - `output.go`: the log records are built through `exception.LogContext(err, exception.LogContextOptions{...})`, the fourth major's form, which takes the extra context in a struct; nothing of this module's own surface changes.
 - **Breaking** — `migrate.go`: `Query.SQL` is renamed `Query.Sql`; nothing else changes.
 - **Breaking** — `command_init.go`: `InitCommand` and `NewInitCommand` are renamed `InitializeCommand` and `NewInitializeCommand`; the command keeps its name.
-- **Breaking** — `parameter.go`, `option.go`: the environment key constants are `MigrationsTableKey` and `LocksTableKey` (were `KeyMigrationsTable`, `KeyLocksTable`), and `CommandConfig.ManagerRegistryServiceName` and `DefaultManagerRegistryServiceName` name the registry's service (were `ManagerRegistryServiceId`, `DefaultManagerRegistryServiceId`), the default now defined from `bunorm.ServiceManagerRegistry`, its value `service.bunorm.manager_registry` unchanged; the `MELODY_BUNORM_MIGRATE_*` keys do not change. See the core `UPGRADE.md`.
+- **Breaking** — `parameter.go`, `option.go`: the environment key constants are `MigrationsTableKey` and `LocksTableKey` (were `KeyMigrationsTable`, `KeyLocksTable`), and `CommandConfig.ManagerRegistryServiceName`, where it was `ManagerRegistryServiceId`, and `DefaultManagerRegistryServiceName` name the registry's service, the default defined from `bunorm.ServiceManagerRegistry`, its value `service.bunorm.manager_registry`; the `MELODY_BUNORM_MIGRATE_*` keys do not change. See the core `UPGRADE.md`.
 - **Breaking** — `register.go`: `Commands(migrations, config)` and `ContextCommands(contexts, config)` build and answer the command families, where they were `RegisterCommands` and `RegisterContextCommands`, names that registered nothing; the sibling in `encrypt` is `Commands`. See the core `UPGRADE.md`.
 - **Breaking** — `module.go`: `Module.RegisterCliCommands(kernelInstance, registrar)` adds the migrate commands through the `applicationcontract.CliCommandRegistrar` it is handed and answers nothing, following the fourth major's `CliModule`; a hand-wired hook adds each command of `Commands` or `ContextCommands`.
 
@@ -79,6 +83,8 @@ The first release candidate of this integration's fourth major, built against `g
 
 - `README.md`: what a migration context inherits from the base config, and that it never inherits the base manager pin; the GoDoc keeps one short line. The readme also states how `RunQueries` runs and stops, and the GoDoc of `RunQueries`, `RunnerOptions` and the register doors keeps one short line.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/bunorm/migrate/v4.0.0-rc.1...integrations/bunorm/migrate/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/bunorm/migrate/v4.0.0-rc.1

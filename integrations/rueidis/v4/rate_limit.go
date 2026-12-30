@@ -7,6 +7,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     "github.com/precision-soft/melody/v4/bound"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/exception"
@@ -355,6 +356,10 @@ func (instance *RateLimiter) failure(
     storeMessage string,
 ) error {
     errorContext := map[string]any{"keyLength": len(key), "limiter": instance.name, "failureMode": string(instance.failureMode)}
+
+    if true == storefailure.IsCallPanic(resultErr) {
+        return exception.NewError(storeMessage, errorContext, resultErr)
+    }
 
     if true == exception.ChainIs(resultErr, context.Canceled) {
         return exception.NewError(cancelledMessage, errorContext, resultErr)

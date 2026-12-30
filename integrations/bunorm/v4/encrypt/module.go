@@ -66,9 +66,11 @@ type Module struct {
     config             ModuleConfig
     installed          bool
     registryGeneration uint64
+    openRegistration   *openRegistration
     /* the command reads the cipher this module's boot built, never the process-wide default a later registration may own */
     builtCipherMutex sync.Mutex
     builtCipher      Cipher
+    builtGeneration  uint64
 }
 
 func (instance *Module) Name() string {
@@ -108,7 +110,12 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     }
 
     ciphers, bindings := instance.registries()
-    instance.registryGeneration = replaceRegistries(ciphers, bindings)
+    generation, refusal := replaceRegistriesBesideOpenApplications(ciphers, bindings, nil != instance.config.CipherFactory)
+    if nil != refusal {
+        exception.Panic(refusal)
+    }
+
+    instance.registryGeneration = generation
     instance.installed = true
 }
 
@@ -162,12 +169,18 @@ func (instance *Module) installFactoryCipher(runtimeInstance containercontract.R
         return nil, refusal
     }
 
-    if false == installBuiltCipher(instance.registryGeneration, defaultCipherName, cipher) {
+    installed, openRefusal := installBuiltCipher(instance.registryGeneration, defaultCipherName, cipher, instance.openRegistration)
+    if nil != openRefusal {
+        return nil, openRefusal
+    }
+
+    if false == installed {
         return nil, exception.NewError("encrypt module cipher tables were replaced by a later registration before the boot built the default cipher", map[string]any{"field": "ModuleConfig.CipherFactory"}, nil)
     }
 
     instance.builtCipherMutex.Lock()
     instance.builtCipher = cipher
+    instance.builtGeneration = instance.registryGeneration
     instance.builtCipherMutex.Unlock()
 
     return cipher, nil
@@ -201,6 +214,7 @@ func (instance *Module) RegisterCliCommands(kernelInstance kernelcontract.Kernel
 func (instance *Module) cliCommands(kernelInstance kernelcontract.Kernel) []clicontract.Command {
     instance.validateConfig()
     instance.refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInstance)
+    instance.claimRegistries(kernelInstance)
 
     commands := make([]clicontract.Command, 0)
 
@@ -255,11 +269,39 @@ func (instance *Module) refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInst
     }
 
     if true == instance.installed {
-        replaceRegistries(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+        withdrawRegistries()
         instance.installed = false
     }
 
     exception.Panic(refusal)
+}
+
+/* claimRegistries marks the tables as read by this application until its container's teardown ends; RegisterServices holds no container, so a boot refused before this hook claims nothing. One module may be registered in several applications, each of which claims */
+func (instance *Module) claimRegistries(kernelInstance kernelcontract.Kernel) {
+    if false == instance.installed || true == isNilKernel(kernelInstance) || melodyconfig.EnvironmentDevelopment == kernelInstance.Environment() {
+        return
+    }
+
+    finished := teardownProbe(kernelInstance.ServiceContainer())
+    if nil == finished {
+        return
+    }
+
+    ciphers, bindings := instance.registries()
+
+    /* a boot hook that resolved ServiceCipher built the factory's cipher before this claim */
+    instance.builtCipherMutex.Lock()
+    if nil != instance.builtCipher && instance.builtGeneration == instance.registryGeneration {
+        ciphers[defaultCipherName] = instance.builtCipher
+    }
+    instance.builtCipherMutex.Unlock()
+
+    registration := &openRegistration{ciphers: ciphers, bindings: bindings, finished: finished}
+    if refusal := claimOpenRegistration(registration); nil != refusal {
+        exception.Panic(refusal)
+    }
+
+    instance.openRegistration = registration
 }
 
 func (instance *Module) refuseFakeCipherOutsideDevelopment(environment string) {

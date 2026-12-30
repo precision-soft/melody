@@ -127,7 +127,8 @@ The example application wires a translator (`config/translation.go`) and renders
 - [`Translator`](../../translation/contract/translator.go) — `Translate(messageId string, options TranslateOptions) (string, error)`, `HasMessage(messageId string, options TranslateOptions) bool`
 - [`TranslateOptions`](../../translation/contract/translator.go)
 - [`Catalog`](../../translation/contract/catalog.go)
-- [`Loader`](../../translation/contract/catalog.go) — `Load(runtimeInstance containercontract.Runtime) ([]Catalog, error)`
+- [`LoadOptions`](../../translation/contract/catalog.go) — empty today
+- [`Loader`](../../translation/contract/catalog.go) — `Load(runtimeInstance containercontract.Runtime, options LoadOptions) ([]Catalog, error)`
 
 ### Variables (`translation`)
 

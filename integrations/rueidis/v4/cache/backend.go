@@ -183,6 +183,10 @@ func (instance *Backend) commandContext(ctx context.Context) (context.Context, c
 
 /* roundTripError names a round trip the call timeout cut and marks the store's outage, a call timeout included, as an infrastructure failure; the caller's own cancellation or deadline is answered as it is */
 func (instance *Backend) roundTripError(commandContext context.Context, operation string, roundTripErr error) error {
+    if true == storefailure.IsCallPanic(roundTripErr) {
+        return roundTripErr
+    }
+
     namedErr := instance.namedRoundTripError(commandContext, operation, roundTripErr)
     if nil == namedErr {
         return nil
@@ -485,7 +489,7 @@ func (instance *Backend) deleteMatching(client rueidis.Client, roundTrip roundTr
     }
 
     for _, node := range walkedNodes {
-        if scanErr := scanNodeKeys(instance.connection, roundTrip, node, pattern, instance.scanCount, deleter.add); nil != scanErr {
+        if scanErr := scanNodeKeys(roundTrip, node, pattern, instance.scanCount, deleter.add); nil != scanErr {
             /* a failed batch reaches here already answered by its flush, so only the scan's own failure is wrapped */
             if true == deleter.failed {
                 return scanErr
@@ -955,7 +959,7 @@ func (instance *Backend) stripPrefix(fullKey string) string {
 }
 
 /* the caller scans every master on its own cursor: on a cluster one master holds only its slice of the keyspace, and a replica holds a copy of its master's */
-func scanNodeKeys(connection *melodyrueidis.Connection, roundTrip roundTripContext, node rueidis.Client, pattern string, scanCount int, visit func(key string) error) error {
+func scanNodeKeys(roundTrip roundTripContext, node rueidis.Client, pattern string, scanCount int, visit func(key string) error) error {
     cursor := uint64(0)
 
     for {

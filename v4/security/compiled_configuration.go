@@ -312,6 +312,20 @@ func compiledDoorMethods(firewallName string, field string, methods []string) []
             )
         }
 
+        if false == internal.IsMethodToken(normalizedMethod) {
+            exception.Panic(
+                exception.NewError(
+                    "a security firewall door method must be one http method token",
+                    exceptioncontract.Context{
+                        "firewallName": firewallName,
+                        "field":        field,
+                        "value":        method,
+                    },
+                    nil,
+                ),
+            )
+        }
+
         normalized = append(normalized, normalizedMethod)
     }
 

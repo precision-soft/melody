@@ -70,14 +70,7 @@ func (instance Codec) Encode(message any) (string, []byte, error) { /* switch on
 func (instance Codec) Decode(typeName string, payload []byte) (any, error) { /* inverse */ }
 ```
 
-For a table owned by the application's migrations, the two columns of an older table:
-
-```sql
--- MySQL
-ALTER TABLE melody_outbox ADD COLUMN headers LONGTEXT NULL, ADD COLUMN transport VARCHAR(64) NULL;
--- PostgreSQL
-ALTER TABLE melody_outbox ADD COLUMN IF NOT EXISTS headers TEXT NULL, ADD COLUMN IF NOT EXISTS transport VARCHAR(64) NULL;
-```
+A table of the third major lacks three columns, `headers`, `transport` and `sent_at`, and is altered before the deploy: see [the third major's table, altered in one pass](../../../v4/.documentation/UPGRADE.md#outbox-the-third-majors-table-altered-in-one-pass).
 
 With two relays, the claim index on `(transport, status, id, available_at)` keeps each claim on its own rows: a claim reads its candidates without a lock and locks them by id with `SKIP LOCKED`, and when another claim holds some of them it reads once more past them, so a second relay claims the rows behind the first's batch instead of answering none, while a third relay holding those too leaves it the rest for its next tick. The claim reads the index one status at a time in id order, so a backlog is claimed without walking the sent history; a table created before the statements carried it gains it at the next `EnsureSchema`, or by hand where `EnsureSchema` does not run.
 

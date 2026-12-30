@@ -508,7 +508,7 @@ func TestNewCompiledFirewall_RefusesADoorPathWithoutAHandler(t *testing.T) {
 }
 
 func TestNewCompiledFirewall_RefusesADoorServingASafeOrEmptyMethod(t *testing.T) {
-    for _, methods := range [][]string{{"GET"}, {"post", "head"}, {" "}, {"Options"}} {
+    for _, methods := range [][]string{{"GET"}, {"post", "head"}, {" "}, {"Options"}, {"POST,PUT"}} {
         for field, config := range map[string]CompiledFirewallConfig{
             "CompiledFirewallConfig.LoginMethods":  {Name: "main", Matcher: NewPathPrefixMatcher("/"), LoginPath: "/login", LoginHandler: &doorLoginHandler{}, LoginMethods: methods},
             "CompiledFirewallConfig.LogoutMethods": {Name: "main", Matcher: NewPathPrefixMatcher("/"), LogoutPath: "/logout", LogoutHandler: &doorLogoutHandler{}, LogoutMethods: methods},

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
+
+The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.
+
 ### Changed
 
 - `tracing_middleware.go`: a span is in error when the handler answered an error after it wrote a status below 400 itself, since the kernel now cuts that connection; the error of a client that left the stream is recorded and leaves the span's status unset.
@@ -15,6 +19,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tracing_middleware.go`, `metrics_middleware.go`: a typed nil error beside an answer is no error, as the kernel reads it: the span and the metric said `500` over a `200`.
 - `tracing_middleware.go`: the span of a handler that answers nothing carries the status `204` the client receives, as the metric does.
 - `metrics_middleware.go`: a handler that answers neither a response nor an error and writes nothing is recorded as `204`, the status the client receives, where the metric said `200`.
+
+### Security
+
+- `go.mod`: `go.opentelemetry.io/otel`, its `sdk`, `sdk/metric`, `metric`, `trace` and the three `otlptrace` exporters at v1.48.0, raised from v1.47.0, past GHSA-49pp-h3pg-v763, a span attribute that is not valid UTF-8 losing the whole export batch, GHSA-fjhj-hvgg-j937, a `Retry-After` past the retry budget blocking the export, and GHSA-g3pw-h497-xqr9, a malformed exporter header written to the log; the first is reached by a request path that is not UTF-8 under `HandlerDecoratorConfig.RawPathRecorded`; `google.golang.org/grpc` at v1.85.0.
 
 ### Documentation
 
@@ -26,8 +34,8 @@ The first release candidate of this integration's fourth major, built against `g
 
 ### Added
 
-- `module.go`: the module declares the boot warning `opentelemetry.metricsRouteUncovered` (`MetricsRouteUncoveredBootWarningName`) and adds it, through the framework's `HttpRouteBootWarningModule`, when it registers the metrics route on a path no access rule names, the claiming firewall's control or the global one deciding, a `PUBLIC_ACCESS` rule naming the path counting as a cover and the public fallback over every path or the firewall's whole prefix not, naming `path`, `route` and the `firewall`, with `reach: unknown` when a matcher that is no prefix may select the path first; `MELODY_BOOT_WARNINGS_IGNORED` silences it.
-- `otlp/insecure_collector.go`, `otlp/module.go`, `otlp/tracer_provider.go`: the module declares the boot warning `opentelemetry.otlp.insecureCollector` (`InsecureCollectorBootWarningName`) and adds it, naming the endpoint, when `Config.Insecure` exports to a collector off this machine, anything but `localhost` or a loopback address, and `otlp.NewTracerProvider` called outside the module writes it in the runtime's journal; `MELODY_BOOT_WARNINGS_IGNORED` may list the code.
+- `module.go`: the module declares the boot warning `opentelemetry.metricsRouteUncovered` (`BootWarningNameMetricsRouteUncovered`) and adds it, through the framework's `HttpRouteBootWarningModule`, when it registers the metrics route on a path no access rule names, the claiming firewall's control or the global one deciding, a `PUBLIC_ACCESS` rule naming the path counting as a cover and the public fallback over every path or the firewall's whole prefix not, naming `path`, `route` and the `firewall`, with `reach: unknown` when a matcher that is no prefix may select the path first; `MELODY_BOOT_WARNINGS_IGNORED` silences it.
+- `otlp/insecure_collector.go`, `otlp/module.go`, `otlp/tracer_provider.go`: the module declares the boot warning `opentelemetry.otlp.insecureCollector` (`BootWarningNameInsecureCollector`) and adds it, naming the endpoint, when `Config.Insecure` exports to a collector off this machine, anything but `localhost` or a loopback address, and `otlp.NewTracerProvider` called outside the module writes it in the runtime's journal; `MELODY_BOOT_WARNINGS_IGNORED` may list the code.
 - This major includes every change of the third major up to v3.2.0; that history is in the third major's changelog.
 - `otlp/sampling.go`, `otlp/module.go`: `otlp.Sampling`, built by `SampleRatio` and `SampleNone`, its zero value sampling every trace, `SampleNone` sampling no trace that starts here for the first time, a sampled inbound parent still deciding for its trace; `ModuleConfig.ShutdownTimeout` bounds the provider's shutdown when its close carries no deadline, 5s when left out as the constant was, at least 1ms, unlimited refused, a refusal failing `RegisterServices`.
 - `module.go`, `metrics_middleware.go`, `handler_decorator.go`: `DefaultMetricsRouteName`, `RequestDurationMetricName` and `LifecycleDurationMetricName` export the default route name and the two histogram names.
@@ -50,7 +58,7 @@ The first release candidate of this integration's fourth major, built against `g
 - **Breaking** — `otlp/tracer_provider.go`, `otlp/module.go`: the collector's endpoint is `NewTracerProvider(runtimeInstance, endpoint, config)`'s argument, an empty one refused naming `argument: endpoint`, and `ModuleConfig.Endpoint`, where it was `Config.Endpoint`, which is removed and no longer printed by `Config`'s rendering.
 - **Breaking** — `otlp/tracer_provider.go`: `Config.SampleRatio` is replaced by `Config.Sampling`; a ratio of 0 is refused where it sampled every trace, one above 1 is refused where it was read as 1, and NaN stays refused, each naming `Config.Sampling`. `Config.BatchTimeout` is a `bound.Duration`, 5s when left out, at least 1ms, a zero or unlimited one refused where a non-positive one took 5s; an empty endpoint names `Config.Endpoint`.
 - `otlp/insecure_collector.go`: the warning's code is written under `applicationcontract.BootWarningContextKey`, the framework's key, in place of a private copy of it.
-- **Breaking** — `module.go`, `otlp/ignored_environment.go`, `otlp/insecure_collector.go`, `otlp/module.go`: the boot warning name constants are `BootWarningNameMetricsRouteUncovered`, `otlp.BootWarningNameIgnoredEnvironment` and `otlp.BootWarningNameInsecureCollector` (were `<What>BootWarningName`), their values unchanged; `otlp.ModuleName` is `opentelemetry.otlp`, where it was `opentelemetry-otlp`, the dotted form of every other sub-module and of its own boot warnings and service names. See the core `UPGRADE.md`.
+- **Breaking** — `module.go`, `otlp/ignored_environment.go`, `otlp/insecure_collector.go`, `otlp/module.go`: the boot warning name constants are `BootWarningNameMetricsRouteUncovered`, `otlp.BootWarningNameIgnoredEnvironment` and `otlp.BootWarningNameInsecureCollector`; `otlp.ModuleName` is `opentelemetry.otlp`, where it was `opentelemetry-otlp`, the dotted form of every other sub-module and of its own boot warnings and service names. See the core `UPGRADE.md`.
 - **Breaking** — `module.go`: `Module.RegisterHttpHandlerDecorators(kernelInstance, registrar)` adds each `ModuleConfig.HandlerDecorators` entry through the `applicationcontract.HttpHandlerDecoratorRegistrar` it is handed and answers nothing, after refusing a nil entry, following the fourth major's `HttpHandlerDecoratorModule`.
 
 ### Removed
@@ -87,7 +95,7 @@ The first release candidate of this integration's fourth major, built against `g
 - `go.mod`: every `go.opentelemetry.io/otel` module is raised in lockstep to v1.47.0, the exporters' `otlptrace` family included, the first with no reachable advisory when the module is built alone (GO-2026-6974, fixed in v1.47.0, reached through `otel/sdk` and `otel/trace`); `otel/exporters/prometheus` stays at v0.66.0 and `prometheus/client_golang` at v1.23.2, the lowest that build and test beside it with no reachable advisory.
 - `go.mod`: `golang.org/x/net` is raised from `v0.60.0` to `v0.62.0`, the version that fixes GO-2026-6860 and GO-2026-6866, with `golang.org/x/sys` `v0.49.0` and `golang.org/x/text` `v0.43.0`, which it requires.
 - `go.mod`: `golang.org/x/net` is raised from `v0.62.0` to `v0.64.0`, the version that fixes GO-2026-7051 (excessive CPU in IDNA processing) and GO-2026-7052 (excessive CPU in `httputil.ReverseProxy` forwarding many trailers), reached through the otlp exporters and grpc, with `golang.org/x/sys` `v0.50.0` and `golang.org/x/text` `v0.44.0`.
-- **Behavioural change** — `otlp/tracer_provider.go`, `otlp/ignored_environment.go`, `otlp/module.go`: the exporter takes its transport from `Config.Insecure` and its headers from `Config.Headers` alone, through an explicit endpoint url and, insecure over grpc, explicit plain-text credentials, where the vendor's `OTEL_EXPORTER_OTLP_INSECURE` or an `http://` endpoint in the environment turned a secure export to plain text, sending `Config.Headers` in clear past the insecure warning, and `OTEL_EXPORTER_OTLP_HEADERS` was sent silently; a process setting any of the overridden `OTEL_EXPORTER_OTLP_*` endpoint, insecure or headers keys gets the boot warning `opentelemetry.otlp.ignoredEnvironment` (`IgnoredEnvironmentBootWarningName`), naming the keys, never their values.
+- **Behavioural change** — `otlp/tracer_provider.go`, `otlp/ignored_environment.go`, `otlp/module.go`: the exporter takes its transport from `Config.Insecure` and its headers from `Config.Headers` alone, through an explicit endpoint url and, insecure over grpc, explicit plain-text credentials, where the vendor's `OTEL_EXPORTER_OTLP_INSECURE` or an `http://` endpoint in the environment turned a secure export to plain text, sending `Config.Headers` in clear past the insecure warning, and `OTEL_EXPORTER_OTLP_HEADERS` was sent silently; a process setting any of the overridden `OTEL_EXPORTER_OTLP_*` endpoint, insecure or headers keys gets the boot warning `opentelemetry.otlp.ignoredEnvironment` (`BootWarningNameIgnoredEnvironment`), naming the keys, never their values.
 
 ### Documentation
 
@@ -95,6 +103,8 @@ The first release candidate of this integration's fourth major, built against `g
 - README: the metrics route is registered with no access rule, so the application covers `MetricsPath` with a firewall or an access-control rule, or serves it on a listener only scrapers reach; the tests of `otlp/sampling.go` move to its own test file.
 - the long GoDoc of `Config`, `NewTracerProvider` and the module's `CloseWithContext` keeps one short line, the contract staying in `README.md`. So does the GoDoc of `Sampling`, `SampleNone`, the propagators, the handler decorators and the prometheus close.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v4.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v4.0.0-rc.2...HEAD
+
+[v4.0.0-rc.2]: https://github.com/precision-soft/melody/compare/integrations/opentelemetry/v4.0.0-rc.1...integrations/opentelemetry/v4.0.0-rc.2
 
 [v4.0.0-rc.1]: https://github.com/precision-soft/melody/releases/tag/integrations/opentelemetry/v4.0.0-rc.1

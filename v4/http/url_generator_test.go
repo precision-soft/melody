@@ -334,6 +334,36 @@ func TestGenerateUrl_AnswersAnAbsoluteUrlBehindThePublicBase(t *testing.T) {
     }
 }
 
+func TestGenerateUrl_IsAnErrorForARouteThePublicBaseDoesNotReach(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        options   httpcontract.RouteOptions
+        publicUrl string
+        reached   bool
+    }{
+        "another host": {options: httpcontract.RouteOptions{Host: "api.example.com"}, publicUrl: "https://www.example.com"},
+        "another scheme": {options: httpcontract.RouteOptions{Schemes: []string{"http"}}, publicUrl: "https://www.example.com"},
+        "a port the base does not name": {options: httpcontract.RouteOptions{Host: "www.example.com:8443"}, publicUrl: "https://www.example.com"},
+        "the base's host in another case":  {options: httpcontract.RouteOptions{Host: "WWW.example.com", Schemes: []string{"https"}}, publicUrl: "https://www.example.com", reached: true},
+        "a host without the base's port":   {options: httpcontract.RouteOptions{Host: "www.example.com"}, publicUrl: "https://www.example.com:8443", reached: true},
+    } {
+        router := NewRouter()
+        testCase.options.Name = "bound"
+        router.Handle("/bound", func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+            return nil, nil
+        }, testCase.options)
+        generator := NewUrlGenerator(router.RouteRegistry(), UrlGeneratorConfig{PublicUrl: testCase.publicUrl})
+
+        generated, generateErr := generator.GenerateUrl("bound", httpcontract.PathOptions{})
+        if testCase.reached != (nil == generateErr) {
+            t.Fatalf("%s: expected reached %v, got %q, %v", name, testCase.reached, generated, generateErr)
+        }
+
+        if path, pathErr := generator.GeneratePath("bound", httpcontract.PathOptions{}); nil != pathErr || "/bound" != path {
+            t.Fatalf("%s: expected the path whatever the base, got %q, %v", name, path, pathErr)
+        }
+    }
+}
+
 func TestGenerateUrl_JoinsTheBasesPathWithOneSlash(t *testing.T) {
     cases := map[string]string{
         "https://x.ro/app":            "https://x.ro/app/reset/t",

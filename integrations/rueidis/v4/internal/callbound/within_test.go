@@ -10,6 +10,7 @@ import (
     "testing"
     "time"
 
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     "github.com/precision-soft/melody/v4/exception"
 )
 
@@ -146,6 +147,24 @@ func TestWithin_APanickingCallIsAnsweredAsItsError(t *testing.T) {
     })
     if nil == withinErr || "broken client" != exception.LogContext(withinErr, exception.LogContextOptions{})["panicValue"] {
         t.Fatalf("expected the panic answered as an error naming its value, got %v", withinErr)
+    }
+}
+
+func TestWithin_APanickingCallIsNoOutageOfTheStore(t *testing.T) {
+    callContext, cancel := context.WithTimeout(context.Background(), time.Minute)
+    defer cancel()
+
+    cause := errors.New("broken client")
+    for name, panicValue := range map[string]any{"a text": "broken client", "an error": cause} {
+        _, withinErr := Within(callContext, func() (int, error) {
+            panic(panicValue)
+        })
+        if nil == withinErr || true == storefailure.CouldNotAnswer(withinErr) {
+            t.Fatalf("%s: expected a defect of this process, got an outage from %v", name, withinErr)
+        }
+        if panicValue == any(cause) && false == errors.Is(withinErr, cause) {
+            t.Fatalf("%s: expected the cause kept, got %v", name, withinErr)
+        }
     }
 }
 

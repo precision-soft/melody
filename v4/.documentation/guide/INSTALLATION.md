@@ -10,7 +10,7 @@ You need Go 1.26 or later and `curl`. The commands work in any folder outside an
 mkdir shop
 cd shop
 go mod init example.com/shop
-go get github.com/precision-soft/melody/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/v4@v4.0.0-rc.2
 ```
 
 v4 is a release candidate, so the version is written out. For production today, use v3.
@@ -27,7 +27,7 @@ MELODY_CLI_NAME=shop
 MELODY_CLI_DESCRIPTION='a small shop'
 ```
 
-The two `MELODY_CLI_` lines name the application in its command-line help. `dev` turns the debug pages on. A production deployment sets `MELODY_ENV=prod`.
+The two `MELODY_CLI_` lines name the application in its command-line help. `dev` turns the debug pages on. A production deployment sets `MELODY_ENV=prod`, and then does not start without `MELODY_SECRET`: see [Deployment](DEPLOYMENT.md).
 
 ## Write the application
 

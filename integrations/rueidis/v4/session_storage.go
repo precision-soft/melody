@@ -16,6 +16,7 @@ import (
 
     applicationcontract "github.com/precision-soft/melody/v4/application/contract"
     "github.com/precision-soft/melody/integrations/rueidis/v4/internal/callbound"
+    "github.com/precision-soft/melody/integrations/rueidis/v4/internal/storefailure"
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -1144,7 +1145,7 @@ func (instance *SessionStorage) clientWithin(runtimeInstance containercontract.R
 func (instance *SessionStorage) failure(door string, parentContext context.Context, callContext context.Context, cause error) error {
     errorContext := exceptioncontract.Context{"door": door}
 
-    if nil == parentContext.Err() && true == deadlinePassed(callContext) && true == exception.ChainIs(cause, context.DeadlineExceeded) {
+    if nil == parentContext.Err() && true == deadlinePassed(callContext) && true == exception.ChainIs(cause, context.DeadlineExceeded) && false == storefailure.IsCallPanic(cause) {
         errorContext["bound"] = sessionStorageCallTimeoutRule.Name
     }
 

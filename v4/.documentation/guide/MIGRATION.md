@@ -23,11 +23,11 @@ find . -name '*.go' -exec perl -pi -e '
     s{(melody/integrations/)awss3/v3}{$1aws/s3/v4};
     s{(melody/integrations/[^"]*)/v3}{$1/v4};
 ' {} +
-go get github.com/precision-soft/melody/v4@v4.0.0-rc.1
+go get github.com/precision-soft/melody/v4@v4.0.0-rc.2
 go mod tidy
 ```
 
-Take each integration you use at the same version, for example `go get github.com/precision-soft/melody/integrations/cron/v4@v4.0.0-rc.1`.
+Take each integration you use at its newest `v4` version, for example `go get github.com/precision-soft/melody/integrations/cron/v4@v4.0.0-rc.2`.
 
 `runtime` is now part of `container`. A file that imported both `runtime/contract` and `container/contract` has the same path twice: keep one. Under one name the compiler refuses it; under two aliases it compiles.
 
@@ -225,6 +225,10 @@ Opening a connection now takes a runtime, which does not exist before the applic
 
 **Security takes two structs.** `SetGlobal(GlobalConfig{…})` holds what every firewall shares and `AddFirewall(name, matcher, source, FirewallConfig{…})` the rest; the [security guide](SECURITY.md) shows a whole `RegisterSecurity`. The application refuses to start when no access rule covers `/`, and when a login has no `Limiter`. A firewall with rules of its own needs one that covers its whole prefix: match it with `NewSegmentPrefixMatcher("/internal")`, not `NewPathPrefixMatcher("/internal")`, when its rule is a segment rule on `/internal`.
 
+A firewall that was stateless keeps that in its token source: `AuthenticatorTokenSourceConfig{Stateless: true}` for an API key. Without it, a write that also carries a session cookie or comes from another origin is refused.
+
+The `Login` and `Logout` doors of a firewall answer before the middlewares run. If a middleware protected your login route, for example by refusing blocked clients, move that check to a `kernel.request` listener, or keep your own route.
+
 Short secrets are refused. An API key needs 32 bytes, counting a `Bearer ` in front of it; `MinimumKeyLength` lowers that. A TOTP secret needs 16 bytes, checked when a code is, so a user enrolled with a shorter one can no longer sign in; `MinimumSecretBytes` lowers that. `TotpSecondFactorAuthenticatorConfig` needs a `Name`: use the firewall's.
 
 **Generated wiring is generated again.** The v3 file does not compile, and the command that writes it is part of the application that imports it. Fix the bind set first, then generate from a small program that imports only the bind set, as [the example does](../../.example/wiring/generate/main.go).
@@ -232,10 +236,10 @@ Short secrets are refused. An API key needs 32 bytes, counting a `Bearer ` in fr
 **Compile the tests too.** `go build` skips them:
 
 ```bash
-go vet ./...
+go test -gcflags=-e -run '^$' ./...
 ```
 
-They can hold more errors than the code. The most common one is a test double that no longer satisfies an interface: embed the interface in it and write only the methods the test calls. A cache double also needs `RoundTrip`, which `Remember` calls.
+This lists every error and runs no test; `go vet` stops at the first error of a package. They can hold more errors than the code. The most common one is a test double that no longer satisfies an interface: embed the interface in it and write only the methods the test calls. A cache double also needs `RoundTrip`, which `Remember` calls.
 
 The other common ones:
 
@@ -331,7 +335,7 @@ Set `Secret: true` on a password or a token. Then pass the keys to the applicati
 
 If a module already registers the parameter with `RegisterParameter("shop.currency", "%APP_CURRENCY%")`, delete that line. Both together are refused. To keep it instead, do not declare the key and write `%env(APP_CURRENCY)%`.
 
-If you miss one, `Get` answers nil and `MustGet` panics when it is called. From `v4.0.0-rc.2` on, `Get` also writes a warning. Look in the log for `asked for by the name of an environment key`: it says which key to declare, or which parameter to read when the key is declared already.
+If you miss one, `Get` answers nil and `MustGet` panics when it is called. From `v4.0.0-rc.2` on, `Get` also writes a warning. Look on the standard error of the process, not in the file at `MELODY_LOG_PATH`, for `asked for by the name of an environment key`: it says which key to declare, or which parameter to read when the key is declared already.
 
 The cron module declares its own keys. Delete your `melody.cron.*` registrations and rename their lines in `.env` as [this table](../UPGRADE.md#cron-the-module-reads-melody_cron_) says. An entry that sets `User` is refused when `melody:cron:run` runs it too: set `EntryUserIgnored: true` in `RunnerConfig` to run it there as the user of the process.
 
@@ -390,7 +394,8 @@ Two kinds of request that v3 accepted are refused:
 - Object storage: the S3 client uses https unless its configuration sets `Insecure`.
 - MySQL, when the v3 processes did not run in UTC: v4 reads every `DATETIME` they wrote from a local time shifted by the offset, in your own tables, the audit tables and the outbox. Stop v3, [correct each column once](../UPGRADE.md#bunorm-mysql-every-time-is-written-in-utc), then start v4. Do not run both on these tables: afterwards nothing tells the old rows from the new ones.
 - Amqp: a queue that v3 declared without `DeadLetter: true` is refused with `PRECONDITION_FAILED`, because v4 adds a dead-letter queue by default. Set `DeadLetterDisabled: true` in its `TransportConfig` to keep it as it is.
-- Outbox: run [the statements for your database](../UPGRADE.md#outbox-the-third-majors-table-altered-in-one-pass) before the deploy, and the one that sets `sent_at` again after the last v3 relay stops.
+- Outbox: run [the statements for your database](../UPGRADE.md#outbox-the-third-majors-table-altered-in-one-pass) before the deploy, and the one that sets `sent_at` again after the last v3 relay stops. The rows v3 left waiting name no transport: keep one v4 relay without a `TransportName` until they are sent, since a relay that names one never takes them.
+- Cron: stop every v3 runner before the first v4 runner starts. v3 takes no lock per run, so beside it the same job runs twice.
 - Audit: the first start builds two indexes on the audit tables, and on PostgreSQL audited writes wait meanwhile. For a large table, [build them in a migration](../UPGRADE.md#bunorm-audit-the-trail-is-indexed-and-a-file-line-drops-the-constant-id).
 - Redis: opaque tokens issued by v3 are refused, so their owners sign in again.
 - JSON web tokens: when the validator has a revocation store, those issued by v3 are refused too, so issue new ones. Without that store they keep working.

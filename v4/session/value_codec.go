@@ -2,9 +2,9 @@ package session
 
 import (
     "encoding/json"
+    "errors"
     "reflect"
     "strings"
-    "errors"
 
     "github.com/precision-soft/melody/v4/exception"
     "github.com/precision-soft/melody/v4/internal/exactjson"
