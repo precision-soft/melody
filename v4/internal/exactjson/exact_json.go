@@ -21,7 +21,7 @@ var (
     jsonUnmarshalerType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
     textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 
-    structFieldsCache sync.Map
+    structMembersCache sync.Map
 )
 
 /* Decode decodes payload into target the way json.Unmarshal does, except that an object key decoded into a struct field must equal the field's json name exactly: a key spelled with another case, which json.Unmarshal would match, is left out like an unknown key. The payload is walked once beside the target's types and the values it already holds, an interface holding a pointer followed as json.Unmarshal follows it, and json.Unmarshal reads the kept members as they were written: a map keeps every key, a repeated key keeps every occurrence in its order, and a value a type decodes itself (json.Unmarshaler, encoding.TextUnmarshaler, json.RawMessage) receives its original bytes. A repeated key is judged against the value the target held before the decoding, not the one an earlier occurrence left. A malformed payload answers json.Unmarshal's own error; a type error's offset counts in the kept members, not in the payload. */
@@ -39,6 +39,10 @@ func Decode(payload []byte, target any) error {
     walker.value(targetValue.Type(), targetValue)
     if "" != walker.refusal {
         return exception.NewError(walker.refusal, exceptioncontract.Context{"type": targetValue.Type().String()}, nil)
+    }
+
+    if true == walker.fillsFallback {
+        return unmarshalByExactNames(walker.output, target)
     }
 
     return json.Unmarshal(walker.output, target)
@@ -185,6 +189,9 @@ type exactWalker struct {
 
     /* why the target cannot be decoded into */
     refusal string
+
+    /* a kept member belongs to an embedded map or raw value, though a field's name may equal its key in another case */
+    fillsFallback bool
 }
 
 func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.Value) {
@@ -274,11 +281,7 @@ func (instance *exactWalker) value(targetType reflect.Type, targetValue reflect.
 }
 
 func (instance *exactWalker) structObject(structType reflect.Type, structValue reflect.Value) {
-    fields := structFields(structType)
-    if _, embeds := fields[embedOptionKey]; true == embeds {
-        /* the members such a field takes are not known by an exact name */
-        instance.refusal = "the exact json target must not hold a field under the json embed option"
-    }
+    members := structMembersOf(structType)
 
     instance.output = append(instance.output, '{')
     instance.position++
@@ -299,8 +302,13 @@ func (instance *exactWalker) structObject(structType reflect.Type, structValue r
         instance.skipSpace()
         instance.position++
 
-        field, known := fields[unquoteKey(instance.input[keyStart:keyEnd])]
+        key := unquoteKey(instance.input[keyStart:keyEnd])
+        memberType, memberValue, known := members.member(key, structValue)
         if true == known {
+            if _, named := members.fields[key]; false == named {
+                instance.fillsFallback = true
+            }
+
             if false == first {
                 instance.output = append(instance.output, ',')
             }
@@ -309,14 +317,7 @@ func (instance *exactWalker) structObject(structType reflect.Type, structValue r
             instance.output = append(instance.output, instance.input[keyStart:keyEnd]...)
             instance.output = append(instance.output, ':')
 
-            fieldValue := reflect.Value{}
-            if true == structValue.IsValid() {
-                if reached, reachErr := structValue.FieldByIndexErr(field.index); nil == reachErr {
-                    fieldValue = reached
-                }
-            }
-
-            instance.value(field.fieldType, fieldValue)
+            instance.value(memberType, memberValue)
         } else {
             instance.skipSpace()
             instance.skipValue()
@@ -535,12 +536,70 @@ type structField struct {
     fieldType reflect.Type
     index     []int
     tagged    bool
+
+    /* the case:ignore option, under which encoding/json matches the name in any case whatever it is asked */
+    ignoringCase bool
 }
 
-/* structFields answers the json names encoding/json decodes into a struct, by encoding/json's own typeFields: a breadth-first walk over the embedded structs, each type explored once per level, the direct fields of a type embedded twice at one level doubled so they cancel; then per name the shallowest field, a tagged one winning at the same depth, and a name two fields share otherwise dropped */
-func structFields(structType reflect.Type) map[string]structField {
-    if cached, found := structFieldsCache.Load(structType); true == found {
-        return cached.(map[string]structField)
+/* structMembers holds what encoding/json decodes the members of an object into: the fields by their json names, and the embedded map or raw value that takes every other member */
+type structMembers struct {
+    fields   map[string]structField
+    fallback *structField
+}
+
+/* member answers the type a key is decoded into and the value held there, invalid where nothing is; false for a key left out */
+func (instance *structMembers) member(key string, structValue reflect.Value) (reflect.Type, reflect.Value, bool) {
+    if field, named := instance.fields[key]; true == named {
+        return field.fieldType, heldField(structValue, field.index), true
+    }
+
+    if nil == instance.fallback {
+        return nil, reflect.Value{}, false
+    }
+
+    for name, field := range instance.fields {
+        if true == field.ignoringCase && true == strings.EqualFold(name, key) {
+            return nil, reflect.Value{}, false
+        }
+    }
+
+    fallbackType := embeddedType(instance.fallback.fieldType)
+    if reflect.Map != fallbackType.Kind() {
+        return reflect.TypeFor[json.RawMessage](), reflect.Value{}, true
+    }
+
+    held := heldField(structValue, instance.fallback.index)
+    if true == held.IsValid() && reflect.Pointer == held.Kind() {
+        held = held.Elem()
+    }
+
+    /* unlike the elements of a map field, the element an embedded map holds under the key is decoded into */
+    if true == held.IsValid() && false == held.IsNil() {
+        held = held.MapIndex(reflect.ValueOf(key).Convert(fallbackType.Key()))
+    } else {
+        held = reflect.Value{}
+    }
+
+    return fallbackType.Elem(), held, true
+}
+
+func heldField(structValue reflect.Value, index []int) reflect.Value {
+    if false == structValue.IsValid() {
+        return reflect.Value{}
+    }
+
+    reached, reachErr := structValue.FieldByIndexErr(index)
+    if nil != reachErr {
+        return reflect.Value{}
+    }
+
+    return reached
+}
+
+/* structMembersOf answers the json names encoding/json decodes into a struct, by encoding/json's own typeFields: a breadth-first walk over the embedded structs, each type explored once per level, the direct fields of a type embedded twice at one level doubled so they cancel; then per name the shallowest field, a tagged one winning at the same depth, and a name two fields share otherwise dropped. An embedded map or raw value takes no name: the one alone at the shallowest depth is the fallback. */
+func structMembersOf(structType reflect.Type) *structMembers {
+    if cached, found := structMembersCache.Load(structType); true == found {
+        return cached.(*structMembers)
     }
 
     type pending struct {
@@ -548,8 +607,8 @@ func structFields(structType reflect.Type) map[string]structField {
         index      []int
     }
 
-    embeds := false
     var collected []structField
+    var fallbacks []structField
     current := []pending{}
     next := []pending{{structType: structType}}
     count := map[reflect.Type]int{}
@@ -588,26 +647,36 @@ func structFields(structType reflect.Type) map[string]structField {
                 }
 
                 name := TagName(field)
-                if true == slices.Contains(strings.Split(tag, ",")[1:], "embed") && true == embedOptionHonoured() {
-                    embeds = true
-                }
+                embed := EmbedOptionOf(field)
 
                 index := make([]int, len(explored.index)+1)
                 copy(index, explored.index)
                 index[len(explored.index)] = position
 
-                exploredType := field.Type
-                if "" == exploredType.Name() && reflect.Pointer == exploredType.Kind() {
-                    exploredType = exploredType.Elem()
+                if EmbedFallback == embed {
+                    fallback := structField{fieldType: field.Type, index: index}
+                    fallbacks = append(fallbacks, fallback)
+                    if 1 < count[explored.structType] {
+                        fallbacks = append(fallbacks, fallback)
+                    }
+
+                    continue
                 }
 
-                if "" != name || false == field.Anonymous || reflect.Struct != exploredType.Kind() {
+                exploredType := embeddedType(field.Type)
+                if "" != name || (false == field.Anonymous && EmbedStruct != embed) || reflect.Struct != exploredType.Kind() {
                     tagged := "" != name
                     if false == tagged {
                         name = field.Name
                     }
 
-                    found := structField{name: name, fieldType: field.Type, index: index, tagged: tagged}
+                    found := structField{
+                        name:         name,
+                        fieldType:    field.Type,
+                        index:        index,
+                        tagged:       tagged,
+                        ignoringCase: true == slices.Contains(strings.Split(tag, ",")[1:], "case:ignore"),
+                    }
                     collected = append(collected, found)
                     if 1 < count[explored.structType] {
                         collected = append(collected, found)
@@ -653,27 +722,73 @@ func structFields(structType reflect.Type) map[string]structField {
         start = end
     }
 
-    if true == embeds {
-        fields[embedOptionKey] = structField{}
+    members := &structMembers{fields: fields}
+    if 1 == len(fallbacks) || (1 < len(fallbacks) && len(fallbacks[0].index) != len(fallbacks[1].index)) {
+        members.fallback = &fallbacks[0]
     }
-    structFieldsCache.Store(structType, fields)
+    structMembersCache.Store(structType, members)
 
-    return fields
+    return members
 }
 
-/* embedOptionKey marks a struct with a field under the embed option; no json name holds a quote of its own */
-const embedOptionKey = `"embed"`
-
-/* embedOptionHonoured answers whether the encoding/json of the build reads the embed option of a tag, as Go 1.27 does */
-var embedOptionHonoured = sync.OnceValue(func() bool {
-    var holder struct {
-        Field struct {
-            Member int `json:"member"`
-        } `json:",embed"`
+/* embeddedType strips the one unnamed pointer encoding/json embeds through */
+func embeddedType(fieldType reflect.Type) reflect.Type {
+    if "" == fieldType.Name() && reflect.Pointer == fieldType.Kind() {
+        return fieldType.Elem()
     }
 
-    return nil == json.Unmarshal([]byte(`{"member":1}`), &holder) && 1 == holder.Field.Member
-})
+    return fieldType
+}
+
+/* EmbedOption is what the embed option of a json tag makes of a field */
+type EmbedOption int
+
+const (
+    /* EmbedNone: the field has no such option, or the encoding/json of the build does not honour it there */
+    EmbedNone EmbedOption = iota
+    /* EmbedStruct: the fields of the struct are read as the parent's own */
+    EmbedStruct
+    /* EmbedFallback: the map or the raw value holds every member no field is named after */
+    EmbedFallback
+)
+
+/* EmbedOptionOf asks the encoding/json of the build what the embed option of the field's tag does: Go 1.27 honours it, and drops it beside a name, on a type it cannot embed and on a map whose key has a codec, while Go 1.26 does not know it. A field of the same tag is decoded, holding no type whose own code would run. */
+func EmbedOptionOf(field reflect.StructField) EmbedOption {
+    if false == strings.Contains(field.Tag.Get("json"), "embed") || (false == field.IsExported() && false == field.Anonymous) {
+        return EmbedNone
+    }
+
+    fieldType := embeddedType(field.Type)
+    switch {
+    case reflect.Struct == fieldType.Kind():
+        type probed struct {
+            Member bool `json:"member"`
+        }
+
+        if decoded := decodedEmbedProbe(field.Tag, reflect.TypeFor[probed]()); true == decoded.Field(0).Bool() {
+            return EmbedStruct
+        }
+    case false == field.IsExported():
+        return EmbedNone
+    case reflect.Map == fieldType.Kind() && reflect.String == fieldType.Key().Kind():
+        if decoded := decodedEmbedProbe(field.Tag, reflect.MapOf(fieldType.Key(), reflect.TypeFor[bool]())); 0 < decoded.Len() {
+            return EmbedFallback
+        }
+    case reflect.TypeFor[json.RawMessage]() == fieldType:
+        if decoded := decodedEmbedProbe(field.Tag, fieldType); 0 < decoded.Len() {
+            return EmbedFallback
+        }
+    }
+
+    return EmbedNone
+}
+
+func decodedEmbedProbe(tag reflect.StructTag, fieldType reflect.Type) reflect.Value {
+    probe := reflect.New(reflect.StructOf([]reflect.StructField{{Name: tagNameProbe, Type: fieldType, Tag: tag}}))
+    _ = json.Unmarshal([]byte(`{"member":true}`), probe.Interface())
+
+    return probe.Elem().Field(0)
+}
 
 /* TagName answers the name a field's json tag gives it, empty where the field keeps its Go name. The versions of encoding/json differ on a name that holds a quote, a backslash or a symbol, so such a tag is asked of the one the build runs. */
 func TagName(field reflect.StructField) string {

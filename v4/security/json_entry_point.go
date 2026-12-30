@@ -57,7 +57,7 @@ func (instance *JsonEntryPoint) Start(
         challenge = anonymousChallenge(challenge, securityContext.Token())
     }
 
-    response := http.JsonErrorResponse(nethttp.StatusUnauthorized, "unauthorized")
+    response := http.JsonErrorResponseFor(request, nethttp.StatusUnauthorized, "unauthorized")
     response.Headers().Set("WWW-Authenticate", challenge)
 
     return response, nil

@@ -16,6 +16,8 @@ type openRegistration struct {
     ciphers  map[string]Cipher
     bindings map[reflect.Type]sealBinding
     finished func() bool
+    /* the application reads through its own bound dialects alone, so the process-wide tables must stay empty while it is open */
+    dialectsOnly bool
 }
 
 /* guarded by cipherRegistryMutex */
@@ -58,6 +60,10 @@ func replaceRegistriesBesideOpenApplications(ciphers map[string]Cipher, bindings
 
     ciphers = maps.Clone(ciphers)
     for _, registration := range openRegistrationsLocked() {
+        if true == registration.dialectsOnly {
+            return 0, mixedApplicationsRefusal()
+        }
+
         if openDefault, exists := registration.ciphers[defaultCipherName]; true == exists && true == defaultCipherPending {
             ciphers[defaultCipherName] = openDefault
         }
@@ -75,6 +81,24 @@ func claimOpenRegistration(registration *openRegistration) *exception.Error {
     cipherRegistryMutex.Lock()
     defer cipherRegistryMutex.Unlock()
 
+    open := openRegistrationsLocked()
+    for _, other := range open {
+        if other.dialectsOnly != registration.dialectsOnly {
+            if true == other.dialectsOnly {
+                /* the refused application may have filled the tables before the other claimed them empty */
+                replaceRegistriesLocked(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+            }
+
+            return mixedApplicationsRefusal()
+        }
+    }
+
+    if true == registration.dialectsOnly {
+        openRegistrations = append(open, registration)
+
+        return nil
+    }
+
     sealBindingRegistryMutex.RLock()
     refusal := registration.refusalUnder(cipherRegistry, sealBindingRegistry)
     sealBindingRegistryMutex.RUnlock()
@@ -83,9 +107,33 @@ func claimOpenRegistration(registration *openRegistration) *exception.Error {
         return refusal
     }
 
-    openRegistrations = append(openRegistrationsLocked(), registration)
+    openRegistrations = append(open, registration)
 
     return nil
+}
+
+/* withdrawRegistriesForDialectsOnly empties the tables an earlier application left, so a database opened without the bound dialect is refused rather than written under that application's key */
+func withdrawRegistriesForDialectsOnly() *exception.Error {
+    cipherRegistryMutex.Lock()
+    defer cipherRegistryMutex.Unlock()
+
+    for _, registration := range openRegistrationsLocked() {
+        if false == registration.dialectsOnly {
+            return mixedApplicationsRefusal()
+        }
+    }
+
+    replaceRegistriesLocked(map[string]Cipher{}, map[reflect.Type]sealBinding{})
+
+    return nil
+}
+
+func mixedApplicationsRefusal() *exception.Error {
+    return exception.NewError(
+        "two applications open in one process disagree on ModuleConfig.BoundDialectsOnly: the one without it fills the process-wide cipher table, and a database of the other opened without its bound dialect would write under that key; set it in every application of the process",
+        map[string]any{"field": "ModuleConfig.BoundDialectsOnly"},
+        nil,
+    )
 }
 
 /* withdrawRegistries leaves only what the applications still open read */
@@ -96,6 +144,10 @@ func withdrawRegistries() {
     ciphers := map[string]Cipher{}
     bindings := map[reflect.Type]sealBinding{}
     for _, registration := range openRegistrationsLocked() {
+        if true == registration.dialectsOnly {
+            continue
+        }
+
         maps.Copy(ciphers, registration.ciphers)
         maps.Copy(bindings, registration.bindings)
     }

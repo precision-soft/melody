@@ -92,13 +92,49 @@ The surrounding fields are described as an object in each of these cases:
 
 A type that **declares its own codec**, with no embed carrying one, is described by that codec rather than its Go kind: its own `MarshalText` publishes a string, so a `uuid.UUID` or a `netip.Addr` is `type: string`, and its own `MarshalJSON` publishes an unconstrained schema, since reflection cannot read what it writes, so a `json.RawMessage` or a decimal accepts any value. `MarshalJSON` wins when a type declares both, as `encoding/json` reads it, and only the value method set counts.
 
+#### The `,string` option, per direction
+
+`encoding/json` applies the `,string` option to a field whose type has a codec of its own in one direction only: `MarshalJSON` or `MarshalText` writes the value with the option unread, while a decoded body is always a JSON string whose content is handed to the reader. The generator describes each direction for what it is, on integer, float, boolean and string fields:
+
+| the field's type reads through | response form                                                              | request form                                                                                                          |
+|--------------------------------|----------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
+| no codec                       | the codec's when one writes the type, else the quoted scalar (`^-?[0-9]+$`) | the quoted scalar, a plain string for a string                                                                       |
+| `UnmarshalJSON`                | the same                                                                   | `type: string`, any non-empty JSON string: the decoder refuses `""`, which the schema does not say                     |
+| `UnmarshalText`                | the same                                                                   | `type: string` under the pattern `^".*"$`: a JSON string inside a string, `"\"x\""`, the only text its reader is handed |
+
+A program built with Go 1.27 hands a type's own reader the value as sent, the option unread, and the generator asks the build which it is: the request form is then any value for `UnmarshalJSON` and a plain `type: string` for `UnmarshalText`, and no type refuses what it wrote. A client generated from one build's document sends the other's reader another text, so publish the document from the build that serves.
+
+The `validate` tag is judged on the decoded value in both forms; a bound on a value its own reader decodes says nothing of the text, so the request form names the rule in its `description` instead, as it does for a string `MarshalJSON` writes and no codec reads, whose wire text holds the inner quotes. A string without a codec, or with `MarshalText` alone, stays a plain string in both forms, its rules read as facets, since its double-encoded form has no faithful schema.
+
+A type written as `"5"` that reads through `UnmarshalText` refuses `"5"` back. The document describes it as it is, and the boot writes the [boot warning](SECURITY.md#boot-warnings) `openapi.unreadableStringOption`, once per type and field, naming the first route that describes it: declare `MarshalText` beside `UnmarshalText` and drop the option.
+
 One shape is out of reach in the opposite direction: a `MarshalJSON` **declared on the enclosing type** while an embed also carries one. `reflect.Method` carries no declaring type, so the declaration and the promotion are indistinguishable and such a type resolves to its embed — a `time.Time` embed then keeps the `date-time` string while the wire form is whatever the declared codec writes.
 
 The framework validator resolves the promotion with the same rules and **skips** a struct whose promoted codec is `time.Time`'s and that refuses an object body ([`promotesValidationTimeCodec`](../../validation/validator.go)) — a struct whose own `UnmarshalJSON` accepts an object is advertised as the string and still validated —, so the mirror and the validator agree on this shape: the mirror advertises the date-time string and the validator enforces none of the constraints the struct declares. They previously disagreed — the mirror advertised the string while the validator enforced, say, `notBlank` on a sibling `encoding/json` can never populate, which rejected every body the type is able to decode.
 
+#### The `embed` option
+
+In a program built with Go 1.27, a field under the `embed` option of a json tag is described as `encoding/json` reads and writes it, which [`EmbedOptionOf`](../../internal/exactjson/exact_json.go) asks of the build: the properties of an embedded struct are the parent's own, by the same dominance rules as a Go embed; an embedded map with string keys is the parent's `additionalProperties`; an embedded raw value adds nothing, since an object schema already admits other members. The rules of an embedded map judge the members it holds, which no facet of the whole object says, so the description names them. The validator walks such a field alike and names a fault inside it as the payload spells the member. Built with Go 1.26, which does not know the option, the field is a property under its Go name.
+
 ### Component naming
 
 A component key is derived from the Go type name, sanitized to the key grammar ([`sanitizeComponentName`](../../openapi/schema.go)). Two distinct types that share a bare name (for example `product.Request` and `order.Request`) are disambiguated with a numeric suffix — `Request`, then `Request2`, `Request3`.
+
+A type whose request and response forms differ (see [The `,string` option, per direction](#the-string-option-per-direction)), itself or through a type it holds by pointer, slice, map or embed, is published as two components; every other type keeps one. The response form keeps the type's name. The request form takes, in this order:
+
+1. the descriptor's `RequestSchemaName`, which names the component of `RequestType` on every route that takes the type, whatever the order of the routes; the types inside it are not named by it;
+2. the type's own name, when no response describes the type;
+3. the name of the response form with the suffix `Request`, numbered like any other name when it is taken.
+
+`Generate` and, at boot, `VerifyDescriptors` refuse a `RequestSchemaName` naming the route, the type and the name when it holds a character outside `A-Z a-z 0-9 . _ -`, when it already names another component, when it is a name one of several types sharing a bare name could get (`Order` or `Order2` for two types named `Order`, since the order of the routes numbers them, its own type's included), when two descriptors give one type two names or two types one name, and when it would have no effect: a request with no component of its own (no request type, a scalar, a slice, an anonymous struct, a hand-written `RequestBody`, a route that publishes no body) or a type whose two forms are the same.
+
+```go
+registry.Describe("orders.create", openapi.Descriptor{
+    RequestType:       openapi.TypeOf[Order](),
+    RequestSchemaName: "OrderInput",
+    Responses:         []openapi.ResponseDescription{openapi.Response[Order](201)},
+})
+```
 
 **Instantiated generics** need more than that. Go reports type arguments as part of the type name — `Page[github.com/acme/app/api.User]` — and neither the brackets nor the import paths survive as a component key: the key grammar admits only letters, digits, `.`, `-` and `_`, and a raw `/` splits the `$ref` JSON pointer into tokens that resolve to nothing. So import paths are dropped and the remaining punctuation folded to a single underscore:
 

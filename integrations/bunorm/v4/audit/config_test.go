@@ -342,3 +342,75 @@ func TestRegistry_EnsureSchemaRefusesANilDatabaseByName(t *testing.T) {
         t.Fatalf("expected the nil database refused by name, got %v", schemaErr)
     }
 }
+
+func createIndexStatements(scripted *scriptedDatabase) []string {
+    created := make([]string, 0)
+    for _, statement := range scripted.statements {
+        if true == strings.HasPrefix(statement, "CREATE INDEX") {
+            created = append(created, statement)
+        }
+    }
+
+    return created
+}
+
+func TestRegistry_EnsureSchemaIndexesTheTrailByTimeOnlyWhenAsked(t *testing.T) {
+    entityAndTransaction := func(table string) []string {
+        return []string{
+            "CREATE INDEX " + table + "_entity_idx ON " + table + " (entity, entity_id)",
+            "CREATE INDEX " + table + "_transaction_idx ON " + table + " (transaction_id)",
+        }
+    }
+
+    byTime := []string{"CREATE INDEX melody_audit_transaction_created_idx ON melody_audit_transaction (created_at)"}
+    for _, table := range []string{"melody_audit", "audit_invoice"} {
+        byTime = append(byTime, entityAndTransaction(table)...)
+        byTime = append(byTime, "CREATE INDEX "+table+"_created_idx ON "+table+" (created_at, id)")
+    }
+
+    for name, testCase := range map[string]struct {
+        timeIndexed bool
+        expected    []string
+    }{
+        "left out": {expected: append(entityAndTransaction("melody_audit"), entityAndTransaction("audit_invoice")...)},
+        "asked":    {timeIndexed: true, expected: byTime},
+    } {
+        t.Run(name, func(t *testing.T) {
+            scripted := &scriptedDatabase{}
+            registry := NewRegistry(RegistryConfig{TimeIndexed: testCase.timeIndexed}).Register("invoice", EntityOptions{Table: "audit_invoice"})
+
+            if schemaErr := registry.EnsureSchema(auditTestRuntime(context.Background()), bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())); nil != schemaErr {
+                t.Fatalf("ensure schema: %v", schemaErr)
+            }
+
+            if created := createIndexStatements(scripted); false == slices.Equal(testCase.expected, created) {
+                t.Fatalf("expected %q, got %q", testCase.expected, created)
+            }
+        })
+    }
+}
+
+func TestNewRegistry_RefusesTimeIndexesBesideUnmanagedOnesNamingBothFields(t *testing.T) {
+    defer func() {
+        refusal, isRefusal := recover().(error)
+        if false == isRefusal {
+            t.Fatal("expected the two fields refused together")
+        }
+
+        if fields := exception.LogContext(refusal, exception.LogContextOptions{})["fields"]; false == strings.Contains(fmt.Sprint(fields), "RegistryConfig.TimeIndexed RegistryConfig.IndexesUnmanaged") {
+            t.Fatalf("expected both fields named, got %v", fields)
+        }
+    }()
+
+    NewRegistry(RegistryConfig{TimeIndexed: true, IndexesUnmanaged: true})
+}
+
+func TestTimeIndexName_StaysWithinSixtyThreeCharacters(t *testing.T) {
+    if "melody_audit_created_idx" != TimeIndexName("melody_audit") {
+        t.Fatalf("unexpected name %q", TimeIndexName("melody_audit"))
+    }
+
+    if longName := TimeIndexName(strings.Repeat("t", 64)); 63 != len(longName) || false == strings.HasSuffix(longName, "_created_idx") {
+        t.Fatalf("expected a long table's name cut to 63 characters, got %q", longName)
+    }
+}

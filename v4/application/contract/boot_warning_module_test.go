@@ -27,6 +27,8 @@ func TestBootWarningNames_EveryFrameworkCodeIsExportedUnderItsName(t *testing.T)
         BootWarningNameStaticCompressedCacheUnavailable,
         BootWarningNameKernelSecretGenerated,
         BootWarningNameTeardownCollaboratorFiledAfterBoot,
+        BootWarningNameOpenApiUnreadableStringOption,
+        BootWarningNameEnvironmentFilesIgnored,
     }
 
     frameworkCodes := internal.NewBootWarningRegistry().Names()

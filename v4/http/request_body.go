@@ -2,6 +2,7 @@ package http
 
 import (
     "bytes"
+    "encoding"
     "encoding/json"
     "errors"
     "fmt"
@@ -9,6 +10,7 @@ import (
     "math"
     "mime"
     nethttp "net/http"
+    "reflect"
     "strings"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
@@ -114,8 +116,7 @@ func bindJsonBody(instance httpcontract.Request, target any, mediaTypeUnchecked 
 
     err = json.Unmarshal(bodyBytes, target)
     if nil != err {
-        /* the cause carries the decoder's diagnosis: offset, field and type */
-        return exception.NewHttpError(400, exception.HttpErrorConfig{Message: "invalid json", Cause: err})
+        return invalidJsonError(err)
     }
 
     return nil
@@ -128,6 +129,55 @@ func (instance *Request) BindJsonAndValidate(target any) error {
     }
 
     return validateBoundBody(instance.runtimeInstance, target)
+}
+
+/* invalidJsonError names the field of another json type to the client, as a validation error is; the cause carries the decoder's own diagnosis for the journal */
+func invalidJsonError(err error) error {
+    httpException := exception.NewHttpError(nethttp.StatusBadRequest, exception.HttpErrorConfig{Message: "invalid json", Cause: err})
+
+    var typeErr *json.UnmarshalTypeError
+    if false == errors.As(err, &typeErr) || "" == typeErr.Field || nil == typeErr.Type {
+        return httpException
+    }
+
+    expected := expectedJsonType(typeErr.Type)
+    if "" == expected {
+        return httpException
+    }
+
+    httpException.SetContext(
+        map[string]any{
+            exception.ContextKeyValidationErrors: validation.ValidationErrors{
+                validation.NewValidationError(typeErr.Field, "this field must be "+expected, validation.ErrorJsonTypeMismatch, nil),
+            },
+        },
+    )
+
+    return httpException
+}
+
+/* expectedJsonType answers the empty string for a type that reads its own json, whose wire shape its go kind does not tell */
+func expectedJsonType(goType reflect.Type) string {
+    if true == reflect.PointerTo(goType).Implements(reflect.TypeFor[json.Unmarshaler]()) || true == reflect.PointerTo(goType).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()) {
+        return ""
+    }
+
+    switch goType.Kind() {
+    case reflect.String:
+        return "a string"
+    case reflect.Bool:
+        return "a boolean"
+    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+        return "a whole number in range"
+    case reflect.Float32, reflect.Float64:
+        return "a number in range"
+    case reflect.Slice, reflect.Array:
+        return "a list"
+    case reflect.Struct, reflect.Map:
+        return "an object"
+    default:
+        return ""
+    }
 }
 
 /* validateBoundBody is the validation half every json-binding door shares, so each attaches the collection under the validationErrors key. */

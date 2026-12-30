@@ -1,0 +1,606 @@
+{
+    "openapi": "3.0.3",
+    "info": {
+        "title": "Example",
+        "version": "1.0.0"
+    },
+    "paths": {
+        "/nodes": {
+            "post": {
+                "operationId": "node.save.without.id",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/goldenNode"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/goldenPage_openapi.goldenNode"
+                                }
+                            }
+                        }
+                    },
+                    "206": {
+                        "description": "Partial Content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/goldenScalars"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/nodes/{id}": {
+            "post": {
+                "operationId": "node.save",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/goldenNode"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/goldenPage_openapi.goldenNode"
+                                }
+                            }
+                        }
+                    },
+                    "206": {
+                        "description": "Partial Content",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/goldenScalars"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/orders": {
+            "post": {
+                "operationId": "order.create",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/order"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/goldenNode"
+                                }
+                            }
+                        }
+                    },
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/order2"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/orders/{id}": {
+            "put": {
+                "operationId": "order.update.put",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/order2"
+                                    }
+                                ],
+                                "nullable": true
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/order"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/goldenTree"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "order.update.patch",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/order2"
+                                    }
+                                ],
+                                "nullable": true
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/order"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/goldenTree"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/scalars": {
+            "get": {
+                "operationId": "scalars.save.get",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "operationId": "scalars.save.post",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/goldenPage_openapi.goldenScalars"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "put": {
+                "operationId": "scalars.save.put",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/goldenPage_openapi.goldenScalars"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "operationId": "scalars.save.patch",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/goldenPage_openapi.goldenScalars"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "operationId": "scalars.save.delete",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "options": {
+                "operationId": "scalars.save.options",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "head": {
+                "operationId": "scalars.save.head",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "trace": {
+                "operationId": "scalars.save.trace",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                        "$ref": "#/components/schemas/goldenTree"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/undescribed": {
+            "post": {
+                "operationId": "undescribed",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/createProductRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "default": {
+                        "description": "response"
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "createProductRequest": {
+                "type": "object",
+                "properties": {
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "name": {
+                        "type": "string",
+                        "minLength": 2
+                    },
+                    "price": {
+                        "type": "number"
+                    }
+                },
+                "required": [
+                    "name"
+                ]
+            },
+            "goldenNode": {
+                "type": "object",
+                "properties": {
+                    "byName": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/goldenNode"
+                        }
+                    },
+                    "children": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/goldenNode"
+                        },
+                        "minItems": 1
+                    },
+                    "createdAt": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "identifier": {
+                        "type": "string",
+                        "pattern": "^-?[0-9]+$"
+                    },
+                    "name": {
+                        "type": "string",
+                        "minLength": 2,
+                        "maxLength": 40
+                    },
+                    "parent": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/goldenNode"
+                            }
+                        ],
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "name",
+                    "children",
+                    "identifier"
+                ]
+            },
+            "goldenPage_openapi.goldenNode": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/goldenNode"
+                        }
+                    },
+                    "total": {
+                        "type": "string",
+                        "pattern": "^(-?[0-9]+|null)$"
+                    }
+                }
+            },
+            "goldenPage_openapi.goldenScalars": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/goldenScalars"
+                        }
+                    },
+                    "total": {
+                        "type": "string",
+                        "pattern": "^(-?[0-9]+|null)$"
+                    }
+                }
+            },
+            "goldenScalars": {
+                "type": "object",
+                "properties": {
+                    "active": {
+                        "type": "string",
+                        "enum": [
+                            "true",
+                            "false",
+                            "null"
+                        ]
+                    },
+                    "codec": {},
+                    "doubled": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "inline": {
+                        "type": "object",
+                        "properties": {
+                            "count": {
+                                "type": "string",
+                                "pattern": "^(-?[0-9]+|null)$"
+                            }
+                        }
+                    },
+                    "level": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 0
+                    },
+                    "ratio": {
+                        "type": "string"
+                    },
+                    "raw": {},
+                    "slots": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 0
+                    },
+                    "text": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "level",
+                    "slots"
+                ]
+            },
+            "goldenTree": {
+                "type": "array",
+                "items": {
+                    "$ref": "#/components/schemas/goldenTree"
+                }
+            },
+            "order": {
+                "type": "object",
+                "properties": {
+                    "reference": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "required": [
+                    "reference"
+                ]
+            },
+            "order2": {
+                "type": "object",
+                "properties": {
+                    "number": {
+                        "type": "string",
+                        "pattern": "^(-?[0-9]+|null)$"
+                    }
+                }
+            }
+        }
+    }
+}

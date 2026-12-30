@@ -3,6 +3,7 @@ package application
 import (
     "context"
     "errors"
+    "fmt"
     nethttp "net/http"
     "net/http/httptest"
     "os"
@@ -725,4 +726,31 @@ func TestNewApplication_RuntimeFlagsOutsideTheirRuleAreRefusedNamingTheField(t *
         "the runtime flags name an unknown mode",
         "ApplicationConfig.RuntimeFlags",
     )
+}
+
+func TestBuildApplication_ARefusedConfigurationIsAnErrorAndTheProcessGoesOn(t *testing.T) {
+    refused, refusedErr := BuildApplication(context.Background(), ApplicationConfig{EnvironmentMaxLineBytes: bound.Of(-1)})
+    if nil != refused || nil == refusedErr {
+        t.Fatalf("expected no application and the refusal, got %v and %v", refused, refusedErr)
+    }
+
+    var cause *exception.Error
+    if false == errors.As(errors.Unwrap(refusedErr), &cause) || false == strings.Contains(fmt.Sprint(cause.Context()), "ApplicationConfig.EnvironmentMaxLineBytes") {
+        t.Fatalf("expected the cause to name the refused field, got %v", errors.Unwrap(refusedErr))
+    }
+}
+
+func TestResolveSessionCookieDomain_TheKeyWinsOverTheFieldAndAnEmptyOneKeepsIt(t *testing.T) {
+    applicationConfig := ApplicationConfig{HttpKernel: http.KernelConfig{SessionCookiePolicy: httpcontract.SessionCookiePolicy{Domain: "field.example"}}}
+
+    for environmentLines, expected := range map[string]string{
+        "": "field.example",
+        config.HttpSessionCookieDomainKey + "=\n":            "field.example",
+        config.HttpSessionCookieDomainKey + "=key.example\n": "key.example",
+    } {
+        applicationInstance := bootServingTestApplicationWithEnvironment(t, config.EnvironmentProduction, environmentLines, applicationConfig, nil)
+        if domain := resolveSessionCookieDomain(applicationInstance.configuration, applicationConfig); expected != domain {
+            t.Fatalf("%q: expected %q, got %q", environmentLines, expected, domain)
+        }
+    }
 }

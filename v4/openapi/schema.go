@@ -11,12 +11,16 @@ import (
     "strings"
     "sync"
     "time"
+
+    "github.com/precision-soft/melody/v4/internal/exactjson"
 )
 
 var timeType = reflect.TypeOf(time.Time{})
 var jsonNumberType = reflect.TypeOf(json.Number(""))
 var jsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 var textMarshalerInterfaceType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+var jsonUnmarshalerInterfaceType = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()
+var textUnmarshalerInterfaceType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 
 /* a stack overflow is fatal, so reaching the bound degrades to an undescribed position */
 const maximumSchemaDepth = 64
@@ -31,10 +35,10 @@ func depthLimitSchema() *Schema {
 }
 
 /* a bare top-level unsigned type gets the zero floor here, as fields and collection elements do */
-func schemaFromType(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string) *Schema {
-    schema := buildSchema(targetType, components, names, make(map[reflect.Type]bool))
+func (instance *schemaBuilder) rootSchema(targetType reflect.Type) *Schema {
+    schema := instance.buildSchemaAtDepth(targetType, 0)
 
-    requireStructsOfRecursiveTypes(components, names)
+    requireStructsOfRecursiveTypes(instance.components, instance.names)
 
     applyUnsignedLowerBound(schema, targetType)
 
@@ -42,7 +46,7 @@ func schemaFromType(targetType reflect.Type, components map[string]*Schema, name
 }
 
 /* requireStructsOfRecursiveTypes settles what absentStructFailsItsOwnRules could not see, a struct held by value under a type still being built, until no component changes. A held struct is a reference that is not nullable. */
-func requireStructsOfRecursiveTypes(components map[string]*Schema, names map[reflect.Type]string) {
+func requireStructsOfRecursiveTypes(components map[string]*Schema, names map[schemaKey]string) {
     componentNames := slices.Sorted(maps.Values(names))
 
     for changed := true; true == changed; {
@@ -104,17 +108,7 @@ func referencedComponent(schema *Schema, components map[string]*Schema) *Schema 
     return components[strings.TrimPrefix(reference, "#/components/schemas/")]
 }
 
-func buildSchema(targetType reflect.Type, components map[string]*Schema, names map[reflect.Type]string, visited map[reflect.Type]bool) *Schema {
-    return buildSchemaAtDepth(targetType, components, names, visited, 0)
-}
-
-func buildSchemaAtDepth(
-    targetType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    depth int,
-) *Schema {
+func (instance *schemaBuilder) buildSchemaAtDepth(targetType reflect.Type, depth int) *Schema {
     if nil == targetType {
         return &Schema{}
     }
@@ -153,44 +147,33 @@ func buildSchemaAtDepth(
         return withNullable(&Schema{Type: "number"}, nullable)
     }
 
+    if scalar := scalarSchema(targetType.Kind()); nil != scalar {
+        return withNullable(scalar, nullable)
+    }
+
     switch targetType.Kind() {
-    case reflect.String:
-        return withNullable(&Schema{Type: "string"}, nullable)
-    case reflect.Bool:
-        return withNullable(&Schema{Type: "boolean"}, nullable)
-    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-        reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-        return withNullable(&Schema{Type: "integer"}, nullable)
-    case reflect.Float32, reflect.Float64:
-        return withNullable(&Schema{Type: "number"}, nullable)
     case reflect.Slice, reflect.Array:
         if reflect.Slice == targetType.Kind() && reflect.Uint8 == targetType.Elem().Kind() {
             return withNullable(&Schema{Type: "string", Format: "byte"}, nullable)
         }
 
-        return withNullable(collectionSchemaReference(targetType, components, names, visited, depth), nullable)
+        return withNullable(instance.collectionSchemaReference(targetType, depth), nullable)
     case reflect.Map:
-        return withNullable(collectionSchemaReference(targetType, components, names, visited, depth), nullable)
+        return withNullable(instance.collectionSchemaReference(targetType, depth), nullable)
     case reflect.Struct:
         if true == promotesEmbeddedTimeCodec(targetType) {
             return withNullable(&Schema{Type: "string", Format: "date-time"}, nullable)
         }
 
-        return structSchemaReference(targetType, components, names, visited, nullable, depth)
+        return instance.structSchemaReference(targetType, nullable, depth)
     default:
         return withNullable(&Schema{}, nullable)
     }
 }
 
 /* elementSchema stamps the unsigned floor on a collection element, which carries no validate tag of its own and so no validator bound to weaken. */
-func elementSchema(
-    elementType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    depth int,
-) *Schema {
-    schema := buildSchemaAtDepth(elementType, components, names, visited, depth)
+func (instance *schemaBuilder) elementSchema(elementType reflect.Type, depth int) *Schema {
+    schema := instance.buildSchemaAtDepth(elementType, depth)
 
     applyUnsignedLowerBound(schema, elementType)
 
@@ -198,39 +181,27 @@ func elementSchema(
 }
 
 /* collectionSchemaReference sends a named collection whose elements lead back to itself through components and a $ref, which ends the walk; every other collection stays inline. */
-func collectionSchemaReference(
-    targetType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    depth int,
-) *Schema {
+func (instance *schemaBuilder) collectionSchemaReference(targetType reflect.Type, depth int) *Schema {
     if false == collectionReachesItself(targetType) {
-        return collectionSchemaBody(targetType, components, names, visited, depth)
+        return instance.collectionSchemaBody(targetType, depth)
     }
 
-    name := schemaComponentName(targetType, names)
-    if _, built := components[name]; false == built {
+    name := instance.componentName(targetType)
+    if _, built := instance.components[name]; false == built {
         /* the key is claimed before descending, so an element arriving back here answers with the $ref */
-        components[name] = &Schema{Type: "object"}
-        components[name] = collectionSchemaBody(targetType, components, names, visited, depth)
+        instance.components[name] = &Schema{Type: "object"}
+        instance.components[name] = instance.collectionSchemaBody(targetType, depth)
     }
 
-    return &Schema{Reference: "#/components/schemas/" + name}
+    return &Schema{Reference: componentReferencePrefix + name}
 }
 
-func collectionSchemaBody(
-    targetType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    depth int,
-) *Schema {
+func (instance *schemaBuilder) collectionSchemaBody(targetType reflect.Type, depth int) *Schema {
     if reflect.Map == targetType.Kind() {
-        return &Schema{Type: "object", AdditionalProperties: elementSchema(targetType.Elem(), components, names, visited, depth+1)}
+        return &Schema{Type: "object", AdditionalProperties: instance.elementSchema(targetType.Elem(), depth+1)}
     }
 
-    return &Schema{Type: "array", Items: elementSchema(targetType.Elem(), components, names, visited, depth+1)}
+    return &Schema{Type: "array", Items: instance.elementSchema(targetType.Elem(), depth+1)}
 }
 
 /* collectionReachesItself follows the single element chain of a named collection and reports whether it returns to it. The walk is bounded, since a chain can fall into a cycle that never returns to its start. */
@@ -256,41 +227,45 @@ func collectionReachesItself(targetType reflect.Type) bool {
     return false
 }
 
-func structSchemaReference(
-    structType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    nullable bool,
-    depth int,
-) *Schema {
+func (instance *schemaBuilder) structSchemaReference(structType reflect.Type, nullable bool, depth int) *Schema {
     if "" == structType.Name() {
-        return withNullable(buildStructSchema(structType, components, names, visited, depth), nullable)
+        return withNullable(instance.buildStructSchema(structType, depth), nullable)
     }
 
-    name := schemaComponentName(structType, names)
-    if _, built := components[name]; false == built {
-        components[name] = &Schema{Type: "object"}
-        components[name] = buildStructSchema(structType, components, names, visited, depth)
+    name := instance.componentName(structType)
+    if _, built := instance.components[name]; false == built {
+        instance.components[name] = &Schema{Type: "object"}
+        instance.components[name] = instance.buildStructSchema(structType, depth)
     }
 
-    return withNullable(&Schema{Reference: "#/components/schemas/" + name}, nullable)
+    return withNullable(&Schema{Reference: componentReferencePrefix + name}, nullable)
 }
 
-func schemaComponentName(structType reflect.Type, names map[reflect.Type]string) string {
-    if existing, assigned := names[structType]; true == assigned {
+/* componentName keys a type by the direction only where its two forms differ, so every other type keeps one component */
+func (instance *schemaBuilder) componentName(schemaType reflect.Type) string {
+    key := schemaKey{schemaType: schemaType, direction: directionResponse}
+    if true == instance.differing[schemaType] {
+        key.direction = instance.direction
+    }
+
+    if existing, assigned := instance.names[key]; true == assigned {
         return existing
     }
 
-    base := sanitizeComponentName(structType.Name())
-    candidate := base
-    suffix := 2
-    for true == componentNameInUse(candidate, names) {
-        candidate = base + strconv.Itoa(suffix)
-        suffix++
-    }
+    candidate := numberedComponentName(sanitizeComponentName(schemaType.Name()), func(name string) bool {
+        return componentNameInUse(name, instance.names)
+    })
 
-    names[structType] = candidate
+    instance.names[key] = candidate
+
+    return candidate
+}
+
+func numberedComponentName(base string, inUse func(name string) bool) string {
+    candidate := base
+    for suffix := 2; true == inUse(candidate); suffix++ {
+        candidate = base + strconv.Itoa(suffix)
+    }
 
     return candidate
 }
@@ -311,7 +286,7 @@ func sanitizeComponentName(name string) string {
     return sanitized
 }
 
-func componentNameInUse(candidate string, names map[reflect.Type]string) bool {
+func componentNameInUse(candidate string, names map[schemaKey]string) bool {
     for _, assigned := range names {
         if assigned == candidate {
             return true
@@ -321,19 +296,13 @@ func componentNameInUse(candidate string, names map[reflect.Type]string) bool {
     return false
 }
 
-func buildStructSchema(
-    structType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
-    depth int,
-) *Schema {
-    if true == visited[structType] {
+func (instance *schemaBuilder) buildStructSchema(structType reflect.Type, depth int) *Schema {
+    if true == instance.visited[structType] {
         return &Schema{Type: "object"}
     }
 
-    visited[structType] = true
-    defer delete(visited, structType)
+    instance.visited[structType] = true
+    defer delete(instance.visited, structType)
 
     schema := &Schema{
         Type:       "object",
@@ -342,7 +311,7 @@ func buildStructSchema(
 
     var required []string
     rejectsAll := false
-    collectStructFields(structType, components, names, visited, schema.Properties, &required, &rejectsAll, depth)
+    fallback := instance.collectStructFields(structType, schema.Properties, &required, &rejectsAll, depth)
 
     if 0 == len(schema.Properties) {
         schema.Properties = nil
@@ -352,6 +321,10 @@ func buildStructSchema(
         schema.Required = required
     }
 
+    if nil != fallback {
+        rejectsAll = true == instance.describeEmbeddedFallback(schema, *fallback, depth) || true == rejectsAll
+    }
+
     if true == rejectsAll {
         markFieldUnsatisfiable(schema)
     }
@@ -359,35 +332,68 @@ func buildStructSchema(
     return schema
 }
 
+/* describeEmbeddedFallback describes the members no property names, which an embedded map holds, and reports whether the map's validate tag rejects every payload. An embedded raw value holds any member, as an object schema already says. */
+func (instance *schemaBuilder) describeEmbeddedFallback(schema *Schema, field reflect.StructField, depth int) bool {
+    fallbackType := dereferencedType(field.Type)
+    if reflect.Map == fallbackType.Kind() {
+        schema.AdditionalProperties = instance.elementSchema(fallbackType.Elem(), depth+1)
+        schema.embedsMap = true
+    }
+
+    validateTag := field.Tag.Get("validate")
+
+    /* a payload that names every member leaves a pointer nil, which the string-only rules pass */
+    if true == tagRejectsAnyValueOf(validateTag, "object") || (reflect.Ptr != field.Type.Kind() && true == tagRefusesNonStringValue(validateTag)) {
+        return true
+    }
+
+    /* the rules judge the unnamed members alone, which no facet of the whole object says */
+    unmodeledRules := []string{}
+    for _, rule := range parsedTagRules(validateTag) {
+        if "" != rule.name {
+            unmodeledRules = append(unmodeledRules, rule.name)
+        }
+    }
+
+    noteUnmodeledRules(schema, unmodeledRules)
+
+    return false
+}
+
 /* embedTagRejectsAll reports whether a promoted embed's validate tag rejects every payload. */
 func embedTagRejectsAll(field reflect.StructField) bool {
     validateTag := field.Tag.Get("validate")
 
-    /* a bare parameterized constraint needs no check here: on a struct embed the shape refusals below already catch every one */
+    return true == tagRejectsAnyValueOf(validateTag, "") || true == tagRefusesNonStringValue(validateTag)
+}
+
+/* tagRejectsAnyValueOf reports whether a tag rejects every value, null included, of a struct, the empty kind, or of an object of unnamed members */
+func tagRejectsAnyValueOf(validateTag string, referencedKind string) bool {
     return true == tagHasInvalidSyntax(validateTag) ||
+        true == tagHasBareParameterizedConstraint(validateTag) ||
         true == tagHasUnconsumedParameterizedParameters(validateTag) ||
         true == tagHasParametersOnNonParameterizable(validateTag) ||
         true == tagHasEmptyRegexPattern(validateTag) ||
-        true == tagRejectsReferencedValue(validateTag, "") ||
-        true == tagRefusesNonStringValue(validateTag) ||
+        true == tagRejectsReferencedValue(validateTag, referencedKind) ||
         true == tagRejectsAllViaNumericBound(validateTag)
 }
 
 type embeddedCandidate struct {
     field reflect.StructField
+    /* owner is the struct declaring the field, another than the one described for a promoted field */
+    owner reflect.Type
 }
 
-func collectStructFields(
+/* collectStructFields adds the properties encoding/json names and answers the embedded map or raw value that takes the other members, nil for none */
+func (instance *schemaBuilder) collectStructFields(
     structType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
     properties map[string]*Schema,
     required *[]string,
     rejectsAll *bool,
     depth int,
-) {
+) *reflect.StructField {
     resolved := make(map[string]bool)
+    var fallbacks []reflect.StructField
 
     embeddedSeen := make(map[reflect.Type]bool)
     embeddedSeen[structType] = true
@@ -424,6 +430,12 @@ func collectStructFields(
             continue
         }
 
+        if exactjson.EmbedFallback == exactjson.EmbedOptionOf(field) {
+            fallbacks = append(fallbacks, field)
+
+            continue
+        }
+
         jsonName, omit := jsonFieldName(field)
         if true == omit {
             continue
@@ -432,7 +444,7 @@ func collectStructFields(
         if _, seen := ownCandidatesByName[jsonName]; false == seen {
             ownOrder = append(ownOrder, jsonName)
         }
-        ownCandidatesByName[jsonName] = append(ownCandidatesByName[jsonName], embeddedCandidate{field: field})
+        ownCandidatesByName[jsonName] = append(ownCandidatesByName[jsonName], embeddedCandidate{field: field, owner: structType})
     }
 
     for _, jsonName := range ownOrder {
@@ -443,10 +455,14 @@ func collectStructFields(
             continue
         }
 
-        addFieldProperty(winner, jsonName, components, names, visited, properties, required, depth)
+        instance.addFieldProperty(winner, jsonName, properties, required, depth)
     }
 
+    fallback := dominantFallback(fallbacks)
+    fallbackSettled := 0 < len(fallbacks)
+
     for 0 < len(embedQueue) {
+        fallbacks = nil
         candidatesByName := make(map[string][]embeddedCandidate)
         var order []string
         var nextLevel []reflect.Type
@@ -490,6 +506,14 @@ func collectStructFields(
                     continue
                 }
 
+                if exactjson.EmbedFallback == exactjson.EmbedOptionOf(field) {
+                    for copyIndex := 0; copyIndex < multiplicity; copyIndex++ {
+                        fallbacks = append(fallbacks, field)
+                    }
+
+                    continue
+                }
+
                 jsonName, omit := jsonFieldName(field)
                 if true == omit {
                     continue
@@ -503,7 +527,7 @@ func collectStructFields(
                     order = append(order, jsonName)
                 }
                 for copyIndex := 0; copyIndex < multiplicity; copyIndex++ {
-                    candidatesByName[jsonName] = append(candidatesByName[jsonName], embeddedCandidate{field: field})
+                    candidatesByName[jsonName] = append(candidatesByName[jsonName], embeddedCandidate{field: field, owner: embeddedType})
                 }
             }
         }
@@ -516,34 +540,53 @@ func collectStructFields(
                 continue
             }
 
-            addFieldProperty(winner, jsonName, components, names, visited, properties, required, depth)
+            instance.addFieldProperty(winner, jsonName, properties, required, depth)
+        }
+
+        if false == fallbackSettled {
+            fallback = dominantFallback(fallbacks)
+            fallbackSettled = 0 < len(fallbacks)
         }
 
         embedQueue = nextLevel
         embedCount = nextCount
     }
+
+    return fallback
 }
 
-func addFieldProperty(
-    field reflect.StructField,
+/* dominantFallback answers the one fallback of the shallowest level that holds any; two there cancel, and encoding/json then drops the members no field names */
+func dominantFallback(level []reflect.StructField) *reflect.StructField {
+    if 1 != len(level) {
+        return nil
+    }
+
+    return &level[0]
+}
+
+func (instance *schemaBuilder) addFieldProperty(
+    candidate embeddedCandidate,
     jsonName string,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
-    visited map[reflect.Type]bool,
     properties map[string]*Schema,
     required *[]string,
     depth int,
 ) {
-    propertySchema := buildSchemaAtDepth(field.Type, components, names, visited, depth+1)
+    field := candidate.field
+    option, hasStringOption := jsonStringOptionOf(field)
+
+    propertySchema := instance.buildSchemaAtDepth(field.Type, depth+1)
+    if true == hasStringOption && directionRequest == instance.direction && true == option.writesOwnCodec {
+        /* the option binds a decoded body whatever codec writes the value */
+        propertySchema = withNullable(scalarSchema(option.kind), option.isPointer)
+    }
 
     /* the validator reads a json.Number as the text it is in Go, so the rules are judged on a string and the wire type is put back after them */
     isJsonNumber := dereferencedType(field.Type) == jsonNumberType && "number" == propertySchema.Type
-    writtenQuoted := slices.Contains(strings.Split(field.Tag.Get("json"), ",")[1:], "string")
     if true == isJsonNumber {
         propertySchema.Type = "string"
     }
 
-    tagRejectsAllValues, judgedSchema := applyFieldValidation(propertySchema, field, components)
+    tagRejectsAllValues, judgedSchema := applyFieldValidation(propertySchema, field, instance.components)
 
     /* a fixed-length array never falls below notEmpty's floor, so the floor is dropped, unless another rule's contradiction still needs it */
     if true == fixedArrayNotEmptyIsVacuous(field) && nil == propertySchema.MaxItems {
@@ -563,17 +606,22 @@ func addFieldProperty(
         true == pointerBoundRequiresPresence(field) ||
         true == zeroValueRejectsAbsentProperty(field, judgedSchema) ||
         true == tagRejectsAllValues ||
-        true == absentStructFailsItsOwnRules(field.Type, propertySchema, components) ||
-        (reflect.Ptr != field.Type.Kind() && true == referencedComponentRejectsAll(propertySchema, components))
+        true == absentStructFailsItsOwnRules(field.Type, propertySchema, instance.components) ||
+        (reflect.Ptr != field.Type.Kind() && true == referencedComponentRejectsAll(propertySchema, instance.components))
 
-    if quotedKind, isQuoted := jsonStringOptionKind(field); true == isQuoted {
-        quotedFieldIsPointer := "" == field.Type.Name() && reflect.Ptr == field.Type.Kind()
-        propertySchema = quotedScalarSchema(propertySchema, quotedKind, quotedFieldIsPointer)
+    if true == hasStringOption && true == option.contradictsItself() {
+        instance.noteUnreadableStringOption(candidate)
+    }
+
+    if true == hasStringOption && directionRequest == instance.direction && true == option.isDescribedAsText() {
+        propertySchema = decodedTextSchema(propertySchema, field, option)
+    } else if true == hasStringOption && true == option.isQuotedIn(instance.direction) {
+        propertySchema = quotedScalarSchema(propertySchema, option.kind, option.isPointer)
     } else {
         applyUnsignedLowerBound(propertySchema, field.Type)
     }
 
-    if true == isJsonNumber && false == writtenQuoted {
+    if true == isJsonNumber && false == hasStringOption {
         acceptsNothing := nil != propertySchema.MinLength && nil != propertySchema.MaxLength && *propertySchema.MinLength > *propertySchema.MaxLength
 
         propertySchema.Type = "number"
@@ -620,11 +668,63 @@ func applyUnsignedLowerBound(schema *Schema, fieldType reflect.Type) {
     }
 }
 
-/* jsonStringOptionKind reports the kind a ",string" option applies to: encoding/json honours it only on integer, float and boolean fields, advertised then as a string. A string field's double-encoded form has no faithful schema and is left alone. */
-func jsonStringOptionKind(field reflect.StructField) (reflect.Kind, bool) {
+/* codecInterface names the interface encoding/json decodes a value through, UnmarshalJSON before UnmarshalText */
+type codecInterface int
+
+const (
+    codecNone codecInterface = iota
+    codecJson
+    codecText
+)
+
+/* jsonStringOption is a ",string" option encoding/json honours: the scalar kind it binds and the codecs of the field's type */
+type jsonStringOption struct {
+    kind           reflect.Kind
+    isPointer      bool
+    writesOwnCodec bool
+    writesJson     bool
+    /* addressWrites counts a codec declared on the pointer too, which writes an addressable value */
+    addressWrites bool
+    reads         codecInterface
+}
+
+/* isQuotedIn reports whether the scalar is advertised quoted: a type with its own codec is written through it, the option unread, while the option always binds a decoded body. A string's double-encoded form has no faithful schema and is left alone. */
+func (instance jsonStringOption) isQuotedIn(direction schemaDirection) bool {
+    if reflect.String == instance.kind {
+        return false
+    }
+
+    return directionRequest == direction || false == instance.writesOwnCodec
+}
+
+/* isDescribedAsText reports a request form whose rules say nothing of the text sent: a value its own reader decodes, or a double-encoded string beside a response that says nothing of its shape */
+func (instance jsonStringOption) isDescribedAsText() bool {
+    return codecNone != instance.reads || (reflect.String == instance.kind && true == instance.writesJson)
+}
+
+/* stringOptionUnreadBesideReader asks the encoding/json of the build whether it hands a type's own reader the value as sent: Go 1.27 does, the ",string" option unread, while Go 1.26 hands it the content of the string the option asks for */
+var stringOptionUnreadBesideReader = func() bool {
+    var probe struct {
+        Value textReadingProbe `json:"value,string"`
+    }
+
+    return nil == json.Unmarshal([]byte(`{"value":"5"}`), &probe)
+}()
+
+type textReadingProbe int
+
+func (instance *textReadingProbe) UnmarshalText(text []byte) error { return nil }
+
+/* contradictsItself reports a type written as "5" that refuses "5": no codec writes it, and its UnmarshalText asks for a string inside the string */
+func (instance jsonStringOption) contradictsItself() bool {
+    return false == stringOptionUnreadBesideReader && reflect.String != instance.kind && codecText == instance.reads && false == instance.addressWrites
+}
+
+/* jsonStringOptionOf answers the ",string" option of a field; encoding/json honours it only on string, integer, float and boolean fields. */
+func jsonStringOptionOf(field reflect.StructField) (jsonStringOption, bool) {
     tag := field.Tag.Get("json")
     if "" == tag || "-" == tag {
-        return 0, false
+        return jsonStringOption{}, false
     }
 
     hasStringOption := false
@@ -635,29 +735,95 @@ func jsonStringOptionKind(field reflect.StructField) (reflect.Kind, bool) {
     }
 
     if false == hasStringOption {
-        return 0, false
+        return jsonStringOption{}, false
     }
 
     /* encoding/json dereferences exactly one unnamed pointer before applying the option */
     fieldType := field.Type
-    if "" == fieldType.Name() && reflect.Ptr == fieldType.Kind() {
+    isPointer := "" == fieldType.Name() && reflect.Ptr == fieldType.Kind()
+    if true == isPointer {
         fieldType = fieldType.Elem()
     }
 
-    /* encoding/json writes a type with its own codec through it, the option unread, and the schema of such a type follows what is written; the option still binds a decoded body */
-    if true == declaresOwnCodec(fieldType, jsonMarshalerInterfaceType) || true == declaresOwnCodec(fieldType, textMarshalerInterfaceType) {
-        return 0, false
+    if nil == scalarSchema(fieldType.Kind()) {
+        return jsonStringOption{}, false
     }
 
-    switch fieldType.Kind() {
-    case reflect.Bool,
-        reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-        reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-        reflect.Float32, reflect.Float64:
-        return fieldType.Kind(), true
+    /* a decoded value is addressable, so a codec declared on the pointer reads it too */
+    addressType := reflect.PointerTo(fieldType)
+
+    reads := codecNone
+    if true == addressType.Implements(jsonUnmarshalerInterfaceType) {
+        reads = codecJson
+    } else if true == addressType.Implements(textUnmarshalerInterfaceType) {
+        reads = codecText
     }
 
-    return 0, false
+    writesJson := declaresOwnCodec(fieldType, jsonMarshalerInterfaceType)
+
+    return jsonStringOption{
+        kind:           fieldType.Kind(),
+        isPointer:      isPointer,
+        writesJson:     writesJson,
+        writesOwnCodec: true == writesJson || true == declaresOwnCodec(fieldType, textMarshalerInterfaceType),
+        addressWrites:  true == addressType.Implements(jsonMarshalerInterfaceType) || true == addressType.Implements(textMarshalerInterfaceType),
+        reads:          reads,
+    }, true
+}
+
+/* scalarSchema answers the schema of a scalar kind, nil for any other */
+func scalarSchema(kind reflect.Kind) *Schema {
+    switch kind {
+    case reflect.String:
+        return &Schema{Type: "string"}
+    case reflect.Bool:
+        return &Schema{Type: "boolean"}
+    case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+        reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+        return &Schema{Type: "integer"}
+    case reflect.Float32, reflect.Float64:
+        return &Schema{Type: "number"}
+    }
+
+    return nil
+}
+
+/* decodedTextSchema describes the text of a ",string" field: the judged schema is the decoded value's, so its bounds say nothing of the text and are named instead */
+func decodedTextSchema(judged *Schema, field reflect.StructField, option jsonStringOption) *Schema {
+    schema := &Schema{Type: "string", Nullable: judged.Nullable}
+
+    if codecJson == option.reads && true == stringOptionUnreadBesideReader {
+        schema.Type = ""
+    } else if codecText == option.reads && false == stringOptionUnreadBesideReader {
+        schema.Description = "a JSON string inside a string"
+        schema.Pattern = `^".*"$`
+    }
+
+    if true == scalarSchemaRejectsAll(judged) || true == stringSchemaRejectsAll(judged) || true == unsignedWindowIsEmpty(judged, option.kind) {
+        applyEmptyValueSpace(schema)
+
+        return schema
+    }
+
+    unmodeledRules := []string{}
+    for _, rule := range parsedTagRules(field.Tag.Get("validate")) {
+        if "" != rule.name && (reflect.String == option.kind || true == namesTheDecodedNumber(rule.name)) {
+            unmodeledRules = append(unmodeledRules, rule.name)
+        }
+    }
+
+    noteUnmodeledRules(schema, unmodeledRules)
+
+    return schema
+}
+
+func stringSchemaRejectsAll(schema *Schema) bool {
+    return "string" == schema.Type && nil != schema.MinLength && nil != schema.MaxLength && *schema.MinLength > *schema.MaxLength
+}
+
+/* namesTheDecodedNumber reports a rule on a number that no schema of its text models */
+func namesTheDecodedNumber(ruleName string) bool {
+    return "greaterThan" == ruleName || "lessThan" == ruleName || false == mirrorModelsRule(ruleName)
 }
 
 /* ParseFloat accepts more than JSON's number grammar, so a quoted float takes no pattern */
@@ -677,22 +843,10 @@ func quotedScalarSchema(original *Schema, valueKind reflect.Kind, isPointer bool
         return quoted
     }
 
-    /* an unsigned target under a negative ceiling — or an exclusive one at zero — has an empty value space the kind-blind window check cannot see */
-    switch valueKind {
-    case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-        if nil != original.Maximum {
-            if 0 > *original.Maximum {
-                applyEmptyValueSpace(quoted)
+    if true == unsignedWindowIsEmpty(original, valueKind) {
+        applyEmptyValueSpace(quoted)
 
-                return quoted
-            }
-
-            if 0 == *original.Maximum && nil != original.ExclusiveMaximum && true == *original.ExclusiveMaximum {
-                applyEmptyValueSpace(quoted)
-
-                return quoted
-            }
-        }
+        return quoted
     }
 
     nullAccepted := quotedNullAccepted(original, isPointer)
@@ -723,6 +877,20 @@ func quotedScalarSchema(original *Schema, valueKind reflect.Kind, isPointer bool
     }
 
     return quoted
+}
+
+/* unsignedWindowIsEmpty reports an unsigned target under a negative ceiling, or an exclusive one at zero, an empty value space the kind-blind window check cannot see */
+func unsignedWindowIsEmpty(schema *Schema, valueKind reflect.Kind) bool {
+    switch valueKind {
+    case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+        if nil == schema.Maximum {
+            return false
+        }
+
+        return 0 > *schema.Maximum || (0 == *schema.Maximum && nil != schema.ExclusiveMaximum && true == *schema.ExclusiveMaximum)
+    }
+
+    return false
 }
 
 /* quotedNullAccepted follows what the validator accepts after a quoted "null": on a pointer target the Nullable flag, on a bare scalar whether the window still admits zero. */
@@ -851,9 +1019,9 @@ func pointerBoundRequiresPresence(field reflect.StructField) bool {
     return false
 }
 
-func dominantEmbeddedField(group []embeddedCandidate) (reflect.StructField, bool) {
+func dominantEmbeddedField(group []embeddedCandidate) (embeddedCandidate, bool) {
     if 1 == len(group) {
-        return group[0].field, true
+        return group[0], true
     }
 
     taggedIndex := -1
@@ -866,10 +1034,10 @@ func dominantEmbeddedField(group []embeddedCandidate) (reflect.StructField, bool
     }
 
     if 1 == taggedCount {
-        return group[taggedIndex].field, true
+        return group[taggedIndex], true
     }
 
-    return reflect.StructField{}, false
+    return embeddedCandidate{}, false
 }
 
 /* dereferencedType strips pointers under a bound, since a named pointer type can dereference to itself; a chain that outlasts the bound reads as not the kind asked about. */
@@ -898,7 +1066,7 @@ func hasExplicitJsonName(field reflect.StructField) bool {
 
 func isPromotedEmbed(field reflect.StructField) bool {
     if false == field.Anonymous {
-        return false
+        return exactjson.EmbedStruct == exactjson.EmbedOptionOf(field)
     }
 
     tag := field.Tag.Get("json")
@@ -1165,7 +1333,7 @@ func applyFieldValidation(schema *Schema, field reflect.StructField, components 
     /* a bound on the number says nothing of the text written for it, so the rule is named instead */
     unmodeledRules := []string{}
     for _, rule := range parsedTagRules(validateTag) {
-        if "" != rule.name && ("greaterThan" == rule.name || "lessThan" == rule.name || false == mirrorModelsRule(rule.name)) {
+        if "" != rule.name && true == namesTheDecodedNumber(rule.name) {
             unmodeledRules = append(unmodeledRules, rule.name)
         }
     }
@@ -1488,7 +1656,7 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
                     schema.MinItems = &minItems
                 }
             case "object":
-                if nil != schema.AdditionalProperties {
+                if nil != schema.AdditionalProperties && false == schema.embedsMap {
                     /* a map is an object with additionalProperties, floored by minProperties 1 */
                     if nil == schema.MinProperties {
                         minProperties := 1
@@ -1585,7 +1753,7 @@ func referencedCollectionKind(schema *Schema, components map[string]*Schema) str
             return ""
         }
 
-        key := strings.TrimPrefix(reference, "#/components/schemas/")
+        key := strings.TrimPrefix(reference, componentReferencePrefix)
         if true == followed[key] {
             return ""
         }
@@ -1606,8 +1774,8 @@ func referencedCollectionKind(schema *Schema, components map[string]*Schema) str
             return "array"
         }
 
-        /* a map renders as an object carrying additionalProperties; a struct renders as an object carrying a fixed property set, and the placeholder a builder claims a key with carries neither */
-        if "object" == resolved.Type && nil != resolved.AdditionalProperties {
+        /* a map renders as an object carrying additionalProperties; a struct renders as an object carrying a fixed property set, beside additionalProperties where it embeds a map, and the placeholder a builder claims a key with carries neither */
+        if "object" == resolved.Type && nil != resolved.AdditionalProperties && false == resolved.embedsMap {
             return "object"
         }
 
@@ -1633,7 +1801,7 @@ func referencedComponentRejectsAll(schema *Schema, components map[string]*Schema
     }
 
     if "" != reference {
-        key := strings.TrimPrefix(reference, "#/components/schemas/")
+        key := strings.TrimPrefix(reference, componentReferencePrefix)
         component, exists := components[key]
         if false == exists || nil == component {
             return false

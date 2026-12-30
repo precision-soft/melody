@@ -28,6 +28,8 @@ const (
     BootWarningNameStaticCompressedCacheUnavailable           = internal.BootWarningNameStaticCompressedCacheUnavailable
     BootWarningNameKernelSecretGenerated                      = internal.BootWarningNameKernelSecretGenerated
     BootWarningNameTeardownCollaboratorFiledAfterBoot         = internal.BootWarningNameTeardownCollaboratorFiledAfterBoot
+    BootWarningNameOpenApiUnreadableStringOption              = internal.BootWarningNameOpenApiUnreadableStringOption
+    BootWarningNameEnvironmentFilesIgnored                    = internal.BootWarningNameEnvironmentFilesIgnored
 )
 
 /* BootWarning is a hazard a configuration admits, written once beside the framework's boot warnings: the one type a module adds, the security builder answers and the framework writes. */

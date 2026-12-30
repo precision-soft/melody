@@ -20,6 +20,7 @@ import (
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/pgdialect"
     "github.com/uptrace/bun/driver/pgdriver"
+    "github.com/uptrace/bun/schema"
 )
 
 /* NewProvider resolves the configuration once and keeps it: a limit outside its rule panics naming the field, before any database is opened. */
@@ -43,6 +44,7 @@ func NewProvider(config ProviderConfig) *Provider {
         timeout:                    resolved.timeout,
         retry:                      resolved.retry,
         postBuildHook:              config.PostBuildHook,
+        dialect:                    config.Dialect,
         insecure:                   config.Insecure,
         tlsConfig:                  config.TlsConfig,
         tlsConfigSkipsVerification: sessionSkipsVerification(config.TlsConfig),
@@ -55,10 +57,24 @@ type Provider struct {
     timeout                    resolvedTimeout
     retry                      resolvedRetry
     postBuildHook              PostBuildHook
+    dialect                    func(dialect schema.Dialect) schema.Dialect
     insecure                   bool
     tlsConfig                  *tls.Config
     tlsConfigSkipsVerification bool
     probeConnectors            *bunorm.ProbeConnectors
+}
+
+func (instance *Provider) wrappedDialect(dialect schema.Dialect) (schema.Dialect, error) {
+    if nil == instance.dialect {
+        return dialect, nil
+    }
+
+    wrapped := instance.dialect(dialect)
+    if true == exception.IsNil(wrapped) {
+        return nil, exception.NewError("the provider's dialect wrapper answered no dialect", map[string]any{"field": "ProviderConfig.Dialect"}, nil)
+    }
+
+    return wrapped, nil
 }
 
 /* Open opens under the runtime's context, a nil runtime or one carrying no context refused; a nil logger reads as the emergency logger and a typed nil is refused naming the argument. */
@@ -348,7 +364,14 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     sqlDatabase.SetConnMaxLifetime(driverDuration(instance.pool.connectionMaxLifetime))
     sqlDatabase.SetConnMaxIdleTime(driverDuration(instance.pool.connectionMaxIdleTime))
 
-    database := bun.NewDB(sqlDatabase, pgdialect.New())
+    dialect, dialectErr := instance.wrappedDialect(pgdialect.New())
+    if nil != dialectErr {
+        _ = sqlDatabase.Close()
+
+        return nil, dialectErr
+    }
+
+    database := bun.NewDB(sqlDatabase, dialect)
 
     pingContext, pingCancel := context.WithTimeout(ctx, instance.timeout.connectTimeout)
     defer pingCancel()

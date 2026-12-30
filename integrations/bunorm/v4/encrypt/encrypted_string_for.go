@@ -8,6 +8,7 @@ import (
     "reflect"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/uptrace/bun/schema"
 )
 
 /* EncryptedStringFor is EncryptedString bound to the named cipher its CipherReference marker R selects; see the README. */
@@ -38,11 +39,24 @@ func (instance *EncryptedStringFor[R]) UnmarshalJSON(data []byte) error {
 }
 
 func (instance EncryptedStringFor[R]) Value() (driver.Value, error) {
-    return sealReferenceColumnValue[R](string(instance), false)
+    return instance.sealUnder(processCipherSource{})
+}
+
+/* AppendQuery is what bun asks before Value: a query over a dialect of Module.BindDialect seals under that module's cipher, any other under the process-wide one. */
+func (instance EncryptedStringFor[R]) AppendQuery(gen schema.QueryGen, buffer []byte) ([]byte, error) {
+    return appendColumn(gen, buffer, instance)
+}
+
+func (instance EncryptedStringFor[R]) sealUnder(source cipherSource) (driver.Value, error) {
+    return sealReferenceColumnValue[R](source, string(instance), false)
 }
 
 func (instance *EncryptedStringFor[R]) Scan(source any) error {
-    raw, isNull, decodeErr := scanRaw(source)
+    return instance.scanUnder(processCipherSource{}, source)
+}
+
+func (instance *EncryptedStringFor[R]) scanUnder(source cipherSource, value any) error {
+    raw, isNull, decodeErr := scanRaw(value)
     if nil != decodeErr {
         return decodeErr
     }
@@ -52,7 +66,7 @@ func (instance *EncryptedStringFor[R]) Scan(source any) error {
         return nil
     }
 
-    plaintext, plaintextErr := openReferenceColumnValue[R](raw)
+    plaintext, plaintextErr := openReferenceColumnValue[R](source, raw)
     if nil != plaintextErr {
         return plaintextErr
     }
@@ -63,7 +77,7 @@ func (instance *EncryptedStringFor[R]) Scan(source any) error {
 }
 
 /* referenceColumn resolves the cipher a marker type selects, instantiating the marker as its zero value, and the binding it declares, nil for a marker without one. An empty CipherName is refused unless the marker embeds DefaultCipherReference, since the empty name is the default cipher's entry and would hand a compartment-bound column the default key by accident. A marker with a binding is refused when it was not declared, and when its cipher does not carry the binding door. */
-func referenceColumn[R CipherReference]() (Cipher, *sealBinding, error) {
+func referenceColumn[R CipherReference](source cipherSource) (Cipher, *sealBinding, error) {
     var reference R
 
     markerName := reflect.TypeOf((*R)(nil)).Elem().String()
@@ -90,7 +104,7 @@ func referenceColumn[R CipherReference]() (Cipher, *sealBinding, error) {
         )
     }
 
-    cipherInstance, cipherErr := cipherByName(name)
+    cipherInstance, cipherErr := source.cipherByName(name)
     if nil != cipherErr {
         return nil, nil, cipherErr
     }
@@ -99,7 +113,7 @@ func referenceColumn[R CipherReference]() (Cipher, *sealBinding, error) {
         return cipherInstance, nil, nil
     }
 
-    binding, declared := sealBindingOf(reflect.TypeOf(reference))
+    binding, declared := source.sealBindingOf(reflect.TypeOf(reference))
     if false == declared {
         return nil, nil, exception.NewError(
             "cipher reference declares a seal binding that is not declared in ModuleConfig.SealBindings",
@@ -124,8 +138,8 @@ func errBindingThroughForeignCipher(markerName string) error {
 }
 
 /* sealReferenceColumnValue is the Value of both column types of a marker: a bound marker seals gcm2 under its binding through the binding door, any other seals as the plain column types do */
-func sealReferenceColumnValue[R CipherReference](plaintext string, deterministic bool) (driver.Value, error) {
-    cipherInstance, binding, resolveErr := referenceColumn[R]()
+func sealReferenceColumnValue[R CipherReference](source cipherSource, plaintext string, deterministic bool) (driver.Value, error) {
+    cipherInstance, binding, resolveErr := referenceColumn[R](source)
     if nil != resolveErr {
         return nil, resolveErr
     }
@@ -146,8 +160,8 @@ func sealReferenceColumnValue[R CipherReference](plaintext string, deterministic
 }
 
 /* openReferenceColumnValue is the Scan of both column types of a marker, after a NULL is answered */
-func openReferenceColumnValue[R CipherReference](raw string) (string, error) {
-    cipherInstance, binding, resolveErr := referenceColumn[R]()
+func openReferenceColumnValue[R CipherReference](source cipherSource, raw string) (string, error) {
+    cipherInstance, binding, resolveErr := referenceColumn[R](source)
     if nil != resolveErr {
         return "", resolveErr
     }

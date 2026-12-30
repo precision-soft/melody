@@ -131,4 +131,7 @@ type Schema struct {
 
     /* holdsStructs marks a fixed array of structs, whose zero value the validator walks into */
     holdsStructs bool
+
+    /* embedsMap marks a struct whose AdditionalProperties are the members of an embedded map, so no rule reads it as a map */
+    embedsMap bool
 }

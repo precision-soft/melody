@@ -110,7 +110,7 @@ func newConsumeCommandOverTransports(bus messagebuscontract.Bus, config ConsumeC
 }
 
 func (instance *consumeCommandOverBus) newConsumeSession(runtimeInstance containercontract.Runtime) (*consumeSession, error) {
-    return instance.sessionOver(instance.bus, instance.transports)
+    return instance.sessionOver(runtimeInstance, instance.bus, instance.transports)
 }
 
 func mustConsumeSession(command consumeSessionSource, runtimeInstance containercontract.Runtime) *consumeSession {

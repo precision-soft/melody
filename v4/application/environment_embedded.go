@@ -33,6 +33,8 @@ func newEnvironmentSource(
     return config.NewEnvironmentSource(embeddedEnvironmentFiles, config.EnvironmentSourceConfig{BaseDirectory: ".", MaxLineBytes: maxLineBytes})
 }
 
+const environmentFilesEmbedded = true
+
 /* missingEnvironmentFileHint has no on-disk .env to point at in the embedded build: the environment is read from the embedded fs. */
 func missingEnvironmentFileHint(projectDirectory string) string {
     _ = projectDirectory

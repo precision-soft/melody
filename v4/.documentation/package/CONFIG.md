@@ -91,6 +91,7 @@ Keys and parameters are two tables. A key is not a parameter: `Get("MELODY_HTTP_
 | `MELODY_HTTP_UNAVAILABLE_RETRY_AFTER`     | `kernel.http.unavailable_retry_after`     | `""` (the application's, then `5s`)                           |
 | `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE`     | `kernel.http.session_empty_on_outage`     | `""` (the application's, then `false`)                        |
 | `MELODY_HTTP_SESSION_COOKIE_SECURE`       | `kernel.http.session_cookie_secure`       | `""` (the application's, then `from-scheme`)                  |
+| `MELODY_HTTP_SESSION_COOKIE_DOMAIN`       | `kernel.http.session_cookie_domain`       | `""` (the application's, then the host alone)                 |
 | `MELODY_HTTP_TRUSTED_PROXIES`             | `kernel.http.trusted_proxies`             | `""` (the application's, then none)                           |
 | `MELODY_NAMESPACE`                        | `kernel.namespace`                        | `""` (the application's, then `melody`)                       |
 | `MELODY_SECRET`                           | `kernel.secret`                           | none (secret; random per process in development)              |
@@ -450,6 +451,16 @@ Whether the session cookie is marked `Secure` on every response whatever the app
 
 The value is [`HttpSessionCookieSecureAlways`](../../config/environment.go) (`always`), spelled exactly; anything else, `from-scheme` and `never` included, fails the boot with `invalid environment value`, naming the key and the admitted value. The key wins over the field, so a lower spelling would let a deployment weaken an `always` the composition root chose: `SessionCookieSecureFromScheme` and `SessionCookieSecureNever` are written in Go alone. Left out, the key is unset and the field decides; without the field the scheme decides.
 
+### Session cookie domain
+
+The domain the session cookie is sent to, for a deployment whose host names are known only where it runs. Decided by the application against its own [`ApplicationConfig.HttpKernel.SessionCookiePolicy.Domain`](../../application/application_new.go): the key wins over the field, which is its default, and an empty key keeps the field. With neither, the cookie belongs to the host that answered.
+
+| Environment key                     | Parameter name                      | Default |
+|-------------------------------------|-------------------------------------|---------|
+| `MELODY_HTTP_SESSION_COOKIE_DOMAIN` | `kernel.http.session_cookie_domain` | `""`    |
+
+A domain sends the cookie to every host under it, so name the narrowest one the application's hosts share. A value a cookie cannot carry, one with a scheme, a port or a space, fails the boot with `invalid environment value`, naming the key. A cookie named `__Host-` admits no domain, so the key beside one refuses `NewApplication`, naming `SessionCookiePolicy.Domain`.
+
 ### Trusted proxies
 
 The proxies whose forwarded headers the http kernel believes, for a deployment whose proxy addresses are known only where it runs. Decided by the application against its own [`ApplicationConfig.HttpKernel.ForwardedHeadersPolicy.TrustedProxies`](../../application/application_new.go): a key with at least one entry replaces the field's list, which is its default, and a blank key keeps the field.
@@ -640,12 +651,12 @@ func example() configcontract.Configuration {
 ### Environment variable keys (`config`)
 
 - [`EnvironmentNameKey`, `DefaultModeKey`, `ProcessRoleKey`, `HttpAddressKey`, `HttpMaxRequestBodyBytesKey`, `HttpSessionTtlKey`, `HttpSessionTombstoneRetentionKey`, `HttpSessionMaxSessionsKey`, `HttpShutdownTimeoutKey`, `HttpUnavailableRetryAfterKey`, `HttpSessionEmptyOnOutageKey`, `HttpSessionCookieSecureKey`, `TeardownTimeoutKey`, `ScopeTeardownTimeoutKey`, `ContainerCreationWaitersKey`, `ContainerTeardownSequentialKey`, `NamespaceKey`, `CliNameKey`, `CliDescriptionKey`, `BootWarningsIgnoredKey`, `LogPathKey`, `LogLevelKey`, `LogFileModeKey`, `LogDirectoryModeKey`, `CacheDirectoryModeKey`](../../config/environment.go)
-- [`DefaultLocaleKey`, `PublicDirectoryKey`, `StaticIndexFileKey`, `StaticCacheDisabledKey`, `StaticCacheMaxAgeKey`, `StaticExcludedPathsKey`, `HttpPublicUrlKey`, `HttpSessionStorageTimeoutKey`, `HttpSessionSlidingExpiryKey`, `HttpSessionTouchIntervalKey`, `HttpSessionMaxPerAccountKey`, `HttpSessionMaxTtlKey`, `HttpSessionAbsoluteLifetimeKey`, `HttpReadTimeoutKey`, `HttpReadHeaderTimeoutKey`, `HttpWriteTimeoutKey`, `HttpIdleTimeoutKey`, `HttpMaxHeaderBytesKey`, `HttpTrustedProxiesKey`, `SecretKey`, `LogRotateMaxBytesKey`, `LogRotateMaxAgeKey`, `LogRotateMaxGenerationsKey`, `LogRotateCompressKey`](../../config/environment.go)
+- [`DefaultLocaleKey`, `PublicDirectoryKey`, `StaticIndexFileKey`, `StaticCacheDisabledKey`, `StaticCacheMaxAgeKey`, `StaticExcludedPathsKey`, `HttpPublicUrlKey`, `HttpSessionStorageTimeoutKey`, `HttpSessionSlidingExpiryKey`, `HttpSessionTouchIntervalKey`, `HttpSessionMaxPerAccountKey`, `HttpSessionMaxTtlKey`, `HttpSessionAbsoluteLifetimeKey`, `HttpReadTimeoutKey`, `HttpReadHeaderTimeoutKey`, `HttpWriteTimeoutKey`, `HttpIdleTimeoutKey`, `HttpMaxHeaderBytesKey`, `HttpSessionCookieDomainKey`, `HttpTrustedProxiesKey`, `SecretKey`, `LogRotateMaxBytesKey`, `LogRotateMaxAgeKey`, `LogRotateMaxGenerationsKey`, `LogRotateCompressKey`](../../config/environment.go)
 
 ### Kernel parameter names (`config`)
 
 - [`KernelDefaultMode`, `KernelProcessRole`, `KernelEnvironment`, `KernelHttpAddress`, `KernelHttpMaxRequestBodyBytes`, `KernelHttpSessionTtl`, `KernelHttpSessionTombstoneRetention`, `KernelHttpSessionMaxSessions`, `KernelHttpShutdownTimeout`, `KernelHttpUnavailableRetryAfter`, `KernelHttpSessionEmptyOnOutage`, `KernelHttpSessionCookieSecure`, `KernelTeardownTimeout`, `KernelScopeTeardownTimeout`, `KernelContainerCreationWaiters`, `KernelContainerTeardownSequential`, `KernelNamespace`, `KernelCliName`, `KernelCliDescription`, `KernelBootWarningsIgnored`, `KernelLogPath`, `KernelLogLevel`, `KernelLogFileMode`, `KernelLogDirectoryMode`, `KernelCacheDirectoryMode`, `KernelDefaultLocale`](../../config/environment.go)
-- [`KernelPublicDirectory`, `KernelStaticIndexFile`, `KernelStaticCacheDisabled`, `KernelStaticCacheMaxAge`, `KernelStaticExcludedPaths`, `KernelProjectDirectory`, `KernelLogsDirectory`, `KernelCacheDirectory`, `KernelSecret`, `KernelHttpPublicUrl`, `KernelHttpSessionStorageTimeout`, `KernelHttpSessionSlidingExpiry`, `KernelHttpSessionTouchInterval`, `KernelHttpSessionMaxPerAccount`, `KernelHttpSessionMaxTtl`, `KernelHttpSessionAbsoluteLifetime`, `KernelHttpReadTimeout`, `KernelHttpReadHeaderTimeout`, `KernelHttpWriteTimeout`, `KernelHttpIdleTimeout`, `KernelHttpMaxHeaderBytes`, `KernelHttpTrustedProxies`, `KernelLogRotateMaxBytes`, `KernelLogRotateMaxAge`, `KernelLogRotateMaxGenerations`, `KernelLogRotateCompress`](../../config/environment.go)
+- [`KernelPublicDirectory`, `KernelStaticIndexFile`, `KernelStaticCacheDisabled`, `KernelStaticCacheMaxAge`, `KernelStaticExcludedPaths`, `KernelProjectDirectory`, `KernelLogsDirectory`, `KernelCacheDirectory`, `KernelSecret`, `KernelHttpPublicUrl`, `KernelHttpSessionStorageTimeout`, `KernelHttpSessionSlidingExpiry`, `KernelHttpSessionTouchInterval`, `KernelHttpSessionMaxPerAccount`, `KernelHttpSessionMaxTtl`, `KernelHttpSessionAbsoluteLifetime`, `KernelHttpReadTimeout`, `KernelHttpReadHeaderTimeout`, `KernelHttpWriteTimeout`, `KernelHttpIdleTimeout`, `KernelHttpMaxHeaderBytes`, `KernelHttpSessionCookieDomain`, `KernelHttpTrustedProxies`, `KernelLogRotateMaxBytes`, `KernelLogRotateMaxAge`, `KernelLogRotateMaxGenerations`, `KernelLogRotateCompress`](../../config/environment.go)
 
 ### Environment / mode / role constants (`config`)
 

@@ -66,7 +66,7 @@ registry := amqp.NewMessageRegistry()
 amqp.RegisterMessage[WelcomeEmail](registry, "welcome_email")
 ```
 
-Register the same value type your handlers are registered for (the message bus locates handlers by exact Go type); a nil registry, an empty name and an interface type, which no dispatched message carries and no decode can build, are refused by panic naming them.
+Register the same value type your handlers are registered for (the message bus locates handlers by exact Go type); a nil registry, an empty name and an interface type, which no dispatched message carries and no decode can build, are refused by panic naming them. `registry.Names()` answers the registered names, sorted, for a topology declared from the same list.
 
 ### Build a transport
 
@@ -80,7 +80,7 @@ transport := provider.NewTransport("welcome_email", registry, amqp.FromConnectio
 
 A transport and a backplane are built through the provider, `provider.NewTransport` and `provider.NewServerSentEventBackplane`, so they take the provider's namespace, reconnect backoff and close timeout.
 
-The queue, the registry and the connection source are the constructor's arguments, an empty queue, a nil registry or the zero `ConnectionSource` refused naming the argument. A source is built by exactly one of two doors: `amqp.FromConnection(connection)` lends the transport a connection it never closes, whose loss is terminal, and `amqp.FromDialer(dialer)` hands it a dialer it runs on first use and after every loss, owning and closing each connection it dials (see [Auto-reconnect](#auto-reconnect)); a nil connection or dialer is refused at the door. `Prefetch` is the unacknowledged deliveries the broker hands the consumer at once: 10 when left out, at least 1 and at most 65535, the wire's limit, refused above it since `channel.Qos` would wrap 65536 onto 0, which RabbitMQ reads as unlimited. `PublishReturnBuffer` buffers the broker's returns, 16 when left out, at least 1. A limit outside its rule panics at construction naming the field.
+The queue, the registry and the connection source are the constructor's arguments, an empty queue, a nil registry or the zero `ConnectionSource` refused naming the argument. A source is built by exactly one of three doors: `amqp.FromConnection(connection)` lends the transport a connection it never closes, whose loss is terminal, and `amqp.FromDialer(dialer)` hands it a dialer it runs on first use and after every loss, owning and closing each connection it dials (see [Auto-reconnect](#auto-reconnect)), and `amqp.FromShared(shared)` has it ride a connection beside other transports and backplanes (see [One connection for several queues](#one-connection-for-several-queues)); a nil connection, dialer or shared connection is refused at the door. `Prefetch` is the unacknowledged deliveries the broker hands the consumer at once: 10 when left out, at least 1 and at most 65535, the wire's limit, refused above it since `channel.Qos` would wrap 65536 onto 0, which RabbitMQ reads as unlimited. `PublishReturnBuffer` buffers the broker's returns, 16 when left out, at least 1. A limit outside its rule panics at construction naming the field.
 
 `TransportConfig.ExchangeKind` is the kind `Exchange` is declared with, `amqp.DefaultExchangeKind`, direct, when left out, one of direct, fanout, topic and headers, refused beside no `Exchange`; `TransportConfig.QueueSuffixes` names the queues declared beside the queue, `<queue>.dlx`, `<queue>.dlq` and `<queue>.delay` (`DefaultDeadLetterExchangeSuffix`, `DefaultDeadLetterQueueSuffix`, `DefaultDelaySuffix`) when left out, a dead-letter queue suffix equal to the delay suffix or to a delay bucket's, `.delay.5000ms` beside the default buckets, refused; `TransportConfig.RepublishAttempts` bounds the publishes of one requeue, 3 by default, at least 1. Changing a suffix or the kind of an existing exchange is a migration of the broker's topology: the broker refuses to redeclare an exchange under another kind.
 
@@ -209,6 +209,27 @@ transport := provider.NewTransport("welcome_email", registry, amqp.FromDialer(pr
 The transport dials on first use. When the consume channel is lost, the delivery loop re-dials and re-subscribes with bounded exponential backoff and resumes on the **same** output channel, so the `melody:messagebus:consume` worker keeps running across a broker restart. The publish path drops a dead channel and retries once. A `Dialer` is `func(dialContext context.Context) (*amqp.Connection, error)`: the transport runs it on a goroutine of its own and cancels its context when `CloseWithContext` stops waiting for it, so a dialer of your own dials under that context; one answering neither a connection nor an error is refused as a failed dial. One dial runs at a time: a send, a consume or a backplane publish arriving while it runs waits for its outcome, under its own context (a send's `CallTimeout`; a backplane publish's caller context and `ServerSentEventBackplaneConfig.CallTimeout`, the earlier ending the wait as the publish's own refusal, not retried), and then uses the connection it
 installed; after a failure a send dials again, while a backplane publish or listener is answered the failure of the dial it waited for. The backplane runs every dial, the one a publish starts included, on a goroutine of its own, so the publish that starts it waits for it as a joining one does. `CloseWithContext` stops the reconnect loop and closes only connections the transport itself dialed — never one handed through `FromConnection`.
 
+### One connection for several queues
+
+Transports built over `FromDialer` open a connection each. `Provider.NewSharedConnection` gives them one, dialled on first use and dialled again after a loss, once for all of them:
+
+```go
+publishing := provider.NewSharedConnection(provider.Dialer(dsn), amqp.SharedConnectionConfig{})
+consuming := provider.NewSharedConnection(provider.Dialer(dsn), amqp.SharedConnectionConfig{})
+
+orders := provider.NewTransport("orders", registry, amqp.FromShared(publishing), amqp.TransportConfig{})
+ordersWorker := provider.NewTransport("orders", registry, amqp.FromShared(consuming), amqp.TransportConfig{})
+invoicesWorker := provider.NewTransport("invoices", registry, amqp.FromShared(consuming), amqp.TransportConfig{})
+```
+
+- Each transport keeps its own channels, backoff and `CloseTimeout`; its `CloseWithContext` closes its channels and leaves the connection to the others.
+- The shared connection is yours: call its `CloseWithContext` after the components that ride it. Registered as a container service the transports resolve, it is closed after them. Once closed, a send is refused with `messagebus.ErrTransportClosing` and a consumer ends with an error naming the shared connection.
+- A publish write the broker does not read within the `CallTimeout` cuts the connection for every component on it, since the blocked write already holds the socket they all write to; the refusal carries `connection: shared`, and each of them comes back over the next dial.
+- Publish on one shared connection and consume on another: RabbitMQ stops reading a connection that publishes too fast, and the acknowledgements of a consumer on that connection wait with it.
+- `SharedConnectionConfig.DialTimeout` bounds one dial, 30s when left out; `CloseTimeout` is the provider's when left out. A component waits for a dial under its own `DialTimeout` too, and the dial goes on for the others when one leaves.
+
+### Reconnect backoff
+
 The backoff window is tunable through a [`ReconnectConfig`](./reconnect_config.go), whose one field `Backoff` is a `bound.Backoff`: `Initial` 1s and `Max` 30s, at least 1ms, unlimited refused, and `Factor` 2, exactly 1 a constant backoff; the wait after attempt n is `Initial × Factor^(n-1)`, capped at `Max`. Set it once for every transport and backplane the provider builds with `ProviderConfig.Reconnect` — and override it for a single transport through `TransportConfig.Reconnect`:
 
 ```go
@@ -256,7 +277,7 @@ consumer that still runs declares nothing until it opens a channel again, and th
 - The budget counts the failures the worker survives. A message whose handler ends the process, a panic in a goroutine it started, the system's memory limit or `os.Exit`, is delivered again with the count it had, so it never reaches `<queue>.dlq` and stops each worker that takes it. A worker that restarts again and again on one message is the sign: stop the workers, take the message off the head of the queue with the RabbitMQ management page, then start them. Recover inside a goroutine a handler starts.
 - A delivery waits unacknowledged while the ones before it are handled, and RabbitMQ takes back what is unacknowledged past its `consumer_timeout`, 30 minutes by default on the versions and queue types that enforce it, so the message runs again. Keep `Prefetch` times the handler's time, divided by `--concurrency`, well under it: `bound.Of(1)` for work of minutes. A `--concurrency` above `Prefetch` gains nothing.
 - A handler failure is retried under the consumer's `RetryPolicy` (max retries, base delay, optional dead-letter transport). The transport re-publishes the message carrying an incremented `x-redelivery-count` header, so the retry count survives across deliveries instead of relying on the broker's one-shot `redelivered` flag; a `DelayStamp` parks the message in a delay queue that dead-letters back to the main queue, so retries are spaced out by the configured backoff (see [Delay buckets](#delay-buckets) below). Once the retries are exhausted the message is `Nack`ed without requeue so the broker routes it to the dead-letter exchange.
-- A message moved from `<queue>.dlq` into the main queue by hand keeps the counters the transport wrote on it: `x-redelivery-count`, the retries it spent, and `x-dead-letter-attempt-count`, the hand-overs to the failure transport that failed. Republished as it is, it arrives with its retry budget spent and is dead-lettered again at its first failure. The three names are fixed in this major and exported as `amqp.HeaderRedeliveryCount`, `amqp.HeaderDeadLetterAttemptCount` and `amqp.HeaderMessageType`; the replay below resets the first two.
+- A message moved from `<queue>.dlq` into the main queue by hand keeps the counters the transport wrote on it: `x-redelivery-count`, the retries it spent, and `x-dead-letter-attempt-count`, the hand-overs to the failure transport that failed. Republished as it is, it arrives with its retry budget spent and is dead-lettered again at its first failure. The three names are fixed in this major and exported as `amqp.HeaderRedeliveryCount`, `amqp.HeaderDeadLetterAttemptCount` and `amqp.HeaderMessageType`; the replay below resets the first two. A message whose handling failed on an infrastructure outage carries two more, `x-outage-retry-count` and `x-outage-retry-since` (`amqp.HeaderOutageRetryCount`, `amqp.HeaderOutageRetrySince`, the latter in Unix milliseconds), which the replay removes: remove them too when you move such a message by hand, or its first outage failure past the window dead-letters it again.
 
 ### Replaying dead letters
 
@@ -268,7 +289,7 @@ ends the run with the error, marked by `exception.MarkInfrastructureFailure` as 
 - **Types.** `MessageTypes` replays only the dead letters whose `x-message-type` is one of them; the others are skipped and stay. A filtered run reads the queue past every dead letter of another type ahead of the ones it replays, up to `HoldLimit`.
 - **The hold bound.** `HoldLimit` bounds the dead letters one run takes without replaying them, skipped by type or counted under `DryRun`, which it holds unacknowledged until it ends: 1000 when left out, at least 1, `bound.UnlimitedCount()` admitted; reached, the run ends without an error and `Remaining` counts what is left.
 - **Dry run.** `DryRun` counts what a replay would take and publishes nothing.
-- A skipped dead letter, and every one under `DryRun`, is held unacknowledged on the replay's own channel until the run ends and then requeued with the others, so none is fetched twice and the queue keeps its order. On RabbitMQ 4.x a quorum queue counts each such requeue against its delivery limit, 20 by default, so every dead letter a filtered or dry run takes and holds is charged one delivery, and `<queue>.dlq` has no dead-letter exchange of its own, so a dead letter skipped or dry-run that many times on a quorum `.dlq` is dropped by the broker; a filtered run charges every dead letter of another type it takes, up to `HoldLimit`. Refused before the broker is touched: a transport declared with `DeadLetterDisabled`, naming the field, a `Limit` or a `HoldLimit` outside its rule and a nil runtime.
+- A skipped dead letter, and every one under `DryRun`, is held unacknowledged on the replay's own channel until the run ends and then requeued with the others, so none is fetched twice and the queue keeps its order. On RabbitMQ 4.0 to 4.2 a quorum queue counts each such requeue against its delivery limit, 20 by default (4.3.7 and 4.4.2 do not, and keep the dead letter), so every dead letter a filtered or dry run takes and holds is charged one delivery, and `<queue>.dlq` has no dead-letter exchange of its own, so a dead letter skipped or dry-run that many times on a quorum `.dlq` is dropped by the broker; a filtered run charges every dead letter of another type it takes, up to `HoldLimit`. Refused before the broker is touched: a transport declared with `DeadLetterDisabled`, naming the field, a `Limit` or a `HoldLimit` outside its rule and a nil runtime.
 
 The module registers the command that runs it, its first:
 
@@ -281,7 +302,7 @@ Its one argument is the transport's container service name or its name in `messa
 
 ### Delay buckets
 
-RabbitMQ expires only the **head** of a queue, so a single delay queue holding heterogeneous per-message TTLs stalls short delays behind long ones. The transport therefore declares one queue per delay tier — `<queue>.delay.<milliseconds>ms` — each with a uniform **queue-level** `x-message-ttl` and `x-dead-letter-routing-key` back to the main queue. A delayed message is parked in the largest bucket that does not exceed its requested delay, so every message in a bucket shares one TTL and no head-of-queue expiry can block another.
+RabbitMQ expires only the **head** of a queue, so a single delay queue holding heterogeneous per-message TTLs stalls short delays behind long ones. The transport therefore declares one queue per delay tier — `<queue>.delay.<milliseconds>ms` — each with a uniform **queue-level** `x-message-ttl` and `x-dead-letter-routing-key` back to the main queue; several transports can [share one set](#one-set-of-delay-queues-for-several-transports). A delayed message is parked in the largest bucket that does not exceed its requested delay, so every message in a bucket shares one TTL and no head-of-queue expiry can block another.
 
 The consequence to plan for: **an effective delay quantizes DOWN to its bucket.** With the default tiers a requested 45s delay fires at 5s, and 55m fires at 10m. [`TransportConfig.DelayBuckets`](./transport.go) overrides the tiers (ascending, whole milliseconds between 1ms and the 32-bit millisecond wire limit, at most 8; a violation panics at construction — an over-limit bucket's queue name would promise a delay its clamped TTL cannot honour, a sub-millisecond one collapses tiers onto a `0ms` queue, and a fractional one shares its whole millisecond's queue) — add tiers wherever your retry policy needs the delay honoured more closely. The cap of 8 is fixed: each tier is a queue the transport declares and binds on the broker, so the tier list is topology a deployment migrates, and eight tiers ten times apart already span a millisecond to about three hours.
 
@@ -293,7 +314,32 @@ The consequence to plan for: **an effective delay quantizes DOWN to its bucket.*
 | `10m` – `< 1h`  | `10m`          | `<queue>.delay.600000ms`  |
 | `>= 1h`         | `1h`           | `<queue>.delay.3600000ms` |
 
+The [outage retry](../../../v4/.documentation/package/MESSAGEBUS.md#usage) asks for 5s, 10s, 20s, 40s and then 1m, so on the default tiers a message is retried four times 5s apart and once a minute after that. With `DelayBuckets` of your own, set `RetryPolicy.Outage.Backoff` on your tiers.
+
 A delay **below the smallest bucket** keeps the legacy `<queue>.delay` queue with a precise per-message `expiration`, where head-of-line waiting is bounded by that smallest bucket. That queue is always declared, so messages parked by an older deployment still drain. A per-message expiration is clamped to ~49.7 days, the range RabbitMQ's 32-bit millisecond parse allows.
+
+#### One set of delay queues for several transports
+
+A transport declares its own delay queues, five on the default buckets, so fifty queues hold two hundred and fifty of them. Transports of one virtual host that set the same `TransportConfig.SharedDelayQueues` use one set instead:
+
+```go
+orders := provider.NewTransport("orders", registry, source, amqp.TransportConfig{SharedDelayQueues: "shop.delay"})
+invoices := provider.NewTransport("invoices", registry, source, amqp.TransportConfig{SharedDelayQueues: "shop.delay"})
+```
+
+| Requested delay            | Queue and fanout exchange |
+|----------------------------|---------------------------|
+| below the smallest bucket  | `shop.delay.below-5000ms` |
+| from a bucket up, say `5s` | `shop.delay.5000ms`       |
+
+A delayed message is published to the tier's exchange with its transport's queue as the routing key. The tier's queue dead-letters to the default exchange and sets no `x-dead-letter-routing-key`, so the broker keeps that key and the message returns to the queue it left. The delays, the counters and the confirmed, mandatory publish are those of a transport's own delay queues.
+
+- **Different buckets.** Every name carries the TTL its queue is declared with, so transports with different `DelayBuckets` may share a name: each uses the tiers of its own list, and the set is the union of the lists. The queue for delays below the smallest bucket carries that bucket in its name, so a transport whose smallest bucket is an hour does not stall the one whose smallest is 5s.
+- **Refused names.** At construction, naming the field: `QueueSuffixes.Delay` beside `SharedDelayQueues`, the name of the transport's own delay queues (`orders.delay` for the queue `orders`), and a name whose queues or exchanges are the transport's queue, its dead-letter queue or exchange, or its `Exchange`. A name another transport or application holds with other arguments is refused by the broker with `PRECONDITION_FAILED` (406) at the first publish or `Receive`, the error's context naming the field.
+- **A deleted work queue.** A message whose queue does not exist when its delay ends is dropped by the broker, with no error and no log line, as it is from a transport's own delay queues. Before you delete a queue for good, stop its consumers and wait for the longest bucket.
+- **Shared by all.** Purging or deleting a tier's queue loses the delayed messages of every transport in the set. The broker user of each transport needs the configure, write and read permissions on the set's names.
+- **Queue type.** The transport names no `x-queue-type`, for these queues as for its others, so the virtual host's default decides; classic and quorum queues both take these arguments.
+- **Moving from own delay queues.** Set the field and deploy. The new version neither declares nor deletes the old `<queue>.delay` queues, and the messages waiting in them still return to the work queue when their delay ends, with no consumer needed. Old and new versions may run together. Once no old version runs and the longest bucket has passed, delete the old queues when they are empty. Going back works the same way.
 
 - `Receive` answers a subscription; when the consume loop ends for good — the connection gone with no dialer, a channel it could not reopen — its `Err()` names why, and the consume command reports it. A stop through the runtime or `CloseWithContext` ends it with no reason.
 - A delivery that cannot be decoded (missing or unknown `x-message-type`, bad body) is `Nack`ed without requeue. It is dead-lettered by default; with `DeadLetterDisabled` the broker discards it.

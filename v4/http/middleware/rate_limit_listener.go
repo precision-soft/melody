@@ -88,7 +88,7 @@ func (instance *RateLimitGate) Apply(runtimeInstance containercontract.Runtime, 
     }
 
     /* a limit handler that answered neither response nor error still refused the request */
-    requestEvent.SetResponse(withDecisionRetryAfter(http.JsonErrorResponse(nethttp.StatusTooManyRequests, "too many requests"), decision))
+    requestEvent.SetResponse(withDecisionRetryAfter(http.JsonErrorResponseFor(request, nethttp.StatusTooManyRequests, "too many requests"), decision))
 
     return true
 }

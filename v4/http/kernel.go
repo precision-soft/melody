@@ -1005,7 +1005,7 @@ func (instance *Kernel) dispatchGuarded(
         closedResponses := warnAfterFailureWrites(requestLogger, door.takeAfterFailureWrites(), afterFailureVerdict{refusedBy: afterFailureRefusedByExit})
 
         abandoned := exitAbandoned()
-        if false == exception.IsNil(abandoned) && false == slices.Contains(closedResponses, abandoned) {
+        if false == exception.IsNil(abandoned) && false == holdsResponse(closedResponses, abandoned) {
             closeDiscardedResponseBody(abandoned, requestLogger)
         }
     }()

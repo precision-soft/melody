@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `transport.go`: a requeued message that met an infrastructure outage carries its outage retry state as `x-outage-retry-count` and `x-outage-retry-since` (`HeaderOutageRetryCount`, `HeaderOutageRetrySince`), and `Transport.CarriesOutageRetry` answers true, so the consumer retries it outside `RetryPolicy.MaxRetries`; a message that met none has the headers it always had. Requires `github.com/precision-soft/melody/v4` `v4.1.0`.
+- `dead_letter_replay.go`: a replay removes the two headers, so the message gets a fresh outage window beside its fresh retry budget.
+- `shared_connection.go`, `connection_owner.go`: `Provider.NewSharedConnection(dialer, SharedConnectionConfig)` and the source `FromShared(shared)`: several transports and backplanes ride one connection, dialled again once for all of them after a loss, where `FromDialer` opens one each and a connection shared through `FromConnection` ends every consumer when it drops. Its owner closes it, after the components that ride it.
+- `registry.go`: `MessageRegistry.Names()` answers the registered message names, sorted.
+- `transport.go`: `TransportConfig.SharedDelayQueues` names one set of delay queues that every transport of the virtual host setting the same name uses, `<name>.<milliseconds>ms` and `<name>.below-<milliseconds>ms`, each behind a fanout exchange of its own name, where each transport declares five of its own on the default buckets; a message comes back to the queue it left. Left out, the topology and its names are unchanged. A `QueueSuffixes.Delay` beside it, and a name whose queues or exchanges the transport already uses, are refused at construction naming the field.
+
+### Documentation
+
+- `README.md`: a dry or a filtered replay counts against the delivery limit of a quorum `.dlq` on RabbitMQ 4.0 to 4.2 alone; 4.3.7 and 4.4.2 do not count it. The suite passes over classic and quorum queues on RabbitMQ 3.13 and 4.3.7.
+
 ## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
 
 The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.

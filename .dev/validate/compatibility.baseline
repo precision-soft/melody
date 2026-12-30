@@ -1,0 +1,1 @@
+integrations/amqp/v4 ~ ahead ~ melodymessagebus.OutageRetryCount, melodymessagebus.OutageRetrySince, melodymessagebus.OutageRetryStamp, messagebuscontract.OutageRetryCarrier ~ 4.1: the transport carries the outage retry state the framework gained for v4.1.0, which the pin predates; the row goes when the module pins the v4.1.0 tag

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `audit/config.go`: `RegistryConfig.TimeIndexed`, off by default, has `EnsureSchema` index every audit table on `(created_at, id)` and the transaction table on `created_at`, under the names `TimeIndexName(table)` answers, for a trail listed or purged by date; refused beside `IndexesUnmanaged`.
+- `encrypt/cipher_dialect.go`, `encrypt/module.go`: `(*Module).BindDialect(schema.Dialect)` answers the bun dialect whose encrypted columns, in models and in query arguments, use that module's ciphers and seal bindings, and `ModuleConfig.BoundDialectsOnly` keeps the module out of the process-wide table, so several applications with different keys live in one process. The encrypted column types implement `schema.QueryAppender`; the SQL they write is unchanged. A type of the application's own that embeds a column type and declares its own `Value()` declares `AppendQuery` too: bun asks the promoted one first.
+- `encrypt/ciphertext_candidates.go`: `LookupCandidatesFor[R](plaintext)` answers the argument of `column IN (?)` with one candidate per active key, resolved under the ciphers of the database the query runs over, where `CiphertextCandidatesFor[R]` reads the process-wide table.
+- `encrypt/encrypttest/encrypttest.go`: `InstallForPackage(encrypt.ModuleConfig)` installs what `Install` does without a `testing.TB` and answers the restore, so a `TestMain` installs the ciphers once for its package.
+
 ## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
 
 The second release candidate of this integration's fourth major, built against `github.com/precision-soft/melody/v4` `v4.0.0-rc.2`. Its API stays frozen: until `v4.0.0` a change to it is a defect repair or a listed freeze exception.

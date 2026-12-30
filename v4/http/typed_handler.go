@@ -140,6 +140,8 @@ func jsonHandlerError(
     }
 
     if nil != responderErr {
+        closeDiscardedResponseBody(response, logging.LoggerFromRuntime(runtimeInstance))
+
         return nil, responderErr
     }
 

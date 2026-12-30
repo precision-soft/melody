@@ -263,7 +263,7 @@ func TestApiCreateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         {"", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
         {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
         {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":"a-password"} ]`, nethttp.StatusBadRequest, "invalid json"},
-        {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":["a-password"]}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"typed-account","email":"typed-account@example.test","password":["a-password"]}`, nethttp.StatusBadRequest, "password: this field must be a string"},
         {"application/json", ``, nethttp.StatusBadRequest, "empty request body"},
     }
 

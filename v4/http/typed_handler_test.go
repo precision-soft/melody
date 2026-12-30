@@ -771,3 +771,26 @@ func TestJsonHandler_FilesTheServerFailureAResponderErrorWouldHide(t *testing.T)
         }
     }
 }
+
+func TestJsonHandler_AResponderThatAnswersAResponseAndAnErrorHasTheResponseClosed(t *testing.T) {
+    body := &closeCountingBody{Reader: strings.NewReader("lost")}
+    responderErr := errors.New("the responder failed")
+    runtimeInstance := newJsonHandlerRuntime()
+
+    handler := JsonHandler(
+        func(currentRuntime containercontract.Runtime, request httpcontract.Request, body jsonHandlerTestRequest) (httpcontract.Response, error) {
+            return TextResponse(nethttp.StatusOK, "ok"), nil
+        },
+        JsonHandlerConfig{ErrorResponder: func(containercontract.Runtime, httpcontract.Request, JsonHandlerRefusal) (httpcontract.Response, error) {
+            response := EmptyResponse(nethttp.StatusOK)
+            response.SetBodyReader(body)
+
+            return response, responderErr
+        }},
+    )
+
+    response, handleErr := handler(runtimeInstance, httptest.NewRecorder(), NewRequest(newJsonPostRequest("/x", strings.NewReader(`{`)), runtimeInstance, RequestConfig{}))
+    if nil != response || responderErr != handleErr || 1 != body.closes {
+        t.Fatalf("expected the error alone and the body closed once, got %v %v and %d closes", response, handleErr, body.closes)
+    }
+}

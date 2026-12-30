@@ -5,6 +5,8 @@ import (
     "encoding/json"
     "fmt"
     "log/slog"
+
+    "github.com/uptrace/bun/schema"
 )
 
 /* EncryptedDeterministicString is EncryptedString with the nonce derived from the plaintext, so the column answers an equality lookup; see the README. */
@@ -35,7 +37,16 @@ func (instance *EncryptedDeterministicString) UnmarshalJSON(data []byte) error {
 }
 
 func (instance EncryptedDeterministicString) Value() (driver.Value, error) {
-    cipherInstance, cipherErr := cipherByName(defaultCipherName)
+    return instance.sealUnder(processCipherSource{})
+}
+
+/* AppendQuery is what bun asks before Value: a query over a dialect of Module.BindDialect seals under that module's cipher, any other under the process-wide one. */
+func (instance EncryptedDeterministicString) AppendQuery(gen schema.QueryGen, buffer []byte) ([]byte, error) {
+    return appendColumn(gen, buffer, instance)
+}
+
+func (instance EncryptedDeterministicString) sealUnder(source cipherSource) (driver.Value, error) {
+    cipherInstance, cipherErr := source.cipherByName(defaultCipherName)
     if nil != cipherErr {
         return nil, cipherErr
     }
@@ -49,7 +60,11 @@ func (instance EncryptedDeterministicString) Value() (driver.Value, error) {
 }
 
 func (instance *EncryptedDeterministicString) Scan(source any) error {
-    raw, isNull, decodeErr := scanRaw(source)
+    return instance.scanUnder(processCipherSource{}, source)
+}
+
+func (instance *EncryptedDeterministicString) scanUnder(source cipherSource, value any) error {
+    raw, isNull, decodeErr := scanRaw(value)
     if nil != decodeErr {
         return decodeErr
     }
@@ -59,7 +74,7 @@ func (instance *EncryptedDeterministicString) Scan(source any) error {
         return nil
     }
 
-    cipherInstance, cipherErr := cipherByName(defaultCipherName)
+    cipherInstance, cipherErr := source.cipherByName(defaultCipherName)
     if nil != cipherErr {
         return cipherErr
     }

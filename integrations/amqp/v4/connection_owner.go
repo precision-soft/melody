@@ -80,10 +80,11 @@ func (instance *Connection) CloseWithContext(closeContext context.Context) error
 /* Dialer dials one connection under the context handed; a component cancels it when it stops waiting, and owns the connection it answers. */
 type Dialer func(dialContext context.Context) (*Connection, error)
 
-/* ConnectionSource is where a transport or a backplane takes its connection from, built by FromConnection or FromDialer; its zero value is refused. */
+/* ConnectionSource is where a transport or a backplane takes its connection from, built by FromConnection, FromDialer or FromShared; its zero value is refused. */
 type ConnectionSource struct {
     connection *Connection
     dialer     Dialer
+    shared     *SharedConnection
 }
 
 /* FromConnection hands a component a connection it borrows: a lost one is terminal, and the component never closes it. */
@@ -104,13 +105,22 @@ func FromDialer(dialer Dialer) ConnectionSource {
     return ConnectionSource{dialer: dialer}
 }
 
+/* FromShared hands a component a connection it rides beside others: it dials through the shared connection after a loss, closes its own channels alone, and cuts the connection for all of them only when a publish write is blocked on it past the call timeout. */
+func FromShared(shared *SharedConnection) ConnectionSource {
+    if nil == shared {
+        exception.Panic(exception.NewError("amqp connection source is handed a nil shared connection", exceptioncontract.Context{"door": "amqp.FromShared"}, nil))
+    }
+
+    return ConnectionSource{dialer: shared.acquire, shared: shared}
+}
+
 func (instance ConnectionSource) empty() bool {
     return nil == instance.connection && nil == instance.dialer
 }
 
 func refuseEmptySource(source ConnectionSource, message string) {
     if true == source.empty() {
-        exception.Panic(exception.NewError(message, exceptioncontract.Context{"argument": "source", "doors": "amqp.FromConnection, amqp.FromDialer"}, nil))
+        exception.Panic(exception.NewError(message, exceptioncontract.Context{"argument": "source", "doors": "amqp.FromConnection, amqp.FromDialer, amqp.FromShared"}, nil))
     }
 }
 

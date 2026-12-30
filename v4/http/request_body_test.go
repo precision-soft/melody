@@ -2,12 +2,14 @@ package http
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "io"
     nethttp "net/http"
     "net/http/httptest"
     "strings"
     "testing"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
@@ -791,5 +793,46 @@ func TestRequest_ASecondFrameworkReaderOfABodyPastTheCapAnswers413(t *testing.T)
     var refusal *exception.HttpException
     if false == errors.Is(secondErr, ErrRequestBodyTooLarge) || false == errors.As(secondErr, &refusal) || nethttp.StatusRequestEntityTooLarge != refusal.StatusCode() {
         t.Fatalf("expected the second read refused 413, got %v", secondErr)
+    }
+}
+
+type jsonTypeProbe struct {
+    Price   int8 `json:"price"`
+    Address struct {
+        Zip string `json:"zip"`
+    } `json:"address"`
+    Tags []bool    `json:"tags"`
+    At   time.Time `json:"at"`
+}
+
+func TestInvalidJsonError_NamesTheFieldOfAnotherJsonType(t *testing.T) {
+    for body, expected := range map[string]string{
+        `{"price":"ten"}`:       "price this field must be a whole number in range",
+        `{"price":300}`:         "price this field must be a whole number in range",
+        `{"price":1.5}`:         "price this field must be a whole number in range",
+        `{"address":{"zip":7}}`: "address.zip this field must be a string",
+        `{"address":[]}`:        "address this field must be an object",
+        `{"tags":{}}`:           "tags this field must be a list",
+        `{"at":"yesterday"}`:    "",
+        `{"price":`:             "",
+        `[]`:                    "",
+    } {
+        decodeErr := json.Unmarshal([]byte(body), &jsonTypeProbe{})
+        if nil == decodeErr {
+            t.Fatalf("%s: expected the decoder to refuse it", body)
+        }
+
+        httpException, isHttpException := invalidJsonError(decodeErr).(*exception.HttpException)
+        if false == isHttpException || nethttp.StatusBadRequest != httpException.StatusCode() || "invalid json" != httpException.Message() || false == errors.Is(httpException, decodeErr) {
+            t.Fatalf("%s: expected the 400 with the decoder's error behind it, got %v", body, httpException)
+        }
+
+        named := ""
+        if violations, hasViolations := httpException.Context()[exception.ContextKeyValidationErrors].(validation.ValidationErrors); true == hasViolations {
+            named = violations[0].Field() + " " + violations[0].Message()
+        }
+        if expected != named {
+            t.Fatalf("%s: expected %q, got %q", body, expected, named)
+        }
     }
 }

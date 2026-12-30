@@ -36,6 +36,9 @@ type ModuleConfig struct {
 
     /* PgdriverWarningSilenced is EncryptDatabaseCommandConfig.PgdriverWarningSilenced for every command the module registers, the unsuffixed one and each compartment's; Go only, off by default. */
     PgdriverWarningSilenced bool
+
+    /* BoundDialectsOnly keeps the module's ciphers out of the process-wide tables: the columns are read and written only through databases opened over Module.BindDialect, so several applications with different keys live in one process. Every application open in the process sets it, each with a module of its own. */
+    BoundDialectsOnly bool
 }
 
 /* SealBindingConfig declares one bound column; see the README. */
@@ -67,6 +70,8 @@ type Module struct {
     installed          bool
     registryGeneration uint64
     openRegistration   *openRegistration
+    /* what the dialects of BindDialect read */
+    columnCiphers moduleCipherSource
     /* the command reads the cipher this module's boot built, never the process-wide default a later registration may own */
     builtCipherMutex sync.Mutex
     builtCipher      Cipher
@@ -110,13 +115,40 @@ func (instance *Module) RegisterServices(registrar applicationcontract.ServiceRe
     }
 
     ciphers, bindings := instance.registries()
+    if true == instance.config.BoundDialectsOnly {
+        if true == instance.servesOpenApplication() {
+            exception.Panic(exception.NewError("one encrypt module under BoundDialectsOnly serves one application at a time; build a module per application", map[string]any{"field": "ModuleConfig.BoundDialectsOnly"}, nil))
+        }
+
+        if refusal := withdrawRegistriesForDialectsOnly(); nil != refusal {
+            exception.Panic(refusal)
+        }
+
+        instance.columnCiphers.install(ciphers, bindings)
+        instance.installed = true
+
+        return
+    }
+
     generation, refusal := replaceRegistriesBesideOpenApplications(ciphers, bindings, nil != instance.config.CipherFactory)
     if nil != refusal {
         exception.Panic(refusal)
     }
 
+    /* a default cipher the boot has yet to build leaves the one another open application of this module reads */
+    if nil != instance.config.CipherFactory && true == instance.servesOpenApplication() {
+        if built, builtErr := instance.columnCiphers.cipherByName(defaultCipherName); nil == builtErr {
+            ciphers[defaultCipherName] = built
+        }
+    }
+
+    instance.columnCiphers.install(ciphers, bindings)
     instance.registryGeneration = generation
     instance.installed = true
+}
+
+func (instance *Module) servesOpenApplication() bool {
+    return nil != instance.openRegistration && false == instance.openRegistration.finished()
 }
 
 func (instance *Module) registries() (map[string]Cipher, map[reflect.Type]sealBinding) {
@@ -169,6 +201,12 @@ func (instance *Module) installFactoryCipher(runtimeInstance containercontract.R
         return nil, refusal
     }
 
+    if true == instance.config.BoundDialectsOnly {
+        instance.keepBuiltCipher(cipher)
+
+        return cipher, nil
+    }
+
     installed, openRefusal := installBuiltCipher(instance.registryGeneration, defaultCipherName, cipher, instance.openRegistration)
     if nil != openRefusal {
         return nil, openRefusal
@@ -178,12 +216,18 @@ func (instance *Module) installFactoryCipher(runtimeInstance containercontract.R
         return nil, exception.NewError("encrypt module cipher tables were replaced by a later registration before the boot built the default cipher", map[string]any{"field": "ModuleConfig.CipherFactory"}, nil)
     }
 
-    instance.builtCipherMutex.Lock()
-    instance.builtCipher = cipher
-    instance.builtGeneration = instance.registryGeneration
-    instance.builtCipherMutex.Unlock()
+    instance.keepBuiltCipher(cipher)
 
     return cipher, nil
+}
+
+func (instance *Module) keepBuiltCipher(cipher Cipher) {
+    instance.builtCipherMutex.Lock()
+    defer instance.builtCipherMutex.Unlock()
+
+    instance.builtCipher = cipher
+    instance.builtGeneration = instance.registryGeneration
+    instance.columnCiphers.installDefault(cipher)
 }
 
 /* the unsuffixed command runs under Cipher, or under the one this module's CipherFactory built at boot, read when the command first runs */
@@ -270,6 +314,7 @@ func (instance *Module) refuseFakeCipherOutsideDevelopmentWithdrawing(kernelInst
 
     if true == instance.installed {
         withdrawRegistries()
+        instance.columnCiphers.withdraw()
         instance.installed = false
     }
 
@@ -296,7 +341,7 @@ func (instance *Module) claimRegistries(kernelInstance kernelcontract.Kernel) {
     }
     instance.builtCipherMutex.Unlock()
 
-    registration := &openRegistration{ciphers: ciphers, bindings: bindings, finished: finished}
+    registration := &openRegistration{ciphers: ciphers, bindings: bindings, finished: finished, dialectsOnly: instance.config.BoundDialectsOnly}
     if refusal := claimOpenRegistration(registration); nil != refusal {
         exception.Panic(refusal)
     }

@@ -3,6 +3,7 @@ package config
 import (
     "fmt"
     "math"
+    nethttp "net/http"
     "os"
     "strconv"
     "strings"
@@ -177,6 +178,29 @@ func checkedSessionCookieSecure(parameter configcontract.Parameter) (string, err
     }
 
     return "", exception.NewError("invalid environment value", refusalContext, nil)
+}
+
+/* checkedSessionCookieDomain refuses a domain net/http leaves out of the cookie with a line in its own log, which would keep the session on one host in silence */
+func checkedSessionCookieDomain(parameter configcontract.Parameter) error {
+    value := parameter.Value()
+
+    var cause error
+    if domain, isString := value.(string); true == isString {
+        if "" == domain {
+            return nil
+        }
+
+        if cause = (&nethttp.Cookie{Name: "domain", Domain: domain}).Valid(); nil == cause {
+            return nil
+        }
+    }
+
+    refusalContext := limitRefusalContext(parameter, HttpSessionCookieDomainKey)
+    if false == parameter.IsSecret() {
+        refusalContext["value"] = value
+    }
+
+    return exception.NewError("invalid environment value", refusalContext, cause)
 }
 
 /* checkedTrustedProxies refuses here, naming the key, an entry the kernel would refuse later naming only the application's field */

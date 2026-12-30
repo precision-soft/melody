@@ -11,6 +11,7 @@ import (
     "strings"
 
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/uptrace/bun/schema"
 )
 
 const redactedPlaceholder = "<redacted>"
@@ -48,7 +49,16 @@ func (instance *EncryptedString) UnmarshalJSON(data []byte) error {
 }
 
 func (instance EncryptedString) Value() (driver.Value, error) {
-    cipherInstance, cipherErr := cipherByName(defaultCipherName)
+    return instance.sealUnder(processCipherSource{})
+}
+
+/* AppendQuery is what bun asks before Value: a query over a dialect of Module.BindDialect seals under that module's cipher, any other under the process-wide one. */
+func (instance EncryptedString) AppendQuery(gen schema.QueryGen, buffer []byte) ([]byte, error) {
+    return appendColumn(gen, buffer, instance)
+}
+
+func (instance EncryptedString) sealUnder(source cipherSource) (driver.Value, error) {
+    cipherInstance, cipherErr := source.cipherByName(defaultCipherName)
     if nil != cipherErr {
         return nil, cipherErr
     }
@@ -62,7 +72,11 @@ func (instance EncryptedString) Value() (driver.Value, error) {
 }
 
 func (instance *EncryptedString) Scan(source any) error {
-    raw, isNull, decodeErr := scanRaw(source)
+    return instance.scanUnder(processCipherSource{}, source)
+}
+
+func (instance *EncryptedString) scanUnder(source cipherSource, value any) error {
+    raw, isNull, decodeErr := scanRaw(value)
     if nil != decodeErr {
         return decodeErr
     }
@@ -72,7 +86,7 @@ func (instance *EncryptedString) Scan(source any) error {
         return nil
     }
 
-    cipherInstance, cipherErr := cipherByName(defaultCipherName)
+    cipherInstance, cipherErr := source.cipherByName(defaultCipherName)
     if nil != cipherErr {
         return cipherErr
     }

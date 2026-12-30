@@ -27,6 +27,8 @@ const (
     BootWarningNameStaticCompressedCacheUnavailable           = "http.static.compressedCacheUnavailable"
     BootWarningNameKernelSecretGenerated                      = "kernel.secretGenerated"
     BootWarningNameTeardownCollaboratorFiledAfterBoot         = "container.teardownCollaboratorFiledAfterBoot"
+    BootWarningNameOpenApiUnreadableStringOption              = "openapi.unreadableStringOption"
+    BootWarningNameEnvironmentFilesIgnored                    = "application.environment.filesIgnored"
 )
 
 /* BootWarningRegistry holds the codes one application writes: the framework's own rows, then the ones its modules declare at boot, so two applications in one process never see each other's declarations */
@@ -56,6 +58,8 @@ func NewBootWarningRegistry() *BootWarningRegistry {
             BootWarningNameStaticCompressedCacheUnavailable,
             BootWarningNameKernelSecretGenerated,
             BootWarningNameTeardownCollaboratorFiledAfterBoot,
+            BootWarningNameOpenApiUnreadableStringOption,
+            BootWarningNameEnvironmentFilesIgnored,
         },
     }
 }
