@@ -135,8 +135,16 @@ func dropHeadersOfTheFailedAnswer(writer nethttp.ResponseWriter, failure error) 
     }
 
     /* a value that is no date, 0 for one, reads as already expired */
-    if expiresAt, parseErr := nethttp.ParseTime(headers.Get("Expires")); nil == parseErr && true == expiresAt.After(time.Now()) {
-        headers.Del("Expires")
+    expiredValues := make([]string, 0)
+    for _, expires := range headers.Values("Expires") {
+        if expiresAt, parseErr := nethttp.ParseTime(strings.TrimSpace(expires)); nil != parseErr || false == expiresAt.After(time.Now()) {
+            expiredValues = append(expiredValues, expires)
+        }
+    }
+
+    headers.Del("Expires")
+    for _, expires := range expiredValues {
+        headers.Add("Expires", expires)
     }
 
     if "0" != strings.TrimSpace(headers.Get("X-Accel-Expires")) {

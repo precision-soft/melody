@@ -10,6 +10,13 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behavioural change:** http: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
+- **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
+- container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
+- application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
+
 ## [v1.19.7] - 2026-12-28 - A Scope Leaves Shared Services Open
 
 ### Changed
@@ -125,7 +132,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - documentation: the standalone examples of `DEBUG.md` and `CLI.md` close the container they build by hand, which `cli.Register` does not (it closes the scope); `DEBUG.md` lists `NewEventCommand`, `DeferredListener` and `DeferredListenerProvider` and `EVENT.md` the constructors `NewRequiredListenerSkippedErrorWithStoppedListenerFailure` and `NewRequiredListenerSkippedErrorWithCause`, five exported symbols no document named, the type list stopping at `EventCommand` and the base constructor, so the declaration channel of `debug:events` and the two refusals that carry a cause were reachable only from the source; and `DEBUG.md` names the cycle-guarded walk that runs before `json.Marshal` on a route attribute, where it described the degradation alone and not that `fmt` recursed on a self-pointing attribute until the goroutine stack was gone, a fatal error no recover turns into a reported failure.
 - documentation: `CACHE.md` says that a `RememberOption` carrying a context is per request — the setters write the receiver, so one shared option hands one request's context to every concurrent wait and two derivations race on the field; the per-request option is the copy `copied := *shared; option := copied.WithContext(ctx)`, which the third major's `WithContext` answers itself, a frozen major's patch changing no published method — and that a decorator over `Manager` forwards `NormalizeStoredValue` by name, or `Remember` through it answers the callback's value on the miss and the decoded one on the hit, the door being unexported on the frozen majors; the `MinimumSessionTtl` comment and the `MELODY_HTTP_SESSION_TTL` section of `CONFIG.md` name why a sub-second lifetime is broken rather than short — the storage purges every lapsed entry on the write that stores the new one, so `SaveSession` reports success and persists nothing; and the test comments carry no `(§5.N)` reference to
   melody's unpublished lesson register. Documentation only.
-- documentation: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, the pull request template, this changelog's banner and `.documentation/UPGRADE.md` state the back-port rule the frozen majors follow — any defect fix that fits a patch release (no new public symbols, no signature changes, nothing breaking) plus security fixes, every one of them but the pull request template dating it through 2027-08-17, the date the support policy gives — where they limited back-ports to security and critical correctness fixes; the released `v1.19.0` section carries its classification markers and its document pointers again, which compressing it to first sentences for the 125,000 character cap on a GitHub release body had dropped (25 Breaking, 166 Behavioural change, two Operational note, one Breaking at source, five references to `UPGRADE.md`, two to `SECURITY.md`), the entry cut inside the code span `debug:container ... -vvv` its whole first sentence again; and the `Unreleased` section of
+- documentation: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, the pull request template, this changelog's banner and `.documentation/UPGRADE.md` state the back-port rule the frozen majors follow — any defect fix that fits a patch release (no new public symbols, no signature changes, nothing breaking) plus security fixes, every one of them but the pull request template dating it through 2027-08-17, the date the support policy gives — where they limited back-ports to security and critical correctness fixes; the released `v1.19.0` section carries its classification markers and its document pointers again, which compressing it to first sentences for the 125,000 character cap on a GitHub release body had dropped, the entry cut inside the code span `debug:container ... -vvv` its whole first sentence again; and the `Unreleased` section of
   `.documentation/UPGRADE.md` names the release its sections shipped in, `v1.19.0` on 2026-08-18, where it pointed at this changelog's `[Unreleased]` block, which holds other, patch-level entries; the heading stays `Unreleased` because the guide promotes at a MAJOR boundary, as `v3/.documentation/UPGRADE.md` carries `v3.0.0` alone, and the sentence says so.
 - example: the text/plain refusal writes the client-chosen text of its status line, its entries, their keys and the trace with every control character spelled as its escape, one entry per line, so a value carrying a newline or a terminal escape can neither forge an entry nor repaint the reader's terminal; and a session whose account lookup failed is still served anonymous with the session kept, the cause journaled at error, where it left no record.
 - example: a create that mints its identifier and loses it to a create that supplied the same one, which takes no lock, mints again past it, at most three times, where the primary key's refusal was answered 500; a supplied identifier whose number is at the ceiling an identifier can carry is refused 400 by name, where stored it left every later mint colliding with it; and a minted identifier no longer wraps into a negative one, the highest number a mint reads capped one below the int64 ceiling, as on the third major, so a mint there collides with the stored row and is refused.
@@ -134,7 +141,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - example: the catalogue's migration and the journal's take a lock each, so the journal's wait for a lock another process holds no longer holds the catalogue's first resolution, nor one handle another's.
 - cache: the in-memory backend's refusal of a malformed key carries the first 128 bytes of the key, cut on a rune boundary and closed by a marker, with the length, where it carried the whole key in the error and its record; `SetMultiple` answers a refusal where it panicked when the serializer's error text panics — `Serializer` is a public contract, and reading its `Error()` bare turned a failure this door ANSWERS into a panic nothing on the request path contains, while the sibling `Set` answered an error — the text read under a recover, as `exception`'s own log context reads every foreign error's text, the marker taking the place of the reason; and `SetMultiple` names every key it refused, sorted under `keys` with the first under `key` and each key's reason under `causeByKey`, serializing every entry before it answers and writing nothing to the backend, where a refusal that stopped at the first entry the map iteration reached named a different key on every call.
 - cache: `Remember` runs the stored-shape round-trip BEFORE it stores the computed value, on the coalesced path and the plain one, so a value the serializer encodes but cannot decode (the JSON serializer has no nesting ceiling in and one of ten thousand out) is refused once per call under `cache value serialization failed`, naming the key, the store's own spelling, so one class reads under one text whichever door refused, with nothing written, where it was stored and read back as a typed miss on every later call, recomputed and rewritten, a loop no ttl ended — the frozen twin of a third-major fix, whose one behavioural change is that the refused value is no longer written. Every caller of one stampede-protected flight owns its answer: the first takes the stored shape, every later one a copy of a master the leader takes before the flight answers, made as a hit reads one, where all shared one map or slice; a value the leader found stored is handed out the same way, one it cannot copy is
-  read again from the store by every caller after the first, a caller finding the entry gone or undecodable computes and stores it as a miss outside a flight does, and a computed value it cannot copy is refused; the copy is the serializer's, so the ownership holds through a `Manager`, while a bare backend that is no `StoredValueNormalizer` answers one flight one value.
+  read again from the store by every caller after the first, a caller finding the entry gone or undecodable computes and stores it as a miss outside a flight does, and a computed value it cannot copy is refused; the copy is the serializer's, so the ownership holds through a `Manager`, while a bare backend without a `NormalizeStoredValue` method answers one flight one value.
 - security: **Behavioural change**: an access control rule path spelled without a leading slash is read as rooted, so `NewAccessControlRule("admin", …)` governs `/admin` as `/admin` does, where such a rule never matched the slash-canonicalized request path and its paths reached their handlers without a decision; a path carrying an empty, `.` or `..` segment is read as the clean path it names, so `//admin` and `/x/../admin` govern `/admin`, while a `..` climbing to the root or above (`/admin/..`, `/..`) and a `.` segment leaving the path at the root (`/.`, `.`) are refused at declaration instead of folding onto the catch-all `/` or governing nothing.
 - security: **Behavioural change**: `NewAccessControlRawPrefixRule` refuses a prefix that ends with a slash (`access control raw prefix rule may not end with a slash`): the slash was trimmed, so `/api/` claimed `/api-internal` and, being a prefix, outranked a regex rule written for that tree; `NewAccessControlRule` declares the segment reach, and `/` stays the root.
 - security: a nil or typed-nil rule in a firewall's rule list is refused by the builder and by `Compile`, naming the firewall and the index (`security firewall rule is nil`), where `NewFirewall` panicked inside the resolution listener on every request behind it; `RoleVoter` and `RoleHierarchyVoter` read the token through the interface, as `ResolverTokenSource.Resolve` does, where a nil pointer of the application's token type arrived as a non-nil interface, `IsAuthenticated` answered true and `Roles()` dereferenced the nil on the path deciding whether the request is allowed; and `PathPrefixMatcher.Matches`, `ApiKeyHeaderRule.Check`, `FirewallRegistry.Match` and both kernel listeners read the request the same way, where the nil-request guard never saw the shape an application hands over and the request died with a nil pointer panic on the path deciding which firewall claims it.
@@ -1045,9 +1052,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 - `security/rule_test.go` — regression coverage for the API-key rule fail-open guards (empty header name and empty expected value both panic at construction); `security/access_control_test.go`, `security/access_control_listener_test.go`, and `security/config/access_control_builder_test.go` extended to cover the access-control matching, `PUBLIC_ACCESS` rejection, and `AllowAnonymous` fixes above
 - `validation/value_test.go`, `security/access_control_test.go` — regression coverage for the named-string-type constraint fail-open and the trailing-slash access-control bypass back-ported above
-- `validation/validation_rule_internal_test.go` — regression coverage that the shorthand and parenthesized regex tag forms both accept an alternation/capture group, and that unbalanced parentheses are still rejected
-- `validation/validation_rule_paren_test.go`, `validation/constraint_greater_than_nan_test.go`, `cache/in_memory_increment_ttl_test.go`, `session/copy_any_slice_test.go`, `http/result_handler_typed_nil_test.go` — regression coverage for the parenthesized-regex comma-in-group parse, the `greaterThan` `NaN` rejection, the cache-increment TTL preservation, the session `[]any` deep-copy, and the typed-nil `*Response` normalization back-ported above
-- `validation/constraint_pointer_deref_test.go`, `container/container_close_value_test.go` — regression coverage for the string-constraint `*string` fail-open and the value-type service double-close back-ported above
+- `validation/validation_rule_test.go` — regression coverage that the shorthand and parenthesized regex tag forms both accept an alternation/capture group, and that unbalanced parentheses are still rejected
+- `validation/validation_rule_test.go`, `validation/constraint_greater_than_test.go`, `cache/in_memory_test.go`, `session/file_storage_test.go`, `http/result_handler_test.go` — regression coverage for the parenthesized-regex comma-in-group parse, the `greaterThan` `NaN` rejection, the cache-increment TTL preservation, the session `[]any` deep-copy, and the typed-nil `*Response` normalization back-ported above
+- `validation/constraint_{alpha,alphanumeric,email,max_length,min_length,not_blank,numeric,regex}_test.go`, `container/container_close_test.go` — regression coverage for the string-constraint `*string` fail-open and the value-type service double-close back-ported above
 - `httpclient/transport_config.go` — `TransportConfig` (`DialTimeout`, `KeepAlive`, `MaxIdleConns`, `IdleConnTimeout`, `TlsHandshakeTimeout`, `ExpectContinueTimeout`, `ResponseHeaderTimeout`) with `DefaultTransportConfig()` exposes the previously-hardcoded `net/http.Transport` tuning of the HTTP client. Set it via the new fluent `HttpClientConfig.WithTransport(*TransportConfig)`; zero fields inherit the defaults, and a client built without it keeps the previous behaviour unchanged (backwards compatible). Back-ported from v3.
 - `application/` — the HTTP graceful-shutdown grace period (previously a hardcoded `5s`) is now overridable: a `Configuration` that also implements the optional `HttpShutdownConfiguration` (`GetShutdownTimeout() time.Duration`) sets it, mirroring the existing `HttpTimeoutConfiguration` mechanism; a zero or absent value keeps the 5s default (backwards compatible). Back-ported from v3.
 - `container/container_resolver_test.go`, `cache/remember_test.go` — regression coverage for the closed-container resolution guard and the cancelable-`Remember` late-joiner fix back-ported below
@@ -1056,7 +1063,7 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Changed
 
-- `.dev/docker/docker-compose.yml`, `.dev/docker/.env`, `dc` — the development recipe now starts in two categories: `./dc up:minimal` starts only the `dev` container (enough for the build-tag matrix and unit tests), and `./dc up:all` also starts the infrastructure services needed by the live end-to-end tests (`rabbitmq`, `redis`, `mysql`, `minio`, grouped under the compose profile `all`); `./dc down` tears down both categories. Every published host port is now an `.env` variable (`DEV_HTTP_HOST_PORT`, `RABBITMQ_HOST_PORT`, `RABBITMQ_MANAGEMENT_HOST_PORT`, `REDIS_HOST_PORT`, `MYSQL_HOST_PORT`, `MINIO_HOST_PORT`, `MINIO_CONSOLE_HOST_PORT`) with the previous values as defaults, so a machine where another stack already holds a port can override it in `.dev/docker/.env.local`
+- `.dev/docker/docker-compose.yml`, `.dev/docker/.env`, `dc` — the development recipe now starts in two categories: `./dc up:minimal` starts only the `dev` container (enough for the build-tag matrix and unit tests), and `./dc up:all` also starts the infrastructure services needed by the live end-to-end tests (`rabbitmq`, `redis`, `mysql`, `localstack`, grouped under the compose profile `all`); `./dc down` tears down both categories. Every published host port is now an `.env` variable (`DEV_HTTP_HOST_PORT`, `RABBITMQ_HOST_PORT`, `RABBITMQ_MANAGEMENT_HOST_PORT`, `REDIS_HOST_PORT`, `MYSQL_HOST_PORT`, `LOCALSTACK_HOST_PORT`) with the previous values as defaults, so a machine where another stack already holds a port can override it in `.dev/docker/.env.local`
 - `.dev/docker/.gitignore` — `.env.local` is no longer tracked (it is machine-local by design and auto-created by the `dc` wrapper); it is now ignored alongside `.bash_aliases_local`
 - `.dev/docker/Dockerfile`, `.dev/docker/entrypoint.sh`, `.dev/docker/docker-compose.yml` — the `dev` container now boots the `v3/.example` application by default with `reflex` hot-reload (rebuild-and-restart on `.go`/`.env`/`.yaml`/`.json`/`.toml` changes), so `./dc up:minimal` brings up a live example on `DEV_HTTP_HOST_PORT` (default `8180`). `github.com/cespare/reflex` is installed in the image. Three environment knobs override the behaviour (defaulted in compose, settable in `.dev/docker/.env.local`): `MELODY_DEV_REFLEX_ENABLED` (`0` runs once without watching), `MELODY_DEV_EXAMPLE_DIR` (point at `./.example` or `v2/.example`), and `MELODY_DEV_RUN_COMMAND` (empty idles the container like before). The example boots in-memory by default and wires the live services when their env vars are set under `./dc up:all`
 - `.dev/docker/load-balancer/vhost.conf`, `.dev/docker/docker-compose.yml`, `.dev/docker/.env`, `dc` — a new `load-balancer` service (nginx) reverse-proxies the example over plain HTTP at `http://example.melody.localhost.precision-soft.com` (the `*.localhost.precision-soft.com` wildcard resolves to `127.0.0.1`), so there are no localhost-certificate issues. It starts alongside the example under both `./dc up:minimal` and `./dc up:all`, resolves the `dev` upstream through the docker DNS resolver at request time (so it comes up even before the app), and forwards WebSocket upgrades for the example's `/ws` route. The published host port is the new `LOAD_BALANCER_HTTP_HOST_PORT` `.env` variable (default `80`)
@@ -1078,7 +1085,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `cache/in_memory.go` — `Increment`/`Decrement` no longer clear an existing key's TTL on the in-memory backend, matching the Redis backend (whose `INCRBY` preserves the key's expiry). Both paths fed `ttl=0` into the upsert, which replaced the entry with a non-expiring one, so the first increment of a key created with a TTL turned it permanent. The increment path now reuses the existing item's expiry. Ported from the `v3` fix.
 - `session/file_storage.go` — `copyAnyMap` (shared by the in-memory and file session backends) now deep-copies `[]any` slices in addition to nested `map[string]any` values. Previously a slice whose elements were maps was copied by reference, so a caller mutating a map inside a slice returned by `Load` could silently corrupt the stored session data (and vice versa after `Save`). Ported from the `v3` fix.
 - `http/result_handler.go` — `NormalizeResultToResponse` no longer turns a typed-nil `*Response` into a non-nil `httpcontract.Response` interface. A `ResultHandler` returning `(*Response)(nil), nil` (the idiomatic "no response" signal) passed the `*Response` type assertion as a nil pointer wrapped in a non-nil interface, so the kernel ran the writer and panicked on the nil receiver (recovered into a 500); the assertion now guards the nil pointer and returns a nil interface. Ported from the `v3` fix.
-- `validation/` — the string constraints (`email`, `regex`, `alpha`, `alphanumeric`, `numeric`, `notBlank`, `min`, `max`) now dereference a pointer or interface field before inspecting it, closing a fail-open on optional `*string` fields. The validator hands each field to a constraint through `reflect.Value.Interface()` without dereferencing, so a `*string` field reached the regex-family constraints' `value.(string)` assertion as a pointer — it failed and returned `nil` (a silent PASS for any value, including an invalid email) — while `notBlank`/`min`/`max` stringified the pointer with `fmt.Sprintf("%v", value)` and validated its hexadecimal address (so `notBlank` accepted a nil pointer and `min`/`max` measured the address length). A shared `dereferenceValue` helper now unwraps pointer/interface chains (a nil pointer is treated as absent) before the existing checks, matching `greaterThan`/`lessThan`/`notEmpty`. Ported from the `v3` fix.
+- `validation/` — the string constraints (`email`, `regex`, `alpha`, `alphanumeric`, `numeric`, `notBlank`, `min`, `max`) now dereference a pointer or interface field before inspecting it, closing a fail-open on optional `*string` fields. The validator hands each field to a constraint through `reflect.Value.Interface()` without dereferencing, so a `*string` field reached the regex-family constraints' `value.(string)` assertion as a pointer — it failed and returned `nil` (a silent PASS for any value, including an invalid email) — while `notBlank`/`min`/`max` stringified the pointer with `fmt.Sprintf("%v", value)` and validated its hexadecimal address (so `notBlank` accepted a nil pointer and `min`/`max` measured the address length). A shared `dereferenceValue` helper now unwraps pointer/interface chains (a nil pointer is treated as absent) before the existing checks, matching `greaterThan`/`notEmpty`. Ported from the `v3` fix.
 - `container/container_close.go` — `Close()` no longer calls `Close()` twice on a value-type (non-pointer) service registered with the default options (registered both by name and by type), and no longer panics with `hash of unhashable type` when such a service holds an unhashable interface value (a slice/map/func). Duplicate suppression was keyed by pointer identity only, so the two close candidates referring to the same value-receiver service were both closed; a comparable value is now deduplicated by value identity, and comparability is decided from the runtime contents (`reflect.ValueOf(value).Comparable()`) rather than the static type, so an unhashable value is routed to the non-deduplicated path instead of panicking when used as a Go map key. Ported from the `v3` fix.
 - `validation/validation_rule.go` — a regex `validate` tag whose pattern contained a `)`, `]` or `}` **inside a character class** (for example the parenthesized `regex(value=^[)]$)`) was rejected as "invalid validation tag syntax" because `hasBalancedBrackets` counted those literals as structural delimiters. A shared `charClassScanner` now treats every member of a `[...]` class (including a literal `]` as the class's first character and a leading `^` negation) as a literal across `hasBalancedBrackets` and `splitByCommaOutsideRegexMeta`, so such patterns parse and enforce intact. Ported from the `v3` fix.
 - `http/middleware/static.go` — the static file middleware merged the file server's headers onto an `EmptyResponse` (which seeds `Content-Type: text/plain`) with `Header.Add`, emitting two conflicting `Content-Type` values so a CSS/JS asset could be served as `text/plain`. The merge now `Set`s the first value of each header key (and `Add`s the rest), letting the file server's `Content-Type` replace the default. Ported from the `v3` fix.
@@ -1147,9 +1154,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Changed
 
-- `go.mod` — retract `v1.10.0`; the tag was placed on the wrong commit (identical to `v1.9.0`); use `v1.10.1` instead
+- `go.mod` — retract `v1.10.0`; use `v1.10.1` instead
 
-## [v1.12.0] - 2026-04-20 - Harden HTTP Server Timeouts
+## [v1.12.0] - 2026-04-23 - Harden HTTP Server Timeouts
 
 ### Added
 
@@ -1178,7 +1185,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `cache/in_memory.go` — removed `runtime.SetFinalizer` fallback and the `cleanupCancel`/`context.Context` path; cleanup goroutine now terminates solely via `Close`/`stopCleanup`, documented as owner-closed
 - `logging/json_logger.go` — writes are serialized through `sync.Mutex` so concurrent `Log` calls produce cleanly separated JSON lines on the shared writer
 - `security/api_key_authenticator.go` — credential comparison switched to `crypto/subtle.ConstantTimeCompare` to eliminate the timing-leak on API key length/prefix matches
-- `session/file_storage.go` — file writes are now atomic (`os.CreateTemp` + `os.Rename`) instead of truncate-in-place; load path decoupled from a long-lived `*os.File` handle; `ownsFile` retired in favor of path-based ownership
+- `session/file_storage.go` — file writes are now atomic (`os.CreateTemp` + `os.Rename`) instead of truncate-in-place; load path decoupled from a long-lived `*os.File` handle
 - `.documentation/package/*.md` — full documentation overhaul across APPLICATION/CACHE/CLI/CONFIG/CONTAINER/EVENT/HTTP/HTTPCLIENT/LOGGING/SECURITY/SESSION/VALIDATION: added missing userland types, constructors, container-access helpers, environment key tables, constants, and footgun notes
 
 ### Deprecated
@@ -1210,7 +1217,7 @@ The example application inside this major keeps no changelog: it is not a projec
 ### Fixed
 
 - `http/middleware/compression.go` — compression middleware now propagates `io.ReadAll` errors instead of silently returning partial data to the client; level validation lower bound corrected from `gzip.DefaultCompression` to `gzip.HuffmanOnly`
-- `http/static/utility.go` — static file server now validates resolved symlink targets via `filepath.EvalSymlinks()` and returns 403 for paths escaping the configured root directory; `EvalSymlinks` errors are now propagated directly instead of being mapped to `fs.ErrNotExist`
+- `http/static/utility.go` — static file server now validates resolved symlink targets via `filepath.EvalSymlinks()` and refuses paths escaping the configured root directory, the request continuing down the middleware chain; `EvalSymlinks` errors are now propagated directly instead of being mapped to `fs.ErrNotExist`
 - `config/configuration.go` — placeholder regex now requires identifiers to start with a letter or underscore, rejecting patterns like `%1invalid%`
 - `config/configuration_resolve.go` — fix shadowed `err` variable in `resolveSinglePass` that silently discarded template resolution errors
 - `session/file_storage.go` — `flushToFile` no longer redundantly reloads the file after a successful rename-based swap
@@ -1220,20 +1227,20 @@ The example application inside this major keeps no changelog: it is not a projec
 - `httpclient/http_client.go` — `SetTimeout()` no longer mutates `http.Client.Timeout` on the shared client (which races with in-flight `Do()` calls); `clientForRequest` now reads the instance timeout under `RLock` and builds a per-request client only when it differs from the shared client's construction timeout
 - `logging/emergency_logger.go` — `CloseEmergencyLogger()` now resets the singleton to `nil` so that subsequent `EmergencyLogger()` calls actually create a fresh instance (previously the closed instance was retained)
 
-## [v1.10.0] - 2026-04-13 - Lock-Step Release — Align with v2/v3 Sibling Tags
-
-Lock-step release — no `v1/` changes this cycle. Tag SHA equals `v1.9.0`; published to keep the core `v1` module version aligned with the `v2.4.0` / `v3.3.0` sibling tags. See the v2/v3 CHANGELOGs for the actual content of this cycle.
-
-## [v1.9.0] - 2026-04-13 - Fix Validators, Rate Limiter, and Router; Improve Goroutine Lifecycle
+## [v1.10.0] - 2026-04-14 - Improve Goroutine Lifecycle and Default Logger
 
 ### Changed
 
-- `cache/in_memory.go` — `cleanupLoop` accepts `context.Context`; `NewInMemoryCache` creates a cancel context stored as `cleanupCancel`; `Close()` calls `cleanupCancel()` to stop the goroutine cooperatively
+- `cache/in_memory.go` — `cleanupLoop` accepts `context.Context`; `NewInMemoryBackend` creates a cancel context stored as `cleanupCancel`; `Close()` calls `cleanupCancel()` to stop the goroutine cooperatively
 - `session/in_memory_storage.go` — same goroutine lifecycle improvements as `cache/in_memory.go`
-- `http/request.go` — replace `log.Printf` fallback (when no runtime instance is available) with `logging.NewDefaultLogger().Warning(...)`; remove unused `"log"` import
-- `cli/command.go` — remove block comments and `//nolint:errcheck` directives from `printGreenFullLine`, `printGreenStatusLine`, `printRedStatusLine` closures
-- `logging/logger.go` — added GoDoc comment to `causeChainMaxDepth`; removed duplicated `buildCauseChain`/`buildCauseContextChain`, delegating to `exception.BuildCauseChain`/`BuildCauseContextChain`
+- `http/request.go` — log the form-parse failure through `logging.NewDefaultLogger().Warning(...)` when no runtime instance is available
 - `security/compiled_configuration.go` — group string fields in `CompiledFirewall` struct (`name`, `matcherDescription`, `loginPath`, `logoutPath`)
+
+## [v1.9.0] - 2026-04-13 - Fix Validators, Rate Limiter, and Router
+
+### Changed
+
+- `logging/logger.go` — removed duplicated `buildCauseChain`/`buildCauseContextChain`, delegating to `exception.BuildCauseChain`/`BuildCauseContextChain`
 - `file_storage.go` — `copyAnyMap` performs recursive deep copy for nested `map[string]any` values
 - `exception/utility.go` — export `BuildCauseChain` and `BuildCauseContextChain` (formerly `buildCauseChain` / `buildCauseContextChain`)
 - `router_utility.go` — remove implicit HEAD-to-GET match from `matchesMethod`; kernel `HeadFallbackToGet` policy is now the single control point
@@ -1249,7 +1256,7 @@ Lock-step release — no `v1/` changes this cycle. Tag SHA equals `v1.9.0`; publ
 - `kernel.go` — `errorHandler` now called for controller errors (was only called on panic recovery path)
 - `cors.go` — panic at middleware initialization when `AllowCredentials=true` and origins contain `"*"` to prevent overly permissive CORS
 
-## [v1.8.4] - 2026-04-10 - Fix XSS, Symlink Traversal, and Routing Edge Cases
+## [v1.8.4] - 2026-04-10 - Fix XSS, Rate-Limit IP Spoofing, and Routing Edge Cases
 
 ### Added
 
@@ -1303,8 +1310,8 @@ Lock-step release — no `v1/` changes this cycle. Tag SHA equals `v1.9.0`; publ
 ### Added
 
 - `application/contract/config_module.go` — new `ConfigModule` interface allowing modules to register configuration during application boot
-- `logging/contract/config.go`, `logging/logging_config.go` — `LoggingConfig` struct and contract for customizable logging level labels
-- `logging/default_logger.go`, `logging/json_logger.go`, `logging/logger.go` — updated to apply level label customization from `LoggingConfig`
+- `logging/contract/config.go`, `logging/logging_config.go` — `LoggingConfiguration` contract and its implementation for customizable logging level labels
+- `logging/default_logger.go`, `logging/json_logger.go`, `logging/logger.go` — updated to apply level label customization from `LoggingConfiguration`
 - `application/application.go`, `application/application_module.go`, `application/application_new.go` — wired `ConfigModule` into the application boot sequence
 
 ### Changed
@@ -1342,10 +1349,10 @@ Lock-step release — no `v1/` changes this cycle. Tag SHA equals `v1.9.0`; publ
 
 ### Added
 
-- `validation/constraint_greater_than.go` — new `greaterThan(value=N)` constraint with support for int, float32, float64; returns per-constraint error codes
+- `validation/constraint_greater_than.go` — new `greaterThan(value=N)` constraint with support for signed and unsigned integers; returns per-constraint error codes
 - `validation/constraint_not_empty.go` — new `notEmpty` constraint for slices and strings; returns per-constraint error codes
 - `validation/const.go`, `validation/validation_rule.go`, `validation/validator.go` — wired new constraints into the validation pipeline
-- `exception/utility.go` — context-aware error wrapping helper `Wrap(ctx, err)` for exception chaining
+- `exception/utility.go` — `FromErrorWithLevelAndContext(err, level, context)` wraps an error with a level and a merged context
 
 ## [v1.6.3] - 2026-02-17 - Lock-Step Release — Align with bunorm Integration Tags
 
@@ -1375,7 +1382,7 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 
 ## [v1.5.1] - 2026-02-07 - Lock-Step Release — Align with bunorm Integration Tags
 
-Lock-step release — no `v1/` changes this cycle. Tag published to keep the core `v1` module aligned with `integrations/bunorm` sibling tags. See `integrations/bunorm/CHANGELOG.md` / `integrations/bunorm/mysql/CHANGELOG.md` / `integrations/bunorm/pgsql/CHANGELOG.md` for the actual content.
+Lock-step release — the only `v1/` code change this cycle is the new `logging.LoggerFromResolver`. Tag published to keep the core `v1` module aligned with `integrations/bunorm` sibling tags. See `integrations/bunorm/CHANGELOG.md` / `integrations/bunorm/mysql/CHANGELOG.md` / `integrations/bunorm/pgsql/CHANGELOG.md` for the actual content.
 
 ## [v1.5.0] - 2026-02-06 - Lock-Step Release — Align with bunorm/migrate Integration Tag
 
@@ -1383,7 +1390,7 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 
 ## [v1.4.0] - 2026-02-05 - Lock-Step Release — Align with bunorm Integration Tags
 
-Lock-step release — no `v1/` changes this cycle. Tag published to keep the core `v1` module aligned with the new `integrations/bunorm`, `integrations/bunorm/mysql`, and `integrations/bunorm/pgsql` modules. See those CHANGELOGs for the actual content.
+Lock-step release — the only `v1/` code change this cycle is the new `config.IntWithDefault`. Tag published to keep the core `v1` module aligned with the new `integrations/bunorm`, `integrations/bunorm/mysql`, and `integrations/bunorm/pgsql` modules. See those CHANGELOGs for the actual content.
 
 ## [v1.3.2] - 2026-02-03 - Fix Exception CauseChain in LogContext
 
@@ -1430,7 +1437,7 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 
 - `application/` — application container with dependency injection; `Application.Boot()` orchestrates module registration, configuration resolve, and CLI/HTTP mode dispatch
 - `bag/` — parameter bag abstraction (`ParameterBag`, typed value accessors)
-- `cache/` — cache abstraction (`Manager`, `InMemoryCache`, `Remember` helper with in-flight deduplication)
+- `cache/` — cache abstraction (`Manager`, `InMemoryBackend`, `Remember` helper with in-flight deduplication)
 - `cli/` — CLI command framework with output formatting (JSON, table, list)
 - `clock/` — clock abstraction with `SystemClock` and `FrozenClock` for testing
 - `config/` — configuration management with placeholder resolution, environment sources, and typed sub-configs (HTTP, CLI, kernel)
@@ -1443,7 +1450,7 @@ Lock-step release — no `v1/` changes this cycle. Tag published to keep the cor
 - `security/` — security framework with authentication, authorization, role hierarchy, firewall, and voter chain
 - `serializer/` — serializer abstraction with MIME-type dispatch
 - `session/` — session management with file-based and in-memory storage backends
-- `validation/` — validation framework with `greaterThan`, `notEmpty`, `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `minLength`, `maxLength` constraints
+- `validation/` — validation framework with `notBlank`, `alpha`, `alphanumeric`, `email`, `numeric`, `regex`, `min`, `max` constraints
 
 [Unreleased]: https://github.com/precision-soft/melody/compare/v1.19.7...HEAD
 

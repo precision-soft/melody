@@ -1757,6 +1757,66 @@ func TestKernel_ResponseListenerMayReplaceTheSynthesizedEmptyResponse(t *testing
     }
 }
 
+func TestKernel_APanickedClientFaultIsFiledAsAReturnedOneIs(t *testing.T) {
+    for name, scenario := range map[string]struct {
+        failure       error
+        expectStatus  int
+        expectWarning bool
+    }{
+        "a deliberate 4xx": {failure: exception.Forbidden("not you"), expectStatus: nethttp.StatusForbidden, expectWarning: true},
+        "a wrapped 4xx":    {failure: fmt.Errorf("guard: %w", exception.Forbidden("not you")), expectStatus: nethttp.StatusForbidden, expectWarning: true},
+        "a 5xx":            {failure: exception.NewHttpException(nethttp.StatusBadGateway, "upstream"), expectStatus: nethttp.StatusBadGateway},
+        "a plain error":    {failure: errors.New("exploded"), expectStatus: nethttp.StatusInternalServerError},
+    } {
+        t.Run(name, func(t *testing.T) {
+            for _, panics := range []bool{false, true} {
+                router := NewRouter()
+                router.Handle(
+                    nethttp.MethodGet,
+                    "/guarded",
+                    func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+                        if true == panics {
+                            panic(scenario.failure)
+                        }
+
+                        return nil, scenario.failure
+                    },
+                )
+
+                capture := &recordsCaptureLogger{}
+                serviceContainer := newHttpTestContainer()
+                serviceContainer.MustOverrideProtectedInstance(logging.ServiceLogger, capture)
+
+                recorder := httptest.NewRecorder()
+                NewKernel(router).ServeHttp(serviceContainer).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/guarded", nil))
+
+                if scenario.expectStatus != recorder.Code {
+                    t.Fatalf("panics %v: expected the status %d, got %d", panics, scenario.expectStatus, recorder.Code)
+                }
+
+                records := capture.failureRecords()
+                if 1 != len(records) {
+                    t.Fatalf("panics %v: expected one record, got %v", panics, records)
+                }
+
+                expectLevel := loggingcontract.LevelError
+                if true == scenario.expectWarning {
+                    expectLevel = loggingcontract.LevelWarning
+                }
+
+                if expectLevel != records[0].level {
+                    t.Fatalf("panics %v: expected the level %v, got %v", panics, expectLevel, records[0].level)
+                }
+
+                _, hasStack := records[0].context["panicStack"]
+                if expectStack := true == panics && false == scenario.expectWarning; expectStack != hasStack {
+                    t.Fatalf("panics %v: expected a panic stack %v, got %v", panics, expectStack, hasStack)
+                }
+            }
+        })
+    }
+}
+
 func TestKernel_PanicRecoveryLogsPanicSiteStack(t *testing.T) {
     router := NewRouter()
     router.Handle(
@@ -4183,10 +4243,12 @@ func TestKernel_AnErrorAnswerKeepsAnExpiryThatAlreadyPassed(t *testing.T) {
     past := time.Now().Add(-time.Hour).UTC().Format(nethttp.TimeFormat)
     future := time.Now().Add(time.Hour).UTC().Format(nethttp.TimeFormat)
 
-    for expires, expected := range map[string]string{"0": "0", "-1": "-1", past: past, future: ""} {
+    for expires, expected := range map[string]string{"0": "0", "-1": "-1", past: past, future: "", " " + future: "", past + "\n" + future: past, "0\n" + future: "0"} {
         router := NewRouter()
         router.Handle(nethttp.MethodGet, "/gone", func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
-            writer.Header().Set("Expires", expires)
+            for _, value := range strings.Split(expires, "\n") {
+                writer.Header().Add("Expires", value)
+            }
 
             return nil, errors.New("failed")
         })

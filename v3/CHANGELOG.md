@@ -8,6 +8,14 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+### Fixed
+
+- **Behavioural change:** http: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
+- http: an error answer drops an `Expires` still ahead written with a leading space, or set beside one already past: a shared cache could keep the error until that date.
+- **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
+- container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
+- application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
+
 ## [v3.14.12] - 2026-12-29 - A Bearer Token That Names No User Is Anonymous
 
 ### Fixed
@@ -1116,7 +1124,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `v3/.example/security/default_access_denied_handler.go`, `v3/.example/security/login_redirect_entry_point.go` — added compile-time interface assertions (`var _ AccessDeniedHandler = ...`, `var _ EntryPoint = ...`)
 - `application/application_new.go` — `computeProjectDirectory` now prefers the working directory over the closest `go.mod` ancestor when the working directory itself contains `.env` or `.env.local`. This unblocks `go run .` for sub-applications whose `.env` lives next to `main.go` rather than at the parent module's root
 - `application/application_test.go` — `TestWorkingDirectoryHasEnvironmentFile_*` covers the new `.env` / `.env.local` detection helper
-- `http/exception_listener_test.go`, `http/test_helper_test.go` — backfilled from v1 (introduced in v1.10.1 but never propagated) so the kernel exception listener's HTML XSS escaping, debug-mode message handling, request-id header, and existing-response preservation are now covered on v3 as well
+- `http/exception_listener_test.go`, `http/test_helper_test.go` — backfilled from v1 (introduced in v1.8.4 but never propagated) so the kernel exception listener's HTML XSS escaping, debug-mode message handling, request-id header, and existing-response preservation are now covered on v3 as well
 
 ### Changed
 
@@ -1134,7 +1142,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `v3/.example/bootstrap/`, `v3/.example/domain/`, `v3/.example/infra/` — flattened into top-level packages (see "Changed")
 - `v3/.example/.example/` — duplicated nested copy of the example tree committed in error during the v3 bootstrap. Go silently skipped it because of the dot-prefix, so removing it has no behavioural impact
 
-## [v3.5.0] - 2026-04-20 - Harden HTTP Server Timeouts and Align RunHttp Signature
+## [v3.5.0] - 2026-04-23 - Harden HTTP Server Timeouts and Align RunHttp Signature
 
 ### Added
 
@@ -1167,7 +1175,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `cache/in_memory.go` — removed `runtime.SetFinalizer` fallback and the `cleanupCancel`/`context.Context` path; cleanup goroutine now terminates solely via `Close`/`stopCleanup`, documented as owner-closed
 - `logging/json_logger.go` — writes are serialized through `sync.Mutex` so concurrent `Log` calls produce cleanly separated JSON lines on the shared writer
 - `security/api_key_authenticator.go` — credential comparison switched to `crypto/subtle.ConstantTimeCompare` to eliminate the timing-leak on API key length/prefix matches
-- `session/file_storage.go` — file writes are now atomic (`os.CreateTemp` + `os.Rename`) instead of truncate-in-place; load path decoupled from a long-lived `*os.File` handle; `ownsFile` retired in favor of path-based ownership
+- `session/file_storage.go` — file writes are now atomic (`os.CreateTemp` + `os.Rename`) instead of truncate-in-place; load path decoupled from a long-lived `*os.File` handle
 - `.documentation/package/*.md` — full documentation overhaul across APPLICATION/CACHE/CLI/CONFIG/CONTAINER/EVENT/HTTP/HTTPCLIENT/LOGGING/SECURITY/SESSION/VALIDATION: added missing userland types, constructors, container-access helpers, environment key tables, constants, and footgun notes
 
 ### Deprecated
@@ -1199,7 +1207,7 @@ The example application inside this major keeps no changelog: it is not a projec
 ### Fixed
 
 - `http/middleware/compression.go` — compression middleware now propagates `io.ReadAll` errors instead of silently returning partial data to the client; simplified level validation to single `HuffmanOnly`/`BestCompression` bounds check
-- `http/static/utility.go` — static file server now validates resolved symlink targets via `filepath.EvalSymlinks()` and returns 403 for paths escaping the configured root directory; `EvalSymlinks` errors are now propagated directly instead of being mapped to `fs.ErrNotExist`
+- `http/static/utility.go` — static file server now validates resolved symlink targets via `filepath.EvalSymlinks()` and refuses paths escaping the configured root directory, the request continuing down the middleware chain; `EvalSymlinks` errors are now propagated directly instead of being mapped to `fs.ErrNotExist`
 - `config/configuration.go` — placeholder regex now requires identifiers to start with a letter or underscore, rejecting patterns like `%1invalid%`
 - `config/configuration_resolve.go` — fix shadowed `err` variable in `resolveSinglePass` that silently discarded template resolution errors
 - `session/file_storage.go` — `flushToFile` no longer redundantly reloads the file after a successful rename-based swap
@@ -1213,11 +1221,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ### Changed
 
-- `cache/in_memory.go` — `cleanupLoop` accepts `context.Context`; `NewInMemoryCache` creates a cancel context stored as `cleanupCancel`; `Close()` calls `cleanupCancel()` to stop the goroutine cooperatively
+- `cache/in_memory.go` — `cleanupLoop` accepts `context.Context`; `NewInMemoryBackend` creates a cancel context stored as `cleanupCancel`; `Close()` calls `cleanupCancel()` to stop the goroutine cooperatively
 - `session/in_memory_storage.go` — same goroutine lifecycle improvements as `cache/in_memory.go`
-- `http/request.go` — replace `log.Printf` fallback (when no runtime instance is available) with `logging.NewDefaultLogger().Warning(...)`; remove unused `"log"` import
-- `cli/command.go` — remove block comments and `//nolint:errcheck` directives from `printGreenFullLine`, `printGreenStatusLine`, `printRedStatusLine` closures
-- `logging/logger.go` — add GoDoc comment to `causeChainMaxDepth` constant
+- `http/request.go` — log the form-parse failure through `logging.NewDefaultLogger().Warning(...)` when no runtime instance is available
 - `security/compiled_configuration.go` — group string fields in `CompiledFirewall` struct (`name`, `matcherDescription`, `loginPath`, `logoutPath`)
 
 ## [v3.2.0] - 2026-04-13 - Fix Validators, Rate Limiter, and Router
@@ -1243,7 +1249,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - `kernel.go` — logger creation failure returns 500 response instead of panicking
 - `cors.go` — panic at middleware initialization when `AllowCredentials=true` and origins contain `"*"` to prevent overly permissive CORS
 
-## [v3.1.4] - 2026-04-10 - Fix XSS, Symlink Traversal, and Routing Edge Cases
+## [v3.1.4] - 2026-04-10 - Fix XSS, Rate-Limit IP Spoofing, and Routing Edge Cases
 
 ### Added
 
@@ -1293,13 +1299,13 @@ The example application inside this major keeps no changelog: it is not a projec
 ### Added
 
 - `application/contract/config_module.go` — new `ConfigModule` interface allowing modules to register configuration during application boot
-- `logging/contract/config.go`, `logging/logging_config.go` — `LoggingConfig` struct and contract for customizable logging level labels
-- `logging/default_logger.go`, `logging/json_logger.go`, `logging/logger.go` — updated to apply level label customization from `LoggingConfig`
+- `logging/contract/config.go`, `logging/logging_config.go` — `LoggingConfiguration` contract and its implementation for customizable logging level labels
+- `logging/default_logger.go`, `logging/json_logger.go`, `logging/logger.go` — updated to apply level label customization from `LoggingConfiguration`
 - `application/application.go`, `application/application_module.go`, `application/application_new.go` — wired `ConfigModule` into the application boot sequence
 
 ## [v3.0.1] - 2026-03-08 - Lock-Step Release — Align Integration Module Dependencies
 
-Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0` only through integration-module-scoped files; the `v3/` tree is unchanged. See the integration CHANGELOGs for the actual content.
+Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0` only through the integration modules, the `.dev/validate` scripts and `go.work.sum`; the `v3/` tree is unchanged. See the integration CHANGELOGs for the actual content.
 
 ## [v3.0.0] - 2026-03-08 - Introduce Melody v3 Module
 

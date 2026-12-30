@@ -184,6 +184,10 @@ func attachRequestContextToError(err error, requestId string, method string, pat
     }
 }
 
+func isDeliberateClientFault(httpException *exception.HttpException) bool {
+    return nil != httpException && nethttp.StatusInternalServerError > httpException.StatusCode() && false == carriesRuleWiringError(httpException)
+}
+
 func carriesRuleWiringError(httpException *exception.HttpException) bool {
     if nil == httpException {
         return false

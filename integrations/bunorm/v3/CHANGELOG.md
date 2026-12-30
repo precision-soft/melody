@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Documentation
+
+- the encrypt README says that `UseCipher` replaces the default cipher of the whole process, so of every application open in it.
+
 ## [v3.6.10] - 2026-12-28 - A Bulk Decrypt Keeps Every Rune and the Audit Trail Its Lines
 
 ### Fixed

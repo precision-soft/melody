@@ -176,7 +176,9 @@ func (instance *container) closeInternal() error {
             return
         }
 
-        if true == isComparableValue(value) {
+        /* equal values are one shared instance only where a close would run twice: two names holding one string would otherwise make a ring of the services between them */
+        _, hasClose := value.(interface{ Close() error })
+        if true == hasClose && true == isComparableValue(value) {
             if existingRepresentative, alreadyGrouped := valueRepresentative[value]; true == alreadyGrouped {
                 representativeOf[nodeKey] = existingRepresentative
 
