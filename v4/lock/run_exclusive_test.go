@@ -6,6 +6,7 @@ import (
     "strings"
     "sync/atomic"
     "testing"
+    "testing/synctest"
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -1553,35 +1554,28 @@ func TestResolveSessionProbeInterval_DefaultsMinimumUnlimitedAndALeaseTtl(t *tes
 }
 
 func TestRunExclusive_ASessionLockIsProbedAtTheConfiguredInterval(t *testing.T) {
-    locker := &refreshRecordingLocker{inner: &sessionStyleLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}}
+    synctest.Test(t, func(t *testing.T) {
+        locker := &refreshRecordingLocker{inner: &sessionStyleLocker{inner: NewInMemoryLocker(InMemoryLockerConfig{})}}
+        probeInterval := 100 * time.Millisecond
 
-    /* each probe may take its whole interval, so the interval is wide; the deadline stays far below the 15s default */
-    probeInterval := 100 * time.Millisecond
+        ran, runErr := RunExclusive(testRuntime(), locker, "session-probe", ExclusiveOptions{Ttl: bound.UnlimitedDuration(), ProbeInterval: bound.Of(probeInterval)}, func(containercontract.Runtime) error {
+            time.Sleep(2*probeInterval + probeInterval/2)
 
-    ran, runErr := RunExclusive(testRuntime(), locker, "session-probe", ExclusiveOptions{Ttl: bound.UnlimitedDuration(), ProbeInterval: bound.Of(probeInterval)}, func(containercontract.Runtime) error {
-        waitUntil(
-            t,
-            5*time.Second,
-            func() bool {
-                return 2 <= len(locker.refreshTtls())
-            },
-            "expected a 100ms probe to refresh at least twice in 5s",
-        )
+            return nil
+        })
+        if false == ran || nil != runErr {
+            t.Fatalf("expected the session-style run to run, got %v %v", ran, runErr)
+        }
 
-        return nil
+        refreshTtls := locker.refreshTtls()
+        if 2 != len(refreshTtls) {
+            t.Fatalf("expected two probes in two and a half intervals, got %d", len(refreshTtls))
+        }
+
+        if wanted := bound.Of(sessionProbeTtlFactor * probeInterval); wanted != refreshTtls[0] {
+            t.Fatalf("expected each probe to write twice its interval, got %s", refreshTtls[0])
+        }
     })
-    if false == ran || nil != runErr {
-        t.Fatalf("expected the session-style run to run, got %v %v", ran, runErr)
-    }
-
-    refreshTtls := locker.refreshTtls()
-    if 2 > len(refreshTtls) {
-        t.Fatalf("expected a 100ms probe to refresh at least twice in 5s, got %d", len(refreshTtls))
-    }
-
-    if wanted := bound.Of(sessionProbeTtlFactor * probeInterval); wanted != refreshTtls[0] {
-        t.Fatalf("expected each probe to write twice its interval, got %s", refreshTtls[0])
-    }
 }
 
 func TestRunExclusive_RefusesAProbeIntervalBesideALeaseTtlNamingTheField(t *testing.T) {
@@ -1631,5 +1625,72 @@ func TestLeaseDemotionClock_RenewalBudgetIsBoundedByTheDemotionInstant(t *testin
 
     if budget, withinLease := sessionClock.renewalBudget(demotionAt.Add(time.Hour)); false == withinLease || 5*time.Second != budget {
         t.Fatalf("expected a clock without a lease to answer the refresh timeout, got %s %v", budget, withinLease)
+    }
+}
+
+type typedNilError struct{ message string }
+
+func (instance *typedNilError) Error() string { return instance.message }
+
+type answeringLocker struct {
+    acquireErr error
+    refreshErr error
+}
+
+func (instance *answeringLocker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    return &answeringLock{locker: instance}, nil
+}
+
+type answeringLock struct{ locker *answeringLocker }
+
+func (instance *answeringLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    return true, instance.locker.acquireErr
+}
+
+func (instance *answeringLock) Release(runtimeInstance containercontract.Runtime) error {
+    return nil
+}
+
+func (instance *answeringLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    return instance.locker.refreshErr
+}
+
+func TestRunExclusive_ATypedNilErrorIsNoError(t *testing.T) {
+    var typedNil *typedNilError
+
+    for name, locker := range map[string]*answeringLocker{
+        "callback": {},
+        "acquire":  {acquireErr: typedNil},
+        "refresh":  {refreshErr: typedNil},
+    } {
+        ran, runErr := RunExclusive(testRuntime(), locker, "typed-nil", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+            if "refresh" == name {
+                select {
+                case <-childRuntime.Context().Done():
+                case <-time.After(150 * time.Millisecond):
+                }
+            }
+
+            return typedNil
+        })
+
+        if false == ran || nil != runErr {
+            t.Errorf("%s: expected a run without an error, got ran %v, error of type %T", name, ran, runErr)
+        }
+    }
+}
+
+func TestRunExclusive_ALostLeaseBesideATypedNilErrorIsReported(t *testing.T) {
+    var typedNil *typedNilError
+    lost := errors.New("lease lost")
+
+    ran, runErr := RunExclusive(testRuntime(), &answeringLocker{refreshErr: lost}, "typed-nil", ExclusiveOptions{Ttl: bound.Of(40 * time.Millisecond)}, func(childRuntime containercontract.Runtime) error {
+        <-childRuntime.Context().Done()
+
+        return typedNil
+    })
+
+    if false == ran || false == errors.Is(runErr, lost) {
+        t.Fatalf("expected the lost lease reported, got ran %v, error %v", ran, runErr)
     }
 }

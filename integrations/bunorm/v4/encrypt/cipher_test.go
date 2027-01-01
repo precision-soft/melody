@@ -1407,3 +1407,13 @@ func TestSealColumnValue_AChainMalformedAfterConstructionAnswersItsOwnRefusal(t 
         t.Fatalf("expected the chain's own refusal, got: %v", sealErr)
     }
 }
+
+func TestNewCipher_RefusesANilAndATypedNilKeyProvider(t *testing.T) {
+    var typedNil *StaticKeyProvider
+
+    for _, provider := range []KeyProvider{nil, typedNil} {
+        assertPanicsWithMessage(t, "cipher key provider is nil", func() {
+            _ = NewCipher(provider, CipherConfig{})
+        })
+    }
+}

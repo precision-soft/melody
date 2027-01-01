@@ -67,6 +67,42 @@ func TestRunInTransaction_CommitsOnNilAndRollsBackOnAnError(t *testing.T) {
     expectJournal(t, rollbackJournal, []string{"begin", "exec INSERT rolled back", "rollback"})
 }
 
+type typedNilUnitError struct{}
+
+func (instance *typedNilUnitError) Error() string {
+    return "a typed nil carries no message"
+}
+
+func TestRunInTransaction_ATypedNilIsNoErrorAndCommits(t *testing.T) {
+    database, journal := newRecordingTransactionDatabase()
+
+    typedNilUnit := func(transactionRuntime containercontract.Runtime) error {
+        execThroughExecutor(t, transactionRuntime, database, "INSERT")
+        var unitErr *typedNilUnitError
+
+        return unitErr
+    }
+
+    if runErr := RunInTransaction(testRuntime(), database, TransactionOptions{}, typedNilUnit); nil != runErr {
+        t.Fatalf("expected a plain nil, got %T", runErr)
+    }
+
+    expectJournal(t, journal, []string{"begin", "exec INSERT", "commit"})
+
+    joinedErr := RunInTransaction(testRuntime(), database, TransactionOptions{}, func(outerRuntime containercontract.Runtime) error {
+        if innerErr := RunInTransaction(outerRuntime, database, TransactionOptions{}, typedNilUnit); nil != innerErr {
+            t.Fatalf("expected the joined call to answer a plain nil, got %T", innerErr)
+        }
+
+        return nil
+    })
+    if nil != joinedErr {
+        t.Fatalf("expected the outer unit committed, got %v", joinedErr)
+    }
+
+    expectJournal(t, journal, []string{"begin", "exec INSERT", "commit", "begin", "exec INSERT", "commit"})
+}
+
 func TestRunInTransaction_RollsBackAndReRaisesAPanic(t *testing.T) {
     database, journal := newRecordingTransactionDatabase()
 

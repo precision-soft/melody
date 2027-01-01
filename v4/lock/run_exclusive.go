@@ -133,6 +133,7 @@ func RunExclusive(
     acquireIssuedAt := time.Now()
 
     acquired, acquireErr := lock.Acquire(runtimeInstance)
+    acquireErr = nilUnlessError(acquireErr)
     if nil != acquireErr {
         releaseAfterFailedAcquire(runtimeInstance, lock)
 
@@ -203,7 +204,7 @@ func RunExclusive(
         }
     }()
 
-    runErr := callback(childRuntime)
+    runErr := nilUnlessError(callback(childRuntime))
 
     joinRefresh()
 
@@ -563,7 +564,7 @@ func refreshOnce(
 
     refreshRuntime := runtime.WithContext(runtimeInstance, refreshContext)
 
-    return lock.Refresh(refreshRuntime, lockcontract.RefreshOptions{Ttl: bound.Of(ttl)})
+    return nilUnlessError(lock.Refresh(refreshRuntime, lockcontract.RefreshOptions{Ttl: bound.Of(ttl)}))
 }
 
 /* a re-wrap runs the release in a defer, where the refusal would be a second panic with the lock held */
@@ -600,6 +601,15 @@ func releaseDetached(runtimeInstance containercontract.Runtime, lock lockcontrac
         "lock release failed; the lock stays held until the ttl lapses",
         exception.LogContext(releaseErr, exception.LogContextOptions{Extra: exceptioncontract.Context{"name": name}}),
     )
+}
+
+/* a typed nil is no error, and its Error may read the nil receiver */
+func nilUnlessError(err error) error {
+    if true == exception.IsNil(err) {
+        return nil
+    }
+
+    return err
 }
 
 func errorMessageOrEmpty(err error) string {

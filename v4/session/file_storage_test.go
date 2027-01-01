@@ -2023,7 +2023,7 @@ func (instance *cyclicChainError) Unwrap() error {
     return instance.next
 }
 
-/* the encoder of Go 1.27 walks a marshaler's whole chain for this sentinel, so the answer ends its walk before the cycle */
+/* Go 1.27 searches a marshaler's whole chain for this sentinel, endless on a cycle, and replaces an error that answers it, so only a build with Go 1.26 hands melody the cycle */
 func (instance *cyclicChainError) Is(target error) bool {
     return errors.ErrUnsupported == target
 }

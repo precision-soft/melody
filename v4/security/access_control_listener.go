@@ -337,9 +337,11 @@ func RegisterKernelAccessControlListener(kernelInstance kernelcontract.Kernel, c
                 firewall := securityContext.Firewall()
 
                 if false == exception.IsAlreadyLogged(decisionErr) {
-                    logger := logging.LoggerFromRuntime(runtimeInstance)
-                    logger.Error(
-                        "security access decision could not be made: its store is unavailable",
+                    fileUnavailable(
+                        runtimeInstance,
+                        decisionErr,
+                        "security access decision could not be made",
+                        "its store is unavailable",
                         resolutionLogContext(
                             decisionErr,
                             requestEvent,

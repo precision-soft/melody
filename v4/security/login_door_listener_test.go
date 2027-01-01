@@ -2358,3 +2358,148 @@ func TestAnswerFirewallDoor_BothAnswersVaryOnAccept(t *testing.T) {
         }
     }
 }
+
+type endingTokenSource struct {
+    securitycontract.TokenSource
+    end func()
+}
+
+func (instance *endingTokenSource) Resolve(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    instance.end()
+
+    return instance.TokenSource.Resolve(runtimeInstance, request)
+}
+
+type endingAuthenticator struct {
+    *doorAuthenticator
+    end func()
+}
+
+func (instance *endingAuthenticator) Authenticate(runtimeInstance containercontract.Runtime, request httpcontract.Request) (securitycontract.Token, error) {
+    instance.end()
+
+    return instance.doorAuthenticator.Authenticate(runtimeInstance, request)
+}
+
+func TestSecurityListeners_AFailureTheClientsHangupCutIsRecordedAtWarning(t *testing.T) {
+    /* built anew for each row: a door marks the error it filed, and a marked one is not filed again */
+    cut := func() error { return exception.NewError("the store read was cut", nil, context.Canceled) }
+    markedCut := func() error { return exception.MarkInfrastructureFailure(cut()) }
+
+    clientLeaves := func() (context.Context, func()) {
+        requestContext, hangup := context.WithCancel(context.Background())
+
+        /* the wait gives the record a time to carry */
+        return requestContext, func() {
+            time.Sleep(5 * time.Millisecond)
+            hangup()
+        }
+    }
+    clientStays := func() (context.Context, func()) {
+        return context.Background(), func() {}
+    }
+    applicationCancels := func() (context.Context, func()) {
+        requestContext, cancel := context.WithCancelCause(context.Background())
+
+        return requestContext, func() { cancel(errors.New("draining")) }
+    }
+
+    for name, turn := range map[string]struct {
+        method  string
+        target  string
+        mutate  func(*CompiledFirewallConfig, func())
+        hangup  string
+        failure string
+    }{
+        "a source's error": {
+            method: nethttp.MethodGet, target: "/admin",
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.TokenSource = &endingTokenSource{TokenSource: &resolutionListenerTestTokenSource{resolveErr: cut()}, end: end}
+            },
+            hangup:  "security token source resolution failed",
+            failure: "security token source resolution failed",
+        },
+        "an unverifiable credential": {
+            method: nethttp.MethodGet, target: "/admin",
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.TokenSource = &endingTokenSource{TokenSource: &resolutionListenerTestTokenSource{resolveErr: markedCut()}, end: end}
+            },
+            hangup:  "security token source could not verify the credential: the client hung up",
+            failure: "security token source could not verify the credential: its platform is unavailable",
+        },
+        "a login door's authenticator": {
+            method: nethttp.MethodPost, target: doorLoginPath,
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.LoginAuthenticator = &endingAuthenticator{doorAuthenticator: &doorAuthenticator{err: markedCut()}, end: end}
+            },
+            hangup:  "security login door authenticator could not verify the credential: the client hung up",
+            failure: "security login door authenticator could not verify the credential: its platform is unavailable",
+        },
+        "a login door's authenticator, unmarked": {
+            method: nethttp.MethodPost, target: doorLoginPath,
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.LoginAuthenticator = &endingAuthenticator{doorAuthenticator: &doorAuthenticator{err: cut()}, end: end}
+            },
+            hangup:  "request cancelled by client",
+            failure: "unhandled exception",
+        },
+        "an access decision, unmarked": {
+            method: nethttp.MethodGet, target: "/admin",
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.TokenSource = &endingTokenSource{TokenSource: &resolutionListenerTestTokenSource{resolveToken: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}, end: end}
+                config.AccessControl = newRefusalSiteAccessControl()
+                config.AccessDecisionManager = &accessControlListenerTestAccessDecisionManager{decideAllErr: cut()}
+            },
+            hangup:  "request cancelled by client",
+            failure: "unhandled exception",
+        },
+        "an access decision": {
+            method: nethttp.MethodGet, target: "/admin",
+            mutate: func(config *CompiledFirewallConfig, end func()) {
+                config.TokenSource = &endingTokenSource{TokenSource: &resolutionListenerTestTokenSource{resolveToken: NewAuthenticatedToken("u1", []string{"ROLE_USER"}, nil)}, end: end}
+                config.AccessControl = newRefusalSiteAccessControl()
+                config.AccessDecisionManager = &accessControlListenerTestAccessDecisionManager{decideAllErr: markedCut()}
+            },
+            hangup:  "security access decision could not be made: the client hung up",
+            failure: "security access decision could not be made: its store is unavailable",
+        },
+    } {
+        for ending, situation := range map[string]struct {
+            open   func() (context.Context, func())
+            hangup bool
+        }{
+            "the client leaves":       {open: clientLeaves, hangup: true},
+            "the client stays":        {open: clientStays},
+            "the application cancels": {open: applicationCancels},
+        } {
+            t.Run(name+", "+ending, func(t *testing.T) {
+                requestContext, end := situation.open()
+                defer end()
+
+                compiled := CompiledFirewallConfig{}
+                fixture := newDoorFixture(t, func(config *CompiledFirewallConfig) {
+                    turn.mutate(config, end)
+                    compiled = *config
+                })
+                RegisterKernelAccessControlListener(fixture.kernel, NewCompiledConfiguration([]*CompiledFirewall{NewCompiledFirewall(compiled)}, nil))
+
+                serveDoorUnderRequestContext(t, requestContext, fixture, turn.method, turn.target, "", nil)
+
+                level, message, errorRecords := loggingcontract.LevelError, turn.failure, 1
+                if true == situation.hangup {
+                    level, message, errorRecords = loggingcontract.LevelWarning, turn.hangup, 0
+                }
+
+                for _, record := range fixture.logger.recordsAtLevel(loggingcontract.LevelWarning) {
+                    if durationMs, _ := record.context["durationMs"].(int64); message == record.message && 5 > durationMs {
+                        t.Fatalf("expected the hangup's record to carry the time the request took, got %v", record.context)
+                    }
+                }
+
+                if 1 != fixture.recordsAt(level, message) || errorRecords != fixture.errorRecords() {
+                    t.Fatalf("expected one %v record %q and %d errors, got %v", level, message, errorRecords, fixture.logger.records)
+                }
+            })
+        }
+    }
+}

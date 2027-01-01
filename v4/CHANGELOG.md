@@ -71,6 +71,8 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 #### httpclient
 
 - a failed exchange no longer writes a url its cause quotes: a redirect whose `Location` does not parse, or a request a transport of the application's made itself, left the query in the log; a quote inside such a url does not end what is redacted.
+- a request signer that answers a typed nil error beside its headers signed the request, which was refused as `the request signer refused the request`.
+- a streamed response past its cap answers `response body exceeded max size` to every later read, where a body one byte over it answered the next read a clean end.
 
 #### cache
 
@@ -81,13 +83,14 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 - **Behavioural change:** `Root.Run` and `DispatchCommand` refuse a line in which an empty argument, a lone `-`, or an argument such as `-5` hides what follows it. The engine read such a line in part and reported nothing, so `--dry-run` after an empty quoted variable was lost and the command ran for real.
 - the error of a rendered envelope shows no password of a url or a dsn, in its message, its details and its cause, on the output as on the `[error]` line; a detail that has no JSON form, or that holds itself, is named instead of losing the document or ending the process, one nested too deep or repeating a large value too often is cut with `<depth limit>` or `<size limit>`, and an error in a detail, in a list or in a map is written as its message.
 - a flag of the application's own type that declares neither `TakesValue` nor `IsBoolFlag` keeps a `-v` that follows it as its value, where it was rewritten to `--verbosity=1`.
-- a command that panics has its scope closed, as one that fails has: a service of the scope with work left to write lost it. The panic stays the run's verdict, and a close that has not returned after 5 seconds is abandoned, whatever a longer `ScopeTeardownTimeout` says, named on the error output.
+- a command that panics under a `Root` the application did not build has its scope closed, as one that fails has: a service of the scope with work left to write lost it. `Run` already closed the scope of its own commands. The panic stays the run's verdict, and in both cases a close that has not returned after 5 seconds is abandoned, whatever a longer `ScopeTeardownTimeout` says, named on the error output.
 - `debug:container`: an error held in another error's context is shown as its message, not as an empty object.
 - the table format prints a warning's detail that contains itself with the cycle as `<cycle>`, where the process ended with a stack overflow.
 
 #### wiring
 
 - `wiring:generate` knows an unnamed import such as `github.com/redis/go-redis/v9` by its package name, `redis`, where a constructor that takes one of its types was skipped.
+- `wiring:generate` refuses a directive written with a blank after the slashes, `// melody:scoped`, detached from its constructor or on a function that is none, and one written as a block comment on such a function, as `WIRING.md` says: they were dropped in silence, and the detached one left a scoped service a singleton.
 
 #### application
 
@@ -123,9 +126,12 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 #### lock
 
 - a logger that panics no longer ends the process of a leader gate started with `go gate.Run`, nor that of a run under `RunExclusive` or of a stopped renewal.
+- a leader gate whose ttl is the largest duration, or close to it, leads: its deadline wrapped into the past, so it won and lost the term in a loop.
+- `RunExclusive` and `LeaderGate` read a typed nil error of the callback, of `Acquire` or of `Refresh` as none: a renewal that worked ended the run as a lost lease, and a lease lost beside a typed nil of the callback panicked out of `RunExclusive`.
 
 #### container
 
+- the teardown's walk of a service whose goroutine rewrites a pointer field under its own lock, a server-sent event backplane that records its dial for one, is no longer reported by `go test -race`: the container reads the word once and whole and keeps that read from the detector, where such a service had to be registered with `TeardownReflectionDisabled`.
 - **Behavioural change**: a scoped service whose provider answers a container service, `pool.current` choosing one of the application's pools, no longer closes it with the scope: the first request to end closed the shared service under every later one. A provider's discarded value, beaten by an override or by a scope or container that closed meanwhile, is not closed either when another service holds it, nor is a container service a provider's value is refused for, `Close` without a closer behind an interface, nor a value installed on the scope for whoever installed it to close. A value neither comparable nor behind a pointer has no identity to tell and is closed as before. What the container holds is read again as the scope closes, so a shared value the provider captured before the container built or installed it is left open too.
 - the panics of the generic `MustRegister`, `MustRegisterType`, `MustRegisterScoped` and `MustRegisterScopedType` say why the registration was refused, `failed to register service: …`, where the reason was in the error's cause alone and a plain panic did not print it.
 - a provider's runtime, `resolver.Runtime()` inside a container provider, opens a child run through `runtime.NewChildRun` over a fresh scope of the container behind it, where its scope refused, so a process service a provider builds can run work of its own under a run of a scope of its own; the boot runtime still opens none.
@@ -164,6 +170,7 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 - a used HMAC envelope is remembered 30 seconds, and a used TOTP code one period, past the last moment it is good for: an instance whose clock ran behind the others accepted it once more from the shared guard.
 - **Behavioural change**: `NewApiKeyHeaderAuthenticator` refuses an empty `ApiKeyHeaderAuthenticatorConfig.UserIdentifier`, naming the field: it signed in a principal with no name, so an audit row and a log line named nobody.
 - a login or logout handler that answers a result beside its error has the result's response closed, where its body, a file or an upstream stream, stayed open.
+- a token source, a login door's authenticator or an access decision cut because the client left is logged at warning, with the request's `durationMs`, where each request a client dropped while its token was read left an error naming a platform that was up. The message is `the client hung up` where the error is marked as an outage, `request cancelled by client` where a door's or a decision's is not, and `security token source resolution failed` as before for a source's. A failure that holds any cause but the cancellation, a refused connection or a network timeout say, stays an error, and so does a cancellation the application gave a cause of its own, at the session's load and the doors' session work too. A platform that hangs longer than its clients wait leaves only these warnings: read their `durationMs`.
 
 #### session
 
@@ -189,11 +196,14 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 - a field whose type writes itself with `MarshalText` over a kind that is not a string advertises no value under a rule that kind cannot pass, `min=1` on a `[16]byte` identifier say, where the document advertised a text the validator refuses.
 - a field of a numeric kind that writes itself with `MarshalText` under `greaterThan` or `lessThan` advertises its text and names the rule in the description, and is listed `required` where the validator refuses its zero value, where the document advertised no value though the validator passes one.
 - a field whose type writes itself with `MarshalJSON` or `MarshalText` keeps the schema of its codec under the JSON option `,string`, which `encoding/json` ignores when it writes such a type, where a numeric or boolean kind was advertised as the quoted number or boolean.
+- a slice of a `uint8` type that writes itself with `MarshalText` or `MarshalJSON` is described as an array, as `encoding/json` writes it, where the document said a base64 string.
+- a property carries the name `encoding/json` writes: a tag name it refuses, `json:"it's"` say, left the document naming a key no answer holds. The validator names and picks a field by the same rule.
 
 #### mailer
 
 - a transport that answers a typed nil error sent the mail, where the caller was told that it failed.
 - an ascii display name keeps its quotes and backslashes, written escaped; they were dropped.
+- **Behavioural change**: `CR` and `LF` in a `Subject` or in a custom header are stripped, as `MAILER.md` says, where they were encoded: a trailing newline turned an ascii `List-Unsubscribe` into an encoded word, which no provider reads there.
 
 #### translation
 
@@ -239,7 +249,7 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 - `UPGRADE.md`: the sections on the framework secret, the request's session, a key read by its own name, the message catalog's argument order and a firewall's fallback rule quote the refusal, or say that there is none, as an upgrader meets it.
 - `UPGRADE.md`: the sections on the inbound trace context and on the login door's limiter write the trusted proxy list `TrustedProxies`, as the fourth major names the field, where they wrote the third major's `TrustedProxyList`; the trace context's remedy names `MELODY_HTTP_TRUSTED_PROXIES` for a deployment's list.
 - `UPGRADE.md`: each of the 208 sections carried from the third major opens with a line saying it shipped with the v3.14.0 release train or a patch after it, so an application already on that train can pass over it.
-- `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
+- `UPGRADE.md`: a section alters the third major's outbox table in one pass, `headers`, `transport` and `sent_at`, the claim index and, on MySQL, the `LONGBLOB` payload and the two times as `DATETIME(6)`, then the `sent_at` backfill, with the symptom an unaltered table gives every `Enqueue`.
 - `UPGRADE.md`: the outbox sections run the `sent_at` backfill again once the last relay of the third major has stopped, since a row it sent in between was never pruned; the upgrade order says what replicas of both majors running at once do not share, the session file and the opaque tokens.
 - `UPGRADE.md`: the upgrade order says that replicas of both majors running at once take a session file each, a process of the third major failing on a file the fourth has opened, and that their redis and mysql locks do not exclude each other while their pgsql locks do.
 - `UPGRADE.md`: the opening says how to find the sections of one package by their headings, and that a field left out asks for the default where `bound.Of(0)` is the value zero.

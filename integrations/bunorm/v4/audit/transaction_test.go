@@ -8,6 +8,7 @@ import (
     "strings"
     "testing"
 
+    "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
@@ -73,6 +74,47 @@ func TestBeginTransaction_RefusesExtrasItCanNotEncodeWithoutOpeningAnything(t *t
 
     if 0 != transactionIdFromContext(answeredRuntime.Context()) {
         t.Fatalf("expected no transaction id to be bound on a refusal, got %d", transactionIdFromContext(answeredRuntime.Context()))
+    }
+}
+
+func TestBeginTransaction_RefusesANilDatabaseItWouldReadNamingTheArgument(t *testing.T) {
+    scripted := &scriptedDatabase{insertId: 7}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    unbound := auditTestRuntime(context.Background())
+
+    transaction, transactionErr := database.BeginTx(context.Background(), nil)
+    if nil != transactionErr {
+        t.Fatalf("begin: %v", transactionErr)
+    }
+
+    for name, ctx := range map[string]context.Context{
+        "no binding":            context.Background(),
+        "a transaction by hand": WithDatabase(context.Background(), transaction),
+    } {
+        runtimeInstance := runtime.WithContext(unbound, ctx)
+
+        for door, begin := range map[string]func() (TransactionResult, error){
+            "package": func() (TransactionResult, error) {
+                return BeginTransaction(runtimeInstance, nil, TransactionOptions{})
+            },
+            "registry": func() (TransactionResult, error) {
+                return NewRegistry(RegistryConfig{}).BeginTransaction(runtimeInstance, nil, TransactionOptions{})
+            },
+        } {
+            beginResult, beginErr := begin()
+            if nil == beginErr || "database" != exception.LogContext(beginErr, exception.LogContextOptions{})["argument"] {
+                t.Fatalf("%s, %s: expected a refusal naming the argument, got %v", name, door, beginErr)
+            }
+
+            if runtimeInstance != beginResult.Runtime || 0 != beginResult.TransactionId {
+                t.Fatalf("%s, %s: expected the caller's runtime back and no id", name, door)
+            }
+        }
+    }
+
+    beginResult, beginErr := BeginTransaction(runtime.WithContext(unbound, WithDatabase(context.Background(), database)), nil, TransactionOptions{})
+    if nil != beginErr || 7 != beginResult.TransactionId {
+        t.Fatalf("expected a database bound by hand still written through, got id %d and %v", beginResult.TransactionId, beginErr)
     }
 }
 

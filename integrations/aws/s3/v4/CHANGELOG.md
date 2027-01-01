@@ -13,6 +13,7 @@ The second release candidate of this integration's fourth major, built against `
 ### Fixed
 
 - `storage.go`: a `Put` whose body fails with an error whose `Unwrap` chain reaches itself returns, where it never did.
+- `storage.go`: `Put` refuses a nil or typed nil reader with `object storage put reader is nil`, naming the key, before any request, as `LocalStorage` does, where it panicked.
 
 ## [v4.0.0-rc.1] - 2026-12-15 - First Release Candidate of the Fourth Major
 

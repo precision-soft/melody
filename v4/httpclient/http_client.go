@@ -935,7 +935,7 @@ func (instance *HttpClient) signRequest(runtimeInstance containercontract.Runtim
             Body:    bytes.Clone(sentBody),
         },
     )
-    if nil != signErr {
+    if false == exception.IsNil(signErr) {
         return nil, exception.NewError(
             "the request signer refused the request",
             exceptioncontract.Context{

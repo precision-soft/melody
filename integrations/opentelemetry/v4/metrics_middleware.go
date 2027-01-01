@@ -61,6 +61,8 @@ func NewMetricsMiddleware(meter metric.Meter, config MetricsMiddlewareConfig) (h
                 } else if nethttp.ErrAbortHandler == recovered && true == recorder.wroteHeader {
                     /* an abort after the header was committed cut a response the client received under that status, as the decorator records it */
                     statusCode = recorder.observedStatusCode()
+                } else if false == recorder.wroteHeader {
+                    statusCode = statusCodeForPanic(recovered)
                 }
 
                 attributes := metric.WithAttributes(
@@ -154,6 +156,25 @@ func statusCodeForError(handlerErr error) int {
     var maxBytesError *nethttp.MaxBytesError
     if true == exception.ChainAs(handlerErr, &maxBytesError) {
         return nethttp.StatusRequestEntityTooLarge
+    }
+
+    return nethttp.StatusInternalServerError
+}
+
+/* statusCodeForPanic maps a panic raised before any header to the status the kernel answers it with; the kernel turns a body past its limit into a 413 only when the handler returns it, so a panicked one is a server error. */
+func statusCodeForPanic(recovered any) int {
+    recoveredErr, isError := recovered.(error)
+    if false == isError || true == exception.IsNil(recoveredErr) {
+        return nethttp.StatusInternalServerError
+    }
+
+    if true == exception.AnswersUnavailable(recoveredErr) {
+        return nethttp.StatusServiceUnavailable
+    }
+
+    httpException := exception.AsHttpException(recoveredErr)
+    if nil != httpException && 100 <= httpException.StatusCode() && 599 >= httpException.StatusCode() {
+        return httpException.StatusCode()
     }
 
     return nethttp.StatusInternalServerError

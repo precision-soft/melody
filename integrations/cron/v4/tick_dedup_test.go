@@ -7,6 +7,7 @@ import (
     "errors"
     "fmt"
     "math"
+    "slices"
     "strings"
     "sync/atomic"
     "testing"
@@ -1434,5 +1435,82 @@ func TestTickDedup_ASpringForwardGapMinuteIsKeyedApartFromTheRealMinuteItsUtcFor
 
     if tickDedupKey("p:", entry, realMinute, bucharest) != tickDedupKey("p:", entry, realMinute.UTC(), time.UTC) {
         t.Fatalf("expected a real minute keyed alike in every zone")
+    }
+}
+
+/* two replicas over one night, minute by minute; the second does not wake between its two instants */
+func runANightOnTwoReplicas(t *testing.T, location *time.Location, schedule *Schedule, start time.Time, heldFrom time.Time, letGo time.Time) []string {
+    t.Helper()
+
+    leaseClock := clock.NewFrozenClock(start)
+    locker := newSharedInMemoryLocker(leaseClock)
+    runtimeInstance := newRunnerTestRuntime(context.Background())
+
+    runners := make([]*RunnerCommand, 2)
+    anchors := []time.Time{start.In(location), start.In(location)}
+    for index := range runners {
+        runners[index] = newTickDedupRunner(&countingCommand{commandName: "job"}, EntryConfig{Schedule: schedule}, RunnerConfig{TickDedup: TickDedupConfig{Locker: locker}})
+    }
+
+    ran := make([]string, 0)
+    for now := start.Add(time.Minute); true == now.Before(start.Add(4*time.Hour)); now = now.Add(time.Minute) {
+        leaseClock.Advance(time.Minute)
+
+        for index, runner := range runners {
+            if 1 == index && false == now.Before(heldFrom) && true == now.Before(letGo) {
+                continue
+            }
+
+            evaluations, anchor, _ := reconcileWallClock(anchors[index], now.In(location), runnerClockJumpResetThresholdRule.Default)
+            anchors[index] = anchor
+
+            for _, evaluation := range evaluations {
+                report, dispatchErr := runner.dispatchDue(runtimeInstance, evaluation.at, location, evaluation.runFixedTime, evaluation.runWildcard)()
+                if nil != dispatchErr {
+                    t.Fatalf("unexpected dispatch error: %v", dispatchErr)
+                }
+
+                for range report.Ran {
+                    ran = append(ran, report.At.Format("15:04Z07:00"))
+                }
+            }
+        }
+    }
+
+    return ran
+}
+
+func TestTickDedup_AMinuteCaughtUpInTheRepeatedHourRunsOnceAcrossReplicas(t *testing.T) {
+    for _, night := range []struct {
+        name   string
+        zone   string
+        start  time.Time
+        due    time.Time
+        minute string
+        hour   string
+        hourly []string
+        daily  []string
+    }{
+        {"fall back", "Europe/Bucharest", time.Date(2026, time.October, 24, 23, 45, 0, 0, time.UTC), time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC), "30", "3", []string{"03:30+03:00", "03:30+02:00", "04:30+02:00", "05:30+02:00"}, []string{"03:30+03:00"}},
+        {"fall back of half an hour", "Australia/Lord_Howe", time.Date(2026, time.April, 4, 14, 0, 0, 0, time.UTC), time.Date(2026, time.April, 4, 14, 45, 0, 0, time.UTC), "45", "1", []string{"01:45+11:00", "01:45+10:30", "02:45+10:30", "03:45+10:30"}, []string{"01:45+11:00"}},
+        {"spring forward", "Europe/Bucharest", time.Date(2026, time.March, 28, 23, 45, 0, 0, time.UTC), time.Date(2026, time.March, 29, 1, 0, 0, 0, time.UTC), "30", "3", []string{"02:30+02:00", "04:30+03:00", "05:30+03:00", "06:30+03:00"}, []string{"03:30Z"}},
+        {"ordinary", "Europe/Bucharest", time.Date(2026, time.June, 10, 23, 45, 0, 0, time.UTC), time.Date(2026, time.June, 11, 0, 30, 0, 0, time.UTC), "30", "3", []string{"03:30+03:00", "04:30+03:00", "05:30+03:00", "06:30+03:00"}, []string{"03:30+03:00"}},
+    } {
+        location, locationErr := time.LoadLocation(night.zone)
+        if nil != locationErr {
+            t.Fatalf("could not load the location: %v", locationErr)
+        }
+
+        for _, missed := range []time.Duration{time.Minute, 3 * time.Minute, 10 * time.Minute} {
+            hourly := runANightOnTwoReplicas(t, location, &Schedule{Minute: night.minute}, night.start, night.due, night.due.Add(missed))
+            if false == slices.Equal(night.hourly, hourly) {
+                t.Errorf("%s, %s missed: expected the hourly entry at %v, got %v", night.name, missed, night.hourly, hourly)
+            }
+
+            daily := runANightOnTwoReplicas(t, location, &Schedule{Minute: night.minute, Hour: night.hour}, night.start, night.due, night.due.Add(missed))
+            if false == slices.Equal(night.daily, daily) {
+                t.Errorf("%s, %s missed: expected the daily entry at %v, got %v", night.name, missed, night.daily, daily)
+            }
+        }
     }
 }

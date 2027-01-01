@@ -17,6 +17,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 /* ReadWriteSplitterConfig declares the replicas a splitter reads from and how it judges them; see the README. */
@@ -343,8 +345,23 @@ func (instance *ReadWriteSplitter) settleDial(replicaName string, file func() fu
     journal := file()
     instance.unreachableMutex.Unlock()
 
-    if nil != journal {
-        journal()
+    writeJournal(journal)
+}
+
+/* writeJournal writes a record once its lock is released, a logger that panics contained: a background dial or ping has no caller to contain it */
+func writeJournal(journal func()) {
+    if nil == journal {
+        return
+    }
+
+    defer containLoggerPanic()
+
+    journal()
+}
+
+func containLoggerPanic() {
+    if recovered := recover(); nil != recovered {
+        logging.EmergencyLogger().Error("the logger of the read/write splitter panicked", loggingcontract.Context{"panic": fmt.Sprint(recovered)})
     }
 }
 
@@ -437,9 +454,7 @@ func (instance *ReadWriteSplitter) rememberUnreachable(replicaName string, repli
     journal := instance.rememberUnreachableLocked(replicaName, replicaErr, endsOwnProbe)
     instance.unreachableMutex.Unlock()
 
-    if nil != journal {
-        journal()
-    }
+    writeJournal(journal)
 }
 
 /* rememberUnreachableLocked files the failure under the held lock and answers the journal record to write once it is released, nil when the replica was already remembered */
@@ -478,9 +493,7 @@ func (instance *ReadWriteSplitter) rememberRefused(replicaName string, replicaEr
     journal := instance.rememberRefusedLocked(replicaName, replicaErr)
     instance.unreachableMutex.Unlock()
 
-    if nil != journal {
-        journal()
-    }
+    writeJournal(journal)
 }
 
 /* rememberRefusedLocked records, under the held lock, a replica whose dial failed otherwise than unreachable, so its reads are refused with that failure until the interval lapses, and answers the journal record of the refusal when it was not already remembered */
@@ -514,9 +527,7 @@ func (instance *ReadWriteSplitter) forgetUnreachable(replicaName string) {
     journal := instance.forgetUnreachableLocked(replicaName)
     instance.unreachableMutex.Unlock()
 
-    if nil != journal {
-        journal()
-    }
+    writeJournal(journal)
 }
 
 func (instance *ReadWriteSplitter) forgetUnreachableLocked(replicaName string) func() {
@@ -648,7 +659,7 @@ func (instance *ReadWriteSplitter) pingReplica(replicaName string, database *bun
     pingContext, cancelPing := context.WithTimeout(instance.registry.closeSignal, instance.probeTimeout)
     defer cancelPing()
 
-    pingErr := instance.registry.providerOf(replicaName).(ConnectionProber).ProbeConnection(pingContext, database)
+    pingErr := instance.probeReplica(pingContext, replicaName, database)
     if nil != instance.registry.closeSignal.Err() {
         return
     }
@@ -669,6 +680,17 @@ func (instance *ReadWriteSplitter) pingReplica(replicaName string, database *bun
         map[string]any{"replica": replicaName, "probeTimeout": instance.probeTimeout.String(), "field": "ReadWriteSplitterConfig.ProbeTimeout"},
         pingErr,
     )), false)
+}
+
+/* a panic of the provider's probe is answered as a failed probe, since the goroutine that pings has no caller to contain it */
+func (instance *ReadWriteSplitter) probeReplica(pingContext context.Context, replicaName string, database *bun.DB) (probeErr error) {
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            probeErr = exception.NewError("read replica probe panicked", map[string]any{"replica": replicaName, "panic": fmt.Sprintf("%v", recovered)}, exception.PanicCause(recovered))
+        }
+    }()
+
+    return instance.registry.providerOf(replicaName).(ConnectionProber).ProbeConnection(pingContext, database)
 }
 
 /* probeLoop pings every open replica each retry interval until the registry is closed, a replica not open being left to its next open */

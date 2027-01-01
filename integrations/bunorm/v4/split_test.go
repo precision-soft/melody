@@ -1961,3 +1961,124 @@ func TestIsConnectionFailure_ReturnsOnACyclicChain(t *testing.T) {
         }
     })
 }
+
+type panickingProbeProvider struct {
+    healthProvider
+    probePanics atomic.Bool
+}
+
+func (instance *panickingProbeProvider) ProbeConnection(ctx context.Context, database *bun.DB) error {
+    if true == instance.probePanics.Load() {
+        panic("probe")
+    }
+
+    return instance.healthProvider.ProbeConnection(ctx, database)
+}
+
+func TestReadWriteSplitter_AProbeThatPanicsIsAFailedProbe(t *testing.T) {
+    for _, testCase := range []struct {
+        name                string
+        healthProbeDisabled bool
+    }{
+        {name: "the health probe", healthProbeDisabled: false},
+        {name: "the ping a failed query asks for", healthProbeDisabled: true},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            provider := &panickingProbeProvider{healthProvider: healthProvider{state: &healthDriverState{}}}
+            provider.probePanics.Store(true)
+            logger := &capturingDiagnosticLogger{}
+            registry := newHealthRegistry(t, provider, logger)
+            splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(5 * time.Millisecond), HealthProbeDisabled: testCase.healthProbeDisabled, QueryFailureWatchDisabled: true})
+            database := mustReplicaOpen(t, splitter, registry)
+
+            ping := func() {
+                if true == testCase.healthProbeDisabled {
+                    splitter.verifyReplica("replica", database)
+                }
+            }
+
+            ping()
+            eventually(t, "the panicked probe marking the replica", func() bool {
+                return 1 == countRecords(logger, loggingcontract.LevelWarning, warningServedByPrimary)
+            })
+
+            provider.probePanics.Store(false)
+            eventually(t, "a later probe forgetting the replica", func() bool {
+                ping()
+
+                return 1 == countRecords(logger, loggingcontract.LevelInfo, infoReachableAgain)
+            })
+        })
+    }
+}
+
+type panickingSplitLogger struct {
+    fakeLogger
+    records atomic.Int64
+}
+
+func (instance *panickingSplitLogger) Info(message string, context loggingcontract.Context) {
+    instance.records.Add(1)
+    panic("logger")
+}
+
+func (instance *panickingSplitLogger) Warning(message string, context loggingcontract.Context) {
+    instance.records.Add(1)
+    panic("logger")
+}
+
+func (instance *panickingSplitLogger) Error(message string, context loggingcontract.Context) {
+    instance.records.Add(1)
+    panic("logger")
+}
+
+func TestReadWriteSplitter_ALoggerThatPanicsEndsNeitherTheProbeNorTheDial(t *testing.T) {
+    state := &healthDriverState{}
+    probeLogger := &panickingSplitLogger{}
+    registry := newHealthRegistry(t, &healthProvider{state: state}, probeLogger)
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(5 * time.Millisecond), QueryFailureWatchDisabled: true})
+    _ = mustReplicaOpen(t, splitter, registry)
+
+    state.setPing(errors.New("connection refused"), false)
+    eventually(t, "the probe marking the replica", func() bool {
+        return 1 == probeLogger.records.Load() && true == splitter.isRememberedUnreachable("replica")
+    })
+
+    state.setPing(nil, false)
+    eventually(t, "the probe forgetting the replica", func() bool {
+        return 2 == probeLogger.records.Load() && false == splitter.isRememberedUnreachable("replica")
+    })
+
+    dialLogger := &panickingSplitLogger{}
+    dialSplitter := NewReadWriteSplitter(newHealthRegistry(t, &panickingHealthProvider{}, dialLogger), "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+    if _, readerErr := readSettled(dialSplitter, testRuntime()); nil != readerErr {
+        t.Fatalf("expected the primary served while the replica was dialled, got %v", readerErr)
+    }
+
+    if _, readerErr := dialSplitter.Reader(testRuntime()); nil == readerErr || false == strings.Contains(readerErr.Error(), "panicked") {
+        t.Fatalf("expected the panicked dial remembered as a refusal, got %v", readerErr)
+    }
+
+    if 1 != dialLogger.records.Load() {
+        t.Fatalf("expected the refusal journaled once, got %d", dialLogger.records.Load())
+    }
+}
+
+func TestReadWriteSplitter_ALoggerThatPanicsOnTheRecoveredReplicaDoesNotRefuseIt(t *testing.T) {
+    registry := newHealthRegistry(t, &healthProvider{state: &healthDriverState{}}, &panickingSplitLogger{})
+    splitter := NewReadWriteSplitter(registry, "primary", ReadWriteSplitterConfig{ReplicaNames: []string{"replica"}, ReplicaRetryInterval: bound.Of(time.Minute), HealthProbeDisabled: true, QueryFailureWatchDisabled: true})
+
+    now := time.Date(2026, 12, 2, 23, 0, 0, 0, time.UTC)
+    splitter.now = func() time.Time { return now }
+    splitter.rememberUnreachable("replica", MarkDatabaseUnreachable(errors.New("down")), false)
+    now = now.Add(time.Minute)
+
+    if _, readerErr := readSettled(splitter, testRuntime()); nil != readerErr {
+        t.Fatalf("expected the primary served while the reserved dial ran, got %v", readerErr)
+    }
+
+    replica := mustOpened(t, registry, "replica")
+    if read, readerErr := splitter.Reader(testRuntime()); nil != readerErr || replica != read {
+        t.Fatalf("expected the reopened replica read, got %v", readerErr)
+    }
+}

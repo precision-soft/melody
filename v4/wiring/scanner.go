@@ -385,6 +385,10 @@ func refuseDetachedDirectives(fileSet *token.FileSet, currentPath string, fileNo
                 return blockErr
             }
 
+            if spacedErr := refuseSpacedDirective(fileSet, currentPath, comment, ""); nil != spacedErr {
+                return spacedErr
+            }
+
             text := strings.TrimSpace(comment.Text)
             if false == strings.HasPrefix(text, directivePrefix) {
                 continue
@@ -412,6 +416,14 @@ func refuseDirectiveOnNonConstructor(fileSet *token.FileSet, currentPath string,
     }
 
     for _, comment := range functionDeclaration.Doc.List {
+        if blockErr := refuseBlockCommentDirective(fileSet, currentPath, comment, ""); nil != blockErr {
+            return blockErr
+        }
+
+        if spacedErr := refuseSpacedDirective(fileSet, currentPath, comment, ""); nil != spacedErr {
+            return spacedErr
+        }
+
         text := strings.TrimSpace(comment.Text)
         if false == strings.HasPrefix(text, directivePrefix) {
             continue
@@ -633,19 +645,8 @@ func parseDirectives(
             return nil, blockErr
         }
 
-        /* a directive written with a blank after the slashes reads as prose and fails open as a typo does, so the scan names the spelling it expected */
-        if spelled, isSpaced := spacedDirective(text); true == isSpaced {
-            return nil, exception.NewError(
-                "a melody directive is written with no blank after the slashes",
-                map[string]any{
-                    "directive":   text,
-                    "expected":    spelled,
-                    "constructor": functionDeclaration.Name.Name,
-                    "file":        currentPath,
-                    "line":        fileSet.Position(comment.Pos()).Line,
-                },
-                nil,
-            )
+        if spacedErr := refuseSpacedDirective(fileSet, currentPath, comment, functionDeclaration.Name.Name); nil != spacedErr {
+            return nil, spacedErr
         }
 
         /* any other spelling under the prefix is a typo that would fail open when dropped */
@@ -674,7 +675,13 @@ func refuseBlockCommentDirective(fileSet *token.FileSet, currentPath string, com
     }
 
     inner := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "/*"), "*/"))
-    if false == strings.HasPrefix(inner, strings.TrimPrefix(directivePrefix, "//")) {
+    directive, isDirective := strings.CutPrefix(inner, strings.TrimPrefix(directivePrefix, "//"))
+    if false == isDirective {
+        return nil
+    }
+
+    /* no directive holds a second colon, but the name of a framework command does, melody:messagebus:consume */
+    if words := strings.Fields(directive); 0 < len(words) && true == strings.Contains(strings.TrimSuffix(words[0], ":"), ":") {
         return nil
     }
 
@@ -693,6 +700,28 @@ func refuseBlockCommentDirective(fileSet *token.FileSet, currentPath string, com
         context,
         nil,
     )
+}
+
+/* a directive written with a blank after the slashes reads as prose and fails open as a typo does, so the scan names the spelling it expected */
+func refuseSpacedDirective(fileSet *token.FileSet, currentPath string, comment *ast.Comment, constructorName string) error {
+    text := strings.TrimSpace(comment.Text)
+
+    spelled, isSpaced := spacedDirective(text)
+    if false == isSpaced {
+        return nil
+    }
+
+    context := map[string]any{
+        "directive": text,
+        "expected":  spelled,
+        "file":      currentPath,
+        "line":      fileSet.Position(comment.Pos()).Line,
+    }
+    if "" != constructorName {
+        context["constructor"] = constructorName
+    }
+
+    return exception.NewError("a melody directive is written with no blank after the slashes", context, nil)
 }
 
 /* spacedDirective answers the directive a line comment spells with blanks after its slashes, "// melody:ignore" for //melody:ignore, and whether it does */

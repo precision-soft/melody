@@ -52,8 +52,7 @@ func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, o
 
     /* visitPointer records one pointer read at the given depth and queues its target: a pointer field, or the word an atomic.Pointer holds, which stands for one */
     visitPointer := func(value reflect.Value, depth int) {
-        /* the pointer word is read once, since a concurrent writer may replace it between two reads */
-        target := value.Elem()
+        target := heldTargetOf(value)
         if false == target.IsValid() {
             return
         }
@@ -151,6 +150,53 @@ func heldPointerIdentities(root any, opaqueIdentities map[pointerIdentity]any, o
     return found, budgetEnded
 }
 
+/* heldTargetOf answers what a pointer value points at, its word read once, since a concurrent writer may replace it between two reads */
+func heldTargetOf(value reflect.Value) reflect.Value {
+    if false == value.CanAddr() || true == typeIsNotInHeap(value.Type().Elem()) {
+        return value.Elem()
+    }
+
+    word := loadPointerWord(unsafe.Pointer(value.UnsafeAddr()))
+    if nil == word {
+        return reflect.Value{}
+    }
+
+    return reflect.NewAt(value.Type().Elem(), word).Elem()
+}
+
+/* typeIsNotInHeap answers, once per type, whether a value of it lives outside the Go heap, an incomplete C struct for one: a word naming it may hold any bits, and reflect alone checks them before the collector sees them. */
+func typeIsNotInHeap(valueType reflect.Type) bool {
+    if reflect.Struct != valueType.Kind() && reflect.Array != valueType.Kind() {
+        return false
+    }
+
+    if answer, known := typeOutsideHeap.Load(valueType); true == known {
+        return answer.(bool)
+    }
+
+    answer := false
+    if reflect.Array == valueType.Kind() {
+        answer = typeIsNotInHeap(valueType.Elem())
+    } else if "internal/runtime/sys" == valueType.PkgPath() && ("NotInHeap" == valueType.Name() || "nih" == valueType.Name()) {
+        answer = true
+    } else {
+        for fieldIndex := 0; fieldIndex < valueType.NumField() && false == answer; fieldIndex = fieldIndex + 1 {
+            answer = typeIsNotInHeap(valueType.Field(fieldIndex).Type)
+        }
+    }
+
+    typeOutsideHeap.Store(valueType, answer)
+
+    return answer
+}
+
+/* loadPointerWord reads a word its owner may be rewriting under a lock the walk cannot take. The Go memory model answers a value some writer stored, never a torn one, which is all an identity needs, so the read is kept from the race detector. */
+//go:norace
+//go:noinline
+func loadPointerWord(address unsafe.Pointer) unsafe.Pointer {
+    return *(*unsafe.Pointer)(address)
+}
+
 /* atomicPointerTarget recognises a sync/atomic.Pointer by its layout — a zero-length array of its element pointer and the word v — and answers the pointer it holds, read with an atomic load so the walk races no writer; a nil pointer, or a value not addressable, answers an invalid value. Any other struct answers false. */
 func atomicPointerTarget(value reflect.Value) (reflect.Value, bool) {
     valueType := value.Type()
@@ -194,6 +240,8 @@ func typeCanHoldIdentity(valueType reflect.Type) bool {
 }
 
 var typeIdentityCapability sync.Map
+
+var typeOutsideHeap sync.Map
 
 /* typeCanHoldIdentityUncached descends through arrays and struct fields only; Go refuses a struct holding itself by value, and a pointer answers true before any recursion. */
 func typeCanHoldIdentityUncached(valueType reflect.Type) bool {

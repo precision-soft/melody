@@ -102,7 +102,7 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
         writeHeader(&builder, "Reply-To", formatAddress(message.ReplyTo))
     }
 
-    writeHeader(&builder, "Subject", encodeHeaderText(message.Subject))
+    writeHeader(&builder, "Subject", encodeHeaderText(headerSanitizer.Replace(message.Subject)))
     writeHeader(&builder, "Date", time.Now().Format(time.RFC1123Z))
     writeHeader(&builder, "MIME-Version", "1.0")
 
@@ -151,6 +151,8 @@ func renderMessage(message mailercontract.Message, messageId string) ([]byte, er
             writeHeader(&builder, key, value)
             continue
         }
+        /* before the encoding is judged: a trailing newline alone would turn an ascii value into an encoded word */
+        value = headerSanitizer.Replace(value)
         if tokenErr := validateCustomHeaderTokens(key, value); nil != tokenErr {
             return nil, tokenErr
         }
@@ -644,7 +646,7 @@ func validateCustomHeaderTokens(name string, value string) error {
         return nil
     }
 
-    for _, token := range strings.Split(headerSanitizer.Replace(value), " ") {
+    for _, token := range strings.Split(value, " ") {
         if 1+len(token) > maxHardHeaderLineLength {
             return exception.NewError(
                 "mailer header has a token too long for a single header line",

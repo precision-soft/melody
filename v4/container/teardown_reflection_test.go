@@ -3278,3 +3278,59 @@ func TestContainer_CloseWithContext_WaitsForTheLateCollaboratorHookCallsHandedOu
         t.Fatalf("expected the close to wait for the hook call handed out before it")
     }
 }
+
+type pointerSwappedUnderItsLockHolder struct {
+    mutex        sync.Mutex
+    collaborator *atomicallyHeldCollaborator
+    kept         *atomicallyHeldCollaborator
+}
+
+func TestHeldPointerIdentities_APointerSwappedUnderItsOwnersLockIsNoRace(t *testing.T) {
+    for attempt := 0; 20 > attempt; attempt = attempt + 1 {
+        serviceContainer := NewContainer(ContainerConfig{})
+        stopSwapping := make(chan struct{})
+        swapperDone := make(chan struct{})
+        swapped := make(chan struct{})
+        kept := &atomicallyHeldCollaborator{label: "kept"}
+
+        serviceContainer.MustRegister("app.kept", func(_ containercontract.Resolver) (*atomicallyHeldCollaborator, error) { return kept, nil }, RegisterOptions{})
+
+        serviceContainer.MustRegister("app.swapping", func(_ containercontract.Resolver) (*pointerSwappedUnderItsLockHolder, error) {
+            holder := &pointerSwappedUnderItsLockHolder{collaborator: &atomicallyHeldCollaborator{label: "first"}, kept: kept}
+
+            go func() {
+                defer close(swapperDone)
+                var announce sync.Once
+
+                for {
+                    select {
+                    case <-stopSwapping:
+                        return
+                    default:
+                        holder.mutex.Lock()
+                        holder.collaborator = &atomicallyHeldCollaborator{label: "next"}
+                        holder.mutex.Unlock()
+                        announce.Do(func() { close(swapped) })
+                    }
+                }
+            }()
+
+            <-swapped
+
+            return holder, nil
+        }, RegisterOptions{})
+
+        verifyDeclaredTeardownDependencies(t, serviceContainer)
+        MustFromResolver[*atomicallyHeldCollaborator](t.Context(), serviceContainer, "app.kept")
+        MustFromResolver[*pointerSwappedUnderItsLockHolder](t.Context(), serviceContainer, "app.swapping")
+
+        close(stopSwapping)
+        <-swapperDone
+
+        for _, entry := range serviceContainer.(teardownPlanner).TeardownPlan() {
+            if "service:app.swapping" == entry.NodeKey && "[service:app.kept]" != fmt.Sprint(entry.Dependencies) {
+                t.Fatalf("expected the holder to depend on the collaborator it keeps, got %v", entry.Dependencies)
+            }
+        }
+    }
+}

@@ -24,15 +24,23 @@ type limitedStreamBody struct {
     limit        int
     method       string
     sanitizedUrl string
+    exceededErr  error
 }
 
 func (instance *limitedStreamBody) Read(target []byte) (int, error) {
+    /* the probe spent the byte past the cap, so a read after the refusal would meet a clean end */
+    if nil != instance.exceededErr {
+        return 0, instance.exceededErr
+    }
+
     if 0 >= instance.remaining {
         var probe [1]byte
 
         read, err := instance.body.Read(probe[:])
         if 0 < read {
-            return 0, instance.exceededError()
+            instance.exceededErr = instance.exceededError()
+
+            return 0, instance.exceededErr
         }
 
         if nil != err {

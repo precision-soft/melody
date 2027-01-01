@@ -8,6 +8,7 @@ import (
     "crypto/rand"
     "crypto/x509"
     "crypto/x509/pkix"
+    "encoding/json"
     "encoding/pem"
     "errors"
     "fmt"
@@ -19,6 +20,7 @@ import (
     "net/http/httptest"
     "os"
     "path/filepath"
+    "reflect"
     "strings"
     "sync"
     "testing"
@@ -34,6 +36,8 @@ import (
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
+    "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
 )
 
 func TestNewTracerProvider_RequiresEndpoint(t *testing.T) {
@@ -167,6 +171,41 @@ func TestConfig_RedactsHeadersOnEveryFmtVerb(t *testing.T) {
     pointerRendered := fmt.Sprintf("%v", &config)
     if true == strings.Contains(pointerRendered, "super-secret-token") {
         t.Fatalf("a *Config leaked the header credential: %s", pointerRendered)
+    }
+}
+
+func TestConfig_JsonNeverCarriesTheHeaders(t *testing.T) {
+    config := Config{
+        Protocol:    ProtocolGrpc,
+        ServiceName: "orders",
+        Headers:     map[string]string{"authorization": "Bearer super-secret-token"},
+        Insecure:    true,
+    }
+
+    for name, value := range map[string]any{"value": config, "pointer": &config, "module config": ModuleConfig{Config: config}} {
+        document, marshalErr := json.Marshal(value)
+        if nil != marshalErr {
+            t.Fatalf("%s: %v", name, marshalErr)
+        }
+
+        var output bytes.Buffer
+        logging.NewJsonLogger(&output, logging.JsonLoggerConfig{}).Error("boot", loggingcontract.Context{"config": value})
+
+        for _, rendered := range []string{string(document), output.String()} {
+            if true == strings.Contains(rendered, "super-secret-token") || true == strings.Contains(rendered, "authorization") {
+                t.Fatalf("%s: the json carries a header: %s", name, rendered)
+            }
+
+            for _, expected := range []string{`"Protocol":"grpc"`, `"ServiceName":"orders"`, `"Headers":"[redacted 1]"`, `"Insecure":true`} {
+                if false == strings.Contains(rendered, expected) {
+                    t.Fatalf("%s: expected %s in %s", name, expected, rendered)
+                }
+            }
+        }
+    }
+
+    if fields := reflect.TypeOf(config).NumField(); 7 != fields {
+        t.Fatalf("Config holds %d fields and MarshalJSON writes 7: add the new one there", fields)
     }
 }
 

@@ -34,6 +34,13 @@ The second release candidate of this integration's fourth major, built against `
 - `audit/async_storage.go`: a close that cancels the save in hand without a grace reports the entries outstanding and queued as the cancellation found them, where a save that settled right after it was reported as `outstanding: 0`.
 - `split.go`: a query error whose `Unwrap` chain reaches itself no longer holds the splitter's reading of it, as `ManagerRegistry.IsOutage` answers it.
 - `outage.go`: `ManagerRegistry.IsOutage` and `MarkOutage` read a dial the host never answered (`i/o timeout`) and an open filed under `ErrDatabaseUnreachable` after its budget ran out as an outage, answered 503; both carry `context.DeadlineExceeded` and were taken for the caller's own deadline, answered 500.
+- `split.go`: a provider's `ProbeConnection` that panics is a failed probe, the replica's reads moved to the primary, and a logger that panics while the splitter journals a replica is contained, where either ended the process from a background goroutine; a logger that panicked on the record of a replica back in service had that replica refused.
+- `transaction.go`: **Behavioural change**: `RunInTransaction` reads a typed nil error the unit answers as none, joined or not: it commits and answers a plain nil, where it rolled back and handed the typed nil on, which the kernel reads as a handled request, so the client was told of a success whose write was gone.
+- `audit/change.go`: a field tagged `audit:"redact"` inside an unexported embedded struct of a column's value redacts that value, where the trail stored it in clear, as `encoding/json` writes the field; so does one reached by a pointer to the first field of a struct already walked.
+- `audit/recorder.go`: **Behavioural change**: a typed nil error answered by the `Storage` is an entry stored, as the asynchronous storage reads it, where the entry was dead-lettered and the tracker rolled the audited write back.
+- `audit/transaction.go`: `BeginTransaction` and `Registry.BeginTransaction` refuse a nil database with `audit transaction database is nil`, naming the argument, where they dereferenced it; under a handle bound by hand that is not a transaction, which is written through without reading the argument, a nil one is still admitted.
+- `encrypt/cipher.go`: `NewCipher` refuses a typed nil key provider, where it panicked at the first seal.
+- `encrypt/migrate.go`: **Behavioural change**: `MigrateDecrypt` stops on a row whose decrypted value is the `bytea` hex form of a seal, as it stops on the seal itself, where it wrote the value bare: a column type then read the other row's secret, and a second run wrote that secret into the row.
 
 ### Documentation
 

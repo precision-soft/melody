@@ -61,7 +61,7 @@ type Cipher interface {
 type CipherConfig struct{}
 
 func NewCipher(keys KeyProvider, config CipherConfig) Cipher {
-    if nil == keys {
+    if true == exception.IsNil(keys) {
         exception.Panic(exception.NewError("cipher key provider is nil", nil, nil))
     }
 

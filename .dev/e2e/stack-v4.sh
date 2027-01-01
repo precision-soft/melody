@@ -28,8 +28,14 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "LOG_PATH=var/log/dev.log
     USER_AGENT=e2e-v4-login-failure-\$\$-\$(date +%s%N)
     wget -q -O /dev/null -U \"\${USER_AGENT}\" --header 'Accept: application/json' --header 'Content-Type: application/json' --post-data '{\"username\":\"e2e-login-failure-probe\",\"password\":\"e2e-wrong-password\"}' ${EXAMPLE_V4_BASE_URL}/login/check/ 2>/tmp/example-v4-login-failure.log
     grep -o 'HTTP/[0-9.]* [0-9]*' /tmp/example-v4-login-failure.log | tail -1 | sed 's/^.* /response_status=/'
-    sleep 1
-    REQUEST_ID=\$(tail -n 4000 \"\${LOG_PATH}\" | grep '\"message\":\"request completed\"' | grep \"\\\"userAgent\\\":\\\"\${USER_AGENT}\\\"\" | grep -o '\"requestId\":\"[^\"]*\"' | tail -1 | sed 's/^\"requestId\":\"//; s/\"\$//')
+    REQUEST_ID=''
+    for _ in \$(seq 1 50); do
+        REQUEST_ID=\$(tail -n 4000 \"\${LOG_PATH}\" | grep '\"message\":\"request completed\"' | grep \"\\\"userAgent\\\":\\\"\${USER_AGENT}\\\"\" | grep -o '\"requestId\":\"[^\"]*\"' | tail -1 | sed 's/^\"requestId\":\"//; s/\"\$//')
+        if [ -n \"\${REQUEST_ID}\" ] && tail -n 4000 \"\${LOG_PATH}\" | grep '\"message\":\"security login failure\"' | grep -q \"\${REQUEST_ID}\"; then
+            break
+        fi
+        sleep 0.2
+    done
     echo \"access_request_id=\${REQUEST_ID}\"
     if [ -n \"\${REQUEST_ID}\" ]; then
         tail -n 4000 \"\${LOG_PATH}\" | grep '\"message\":\"security login failure\"' | grep \"\${REQUEST_ID}\" | tail -1 | sed 's/^/journal_line=/'
@@ -797,7 +803,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "WORK_DIRECTORY=/tmp/example
     mv var/log/dev.log var/log/dev.log.1
     ROTATED_SIZE=\$(wc -c < var/log/dev.log.1)
     kill -HUP \${APP_PID}
-    for _ in \$(seq 1 25); do
+    for _ in \$(seq 1 150); do
         wget -q -O /dev/null http://127.0.0.1:18095/health 2>/dev/null
         if [ -s var/log/dev.log ]; then
             break
@@ -2462,7 +2468,7 @@ run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "${RAW_STATUS_SNIPPET}
     go run . example:welcome:resend --timeout 20s user-1 >/tmp/mailer-send.log 2>&1
     echo \"send_exit=\$?\"
     SEARCH=''
-    for _ in \$(seq 1 25); do
+    for _ in \$(seq 1 150); do
         SEARCH=\$(wget -q -O - \"\${MAILPIT_API_URL}/api/v1/search?query=\${QUERY}\" 2>/dev/null)
         if printf '%s' \"\${SEARCH}\" | grep -q '\"messages_count\":1'; then
             break
@@ -2572,8 +2578,11 @@ V4_EXPORT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_EXPORT_STATUS_INTEGER="${RUN_IN_DEV_STATUS_INTEGER}"
 V4_EXPORT_EXPORTED_STRING="$(awk -F'|' '/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/ && NF >= 5 {gsub(/[[:space:]]/, "", $4); print $4; exit}' <<<"${V4_EXPORT_OUTPUT_STRING}")"
 V4_EXPORT_ARCHIVED_STRING="$(awk -F'|' '/^[0-9]{4}-[0-9]{2}-[0-9]{2}T/ && NF >= 5 {gsub(/[[:space:]]/, "", $5); print $5; exit}' <<<"${V4_EXPORT_OUTPUT_STRING}")"
-sleep 1
-V4_EXPORT_DELIVERED_INTEGER="$(docker_compose_no_log logs --no-log-prefix --since "${V4_EXPORT_SINCE_STRING}" load-balancer 2>/dev/null | grep -c '"POST /v1/report-sink HTTP/1.1" 2' || true)"
+for _ in $(seq 1 10); do
+    sleep 1
+    V4_EXPORT_DELIVERED_INTEGER="$(docker_compose_no_log logs --no-log-prefix --since "${V4_EXPORT_SINCE_STRING}" load-balancer 2>/dev/null | grep -c '"POST /v1/report-sink HTTP/1.1" 2' || true)"
+    [[ 1 -le "${V4_EXPORT_DELIVERED_INTEGER:-0}" ]] && break
+done
 if [[ "0" = "${V4_EXPORT_STATUS_INTEGER}" ]] && [[ "true" = "${V4_EXPORT_EXPORTED_STRING}" ]] \
     && [[ "true" = "${V4_EXPORT_ARCHIVED_STRING}" ]] && [[ 1 -le "${V4_EXPORT_DELIVERED_INTEGER:-0}" ]]; then
     check_pass "catalog:report:refresh pushed the reading to the configured sink: exit 0, EXPORTED true, ARCHIVED true, and the balancer answered the sink's POST"
@@ -2618,6 +2627,12 @@ V4_REDIRECT_SINCE_STRING="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | grep '|'"
 V4_REDIRECT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 V4_REDIRECT_STATUS_INTEGER="${RUN_IN_DEV_STATUS_INTEGER}"
+for _ in $(seq 1 10); do
+    sleep 1
+    V4_REDIRECT_BALANCER_LOG_STRING="$(docker_compose_no_log logs --no-log-prefix --since "${V4_REDIRECT_SINCE_STRING}" load-balancer 2>/dev/null | grep -E '"POST /v1/(moved-sink|report-sink) ' || true)"
+    [[ "" != "${V4_REDIRECT_BALANCER_LOG_STRING}" ]] && break
+done
+# read once more: a followed redirect reaches the log after the 307 that ended the wait
 sleep 1
 V4_REDIRECT_BALANCER_LOG_STRING="$(docker_compose_no_log logs --no-log-prefix --since "${V4_REDIRECT_SINCE_STRING}" load-balancer 2>/dev/null | grep -E '"POST /v1/(moved-sink|report-sink) ' || true)"
 V4_REDIRECT_ANSWERED_INTEGER="$(printf '%s\n' "${V4_REDIRECT_BALANCER_LOG_STRING}" | grep -c '"POST /v1/moved-sink HTTP/1.1" 307 ' || true)"
@@ -2686,23 +2701,27 @@ else
     check_fail "the archived row and its payload disagree on the instant (${V4_ARCHIVE_AGREEMENT_STRING:-<no answer>})"
 fi
 
-V4_ARCHIVE_CONCURRENT_BEFORE_STRING="$(e2e_pgsql_scalar "${V4_ARCHIVE_DATABASE_STRING}" "${V4_ARCHIVE_COUNT_STATEMENT_STRING}")"
+V4_ARCHIVE_HELD_BEFORE_STRING="$(e2e_pgsql_scalar "${V4_ARCHIVE_DATABASE_STRING}" "${V4_ARCHIVE_COUNT_STATEMENT_STRING}")"
 
-run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go build -o melody-example-e2e . && ( ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-a.out 2>&1 & ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-b.out 2>&1 & wait ); rm -f melody-example-e2e; sed 's/\x1b\[[0-9;]*m//g' /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out; rm -f /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out"
-V4_ARCHIVE_CONCURRENT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
-
-V4_ARCHIVE_CONCURRENT_AFTER_STRING="$(e2e_pgsql_scalar "${V4_ARCHIVE_DATABASE_STRING}" "${V4_ARCHIVE_COUNT_STATEMENT_STRING}")"
-V4_ARCHIVE_CONCURRENT_DELTA_INTEGER="$(( ${V4_ARCHIVE_CONCURRENT_AFTER_STRING:-0} - ${V4_ARCHIVE_CONCURRENT_BEFORE_STRING:-0} ))"
-if [[ "1" = "${V4_ARCHIVE_CONCURRENT_DELTA_INTEGER}" ]]; then
-    check_pass "two concurrent refreshes recorded one reading between them, not one each"
+if e2e_pgsql_advisory_lock_hold "${V4_ARCHIVE_DATABASE_STRING}" "example.catalog.reading.archive"; then
+    run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; echo \"refresh_status=\$?\""
+    V4_ARCHIVE_HELD_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 else
-    check_fail "two concurrent refreshes added ${V4_ARCHIVE_CONCURRENT_DELTA_INTEGER} readings, wanted exactly 1"
+    V4_ARCHIVE_HELD_OUTPUT_STRING="the archive lock could not be held from outside"
+fi
+e2e_pgsql_advisory_lock_release "${V4_ARCHIVE_DATABASE_STRING}"
+
+V4_ARCHIVE_HELD_AFTER_STRING="$(e2e_pgsql_scalar "${V4_ARCHIVE_DATABASE_STRING}" "${V4_ARCHIVE_COUNT_STATEMENT_STRING}")"
+if [[ "" != "${V4_ARCHIVE_HELD_BEFORE_STRING}" && "${V4_ARCHIVE_HELD_BEFORE_STRING}" = "${V4_ARCHIVE_HELD_AFTER_STRING}" ]]; then
+    check_pass "a refresh recorded nothing while another session held the archive lock (${V4_ARCHIVE_HELD_AFTER_STRING})"
+else
+    check_fail "a refresh under a held archive lock took the archive from ${V4_ARCHIVE_HELD_BEFORE_STRING:-<no answer>} to ${V4_ARCHIVE_HELD_AFTER_STRING:-<no answer>}, wanted no change"
 fi
 
-if grep -q 'another process is taking this reading' <<<"${V4_ARCHIVE_CONCURRENT_OUTPUT_STRING}"; then
+if grep -q 'another process is taking this reading' <<<"${V4_ARCHIVE_HELD_OUTPUT_STRING}" && grep -q 'refresh_status=0' <<<"${V4_ARCHIVE_HELD_OUTPUT_STRING}"; then
     check_pass "the refresh that lost the archive lock skipped its run and said another process was taking the reading"
 else
-    check_fail "neither concurrent refresh reported a lost lock (${V4_ARCHIVE_CONCURRENT_OUTPUT_STRING:-<empty>})"
+    check_fail "the refresh under a held archive lock did not report it (${V4_ARCHIVE_HELD_OUTPUT_STRING:-<empty>})"
 fi
 
 run_in_dev_capture "${V4_EXAMPLE_DIRECTORY_STRING}" "wget -q -S -O /dev/null \"\${EXAMPLE_V4_BASE_URL}/reports/api/history/\" 2>&1 | grep -m1 'HTTP/' || true"
@@ -2960,11 +2979,17 @@ ${EXAMPLE_SIGN_OUT_SNIPPET}
 V4_TRACE_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 printf '%s\n' "${V4_TRACE_OUTPUT_STRING}"
 
-sleep 7
-V4_TRACE_COLLECTOR_LOG_STRING="$(docker_compose_no_log --profile all logs --no-log-prefix --since "${V4_TRACE_SINCE_STRING}" otel-collector 2>/dev/null || true)"
 trace_seen() {
     printf '%s' "${V4_TRACE_COLLECTOR_LOG_STRING}" | grep -c "Trace ID *: ${1}" || true
 }
+sleep 7
+for _ in $(seq 1 24); do
+    V4_TRACE_COLLECTOR_LOG_STRING="$(docker_compose_no_log --profile all logs --no-log-prefix --since "${V4_TRACE_SINCE_STRING}" otel-collector 2>/dev/null || true)"
+    if [[ "0" != "$(trace_seen "${V4_TRACE_SERVED_STRING}")" ]] && [[ "0" != "$(trace_seen "${V4_TRACE_FLUSHED_STRING}")" ]]; then
+        break
+    fi
+    sleep 1
+done
 
 if [[ "1" == "$(trace_seen "${V4_TRACE_SERVED_STRING}")" ]] && grep -q 'service.name: Str(melody.example)' <<<"${V4_TRACE_COLLECTOR_LOG_STRING}"; then
     check_pass "a request carrying a trace context reached the collector as one span under that trace id, from the melody.example service"

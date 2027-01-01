@@ -115,6 +115,28 @@ func TestRecorder_DeadLettersOnStorageFailure(t *testing.T) {
     }
 }
 
+type typedNilStorageError struct{}
+
+func (instance *typedNilStorageError) Error() string {
+    return "a typed nil carries no message"
+}
+
+func TestRecorder_ATypedNilFromTheStorageIsAnEntryStoredAndTheTrackerCommits(t *testing.T) {
+    var typedNil *typedNilStorageError
+    scripted := &scriptedDatabase{insertId: 1}
+    database := bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New())
+    logger := &fakeLogger{}
+    recorder := NewRecorder(&fakeStorage{failWith: typedNil}, RecorderConfig{Logger: logger})
+
+    if insertErr := NewTracker(database, recorder).Insert(auditTestRuntime(context.Background()), "account", "1", &auditedAccount{Id: 1, Name: "a"}, TrackOptions{}); nil != insertErr {
+        t.Fatalf("expected a plain nil, got %T", insertErr)
+    }
+
+    if 1 != scripted.commits || 0 != len(logger.errorMessages) {
+        t.Fatalf("expected the write committed and nothing dead-lettered, got %d commits and %d dead letters", scripted.commits, len(logger.errorMessages))
+    }
+}
+
 func TestRecorder_DoesNotDeadLetterAgainAnEntryTheAsyncStorageAlreadyDeadLettered(t *testing.T) {
     delegate := &recordingStorage{entered: make(chan struct{}), release: make(chan struct{})}
     logger := &fakeLogger{}

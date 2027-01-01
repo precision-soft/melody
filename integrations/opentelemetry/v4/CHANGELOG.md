@@ -19,6 +19,8 @@ The second release candidate of this integration's fourth major, built against `
 - `tracing_middleware.go`, `metrics_middleware.go`: a typed nil error beside an answer is no error, as the kernel reads it: the span and the metric said `500` over a `200`.
 - `tracing_middleware.go`: the span of a handler that answers nothing carries the status `204` the client receives, as the metric does.
 - `metrics_middleware.go`: a handler that answers neither a response nor an error and writes nothing is recorded as `204`, the status the client receives, where the metric said `200`.
+- `metrics_middleware.go`, `tracing_middleware.go`: **Behavioural change**: a panic before any header was written carries the status the kernel answers it with, an `HttpException`'s own, `503` for a marked outage, else `500`, on the metric and on the span, which is in error from `500` up, where the metric said `500`, and the span, always in error, no status, over a `404`.
+- `otlp/tracer_provider.go`: **Behavioural change**: `Config` writes `Headers` as `"[redacted N]"` when marshalled as JSON, where the framework's JSON logger wrote the collector's token in clear; a document of it no longer decodes back into a `Config`.
 
 ### Security
 

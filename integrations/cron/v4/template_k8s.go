@@ -229,7 +229,7 @@ func buildCronJobManifest(entry Entry, image string, namespace string, restartPo
     builder.WriteString("            - name: " + yamlQuote(name) + "\n")
     builder.WriteString("              image: " + yamlQuote(image) + "\n")
     builder.WriteString("              " + invocationKey + ":\n")
-    /* one argv element the pod receives as written, so escaped rather than refused */
+    /* one argv element, escaped for yaml rather than refused; Kubernetes still expands a $(NAME) in it and writes $$ as one $ */
     for _, token := range invocationTokens {
         builder.WriteString("                - " + yamlQuote(token) + "\n")
     }

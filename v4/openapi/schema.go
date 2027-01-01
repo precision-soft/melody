@@ -11,6 +11,8 @@ import (
     "strings"
     "sync"
     "time"
+
+    "github.com/precision-soft/melody/v4/internal/exactjson"
 )
 
 var timeType = reflect.TypeOf(time.Time{})
@@ -164,7 +166,7 @@ func buildSchemaAtDepth(
     case reflect.Float32, reflect.Float64:
         return withNullable(&Schema{Type: "number"}, nullable)
     case reflect.Slice, reflect.Array:
-        if reflect.Slice == targetType.Kind() && reflect.Uint8 == targetType.Elem().Kind() {
+        if reflect.Slice == targetType.Kind() && true == isWrittenAsBase64(targetType.Elem()) {
             return withNullable(&Schema{Type: "string", Format: "byte"}, nullable)
         }
 
@@ -886,14 +888,7 @@ func dereferencedType(targetType reflect.Type) reflect.Type {
 }
 
 func hasExplicitJsonName(field reflect.StructField) bool {
-    tag := field.Tag.Get("json")
-    if "" == tag {
-        return false
-    }
-
-    parts := strings.Split(tag, ",")
-
-    return "" != parts[0] && "-" != parts[0]
+    return "-" != field.Tag.Get("json") && "" != exactjson.TagName(field)
 }
 
 func isPromotedEmbed(field reflect.StructField) bool {
@@ -906,7 +901,7 @@ func isPromotedEmbed(field reflect.StructField) bool {
         return false
     }
 
-    if "" != tag && "" != strings.Split(tag, ",")[0] {
+    if "" != exactjson.TagName(field) {
         return false
     }
 
@@ -927,6 +922,15 @@ func promotesEmbeddedTimeCodec(structType reflect.Type) bool {
     }
 
     return 0 < depth && timeType == origin
+}
+
+/* encoding/json writes a slice of bytes as base64 only where the element has no codec of its own, asked of its pointer since a slice's elements are addressable */
+func isWrittenAsBase64(elementType reflect.Type) bool {
+    pointerType := reflect.PointerTo(elementType)
+
+    return reflect.Uint8 == elementType.Kind() &&
+        false == pointerType.Implements(jsonMarshalerInterfaceType) &&
+        false == pointerType.Implements(textMarshalerInterfaceType)
 }
 
 /* declaresOwnCodec reports whether targetType's value method set carries the codec and declares it itself; a codec promoted from an embed keeps the rules of promotesEmbeddedTimeCodec and the object schema. */
@@ -1039,16 +1043,11 @@ func jsonFieldName(field reflect.StructField) (string, bool) {
         return "", true
     }
 
-    if "" == tag {
-        return field.Name, false
+    if name := exactjson.TagName(field); "" != name {
+        return name, false
     }
 
-    parts := strings.Split(tag, ",")
-    if "" == parts[0] {
-        return field.Name, false
-    }
-
-    return parts[0], false
+    return field.Name, false
 }
 
 /* required only when the validator turns its absence into a 400 */
