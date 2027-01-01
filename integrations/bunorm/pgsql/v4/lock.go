@@ -1,0 +1,321 @@
+package pgsql
+
+import (
+    "context"
+    "database/sql"
+    "database/sql/driver"
+    "errors"
+    "hash/fnv"
+    "sync"
+    "time"
+
+    "github.com/precision-soft/melody/v4/bound"
+    containercontract "github.com/precision-soft/melody/v4/container/contract"
+    "github.com/precision-soft/melody/v4/exception"
+    lockcontract "github.com/precision-soft/melody/v4/lock/contract"
+    "github.com/uptrace/bun"
+)
+
+/* LockerConfig is what a locker declares beyond its database; its zero value is the default. */
+type LockerConfig struct {
+    /* ReleaseTimeout bounds the locker's own round trips, 5s by default; see the README. */
+    ReleaseTimeout bound.Duration
+}
+
+var lockerReleaseTimeoutRule = bound.Rule[time.Duration]{
+    Name:    "LockerConfig.ReleaseTimeout",
+    Default: 5 * time.Second,
+    Minimum: bound.TimeoutMinimum,
+}
+
+/* NewLocker returns a lockcontract.Locker backed by PostgreSQL session advisory locks; see the README. */
+func NewLocker(database *bun.DB, config LockerConfig) *Locker {
+    return newLocker(database, mustResolveLockerReleaseTimeout(config))
+}
+
+func mustResolveLockerReleaseTimeout(config LockerConfig) time.Duration {
+    releaseTimeout, releaseTimeoutErr := bound.Resolve(config.ReleaseTimeout, lockerReleaseTimeoutRule)
+    if nil != releaseTimeoutErr {
+        exception.Panic(exception.FromError(releaseTimeoutErr))
+    }
+
+    return releaseTimeout.Value
+}
+
+func newLocker(database *bun.DB, releaseTimeout time.Duration) *Locker {
+    if nil == database {
+        exception.Panic(exception.NewError("pgsql lock database is nil", nil, nil))
+    }
+
+    return &Locker{
+        source:         &databaseSource{database: database},
+        releaseTimeout: releaseTimeout,
+    }
+}
+
+func newLockerFromFactory(databaseFactory func(runtimeInstance containercontract.Runtime) (*bun.DB, error), releaseTimeout time.Duration) *Locker {
+    return &Locker{
+        source:         &databaseSource{databaseFactory: databaseFactory},
+        releaseTimeout: releaseTimeout,
+    }
+}
+
+/* Locker takes PostgreSQL session advisory locks over its database; see the README. */
+type Locker struct {
+    source         *databaseSource
+    releaseTimeout time.Duration
+}
+
+/* CreateLock answers a session lock, which holds until its connection drops and has no lease, so the options are ignored and every state of their ttl, unlimited included, is admitted: it answers no error. */
+func (instance *Locker) CreateLock(name string, options lockcontract.CreateLockOptions) (lockcontract.Lock, error) {
+    keyHigh, keyLow := advisoryLockKey(name)
+
+    return &pgsqlLock{
+        source:         instance.source,
+        name:           name,
+        keyHigh:        keyHigh,
+        keyLow:         keyLow,
+        releaseTimeout: instance.releaseTimeout,
+    }, nil
+}
+
+/* pgsqlLock carries the name the caller gave and the two halves of the advisory key the server was asked for, and every error context names both, so a diagnostic can be matched against pg_locks. */
+type pgsqlLock struct {
+    source         *databaseSource
+    name           string
+    keyHigh        int32
+    keyLow         int32
+    releaseTimeout time.Duration
+
+    mutex      sync.Mutex
+    connection *sql.Conn
+}
+
+func (instance *pgsqlLock) Acquire(runtimeInstance containercontract.Runtime) (bool, error) {
+    if nilErr := containercontract.RefuseNilRuntime(runtimeInstance, "pgsql.pgsqlLock.Acquire"); nil != nilErr {
+        return false, nilErr
+    }
+
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if nil != instance.connection {
+        /* the cause is Refresh's to report; here a lock that is not held falls through to be taken afresh below */
+        if stillHeld, _ := instance.verifyPinnedLock(); true == stillHeld {
+            return true, nil
+        }
+    }
+
+    database, databaseErr := instance.source.resolve(runtimeInstance)
+    if nil != databaseErr {
+        return false, databaseErr
+    }
+
+    connection, connectionErr := database.DB.Conn(runtimeInstance.Context())
+    if nil != connectionErr {
+        return false, exception.NewError("pgsql lock connection failed", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, connectionErr)
+    }
+
+    var acquired sql.NullBool
+    queryErr := connection.QueryRowContext(
+        runtimeInstance.Context(),
+        "SELECT pg_try_advisory_lock($1, $2)",
+        instance.keyHigh,
+        instance.keyLow,
+    ).Scan(&acquired)
+    if nil != queryErr {
+        /* the lock may be taken server-side before Scan failed, so it is released before the connection returns to the pool */
+        orphanCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
+        releaseOrphanedConnection(orphanCtx, connection, instance.keyHigh, instance.keyLow)
+        cancel()
+
+        return false, exception.NewError("pgsql lock acquire failed", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, queryErr)
+    }
+
+    if false == acquired.Valid || false == acquired.Bool {
+        connection.Close()
+
+        return false, nil
+    }
+
+    instance.connection = connection
+
+    return true, nil
+}
+
+func (instance *pgsqlLock) Release(runtimeInstance containercontract.Runtime) error {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if nil == instance.connection {
+        return nil
+    }
+
+    releaseCtx, cancel := releaseContextFor(runtimeInstance, instance.releaseTimeout)
+    defer cancel()
+
+    if releaseErr := instance.releasePinnedConnection(releaseCtx); nil != releaseErr {
+        deadline, _ := releaseCtx.Deadline()
+
+        return exception.NewError(
+            "pgsql lock release failed",
+            map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow, "releaseTimeout": instance.releaseTimeout.String(), "deadline": deadline.Format(time.RFC3339Nano)},
+            releaseErr,
+        )
+    }
+
+    return nil
+}
+
+func (instance *pgsqlLock) Refresh(runtimeInstance containercontract.Runtime, options lockcontract.RefreshOptions) error {
+    instance.mutex.Lock()
+    defer instance.mutex.Unlock()
+
+    if nil == instance.connection {
+        return exception.NewError("pgsql lock is no longer held", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, nil)
+    }
+
+    if stillHeld, lostCause := instance.verifyPinnedLock(); false == stillHeld {
+        return exception.NewError("pgsql lock is no longer held", map[string]any{"name": instance.name, "keyHigh": instance.keyHigh, "keyLow": instance.keyLow}, lostCause)
+    }
+
+    return nil
+}
+
+/* verifyPinnedLock runs on a fresh bounded context, so a cancelled request context is never read as a lost lock. */
+func (instance *pgsqlLock) verifyPinnedLock() (bool, error) {
+    probeCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
+    defer cancel()
+
+    var held sql.NullBool
+    probeErr := instance.connection.QueryRowContext(
+        probeCtx,
+        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2 AND granted)",
+        instance.keyHigh,
+        instance.keyLow,
+    ).Scan(&held)
+
+    if nil != probeErr {
+        alive, lostCause := instance.pinnedConnectionAlive()
+        if true == alive {
+            return true, nil
+        }
+
+        instance.discardPinnedConnection()
+
+        return false, lostCause
+    }
+
+    if true == held.Valid && true == held.Bool {
+        return true, nil
+    }
+
+    instance.discardPinnedConnection()
+
+    return false, errPgsqlLockNotHeldBySession
+}
+
+/* errPgsqlLockNotHeldBySession is the cause of a pinned session that answers but does not hold the advisory lock */
+var errPgsqlLockNotHeldBySession = errors.New("the pinned session does not hold the advisory lock")
+
+/* pinnedConnectionAlive pings on a fresh bounded context, so a cancelled request context cannot make a live lock look lost. */
+func (instance *pgsqlLock) pinnedConnectionAlive() (bool, error) {
+    pingCtx, cancel := context.WithTimeout(context.Background(), instance.releaseTimeout)
+    defer cancel()
+
+    pingErr := instance.connection.PingContext(pingCtx)
+
+    return nil == pingErr, pingErr
+}
+
+func (instance *pgsqlLock) releasePinnedConnection(releaseCtx context.Context) error {
+    releaseErr := releaseLockedConnection(releaseCtx, instance.connection, instance.keyHigh, instance.keyLow)
+    instance.connection = nil
+
+    return releaseErr
+}
+
+/* discardPinnedConnection ends the pinned connection's physical session without attempting an unlock (used when the session is already dead), which releases any session advisory lock server-side, and clears the pin. */
+func (instance *pgsqlLock) discardPinnedConnection() {
+    discardConnection(instance.connection)
+    instance.connection = nil
+}
+
+/* releaseContextFor drops the caller's cancellation, so a cancelled request still releases the advisory lock, and keeps its earlier deadline. */
+func releaseContextFor(runtimeInstance containercontract.Runtime, releaseTimeout time.Duration) (context.Context, context.CancelFunc) {
+    base := context.Background()
+    now := time.Now()
+    deadline := now.Add(releaseTimeout)
+
+    if false == exception.IsNil(runtimeInstance) {
+        if callerContext := runtimeInstance.Context(); false == exception.IsNil(callerContext) {
+            base = context.WithoutCancel(callerContext)
+
+            /* a deadline already passed is the caller's done context, read as the cancellation is: the release runs on the locker's budget */
+            if callerDeadline, hasDeadline := callerContext.Deadline(); true == hasDeadline && true == callerDeadline.After(now) && true == callerDeadline.Before(deadline) {
+                deadline = callerDeadline
+            }
+        }
+    }
+
+    return context.WithDeadline(base, deadline)
+}
+
+/* releaseLockedConnection ends the session when the unlock cannot be issued, which releases every advisory lock server-side. */
+func releaseLockedConnection(releaseCtx context.Context, connection *sql.Conn, keyHigh int32, keyLow int32) error {
+    released := false
+
+    unlockErr := connection.QueryRowContext(releaseCtx, "SELECT pg_advisory_unlock($1, $2)", keyHigh, keyLow).Scan(&released)
+    if nil != unlockErr {
+        discardConnection(connection)
+
+        return unlockErr
+    }
+
+    /* false is a session that does not hold the lock, a pooler having routed the unlock elsewhere: the session is ended rather than returned, so whatever it holds is freed with it */
+    if false == released {
+        discardConnection(connection)
+
+        return exception.NewError("pgsql advisory unlock answered that this session does not hold the lock; a transaction-pooling proxy cannot carry a session lock", nil, nil)
+    }
+
+    return connection.Close()
+}
+
+/* unlocked only when held, so the server warns of nothing; keys parenthesised since -1::oid reads as a minus on an oid */
+func releaseOrphanedConnection(releaseCtx context.Context, connection *sql.Conn, keyHigh int32, keyLow int32) {
+    released := false
+
+    unlockErr := connection.QueryRowContext(
+        releaseCtx,
+        "SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND classid = ($1)::int4::oid AND objid = ($2)::int4::oid AND objsubid = 2 AND granted) THEN pg_advisory_unlock($1, $2) ELSE false END",
+        keyHigh,
+        keyLow,
+    ).Scan(&released)
+    if nil != unlockErr {
+        discardConnection(connection)
+
+        return
+    }
+
+    _ = connection.Close()
+}
+
+/* ending the session releases its advisory locks, so a still-locked connection is safe to discard */
+func discardConnection(connection *sql.Conn) {
+    _ = connection.Raw(func(_ any) error {
+        return driver.ErrBadConn
+    })
+}
+
+/* advisoryLockKey hashes the lock name into the two 32-bit halves of a 64-bit advisory key, so arbitrary string names map onto PostgreSQL's integer-keyed advisory locks. */
+func advisoryLockKey(name string) (int32, int32) {
+    hasher := fnv.New64a()
+    _, _ = hasher.Write([]byte(name))
+    sum := hasher.Sum64()
+
+    return int32(sum >> 32), int32(sum)
+}
+
+var _ lockcontract.Locker = (*Locker)(nil)
+var _ lockcontract.Lock = (*pgsqlLock)(nil)

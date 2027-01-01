@@ -49,10 +49,12 @@ the same coverage: this one is about what the FRAMEWORK leaves in the body, that
 does with a size it was handed.
 
 The storage doors write into the bucket and read any key back, so they carry the catalogue's write role: the section signs in as the seeded editor, the way every section that drives a route behind a role does, and the anonymous arm below is what proves the doors are not public. */
-func runMultipartCheck(baseUrl string) {
+func runMultipartCheck(target supervisedExample) {
+    baseUrl := target.baseUrl
+
     assertMultipartAnonymousPutRefused(baseUrl)
 
-    client := newSignedInLiveExampleClient(baseUrl, exampleHttpEditorUsername, exampleHttpEditorPassword)
+    client := newSignedInLiveExampleClient(target, exampleHttpEditorUsername, exampleHttpEditorPassword)
 
     assertMultipartBodyReachesHandlerIntact(client)
     assertUrlEncodedBodyIsRestoredAfterParsing(client)

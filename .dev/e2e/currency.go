@@ -12,8 +12,6 @@ import (
 )
 
 const (
-    exampleV3CurrencyTable = "melody_example_v3_currency"
-
     mysqlCurrencyProbeId      = "cur-e2e-probe"
     mysqlCurrencyProbeName    = "e2e currency probe"
     mysqlCurrencyProbeRenamed = "e2e currency probe renamed"
@@ -27,11 +25,13 @@ type exampleCurrency struct {
 }
 
 /* assertMysqlCurrencyWrites drives the three currency write doors as the administrator and reads each outcome out of band: the row the create wrote, the name the rename wrote with the rate kept, and the row gone after the delete, and a second create on the probe's identifier refused with 409 and the row left as it was; the listing is read after the create and after the delete, since it is what a client sees. A plain user is refused at the create by the access rule. Currencies are not audited, so no trail is asserted. */
-func assertMysqlCurrencyWrites(client *http.Client, baseUrl string, database *bun.DB) {
-    removeMysqlCurrencyProbe(database)
-    defer removeMysqlCurrencyProbe(database)
+func assertMysqlCurrencyWrites(client *http.Client, target supervisedExample, database *bun.DB) {
+    baseUrl := target.baseUrl
 
-    plain := newSignedInLiveExampleClient(baseUrl, "user", "user")
+    removeMysqlCurrencyProbe(target, database)
+    defer removeMysqlCurrencyProbe(target, database)
+
+    plain := newSignedInLiveExampleClient(target, "user", "user")
     refused := plain.call(mysqlLabel, liveExampleRequest{
         method:      "POST",
         path:        "/currencies/api/create/",
@@ -39,7 +39,7 @@ func assertMysqlCurrencyWrites(client *http.Client, baseUrl string, database *bu
         body:        []byte(`{"id":"` + mysqlCurrencyProbeId + `","code":"ZZE","name":"` + mysqlCurrencyProbeName + `","rate":2.5}`),
     })
     requireLiveExampleStatus(mysqlLabel, "a currency create by a plain user", refused, http.StatusForbidden)
-    if _, found := readMysqlCurrencyProbe(database); true == found {
+    if _, found := readMysqlCurrencyProbe(target, database); true == found {
         fail("%s: the create refused to a plain user wrote the currency", mysqlLabel)
     }
 
@@ -50,7 +50,7 @@ func assertMysqlCurrencyWrites(client *http.Client, baseUrl string, database *bu
         fail("%s: the currency create answered %+v, wanted the probe as sent", mysqlLabel, created)
     }
 
-    stored, found := readMysqlCurrencyProbe(database)
+    stored, found := readMysqlCurrencyProbe(target, database)
     if false == found || mysqlCurrencyProbeName != stored.Name || 2.5 != stored.Rate {
         fail("%s: the currency create wrote %+v (found %v), wanted the probe as sent", mysqlLabel, stored, found)
     }
@@ -64,7 +64,7 @@ func assertMysqlCurrencyWrites(client *http.Client, baseUrl string, database *bu
         fail("%s: a create on a taken identifier answered %d: %s, wanted 409 naming the identifier", mysqlLabel, conflictStatus, exampleTruncate(conflictBody))
     }
 
-    kept, found := readMysqlCurrencyProbe(database)
+    kept, found := readMysqlCurrencyProbe(target, database)
     if false == found || "ZZE" != kept.Code || 2.5 != kept.Rate {
         fail("%s: the refused create on a taken identifier left %+v (found %v), wanted the probe untouched", mysqlLabel, kept, found)
     }
@@ -84,21 +84,21 @@ func assertMysqlCurrencyWrites(client *http.Client, baseUrl string, database *bu
         }
     }
 
-    unchanged, found := readMysqlCurrencyProbe(database)
+    unchanged, found := readMysqlCurrencyProbe(target, database)
     if false == found || "ZZE" != unchanged.Code || mysqlCurrencyProbeName != unchanged.Name {
         fail("%s: a refused code changed the probe to %+v (found %v)", mysqlLabel, unchanged, found)
     }
 
     requireMysqlWrite(client, "PUT", baseUrl, "/currencies/api/update/"+mysqlCurrencyProbeId+"/", `{"code":"ZZE","name":"`+mysqlCurrencyProbeRenamed+`"}`, "rename the currency probe")
 
-    renamed, found := readMysqlCurrencyProbe(database)
+    renamed, found := readMysqlCurrencyProbe(target, database)
     if false == found || mysqlCurrencyProbeRenamed != renamed.Name || 2.5 != renamed.Rate {
         fail("%s: the currency rename left %+v (found %v), wanted the new name and the rate kept", mysqlLabel, renamed, found)
     }
 
     requireMysqlWrite(client, "DELETE", baseUrl, "/currencies/api/delete/"+mysqlCurrencyProbeId+"/", "", "delete the currency probe")
 
-    if _, found := readMysqlCurrencyProbe(database); true == found {
+    if _, found := readMysqlCurrencyProbe(target, database); true == found {
         fail("%s: the currency delete answered success and the row is still there", mysqlLabel)
     }
 
@@ -122,7 +122,7 @@ func mysqlCurrencyListed(client *http.Client, baseUrl string) bool {
     return false
 }
 
-func readMysqlCurrencyProbe(database *bun.DB) (exampleCurrency, bool) {
+func readMysqlCurrencyProbe(target supervisedExample, database *bun.DB) (exampleCurrency, bool) {
     row := exampleCurrency{}
 
     selectErr := database.
@@ -131,7 +131,7 @@ func readMysqlCurrencyProbe(database *bun.DB) (exampleCurrency, bool) {
         ColumnExpr("code AS code").
         ColumnExpr("name AS name").
         ColumnExpr("rate AS rate").
-        Table(exampleV3CurrencyTable).
+        Table(target.table(exampleCurrencyTableName)).
         Where("id = ?", mysqlCurrencyProbeId).
         Scan(context.Background(), &row.Id, &row.Code, &row.Name, &row.Rate)
     if true == errors.Is(selectErr, sql.ErrNoRows) {
@@ -144,10 +144,10 @@ func readMysqlCurrencyProbe(database *bun.DB) (exampleCurrency, bool) {
     return row, true
 }
 
-func removeMysqlCurrencyProbe(database *bun.DB) {
+func removeMysqlCurrencyProbe(target supervisedExample, database *bun.DB) {
     _, deleteErr := database.
         NewDelete().
-        Table(exampleV3CurrencyTable).
+        Table(target.table(exampleCurrencyTableName)).
         Where("id = ?", mysqlCurrencyProbeId).
         Exec(context.Background())
     if nil != deleteErr {

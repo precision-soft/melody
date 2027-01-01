@@ -253,8 +253,8 @@ func assertExampleTextPlainErrorsAreReadable(major exampleMajor) {
             fail("[%s] %s accepting text/plain carries %d time lines, wanted one: %s", major.label, door.path, timeLines, exampleTruncate(answered.body))
         }
 
-        /* the kernel's envelope names the request id on the third major only; the presenter's context names it on every major */
-        wantsRequestId := 3 == major.number || http.StatusNotFound == door.statusCode
+        /* the kernel's envelope names the request id from the third major on; the presenter's context names it on every major */
+        wantsRequestId := 3 <= major.number || http.StatusNotFound == door.statusCode
         if true == wantsRequestId && 1 != requestIdLines {
             fail("[%s] %s accepting text/plain does not name the request id %q of its response header: %s", major.label, door.path, requestIdLine, exampleTruncate(answered.body))
         }
@@ -266,7 +266,7 @@ func assertExampleTextPlainErrorsAreReadable(major exampleMajor) {
 func assertExampleRequestBodyLimit(major exampleMajor) {
     editor := newExampleClient(major)
 
-    signIn := editor.call("POST", exampleLoginRoute, "application/json", "application/json", exampleCredentialBody(exampleEditorUsername, exampleEditorPassword))
+    signIn := editor.call("POST", exampleSignInRoute(major), "application/json", "application/json", exampleCredentialBody(exampleEditorUsername, exampleEditorPassword))
     if http.StatusOK != signIn.statusCode {
         fail("[%s] the seeded editor could not sign in (%d) to drive the body limit: %s", major.label, signIn.statusCode, exampleTruncate(signIn.body))
     }
@@ -285,23 +285,24 @@ func assertExampleRequestBodyLimit(major exampleMajor) {
     pass("[%s] a create past the 64 KiB body limit is refused 413 payload too large, where one just under it reaches the validation's 400", major.label)
 }
 
-/* the file server answers ahead of routing, behind the firewall, so a file under public/ named like one of the application's doors would be served to a signed-in caller in place of the door. The example reserves its doors' prefixes (MELODY_STATIC_EXCLUDED_PATHS), so a file planted in the workspace's public/storage/object is not served on /storage/object: the storage door answers, or the not-found handler where no object store is wired, but never the planted content. The control is the workspace's own public/test.txt, still served, so the static surface is on */
+/* the file server answers ahead of routing, behind the firewall, so a file under public/ named like one of the application's doors would be served to a signed-in caller in place of the door. The example reserves its doors' prefixes (MELODY_STATIC_EXCLUDED_PATHS), so a file planted in the workspace's public/ under the major's excludedStaticDoor is not served on that path: the door answers, or the not-found handler where its backend is not wired, but never the planted content. The control is the workspace's own public/test.txt, still served, so the static surface is on */
 func assertExampleExcludedStaticPaths(major exampleMajor, application *exampleApplication) {
     const plantedContent = "planted-e2e-static-shadow"
 
-    plantedPath := filepath.Join(filepath.Dir(application.logPath), "public", "storage", "object")
+    door := major.excludedStaticDoor
+    plantedPath := filepath.Join(append([]string{filepath.Dir(application.logPath), "public"}, strings.Split(strings.Trim(door, "/"), "/")...)...)
     if mkdirErr := os.MkdirAll(filepath.Dir(plantedPath), 0o755); nil != mkdirErr {
-        fail("[%s] plant a file under the workspace's public/storage: %v", major.label, mkdirErr)
+        fail("[%s] plant a file under the workspace's public%s: %v", major.label, door, mkdirErr)
     }
     if writeErr := os.WriteFile(plantedPath, []byte(plantedContent), 0o644); nil != writeErr {
-        fail("[%s] plant a file under the workspace's public/storage: %v", major.label, writeErr)
+        fail("[%s] plant a file under the workspace's public%s: %v", major.label, door, writeErr)
     }
     defer func() {
         _ = os.RemoveAll(filepath.Dir(plantedPath))
     }()
 
     editor := newExampleClient(major)
-    signIn := editor.call("POST", exampleLoginRoute, "application/json", "application/json", exampleCredentialBody(exampleEditorUsername, exampleEditorPassword))
+    signIn := editor.call("POST", exampleSignInRoute(major), "application/json", "application/json", exampleCredentialBody(exampleEditorUsername, exampleEditorPassword))
     if http.StatusOK != signIn.statusCode {
         fail("[%s] the seeded editor could not sign in (%d) to drive the excluded static paths: %s", major.label, signIn.statusCode, exampleTruncate(signIn.body))
     }
@@ -311,18 +312,23 @@ func assertExampleExcludedStaticPaths(major exampleMajor, application *exampleAp
         fail("[%s] /test.txt answered %d, wanted the static surface's 200 as the control", major.label, control.statusCode)
     }
 
-    shadowed := editor.call("GET", "/storage/object?key=zz-e2e-absent", "application/json", "", "")
+    shadowed := editor.call("GET", door+"?key=zz-e2e-absent", "application/json", "", "")
     if true == strings.Contains(shadowed.body, plantedContent) || false == json.Valid([]byte(shadowed.body)) {
-        fail("[%s] /storage/object answered %d with the file planted under public/ instead of the door: %s", major.label, shadowed.statusCode, exampleTruncate(shadowed.body))
+        fail("[%s] %s answered %d with the file planted under public/ instead of the door: %s", major.label, door, shadowed.statusCode, exampleTruncate(shadowed.body))
     }
-    pass("[%s] a file planted under public/storage is not served in place of the /storage door (answered %d in json), while /test.txt is still served", major.label, shadowed.statusCode)
+    pass("[%s] a file planted under public%s is not served in place of the door (answered %d in json), while /test.txt is still served", major.label, door, shadowed.statusCode)
 }
 
 /* the example opens a door that is one path with an exact rule: /health and /openapi.json are public, and a neighbouring spelling a prefix rule would have opened — /healthz, /openapiXjson, where the unescaped dot of a regex matched any character — falls to the catch-all and is refused an anonymous caller */
 func assertExampleOnePathDoorsArePublicForTheirOwnSpelling(major exampleMajor) {
     client := newExampleClient(major)
 
-    for _, path := range []string{exampleHealthRoute, "/openapi.json"} {
+    publicPaths := []string{exampleHealthRoute, "/openapi.json"}
+    if 4 <= major.number {
+        publicPaths = []string{exampleHealthRoute}
+    }
+
+    for _, path := range publicPaths {
         control := client.call("GET", path, "application/json", "", "")
         if http.StatusOK != control.statusCode {
             fail("[%s] %s answered %d to an anonymous caller, wanted its public 200 as the control", major.label, path, control.statusCode)
@@ -335,13 +341,13 @@ func assertExampleOnePathDoorsArePublicForTheirOwnSpelling(major exampleMajor) {
             fail("[%s] %s answered %d to an anonymous caller, wanted the catch-all's 401: a prefix rule opened it", major.label, path, refused.statusCode)
         }
     }
-    pass("[%s] /health and /openapi.json are public, and /healthz, /health/extra and /openapiXjson are refused 401 by the catch-all", major.label)
+    pass("[%s] %v are public, and /healthz, /health/extra and /openapiXjson are refused 401 by the catch-all", major.label, publicPaths)
 }
 
 /* the example trusts the forwarded scheme from the private ranges and loopback, the harness's own peer: a sign-in that arrives with X-Forwarded-Proto: https, as a proxy that terminates tls forwards it, is answered with a Secure session cookie, and the same sign-in without the header is not, which is the control that the header, read from a trusted peer, decides it */
 func assertExampleSessionCookieFollowsTheForwardedScheme(major exampleMajor) {
     sessionCookieOf := func(headerList map[string]string) string {
-        response := newExampleClient(major).callWithHeaderList("POST", exampleLoginRoute, "application/json", "application/json", headerList, exampleCredentialBody(exampleUsername, examplePassword))
+        response := newExampleClient(major).callWithHeaderList("POST", exampleSignInRoute(major), "application/json", "application/json", headerList, exampleCredentialBody(exampleUsername, examplePassword))
         if http.StatusOK != response.statusCode {
             fail("[%s] the seeded user could not sign in (%d) to read the session cookie: %s", major.label, response.statusCode, exampleTruncate(response.body))
         }
@@ -367,12 +373,12 @@ func assertExampleSignInRefusesAFormBody(major exampleMajor, redisAddress string
         defer resetExampleRateLimitCounters(label, redisAddress, exampleMajorRateLimitPrefix(major))
     }
 
-    form := newExampleClient(major).call("POST", exampleLoginRoute, "application/json", "application/x-www-form-urlencoded", "username="+exampleUsername+"&password="+examplePassword)
+    form := newExampleClient(major).call("POST", exampleSignInRoute(major), "application/json", "application/x-www-form-urlencoded", "username="+exampleUsername+"&password="+examplePassword)
     if http.StatusUnsupportedMediaType != form.statusCode || 0 != len(form.headerList.Values("Set-Cookie")) {
         fail("[%s] a form-encoded sign-in answered %d with cookies %v, wanted 415 and no session: %s", major.label, form.statusCode, form.headerList.Values("Set-Cookie"), exampleTruncate(form.body))
     }
 
-    signedIn := newExampleClient(major).call("POST", exampleLoginRoute, "application/json", "application/json", exampleCredentialBody(exampleUsername, examplePassword))
+    signedIn := newExampleClient(major).call("POST", exampleSignInRoute(major), "application/json", "application/json", exampleCredentialBody(exampleUsername, examplePassword))
     if http.StatusOK != signedIn.statusCode {
         fail("[%s] the same credentials as json answered %d: %s", major.label, signedIn.statusCode, exampleTruncate(signedIn.body))
     }

@@ -14,7 +14,6 @@ const scopedServiceLabel = "scoped service"
 
 /* the journal table the v3 example writes its changes into, and the prefix of its redis write budget. Both are the application's own, read here from the outside. */
 const (
-    scopedServiceRateLimitKey   = "melody-example-v3:rate_limit:"
     scopedServiceProbeNameFirst = "e2e scoped trail probe one"
     scopedServiceProbeNameOther = "e2e scoped trail probe two"
 )
@@ -52,7 +51,9 @@ well if the write never left the process.
 
 The section also asserts the actor: the trail takes it from the security context of the request it belongs to,
 so a change made by a signed-in editor may not be recorded as the system. */
-func runScopedServiceCheck(baseUrl string, mysqlDsn string, redisAddress string) {
+func runScopedServiceCheck(target supervisedExample, mysqlDsn string, redisAddress string) {
+    baseUrl := target.baseUrl
+
     if "" == mysqlDsn {
         skip(
             "%s: MYSQL_DSN is cleared — the journal rows the trail flushed were NOT read out of band, so neither the per-request instance nor the request stamping was checked",
@@ -77,14 +78,14 @@ func runScopedServiceCheck(baseUrl string, mysqlDsn string, redisAddress string)
     }()
 
     /* a run that failed midway leaves its probes behind, and the assertions below count rows */
-    removeScopedServiceProbes(database)
-    defer removeScopedServiceProbes(database)
+    removeScopedServiceProbes(target, database)
+    defer removeScopedServiceProbes(target, database)
 
     /* EXAMPLE OVER HTTP asserts an exact exhaustion point of this budget just before this section runs, so the two writes below start from a budget of their own rather than from whatever is left of one */
-    resetExampleRateLimitCounters(scopedServiceLabel, redisAddress, scopedServiceRateLimitKey)
+    resetExampleRateLimitCounters(scopedServiceLabel, redisAddress, target.rateLimitPrefix())
 
     client := newExampleHttpClient()
-    signInExampleHttpEditor(client, baseUrl, "")
+    signInExampleHttpEditor(client, target, "")
 
     firstProductId, firstRequestId, firstChangeCount := createScopedServiceProbe(client, baseUrl, scopedServiceProbeNameFirst)
     otherProductId, otherRequestId, otherChangeCount := createScopedServiceProbe(client, baseUrl, scopedServiceProbeNameOther)
@@ -105,8 +106,8 @@ func runScopedServiceCheck(baseUrl string, mysqlDsn string, redisAddress string)
         fail("%s: both writes reported request id %q, so they cannot be told apart", scopedServiceLabel, firstRequestId)
     }
 
-    firstRow := requireScopedServiceJournalRow(database, firstProductId)
-    otherRow := requireScopedServiceJournalRow(database, otherProductId)
+    firstRow := requireScopedServiceJournalRow(target, database, firstProductId)
+    otherRow := requireScopedServiceJournalRow(target, database, otherProductId)
 
     pass("the change each request made reached the journal, so the listener and the flush middleware held the same scope-owned trail")
 
@@ -145,7 +146,7 @@ func runScopedServiceCheck(baseUrl string, mysqlDsn string, redisAddress string)
     )
 
     /* the journal records WHO by identifier rather than by the name they signed in under, so the editor's own identifier is read out of the directory instead of assumed */
-    editorIdentifier := requireScopedServiceEditorIdentifier(database)
+    editorIdentifier := requireScopedServiceEditorIdentifier(target, database)
 
     for _, row := range []scopedJournalRow{firstRow, otherRow} {
         if "system" == row.Actor {
@@ -184,17 +185,17 @@ func runScopedServiceCheck(baseUrl string, mysqlDsn string, redisAddress string)
 }
 
 /* requireScopedServiceEditorIdentifier reads the identifier of the account the section signs in as. The journal records who acted by identifier, not by the name typed at the login form, so the expected value comes from the directory the application authenticated against rather than from a constant that would drift with the seed. */
-func requireScopedServiceEditorIdentifier(database *bun.DB) string {
+func requireScopedServiceEditorIdentifier(target supervisedExample, database *bun.DB) string {
     identifiers := make([]string, 0, 1)
 
     selectErr := database.
         NewSelect().
         ColumnExpr("id").
-        Table(exampleV3UserTable).
+        Table(target.table(exampleUserTableName)).
         Where("username = ?", exampleHttpEditorUsername).
         Scan(context.Background(), &identifiers)
     if nil != selectErr {
-        fail("%s: look up the editor in %s: %v", scopedServiceLabel, exampleV3UserTable, selectErr)
+        fail("%s: look up the editor in %s: %v", scopedServiceLabel, target.table(exampleUserTableName), selectErr)
     }
 
     if 1 != len(identifiers) {
@@ -277,7 +278,7 @@ func createScopedServiceProbe(client *http.Client, baseUrl string, name string) 
 }
 
 /* requireScopedServiceJournalRow reads the one entry the application must have written for a product, through the harness's own connection. Exactly one is demanded: a second entry for the same change would mean the trail was flushed twice. */
-func requireScopedServiceJournalRow(database *bun.DB, productId string) scopedJournalRow {
+func requireScopedServiceJournalRow(target supervisedExample, database *bun.DB, productId string) scopedJournalRow {
     rows := make([]scopedJournalRow, 0, 2)
 
     selectErr := database.
@@ -287,7 +288,7 @@ func requireScopedServiceJournalRow(database *bun.DB, productId string) scopedJo
         ColumnExpr("action AS action").
         ColumnExpr("subject AS subject").
         ColumnExpr("subject_id AS subject_id").
-        Table(exampleV3JournalTable).
+        Table(target.table(exampleJournalTableName)).
         Where("subject = ?", "product").
         Where("subject_id = ?", productId).
         Scan(context.Background(), &rows)
@@ -315,6 +316,6 @@ func requireScopedServiceJournalRow(database *bun.DB, productId string) scopedJo
     return rows[0]
 }
 
-func removeScopedServiceProbes(database *bun.DB) {
-    removeExampleV3ProductProbes(scopedServiceLabel, database, scopedServiceProbeNames)
+func removeScopedServiceProbes(target supervisedExample, database *bun.DB) {
+    removeExampleProductProbes(target, scopedServiceLabel, database, scopedServiceProbeNames)
 }

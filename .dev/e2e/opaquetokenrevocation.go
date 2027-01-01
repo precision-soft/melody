@@ -6,7 +6,6 @@ import (
     "encoding/json"
     "io"
     "net/http"
-    "os"
     "strconv"
     "strings"
     "time"
@@ -15,9 +14,6 @@ import (
 )
 
 const (
-    exampleTokenStoreKeyPrefix = "{melody-example-v3:token}:token:"
-    exampleTokenStoreEpochKey  = "{melody-example-v3:token}:epoch:"
-
     exampleRevocationUserField        = "user"
     exampleRevocationDeviceFieldPre   = "device:"
     exampleRevocationEditorIdentifier = "user-2"
@@ -42,16 +38,29 @@ type exampleStoredClaims struct {
     IssuedAt         time.Time `json:"IssuedAt"`
 }
 
-func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
+func runOpaqueTokenRevocationCheck(target supervisedExample, redisAddress string) {
+    if true == target.revocationByGeneration {
+        runOpaqueTokenGenerationRevocationCheck(target, redisAddress)
+
+        return
+    }
+
+    baseUrl := target.baseUrl
+
     redisClient := openRedis(redisAddress)
     defer redisClient.Close()
     bearer := newLiveExampleClient(baseUrl)
 
     editor := newExampleHttpClient()
-    signInExampleHttpEditor(editor, baseUrl, "")
+    signInExampleHttpEditor(editor, target, "")
 
     administrator := newExampleHttpClient()
-    signInExampleHttpAdmin(administrator, baseUrl)
+    signInExampleHttpAdmin(administrator, target)
+
+    if 0 < target.deviceIdentifierMaxBytes {
+        assertExampleIssueRefusesALongDeviceIdentifier(target, editor)
+        assertExampleIssueRefusesABodyNotStatedAsJson(target, editor)
+    }
 
     deviceA := liveExampleUnique("device-a")
     deviceB := liveExampleUnique("device-b")
@@ -82,7 +91,7 @@ func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
 
     assertExampleDeviceIdentity(bearer, tokenA.Token, http.StatusOK, "the freshly issued token")
     pass("a token issued for %q resolves the device route as %q", deviceA, exampleRevocationEditorIdentifier)
-    storedBefore := readExampleStoredClaims(redisClient, tokenA.Token)
+    storedBefore := readExampleStoredClaims(target, redisClient, tokenA.Token)
     if exampleRevocationEditorIdentifier != storedBefore.UserIdentifier || deviceA != storedBefore.DeviceIdentifier {
         fail(
             "the stored entry says user=%q device=%q, expected %q/%q — the store dropped a field the revocation is decided on",
@@ -102,8 +111,8 @@ func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
     }
 
     assertExampleDeviceIdentity(bearer, tokenA.Token, http.StatusUnauthorized, "the revoked token")
-    assertExampleTokenKeyPresent(redisClient, tokenA.Token, "revoked device token")
-    storedEpochA := readExampleEpoch(redisClient, exampleRevocationEditorIdentifier, deviceA)
+    assertExampleTokenKeyPresent(target, redisClient, tokenA.Token, "revoked device token")
+    storedEpochA := readExampleEpoch(target, redisClient, exampleRevocationEditorIdentifier, deviceA)
     if storedEpochA != revokedA.RevokedBefore.UnixNano() {
         fail(
             "redis holds the boundary %d for device %q but the route reported %d — the refusal is not tied to the value RevokeBefore wrote",
@@ -121,16 +130,16 @@ func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
 
     tokenPast := liveExampleUnique("planted-before")
     tokenFuture := liveExampleUnique("planted-after")
-    defer deleteExampleTokenKeys(redisClient, tokenPast, tokenFuture)
+    defer deleteExampleTokenKeys(target, redisClient, tokenPast, tokenFuture)
 
-    plantExampleTokenEntry(redisClient, tokenPast, deviceA, revokedA.RevokedBefore.Add(-time.Second))
-    plantExampleTokenEntry(redisClient, tokenFuture, deviceA, revokedA.RevokedBefore.Add(2*time.Second))
+    plantExampleTokenEntry(target, redisClient, tokenPast, deviceA, revokedA.RevokedBefore.Add(-time.Second))
+    plantExampleTokenEntry(target, redisClient, tokenFuture, deviceA, revokedA.RevokedBefore.Add(2*time.Second))
 
-    assertExampleTokenKeyPresent(redisClient, tokenPast, "the entry planted with an instant before the boundary")
-    assertExampleTokenKeyPresent(redisClient, tokenFuture, "the entry planted with an instant after the boundary")
+    assertExampleTokenKeyPresent(target, redisClient, tokenPast, "the entry planted with an instant before the boundary")
+    assertExampleTokenKeyPresent(target, redisClient, tokenFuture, "the entry planted with an instant after the boundary")
 
     assertExampleDeviceIdentity(bearer, tokenPast, http.StatusUnauthorized, "an entry written after the revocation but stamped before it")
-    assertExampleTokenKeyPresent(redisClient, tokenPast, "the refused planted entry")
+    assertExampleTokenKeyPresent(target, redisClient, tokenPast, "the refused planted entry")
     assertExampleDeviceIdentity(bearer, tokenFuture, http.StatusOK, "an entry identical to the refused one except for its issue instant")
 
     pass("an entry written into the store AFTER the revocation returned is still refused for predating it, while one differing only in its issue instant is honoured")
@@ -140,22 +149,22 @@ func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
     assertExampleDeviceIdentity(bearer, tokenB.Token, http.StatusUnauthorized, "the token of the second revoked device")
     assertExampleDeviceIdentity(bearer, tokenA2.Token, http.StatusOK, "the first device's token after the second device was revoked")
 
-    assertExampleTokenKeyPresent(redisClient, tokenB.Token, "the second device's revoked token")
-    assertExampleTokenKeyPresent(redisClient, tokenA2.Token, "the first device's surviving token")
+    assertExampleTokenKeyPresent(target, redisClient, tokenB.Token, "the second device's revoked token")
+    assertExampleTokenKeyPresent(target, redisClient, tokenA2.Token, "the first device's surviving token")
 
-    if unchanged := readExampleEpoch(redisClient, exampleRevocationEditorIdentifier, deviceA); unchanged != storedEpochA {
+    if unchanged := readExampleEpoch(target, redisClient, exampleRevocationEditorIdentifier, deviceA); unchanged != storedEpochA {
         fail(
             "revoking device %q moved device %q's boundary from %d to %d, so the boundaries are not per-device at all",
             deviceB, deviceA, storedEpochA, unchanged,
         )
     }
 
-    if readExampleEpoch(redisClient, exampleRevocationEditorIdentifier, deviceB) != revokedB.RevokedBefore.UnixNano() {
+    if readExampleEpoch(target, redisClient, exampleRevocationEditorIdentifier, deviceB) != revokedB.RevokedBefore.UnixNano() {
         fail("the second device's boundary in redis does not match what the route reported")
     }
 
     pass("revoking one device refuses only that device's token, both entries still present, and the other device's boundary is untouched")
-    runExampleJwtRevocationCheck(baseUrl, bearer, editor, redisClient, deviceJwt, deviceJwtOther)
+    runExampleJwtRevocationCheck(target, baseUrl, bearer, editor, redisClient, deviceJwt, deviceJwtOther)
     if editorForbidden := postExampleJson(editor, baseUrl, "/access-token/revoke/user/", map[string]any{
         "userIdentifier": exampleRevocationEditorIdentifier,
     }); http.StatusForbidden != editorForbidden.statusCode {
@@ -172,21 +181,23 @@ func runOpaqueTokenRevocationCheck(baseUrl string, redisAddress string) {
     assertExampleDeviceIdentity(bearer, tokenA2.Token, http.StatusUnauthorized, "the first device's token after a user-wide revocation")
     assertExampleDeviceIdentity(bearer, tokenBFresh.Token, http.StatusUnauthorized, "the second device's token after a user-wide revocation")
 
-    assertExampleTokenKeyPresent(redisClient, tokenA2.Token, "the first device's token after a user-wide revocation")
-    assertExampleTokenKeyPresent(redisClient, tokenBFresh.Token, "the second device's token after a user-wide revocation")
+    assertExampleTokenKeyPresent(target, redisClient, tokenA2.Token, "the first device's token after a user-wide revocation")
+    assertExampleTokenKeyPresent(target, redisClient, tokenBFresh.Token, "the second device's token after a user-wide revocation")
 
     tokenAfterUserRevocation := issueExampleAccessToken(editor, baseUrl, deviceA)
     assertExampleDeviceIdentity(bearer, tokenAfterUserRevocation.Token, http.StatusOK, "a token minted after the user-wide revocation")
 
     pass("a user-wide revocation refuses every device's token while every entry is still in redis — nothing enumerated or deleted anything")
 
-    assertDeletedAccountReleasesItsTokens(administrator, bearer, redisClient, baseUrl, os.Getenv("MYSQL_DSN"), tokenAfterUserRevocation.Token)
-    assertConsoleCreatedAccountSignsIn(administrator, baseUrl)
-    assertAccountCapsHold(administrator, baseUrl)
+    assertDeletedAccountReleasesItsTokens(administrator, bearer, redisClient, target, target.mysqlDsn(), tokenAfterUserRevocation.Token)
+    assertConsoleCreatedAccountSignsIn(administrator, target)
+    assertAccountCapsHold(administrator, target)
 }
 
 /* an account deleted through the admin door takes its device tokens with it: a probe editor signs in, mints a device token that resolves the device route, and once the account is deleted the token's entry is gone from redis, read out of band, and the token is refused. The editor's own token, another account's, is the control left standing. The probe account's audit trail leaves with it, on a failure too: the trail of a deleted account names an identifier no account holds, and the next run would read it otherwise */
-func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *liveExampleClient, redisClient rueidis.Client, baseUrl string, mysqlDsn string, otherAccountToken string) {
+func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *liveExampleClient, redisClient rueidis.Client, target supervisedExample, mysqlDsn string, otherAccountToken string) {
+    baseUrl := target.baseUrl
+
     if "" == mysqlDsn {
         skip("opaque token revocation: MYSQL_DSN is cleared, so the deleted probe account's audit trail could not be removed with it — the deletion's token release was NOT checked")
 
@@ -197,7 +208,7 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
     defer database.Close()
 
     username := liveExampleUnique("token-owner")
-    created := postExampleJson(administrator, baseUrl, "/users/api/create/", map[string]any{"username": username, "password": "probe-pass", "roles": []string{"ROLE_EDITOR"}})
+    created := postExampleJson(administrator, baseUrl, "/users/api/create/", map[string]any{"username": username, "email": username + "@example.test", "password": "probe-pass", "roles": []string{"ROLE_EDITOR"}})
     if http.StatusCreated != created.statusCode {
         fail("opaque token revocation: creating the probe account answered %d: %s", created.statusCode, created.body)
     }
@@ -211,12 +222,12 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
     }
 
     removeTrailOnFailure := pushFailureCleanup(func() {
-        removeExampleV3AuditTrail("opaque token revocation", database, "user", createdUser.Id)
+        removeExampleAuditTrail(target, "opaque token revocation", database, "user", createdUser.Id)
     })
     defer removeTrailOnFailure()
 
     owner := newExampleHttpClient()
-    signInExampleHttp(owner, baseUrl, "", username, "probe-pass")
+    signInExampleHttp(owner, target, "", username, "probe-pass")
     issued := issueExampleAccessToken(owner, baseUrl, liveExampleUnique("device-deleted"))
 
     identity := bearer.call("device identity of the probe account", liveExampleRequest{method: "GET", path: "/device/identity/", headerList: map[string]string{"Accept": "application/json", "Authorization": "Bearer " + issued.Token}})
@@ -238,7 +249,7 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
         fail("opaque token revocation: deleting the probe account answered %d", deleted.StatusCode)
     }
 
-    exists, existsErr := redisClient.Do(context.Background(), redisClient.B().Exists().Key(exampleTokenStoreKeyPrefix+issued.Token).Build()).AsInt64()
+    exists, existsErr := redisClient.Do(context.Background(), redisClient.B().Exists().Key(target.tokenKey(issued.Token)).Build()).AsInt64()
     if nil != existsErr || 0 != exists {
         fail("opaque token revocation: the deleted account's token entry is still in redis (exists %d, %v)", exists, existsErr)
     }
@@ -248,16 +259,23 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
         fail("opaque token revocation: the deleted account's token answered %d, wanted 401", refused.statusCode)
     }
 
-    assertExampleTokenKeyPresent(redisClient, otherAccountToken, "another account's token after the deletion")
+    assertExampleTokenKeyPresent(target, redisClient, otherAccountToken, "another account's token after the deletion")
 
-    /* the release also publishes an account-wide boundary at the deletion's instant, which refuses the tokens no store holds — the bearer tokens */
-    if 0 == readExampleEpoch(redisClient, createdUser.Id, "") {
+    /* the release also raises the account's revocation, which refuses the tokens no store holds — the bearer tokens */
+    if true == target.revocationByGeneration {
+        if 0 == readExampleGeneration(target, redisClient, createdUser.Id, "") {
+            fail("opaque token revocation: the deletion raised no account-wide generation for %q", createdUser.Id)
+        }
+    } else if 0 == readExampleEpoch(target, redisClient, createdUser.Id, "") {
         fail("opaque token revocation: the deletion published no account-wide boundary for %q", createdUser.Id)
     }
 
-    /* a token that outlived its account — written after the release, as an issue in flight across the deletion would — is stamped after the boundary, so only the device firewall's account check stands between it and the route: planted out of band for the deleted identifier, it is refused */
+    /* a token that outlived its account carries the current revocation, so only the account check refuses it */
     time.Sleep(50 * time.Millisecond)
     survivor := liveExampleUnique("survivor")
+    if true == target.revocationByGeneration {
+        plantExampleGenerationEntry(target, redisClient, survivor, createdUser.Id, "survivor", readExampleGeneration(target, redisClient, createdUser.Id, ""), 0)
+    }
     survivorPayload, survivorMarshalErr := json.Marshal(exampleStoredClaims{
         UserIdentifier:   createdUser.Id,
         Roles:            []string{"ROLE_USER"},
@@ -268,25 +286,28 @@ func assertDeletedAccountReleasesItsTokens(administrator *http.Client, bearer *l
         fail("opaque token revocation: encode the surviving entry: %v", survivorMarshalErr)
     }
 
-    if setErr := redisClient.Do(
-        context.Background(),
-        redisClient.B().Set().Key(exampleTokenStoreKeyPrefix+survivor).Value(string(survivorPayload)).Px(5*time.Minute).Build(),
-    ).Error(); nil != setErr {
-        fail("opaque token revocation: plant the surviving entry: %v", setErr)
+    if false == target.revocationByGeneration {
+        if setErr := redisClient.Do(
+            context.Background(),
+            redisClient.B().Set().Key(target.tokenKey(survivor)).Value(string(survivorPayload)).Px(5*time.Minute).Build(),
+        ).Error(); nil != setErr {
+            fail("opaque token revocation: plant the surviving entry: %v", setErr)
+        }
     }
-    defer deleteExampleTokenKeys(redisClient, survivor)
+    defer deleteExampleTokenKeys(target, redisClient, survivor)
 
     survived := bearer.call("device identity of a token that outlived its account", liveExampleRequest{method: "GET", path: "/device/identity/", headerList: map[string]string{"Accept": "application/json", "Authorization": "Bearer " + survivor}})
     if http.StatusUnauthorized != survived.statusCode {
         fail("opaque token revocation: a token stored after its account was deleted answered %d, wanted 401 — the device firewall honours a token whose account is gone", survived.statusCode)
     }
 
-    removeExampleV3AuditTrail("opaque token revocation", database, "user", createdUser.Id)
+    removeExampleAuditTrail(target, "opaque token revocation", database, "user", createdUser.Id)
 
-    pass("a deleted account's device token is gone from redis and refused, its account-wide boundary is published, a token stored after the deletion is refused by the account check, and another account's token stands")
+    pass("a deleted account's device token is gone from redis and refused, its account-wide revocation is published, a token stored after the deletion is refused by the account check, and another account's token stands")
 }
 
 func runExampleJwtRevocationCheck(
+    target supervisedExample,
     baseUrl string,
     bearer *liveExampleClient,
     editor *http.Client,
@@ -295,6 +316,7 @@ func runExampleJwtRevocationCheck(
     otherDevice string,
 ) {
     revocable, _ := runExampleMintCommand(
+        target,
         "opaque token revocation",
         "auth:token",
         "--user", exampleRevocationEditorIdentifier,
@@ -304,6 +326,7 @@ func runExampleJwtRevocationCheck(
     revocableToken := exampleMintedToken("opaque token revocation", revocable)
 
     survivor, _ := runExampleMintCommand(
+        target,
         "opaque token revocation",
         "auth:token",
         "--user", exampleRevocationEditorIdentifier,
@@ -318,14 +341,15 @@ func runExampleJwtRevocationCheck(
 
     assertExampleSecureIdentity(bearer, revocableToken, http.StatusUnauthorized, "a json web token issued before its device's boundary")
 
-    if storedEpoch := readExampleEpoch(redisClient, exampleRevocationEditorIdentifier, deviceJwt); storedEpoch != revoked.RevokedBefore.UnixNano() {
+    if storedEpoch := readExampleEpoch(target, redisClient, exampleRevocationEditorIdentifier, deviceJwt); storedEpoch != revoked.RevokedBefore.UnixNano() {
         fail("redis holds the boundary %d for device %q but the route reported %d", storedEpoch, deviceJwt, revoked.RevokedBefore.UnixNano())
     }
 
-    /* a token issued past the boundary but inside the example's two-second skew is refused by the skew alone: its issue instant, in whole seconds, is after the boundary redis holds, so without the skew it would be admitted */
+    /* issued past the boundary but inside the two-second skew, so the skew alone refuses it */
     time.Sleep(time.Until(revoked.RevokedBefore.Add(1100 * time.Millisecond)))
 
     insideSkew, _ := runExampleMintCommand(
+        target,
         "opaque token revocation",
         "auth:token",
         "--user", exampleRevocationEditorIdentifier,
@@ -348,10 +372,11 @@ func runExampleJwtRevocationCheck(
 
     assertExampleSecureIdentity(bearer, survivorToken, http.StatusOK, "a json web token minted for another device before the revocation")
 
-    /* the example widens a revocation two seconds past its boundary (config/token_auth.go, the skew the replicas' clocks may differ by), and a token's issue instant counts in whole seconds, so the replacement is minted more than three seconds after the revocation to be issued past it */
+    /* minted more than three seconds after the revocation, past the two-second skew in whole seconds */
     time.Sleep(3200 * time.Millisecond)
 
     replacement, _ := runExampleMintCommand(
+        target,
         "opaque token revocation",
         "auth:token",
         "--user", exampleRevocationEditorIdentifier,
@@ -492,10 +517,10 @@ func postExampleJson(client *http.Client, baseUrl string, path string, payload m
     return exampleJsonResponse{statusCode: response.StatusCode, body: string(read)}
 }
 
-func assertExampleTokenKeyPresent(redisClient rueidis.Client, tokenString string, what string) {
+func assertExampleTokenKeyPresent(target supervisedExample, redisClient rueidis.Client, tokenString string, what string) {
     exists, existsErr := redisClient.Do(
         context.Background(),
-        redisClient.B().Exists().Key(exampleTokenStoreKeyPrefix+tokenString).Build(),
+        redisClient.B().Exists().Key(target.tokenKey(tokenString)).Build(),
     ).AsInt64()
     if nil != existsErr {
         fail("opaque token revocation: ask redis for %s out of band: %v", what, existsErr)
@@ -509,10 +534,10 @@ func assertExampleTokenKeyPresent(redisClient rueidis.Client, tokenString string
     }
 }
 
-func readExampleStoredClaims(redisClient rueidis.Client, tokenString string) exampleStoredClaims {
+func readExampleStoredClaims(target supervisedExample, redisClient rueidis.Client, tokenString string) exampleStoredClaims {
     payload, payloadErr := redisClient.Do(
         context.Background(),
-        redisClient.B().Get().Key(exampleTokenStoreKeyPrefix+tokenString).Build(),
+        redisClient.B().Get().Key(target.tokenKey(tokenString)).Build(),
     ).ToString()
     if nil != payloadErr {
         fail("opaque token revocation: read the stored entry out of band: %v", payloadErr)
@@ -526,7 +551,7 @@ func readExampleStoredClaims(redisClient rueidis.Client, tokenString string) exa
     return stored
 }
 
-func readExampleEpoch(redisClient rueidis.Client, userIdentifier string, deviceIdentifier string) int64 {
+func readExampleEpoch(target supervisedExample, redisClient rueidis.Client, userIdentifier string, deviceIdentifier string) int64 {
     field := exampleRevocationUserField
     if "" != deviceIdentifier {
         field = exampleRevocationDeviceFieldPre + deviceIdentifier
@@ -534,7 +559,7 @@ func readExampleEpoch(redisClient rueidis.Client, userIdentifier string, deviceI
 
     value, valueErr := redisClient.Do(
         context.Background(),
-        redisClient.B().Hget().Key(exampleTokenStoreEpochKey+userIdentifier).Field(field).Build(),
+        redisClient.B().Hget().Key(target.tokenStoreEpochKey()+userIdentifier).Field(field).Build(),
     ).ToString()
     if nil != valueErr {
         return 0
@@ -548,30 +573,41 @@ func readExampleEpoch(redisClient rueidis.Client, userIdentifier string, deviceI
     return parsed
 }
 
-func plantExampleTokenEntry(redisClient rueidis.Client, tokenString string, deviceIdentifier string, issuedAt time.Time) {
-    payload, marshalErr := json.Marshal(exampleStoredClaims{
-        UserIdentifier:   exampleRevocationEditorIdentifier,
-        Roles:            []string{"ROLE_USER"},
-        DeviceIdentifier: deviceIdentifier,
-        IssuedAt:         issuedAt,
-    })
+func plantExampleTokenEntry(target supervisedExample, redisClient rueidis.Client, tokenString string, deviceIdentifier string, issuedAt time.Time) {
+    /* the entry is written in the shape the target's own store writes, the names its lookup script reads the epoch by and the format marker its decoding requires */
+    fieldNames := [4]string{"UserIdentifier", "Roles", "DeviceIdentifier", "IssuedAt"}
+    if true == target.tokenKeyDigested {
+        fieldNames = [4]string{"userIdentifier", "roles", "deviceIdentifier", "issuedAt"}
+    }
+
+    entry := map[string]any{
+        fieldNames[0]: exampleRevocationEditorIdentifier,
+        fieldNames[1]: []string{"ROLE_USER"},
+        fieldNames[2]: deviceIdentifier,
+        fieldNames[3]: issuedAt,
+    }
+    if 0 < target.formatVersion {
+        entry["_melody"] = target.formatVersion
+    }
+
+    payload, marshalErr := json.Marshal(entry)
     if nil != marshalErr {
         fail("opaque token revocation: encode the planted entry: %v", marshalErr)
     }
 
     if setErr := redisClient.Do(
         context.Background(),
-        redisClient.B().Set().Key(exampleTokenStoreKeyPrefix+tokenString).Value(string(payload)).Px(5*time.Minute).Build(),
+        redisClient.B().Set().Key(target.tokenKey(tokenString)).Value(string(payload)).Px(5*time.Minute).Build(),
     ).Error(); nil != setErr {
         fail("opaque token revocation: plant an entry out of band: %v", setErr)
     }
 }
 
-func deleteExampleTokenKeys(redisClient rueidis.Client, tokenStringList ...string) {
+func deleteExampleTokenKeys(target supervisedExample, redisClient rueidis.Client, tokenStringList ...string) {
     for _, tokenString := range tokenStringList {
         _ = redisClient.Do(
             context.Background(),
-            redisClient.B().Del().Key(exampleTokenStoreKeyPrefix+tokenString).Build(),
+            redisClient.B().Del().Key(target.tokenKey(tokenString)).Build(),
         ).Error()
     }
 }
@@ -618,4 +654,40 @@ func exampleJwtTimeClaims(tokenString string) exampleJwtTimeClaimList {
     }
 
     return claims
+}
+
+/* assertExampleIssueRefusesALongDeviceIdentifier: the issue door refuses a device identifier one byte past the target's bound, where an unbounded one would grow every revocation hash without limit */
+func assertExampleIssueRefusesALongDeviceIdentifier(target supervisedExample, editor *http.Client) {
+    response := postExampleJson(editor, target.baseUrl, "/access-token/issue/", map[string]any{
+        "deviceIdentifier": strings.Repeat("d", target.deviceIdentifierMaxBytes+1),
+    })
+
+    if http.StatusBadRequest != response.statusCode {
+        fail("POST /access-token/issue/ with a device identifier of %d bytes answered %d, wanted 400: %s", target.deviceIdentifierMaxBytes+1, response.statusCode, response.body)
+    }
+
+    pass("a device identifier one byte past the %d-byte bound is refused 400 at issue", target.deviceIdentifierMaxBytes)
+}
+
+/* assertExampleIssueRefusesABodyNotStatedAsJson: a json door answers 415 to a body sent without its json content type, which a form post across origins would carry */
+func assertExampleIssueRefusesABodyNotStatedAsJson(target supervisedExample, editor *http.Client) {
+    request, requestErr := http.NewRequest("POST", strings.TrimRight(target.baseUrl, "/")+"/access-token/issue/", strings.NewReader(`{"deviceIdentifier":"e2e-plain-text"}`))
+    if nil != requestErr {
+        fail("opaque token revocation: build the plain-text request: %v", requestErr)
+    }
+    request.Header.Set("Content-Type", "text/plain")
+    request.Header.Set("Accept", "application/json")
+
+    response, responseErr := editor.Do(request)
+    if nil != responseErr {
+        fail("opaque token revocation: the plain-text request: %v", responseErr)
+    }
+    _, _ = io.Copy(io.Discard, response.Body)
+    _ = response.Body.Close()
+
+    if http.StatusUnsupportedMediaType != response.StatusCode {
+        fail("POST /access-token/issue/ with Content-Type text/plain answered %d, wanted 415", response.StatusCode)
+    }
+
+    pass("the json issue door answers 415 to a body not stated as application/json")
 }
