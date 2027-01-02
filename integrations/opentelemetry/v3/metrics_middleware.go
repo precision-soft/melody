@@ -47,9 +47,14 @@ func NewMetricsMiddleware(meter metric.Meter) (httpcontract.Middleware, error) {
             completed := false
 
             defer func() {
+                /* recovered only to read the status, and raised again below */
+                recovered := recover()
+
                 statusCode := nethttp.StatusInternalServerError
                 if true == completed {
                     statusCode = completedStatusCode(handlerErr, response, recorder)
+                } else if false == recorder.wroteHeader {
+                    statusCode = statusCodeForPanic(recovered)
                 }
 
                 attributes := metric.WithAttributes(
@@ -60,6 +65,10 @@ func NewMetricsMiddleware(meter metric.Meter) (httpcontract.Middleware, error) {
 
                 requestCount.Add(runtimeInstance.Context(), 1, attributes)
                 requestDuration.Record(runtimeInstance.Context(), float64(time.Since(startedAt).Microseconds())/1000.0, attributes)
+
+                if nil != recovered {
+                    panic(recovered)
+                }
             }()
 
             handlerResponse, nextErr := next(runtimeInstance, recorder, request)
@@ -98,6 +107,21 @@ func statusCodeForError(handlerErr error) int {
     var maxBytesError *nethttp.MaxBytesError
     if true == exception.ChainAs(handlerErr, &maxBytesError) {
         return nethttp.StatusRequestEntityTooLarge
+    }
+
+    return nethttp.StatusInternalServerError
+}
+
+/* statusCodeForPanic maps a panic raised before any header to the status the kernel answers it with; the kernel turns a body past its limit into a 413 only when the handler returns it, so a panicked one is a server error */
+func statusCodeForPanic(recovered any) int {
+    recoveredErr, isError := recovered.(error)
+    if false == isError {
+        return nethttp.StatusInternalServerError
+    }
+
+    httpException := exception.AsHttpException(recoveredErr)
+    if nil != httpException && 100 <= httpException.StatusCode() && 599 >= httpException.StatusCode() {
+        return httpException.StatusCode()
     }
 
     return nethttp.StatusInternalServerError

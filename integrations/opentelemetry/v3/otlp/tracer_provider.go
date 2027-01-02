@@ -2,6 +2,7 @@ package otlp
 
 import (
     "context"
+    "encoding/json"
     "fmt"
     "time"
 
@@ -53,6 +54,29 @@ func (instance Config) String() string {
 
 func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
+}
+
+/* MarshalJSON writes the fields under their names with Headers reduced to its count, as String does, so a Config the json logger writes carries no credential */
+func (instance Config) MarshalJSON() ([]byte, error) {
+    return json.Marshal(struct {
+        Endpoint       string
+        Protocol       string
+        ServiceName    string
+        ServiceVersion string
+        SampleRatio    float64
+        Headers        string
+        Insecure       bool
+        BatchTimeout   time.Duration
+    }{
+        Endpoint:       instance.Endpoint,
+        Protocol:       instance.Protocol,
+        ServiceName:    instance.ServiceName,
+        ServiceVersion: instance.ServiceVersion,
+        SampleRatio:    instance.SampleRatio,
+        Headers:        fmt.Sprintf("[redacted %d]", len(instance.Headers)),
+        Insecure:       instance.Insecure,
+        BatchTimeout:   instance.BatchTimeout,
+    })
 }
 
 /* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter. The caller owns its lifecycle and runs Shutdown on exit to flush pending spans; the Module in this package does so by registering it as a container-managed service. */

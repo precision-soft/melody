@@ -63,7 +63,7 @@ The tracing middleware extracts the incoming trace context from request headers,
 
 ### Lifecycle decorator
 
-The middlewares see a request only once the kernel routed it, so a security denial, a response a `kernel.request` listener wrote and the panic-recovery path leave no span and no metric there. [`NewHandlerDecorator`](./handler_decorator.go) builds the outermost seam instead: it wraps the whole `nethttp.Handler` the http kernel produces.
+The middlewares see a request only once the kernel routed it, so a security denial and a response a `kernel.request` listener wrote leave no span and no metric there. A handler's panic leaves both, under the status the kernel answers it with when nothing was written yet: an `HttpException` at its own status, anything else as `500`, the abort panic of the standard library's server aside, which gets no answer: the metric says `500` and the span is in error without a status; after a header the handler wrote itself, the metric says `500` and the span is in error without a status. [`NewHandlerDecorator`](./handler_decorator.go) builds the outermost seam instead: it wraps the whole `nethttp.Handler` the http kernel produces.
 
 ```go
 decorator, decoratorErr := opentelemetry.NewHandlerDecorator(opentelemetry.HandlerDecoratorConfig{
@@ -111,7 +111,7 @@ app.RegisterModule(otlp.NewModule(otlp.ModuleConfig{
 | `Insecure`       | skip transport security — for a collector on the local network                                                  | `false`           |
 | `BatchTimeout`   | batch span processor flush interval                                                                             | `5s`              |
 
-`ModuleConfig` additionally takes `TracerName` (default `melody`) and `Propagator` (nil selects W3C TraceContext). The endpoint and its credentials are deployment-owned, so read them from a parameter or `.env` rather than hardcoding them. `Config` redacts `Headers` in every `fmt` rendering (`String`/`Format`), since that field carries the collector auth token: a config dropped into a log or an error context prints `Headers:[redacted N]` beside its safe fields, never the token.
+`ModuleConfig` additionally takes `TracerName` (default `melody`) and `Propagator` (nil selects W3C TraceContext). The endpoint and its credentials are deployment-owned, so read them from a parameter or `.env` rather than hardcoding them. `Config` redacts `Headers` in every `fmt` rendering (`String`/`Format`) and when marshalled as JSON, since that field carries the collector auth token: a config dropped into a log or an error context prints `Headers:[redacted N]` beside its safe fields, never the token.
 
 ### Register as a module
 

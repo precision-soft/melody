@@ -60,6 +60,7 @@ func RunExclusive(
     acquireIssuedAt := time.Now()
 
     acquired, acquireErr := lock.Acquire(runtimeInstance)
+    acquireErr = nilUnlessError(acquireErr)
     if nil != acquireErr {
         /* a shutdown cancels the context the backend is called with, so an Acquire failing with the cancellation is the stop itself, not a failed run */
         if nil != runtimeInstance.Context().Err() {
@@ -121,7 +122,7 @@ func RunExclusive(
         }
     }()
 
-    runErr := callback(childRuntime)
+    runErr := nilUnlessError(callback(childRuntime))
 
     joinRefresh()
 
@@ -470,7 +471,7 @@ func refreshOnce(
 
     refreshRuntime := runtime.New(refreshContext, runtimeInstance.Scope(), runtimeInstance.Container())
 
-    return lock.Refresh(refreshRuntime, ttl)
+    return nilUnlessError(lock.Refresh(refreshRuntime, ttl))
 }
 
 /* refuseARuntimeThatCannotBeRewrapped refuses, before any lock is taken, a runtime whose scope or container is a typed nil. The runtime is re-wrapped through runtime.New, which refuses a typed nil, and one of those re-wraps runs the release in a defer, where the refusal would be a second panic with the lock still held. */
@@ -505,6 +506,15 @@ func releaseDetached(runtimeInstance runtimecontract.Runtime, lock lockcontract.
         "lock release failed; the lock stays held until the ttl lapses",
         exception.LogContext(releaseErr, exceptioncontract.Context{"name": name}),
     )
+}
+
+/* a typed nil is no error, and its Error may read the nil receiver */
+func nilUnlessError(err error) error {
+    if true == internal.IsNilInterface(err) {
+        return nil
+    }
+
+    return err
 }
 
 func errorMessageOrEmpty(err error) string {

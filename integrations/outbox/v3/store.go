@@ -105,12 +105,11 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
     claimErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
         now := time.Now()
 
-        selectErr := tx.NewSelect().
+        selectErr := limitedTo(tx.NewSelect().
             Model(&rows).
             Where("status IN (?)", bun.In([]string{StatusPending, StatusInFlight})).
             Where("available_at <= ?", now).
-            Order("id ASC").
-            Limit(limit).
+            Order("id ASC"), limit).
             For("UPDATE SKIP LOCKED").
             Scan(ctx)
         if nil != selectErr {
@@ -332,3 +331,8 @@ func (instance *Store) MarkDead(ctx context.Context, id int64, attempts int, las
 }
 
 var _ Repository = (*Store)(nil)
+
+/* limitedTo compiles against every bun an application may raise the module to: Limit takes an int up to v1.2 and an int64 from v1.3.0 on */
+func limitedTo[Query interface{ Limit(count Count) Query }, Count int | int64](query Query, limit int) Query {
+    return query.Limit(Count(limit))
+}

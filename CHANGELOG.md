@@ -16,6 +16,7 @@ The example application inside this major keeps no changelog: it is not a projec
 - **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
+- logging: a context nested past 9,990 levels, where it was 10,000, is cut with the depth marker: built with Go 1.27, the encoder refused the whole context at its own 10,000 levels.
 
 ### Documentation
 

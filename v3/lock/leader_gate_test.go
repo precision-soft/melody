@@ -4,6 +4,7 @@ import (
     "context"
     "errors"
     "fmt"
+    "math"
     "strings"
     "sync"
     "sync/atomic"
@@ -1554,4 +1555,48 @@ func TestLeaderGate_ALoggerThatPanicsDoesNotEndTheGate(t *testing.T) {
     if recovered := <-panicked; nil != recovered {
         t.Fatalf("expected the logger's panic contained, got %v", recovered)
     }
+}
+
+func requireOneSteadyTerm(t *testing.T, locker lockcontract.Locker, ttl time.Duration, held time.Duration) {
+    t.Helper()
+
+    runContext, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    var elected, lost, failed atomic.Int64
+    options := fastGateOptions()
+    options.OnElected = func(runtimecontract.Runtime) { elected.Add(1) }
+    options.OnLost = func(runtimecontract.Runtime, error) { lost.Add(1) }
+    options.OnCampaignError = func(runtimecontract.Runtime, error) { failed.Add(1) }
+    gate := NewLeaderGateWithOptions(locker, "worker:steady", ttl, options)
+
+    done := make(chan error, 1)
+    go func() { done <- gate.Run(testRuntimeWithContext(runContext)) }()
+
+    time.Sleep(held)
+    leads := gate.IsLeader()
+    cancel()
+
+    if runErr := <-done; nil != runErr {
+        t.Fatalf("unexpected run error: %v", runErr)
+    }
+
+    if false == leads || 1 != elected.Load() || 0 != lost.Load() || 0 != failed.Load() {
+        t.Fatalf("expected one term held, got leader %v, elected %d, lost %d, failed campaigns %d", leads, elected.Load(), lost.Load(), failed.Load())
+    }
+}
+
+func TestLeaderGate_LeadsUnderTheLargestTtl(t *testing.T) {
+    requireOneSteadyTerm(t, NewInMemoryLocker(clock.NewSystemClock()), math.MaxInt64, 100*time.Millisecond)
+}
+
+func TestLeaderGate_ATypedNilErrorIsNoError(t *testing.T) {
+    var typedNil *typedNilError
+
+    t.Run("acquire", func(t *testing.T) {
+        requireOneSteadyTerm(t, &answeringLocker{acquireErr: typedNil}, time.Minute, 100*time.Millisecond)
+    })
+    t.Run("refresh", func(t *testing.T) {
+        requireOneSteadyTerm(t, &answeringLocker{refreshErr: typedNil}, 400*time.Millisecond, 600*time.Millisecond)
+    })
 }

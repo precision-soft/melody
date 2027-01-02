@@ -2,6 +2,7 @@ package awss3
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "fmt"
 
@@ -64,6 +65,23 @@ func (instance Config) String() string {
 
 func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
+}
+
+/* MarshalJSON writes the fields under their names with each secret reduced as String does, so a Config the json logger writes carries no credential */
+func (instance Config) MarshalJSON() ([]byte, error) {
+    return json.Marshal(struct {
+        Endpoint  string
+        AccessKey string
+        SecretKey string
+        Secure    bool
+        Region    string
+    }{
+        Endpoint:  instance.Endpoint,
+        AccessKey: fmt.Sprintf("[redacted set=%v]", "" != instance.AccessKey),
+        SecretKey: fmt.Sprintf("[redacted set=%v]", "" != instance.SecretKey),
+        Secure:    instance.Secure,
+        Region:    instance.Region,
+    })
 }
 
 func EnsureBucket(ctx context.Context, client *minio.Client, bucket string, region string) error {

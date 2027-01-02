@@ -893,27 +893,15 @@ func validationJsonFieldName(field reflect.StructField) (string, bool) {
         return "", true
     }
 
-    if "" == tag {
-        return field.Name, false
+    if name := internal.JsonTagName(field); "" != name {
+        return name, false
     }
 
-    parts := strings.Split(tag, ",")
-    if "" == parts[0] {
-        return field.Name, false
-    }
-
-    return parts[0], false
+    return field.Name, false
 }
 
 func hasExplicitValidationJsonName(field reflect.StructField) bool {
-    tag := field.Tag.Get("json")
-    if "" == tag {
-        return false
-    }
-
-    parts := strings.Split(tag, ",")
-
-    return "" != parts[0] && "-" != parts[0]
+    return "-" != field.Tag.Get("json") && "" != internal.JsonTagName(field)
 }
 
 /* isPromotedValidationEmbed matches encoding/json's flattening and the openapi mirror's isPromotedEmbed: an anonymous struct, or pointer to one, without a json name flattens onto its parent, and a json-named embed is an ordinary field. An embedded time.Time flattens and contributes no name; promotesValidationTimeCodec settles the shape where it owns the whole body. */
@@ -927,7 +915,7 @@ func isPromotedValidationEmbed(field reflect.StructField) bool {
         return false
     }
 
-    if "" != tag && "" != strings.Split(tag, ",")[0] {
+    if "" != internal.JsonTagName(field) {
         return false
     }
 

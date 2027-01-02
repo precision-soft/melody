@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `metrics_middleware.go`, `tracing_middleware.go`: **Behavioural change**: a panic before any header was written carries the status the kernel answers it with, an `HttpException`'s own, else `500`, on the metric and on the span, which is in error from `500` up, where the metric said `500`, and the span, always in error, no status, over a `404`.
+
+### Security
+
+- `otlp/tracer_provider.go`: `Config` writes `Headers` as `"[redacted N]"` when marshalled as JSON, as `String` does, where the framework's JSON logger wrote the collector's token in clear. A document of it no longer decodes back into a `Config`.
+- `go.mod`: `go.opentelemetry.io/otel`, its `sdk`, `sdk/metric`, `metric`, `trace` and the three `otlptrace` exporters at v1.48.0, raised from v1.47.0, past GHSA-49pp-h3pg-v763, a span attribute that is not valid UTF-8 losing the whole export batch, GHSA-fjhj-hvgg-j937, a `Retry-After` past the retry budget blocking the export, and GHSA-g3pw-h497-xqr9, a malformed exporter header written to the log; the first is reached by a request path that is not UTF-8 under `HandlerDecoratorConfig.RawPathRecorded`; `google.golang.org/grpc` at v1.85.0.
+
 ## [v3.2.4] - 2026-12-14 - Go 1.26 Past the Attribute Length Limit Advisory
 
 ### Changed

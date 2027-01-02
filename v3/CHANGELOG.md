@@ -15,6 +15,12 @@ The example application inside this major keeps no changelog: it is not a projec
 - **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
+- openapi: a slice of a `uint8` type that writes itself with `MarshalText` or `MarshalJSON` is described as an array whose elements are left undescribed, as `encoding/json` writes it, where the document said a base64 string.
+- openapi, validation: a property carries the name `encoding/json` writes: a tag name it refuses, `json:"it's"` say, left the document naming a key no answer holds. The validator names and picks a field by the same rule.
+- httpclient: a streamed response past its cap answers `response body exceeded max size` to every later read, where a body one byte over it answered the next read a clean end.
+- mailer: **Behavioural change**: `CR` and `LF` in a `Subject` or in a custom header are stripped, as `MAILER.md` says, where they were encoded: a trailing newline turned an ascii `List-Unsubscribe` into an encoded word, which no provider reads there.
+- lock: `RunExclusive` and `LeaderGate` read a typed nil error of the callback, of `Acquire` or of `Refresh` as none: a renewal that worked ended the run as a lost lease, and a lease lost beside a typed nil of the callback panicked out of `RunExclusive`.
+- lock: a leader gate whose ttl is the largest duration, or close to it, leads: its deadline wrapped into the past, so it won and lost the term in a loop.
 
 ### Documentation
 

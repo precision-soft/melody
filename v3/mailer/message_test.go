@@ -1053,3 +1053,24 @@ func TestRenderMessage_AnAttachmentWithoutANameOmitsTheFilenameParameter(t *test
         }
     }
 }
+
+func TestRenderMessage_StripsTheLineEndsOfAHeaderBeforeItIsEncoded(t *testing.T) {
+    unsubscribe := "<https://example.com/unsubscribe?token=abc>"
+
+    payload, renderErr := RenderMessage(mailercontract.Message{
+        From:    mailercontract.Address{Email: "shop@example.com"},
+        To:      []mailercontract.Address{{Email: "ada@example.com"}},
+        Subject: "Hello\r\nBcc: victim@example.com",
+        Text:    "body",
+        Headers: map[string]string{"List-Unsubscribe": unsubscribe + "\n"},
+    })
+    if nil != renderErr {
+        t.Fatalf("render: %v", renderErr)
+    }
+
+    for _, expected := range []string{"\r\nSubject: HelloBcc: victim@example.com\r\n", "\r\nList-Unsubscribe: " + unsubscribe + "\r\n"} {
+        if false == strings.Contains(string(payload), expected) {
+            t.Errorf("expected %q in:\n%s", expected, payload)
+        }
+    }
+}

@@ -3,6 +3,7 @@ package awss3
 import (
     "context"
     "errors"
+    "fmt"
     "io"
     "math"
     "net/http"
@@ -1356,5 +1357,45 @@ func TestPutFailedError_NamesTheRefusalOfABodyOfUnknownSizeLongerThanTheLimit(t 
     var failed *exception.Error
     if false == errors.As(putFailedError("uploads/unknown.bin", "melody-test", other), &failed) || "object storage put failed" != failed.Message() || false == errors.Is(failed, other) {
         t.Fatalf("expected any other failure wrapped as a failed put, got %v", failed)
+    }
+}
+
+func TestStorage_PutRefusesANilReaderBeforeAnyRequest(t *testing.T) {
+    for _, size := range []int64{3, 0, -1} {
+        server := newRecordingObjectServer(t)
+
+        putErr := putRecovered(server.newStorage(t), nil, size)
+        if nil == putErr || "object storage put reader is nil" != putErr.Error() || "a.bin" != exception.LogContext(putErr)["key"] {
+            t.Errorf("size %d: expected the reader refused naming the key, got %v", size, putErr)
+        }
+
+        if requestList := server.recorded(); 0 != len(requestList) {
+            t.Errorf("size %d: expected no request, got %d", size, len(requestList))
+        }
+    }
+}
+
+func putRecovered(storage *Storage, reader io.Reader, size int64) (putErr error) {
+    defer func() {
+        if recovered := recover(); nil != recovered {
+            putErr = fmt.Errorf("panicked: %v", recovered)
+        }
+    }()
+
+    return storage.Put(newRuntime(), "a.bin", reader, size, storagecontract.PutOptions{})
+}
+
+type emptyPointerReader struct{}
+
+func (instance *emptyPointerReader) Read([]byte) (int, error) {
+    return 0, io.EOF
+}
+
+/* a nil pointer whose Read never touches the receiver is a working empty body */
+func TestStorage_PutStillTakesATypedNilReaderThatReads(t *testing.T) {
+    server := newRecordingObjectServer(t)
+
+    if putErr := server.newStorage(t).Put(newRuntime(), "a.bin", (*emptyPointerReader)(nil), 0, storagecontract.PutOptions{}); nil != putErr {
+        t.Fatalf("expected the empty body uploaded, got %v", putErr)
     }
 }

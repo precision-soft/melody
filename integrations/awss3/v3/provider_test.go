@@ -2,10 +2,12 @@ package awss3
 
 import (
     "context"
+    "encoding/json"
     "encoding/xml"
     "fmt"
     nethttp "net/http"
     "net/http/httptest"
+    "reflect"
     "strings"
     "sync"
     "sync/atomic"
@@ -227,5 +229,29 @@ func TestEnsureBucketNamesAReCheckThatCouldNotComplete(t *testing.T) {
     ensureErr := EnsureBucket(context.Background(), client, "contested-bucket", "")
     if nil == ensureErr || false == strings.Contains(ensureErr.Error(), "the re-check of its existence could not complete") {
         t.Fatalf("expected the refusal to name the failed re-check, got %v", ensureErr)
+    }
+}
+
+func TestConfig_JsonCarriesNoCredential(t *testing.T) {
+    if 5 != reflect.TypeOf(Config{}).NumField() {
+        t.Fatalf("a field was added to Config: add it to MarshalJSON too")
+    }
+
+    config := Config{Endpoint: "minio:9000", AccessKey: "access-value", SecretKey: "secret-value", Secure: true, Region: "eu"}
+
+    for _, value := range []any{config, &config, map[string]any{"config": config}} {
+        encoded, encodeErr := json.Marshal(value)
+        if nil != encodeErr {
+            t.Fatalf("unexpected error: %v", encodeErr)
+        }
+
+        rendered := string(encoded)
+        if true == strings.Contains(rendered, "access-value") || true == strings.Contains(rendered, "secret-value") {
+            t.Fatalf("expected no credential in %s", rendered)
+        }
+
+        if false == strings.Contains(rendered, `"Endpoint":"minio:9000"`) || 2 != strings.Count(rendered, "[redacted set=true]") {
+            t.Fatalf("expected the safe fields and both secrets marked as set, got %s", rendered)
+        }
     }
 }

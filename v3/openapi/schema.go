@@ -1,6 +1,7 @@
 package openapi
 
 import (
+    "encoding"
     "encoding/json"
     "reflect"
     "regexp"
@@ -8,10 +9,13 @@ import (
     "strings"
     "sync"
     "time"
+
+    "github.com/precision-soft/melody/v3/internal"
 )
 
 var timeType = reflect.TypeOf(time.Time{})
 var jsonMarshalerInterfaceType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+var textMarshalerInterfaceType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 
 /* maximumSchemaDepth bounds the descent into a type. Generate runs inside the spec handler and a stack overflow is fatal and cannot be recovered, so reaching the bound degrades to an undescribed position instead. */
 const maximumSchemaDepth = 64
@@ -82,6 +86,10 @@ func buildSchemaAtDepth(
         return withNullable(&Schema{Type: "number"}, nullable)
     case reflect.Slice, reflect.Array:
         if reflect.Slice == targetType.Kind() && reflect.Uint8 == targetType.Elem().Kind() {
+            if true == marshalsItselfAsAnElement(targetType.Elem()) {
+                return withNullable(&Schema{Type: "array", Items: &Schema{}}, nullable)
+            }
+
             return withNullable(&Schema{Type: "string", Format: "byte"}, nullable)
         }
 
@@ -774,14 +782,14 @@ func dereferencedType(targetType reflect.Type) reflect.Type {
 }
 
 func hasExplicitJsonName(field reflect.StructField) bool {
-    tag := field.Tag.Get("json")
-    if "" == tag {
-        return false
-    }
+    return "-" != field.Tag.Get("json") && "" != internal.JsonTagName(field)
+}
 
-    parts := strings.Split(tag, ",")
+/* marshalsItselfAsAnElement asks the pointer, since a slice's elements are addressable: encoding/json writes a slice of a uint8 kind as base64 only where the element has no codec of its own */
+func marshalsItselfAsAnElement(elementType reflect.Type) bool {
+    pointerType := reflect.PointerTo(elementType)
 
-    return "" != parts[0] && "-" != parts[0]
+    return true == pointerType.Implements(jsonMarshalerInterfaceType) || true == pointerType.Implements(textMarshalerInterfaceType)
 }
 
 func isPromotedEmbed(field reflect.StructField) bool {
@@ -794,7 +802,7 @@ func isPromotedEmbed(field reflect.StructField) bool {
         return false
     }
 
-    if "" != tag && "" != strings.Split(tag, ",")[0] {
+    if "" != internal.JsonTagName(field) {
         return false
     }
 
@@ -908,16 +916,11 @@ func jsonFieldName(field reflect.StructField) (string, bool) {
         return "", true
     }
 
-    if "" == tag {
-        return field.Name, false
+    if name := internal.JsonTagName(field); "" != name {
+        return name, false
     }
 
-    parts := strings.Split(tag, ",")
-    if "" == parts[0] {
-        return field.Name, false
-    }
-
-    return parts[0], false
+    return field.Name, false
 }
 
 /* isRequired lists a field required only when the validator turns its absence into a 400: notEmpty on every kind, notBlank on a pointer or a genuine string. On the other kinds notBlank makes the field unsatisfiable, which applyValidation lists required. */

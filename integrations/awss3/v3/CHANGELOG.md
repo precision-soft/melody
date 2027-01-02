@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `storage.go`: `Put` refuses a nil reader with `object storage put reader is nil`, naming the key, before any request, where it panicked or, of an unknown size, failed at the store.
+
+### Security
+
+- `provider.go`: `Config` writes `AccessKey` and `SecretKey` as `"[redacted set=true]"` when marshalled as JSON, as `String` does, where the framework's JSON logger wrote both in clear. A document of it no longer decodes back into the credentials.
+
 ## [v3.1.4] - 2026-12-14 - Fault Beside the Last Declared Byte
 
 ### Changed

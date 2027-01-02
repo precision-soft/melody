@@ -148,7 +148,7 @@ func (instance *Recorder) record(
 
     table := instance.registry.tableFor(entity)
 
-    if saveErr := instance.storage.Save(ctx, table, entry); nil != saveErr {
+    if saveErr := instance.storage.Save(ctx, table, entry); false == isNilInterface(saveErr) {
         /* a refusal the async storage journaled through this recorder's own logger is skipped, so no entry is journaled twice in one journal; any other refusal, sentinel or not, is dead-lettered here once */
         if false == journaledThrough(saveErr, instance.deadLetterLogger()) {
             instance.deadLetter(table, entry, saveErr)

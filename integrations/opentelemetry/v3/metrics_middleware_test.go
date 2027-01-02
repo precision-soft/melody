@@ -6,16 +6,19 @@ import (
     "io"
     nethttp "net/http"
     "net/http/httptest"
+    "strconv"
     "strings"
     "testing"
     "time"
 
     "github.com/prometheus/client_golang/prometheus"
+    "go.opentelemetry.io/otel/codes"
 
     "github.com/precision-soft/melody/v3/exception"
     melodyhttp "github.com/precision-soft/melody/v3/http"
     httpcontract "github.com/precision-soft/melody/v3/http/contract"
     runtimecontract "github.com/precision-soft/melody/v3/runtime/contract"
+    "github.com/precision-soft/melody/v3/security"
 )
 
 func TestNormalizedMethod(t *testing.T) {
@@ -403,4 +406,112 @@ func TestStatusCodeForError_ReturnsOnACyclicChain(t *testing.T) {
             t.Error("expected a cyclic chain to read as a server failure")
         }
     })
+}
+
+func TestMiddlewares_APanicBeforeAnyHeaderCarriesTheStatusTheKernelAnswers(t *testing.T) {
+    var typedNil *exception.HttpException
+
+    for _, testCase := range []struct {
+        name           string
+        recovered      any
+        expectedStatus int
+        expectedCode   codes.Code
+    }{
+        {"an http exception", exception.NotFound("no order"), nethttp.StatusNotFound, codes.Unset},
+        {"a wrapped http exception", exception.NewError("lookup failed", nil, exception.NewHttpException(nethttp.StatusConflict, "taken")), nethttp.StatusConflict, codes.Unset},
+        {"a server http exception", exception.NewHttpException(nethttp.StatusBadGateway, "upstream"), nethttp.StatusBadGateway, codes.Error},
+        {"a typed nil http exception", typedNil, nethttp.StatusInternalServerError, codes.Error},
+        {"a marked outage", security.MarkInfrastructureFailure(errors.New("store down")), nethttp.StatusInternalServerError, codes.Error},
+        {"a body past its limit", &nethttp.MaxBytesError{Limit: 1}, nethttp.StatusInternalServerError, codes.Error},
+        {"a plain error", errors.New("broken"), nethttp.StatusInternalServerError, codes.Error},
+        {"a string", "broken", nethttp.StatusInternalServerError, codes.Error},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            meter, registry, meterErr := NewPrometheusMeter("panic")
+            if nil != meterErr {
+                t.Fatalf("meter: %v", meterErr)
+            }
+
+            metricsMiddleware, metricsErr := NewMetricsMiddleware(meter)
+            if nil != metricsErr {
+                t.Fatalf("metrics: %v", metricsErr)
+            }
+
+            tracer, spanRecorder := newDecoratorTestTracer(t)
+
+            router := melodyhttp.NewRouter()
+            router.Handle(nethttp.MethodGet, "/panics", func(runtimecontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+                panic(testCase.recovered)
+            })
+
+            kernel := melodyhttp.NewKernel(router)
+            kernel.Use(metricsMiddleware, NewTracingMiddleware(tracer, nil))
+
+            recorder := httptest.NewRecorder()
+            kernel.ServeHttp(newKernelTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/panics", nil))
+
+            if testCase.expectedStatus != recorder.Code {
+                t.Fatalf("expected the client answered %d, got %d", testCase.expectedStatus, recorder.Code)
+            }
+
+            expectedLabel := strconv.Itoa(testCase.expectedStatus)
+            if labels := gatheredStatusLabels(t, registry); 1 != len(labels) || false == labels[expectedLabel] {
+                t.Errorf("expected the metric to carry %s, got %v", expectedLabel, labels)
+            }
+
+            span := spanRecorder.Ended()[0]
+            status := ""
+            for _, spanAttribute := range span.Attributes() {
+                if "http.response.status_code" == string(spanAttribute.Key) {
+                    status = spanAttribute.Value.Emit()
+                }
+            }
+
+            if expectedLabel != status {
+                t.Errorf("expected the span to carry %s, got %q", expectedLabel, status)
+            }
+
+            if testCase.expectedCode != span.Status().Code {
+                t.Errorf("expected the span status %v, got %v", testCase.expectedCode, span.Status())
+            }
+        })
+    }
+}
+
+func TestMiddlewares_APanicAfterACommittedHeaderIsAServerFailure(t *testing.T) {
+    meter, registry, meterErr := NewPrometheusMeter("late-panic")
+    if nil != meterErr {
+        t.Fatalf("meter: %v", meterErr)
+    }
+
+    metricsMiddleware, metricsErr := NewMetricsMiddleware(meter)
+    if nil != metricsErr {
+        t.Fatalf("metrics: %v", metricsErr)
+    }
+
+    tracer, spanRecorder := newDecoratorTestTracer(t)
+    request, runtimeInstance := testRequestAndRuntime()
+
+    handler := metricsMiddleware(NewTracingMiddleware(tracer, nil)(func(_ runtimecontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+        writer.WriteHeader(nethttp.StatusOK)
+        panic(exception.NotFound("late"))
+    }))
+
+    func() {
+        defer func() {
+            if nil == recover() {
+                t.Fatalf("expected the panic to travel on")
+            }
+        }()
+
+        _, _ = handler(runtimeInstance, httptest.NewRecorder(), request)
+    }()
+
+    if labels := gatheredStatusLabels(t, registry); 1 != len(labels) || false == labels["500"] {
+        t.Fatalf("expected the metric to carry 500, got %v", labels)
+    }
+
+    if span := spanRecorder.Ended()[0]; codes.Error != span.Status().Code {
+        t.Fatalf("expected the span in error, got %v", span.Status())
+    }
 }
