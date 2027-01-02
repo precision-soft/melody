@@ -253,6 +253,8 @@ func formatAddress(address mailercontract.Address) string {
 }
 
 func encodePhrase(name string) string {
+    name = headerSanitizer.Replace(name)
+
     encoded := mime.QEncoding.Encode("utf-8", name)
     if encoded != name {
         return encodeWordChunks(name)

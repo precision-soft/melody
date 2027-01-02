@@ -105,11 +105,14 @@ func (instance *Store) ClaimDueMessages(ctx context.Context, limit int, visibili
     claimErr := instance.database.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
         now := time.Now()
 
-        selectErr := limitedTo(tx.NewSelect().
-            Model(&rows).
-            Where("status IN (?)", bun.In([]string{StatusPending, StatusInFlight})).
-            Where("available_at <= ?", now).
-            Order("id ASC"), limit).
+        selectErr := limitedTo(
+            tx.NewSelect().
+                Model(&rows).
+                Where("status IN (?)", bun.In([]string{StatusPending, StatusInFlight})).
+                Where("available_at <= ?", now).
+                Order("id ASC"),
+            limit,
+        ).
             For("UPDATE SKIP LOCKED").
             Scan(ctx)
         if nil != selectErr {

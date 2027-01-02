@@ -8,23 +8,25 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v3.14.13] - 2027-01-02 - A HEAD Is Answered by the Route of Its GET
+
 ### Fixed
 
-- **Behavioural change:** http: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
+- http: **Behavioural change**: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
 - http: an error answer drops an `Expires` still ahead written with a leading space, or set beside one already past: a shared cache could keep the error until that date.
-- **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
+- http: **Behavioural change**: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
 - openapi: a slice of a `uint8` type that writes itself with `MarshalText` or `MarshalJSON` is described as an array whose elements are left undescribed, as `encoding/json` writes it, where the document said a base64 string.
 - openapi, validation: a property carries the name `encoding/json` writes: a tag name it refuses, `json:"it's"` say, left the document naming a key no answer holds. The validator names and picks a field by the same rule.
 - httpclient: a streamed response past its cap answers `response body exceeded max size` to every later read, where a body one byte over it answered the next read a clean end.
-- mailer: **Behavioural change**: `CR` and `LF` in a `Subject` or in a custom header are stripped, as `MAILER.md` says, where they were encoded: a trailing newline turned an ascii `List-Unsubscribe` into an encoded word, which no provider reads there.
-- lock: `RunExclusive` and `LeaderGate` read a typed nil error of the callback, of `Acquire` or of `Refresh` as none: a renewal that worked ended the run as a lost lease, and a lease lost beside a typed nil of the callback panicked out of `RunExclusive`.
+- mailer: **Behavioural change**: `CR` and `LF` in a `Subject`, in a custom header or in the name of an address are stripped, as `MAILER.md` says, where they were encoded: a trailing newline turned an ascii `List-Unsubscribe` into an encoded word, which no provider reads there.
+- lock: `RunExclusive` and `LeaderGate` read a typed nil error of the callback, of `Acquire`, of `Refresh` or of `Release` as none: a renewal that worked ended the run as a lost lease, and a lease lost beside a typed nil of the callback panicked out of `RunExclusive`.
 - lock: a leader gate whose ttl is the largest duration, or close to it, leads: its deadline wrapped into the past, so it won and lost the term in a loop.
 
 ### Documentation
 
-- CONFIG.md says that an entry of the build cache counts as `go run` whatever the cache directory is named.
+- `CONFIG.md`: an entry of the build cache counts as `go run` whatever the cache directory is named.
 
 ## [v3.14.12] - 2026-12-29 - A Bearer Token That Names No User Is Anonymous
 
@@ -1325,7 +1327,9 @@ Lock-step release — no `v3/` changes this cycle. Tag SHA differs from `v3.0.0`
 - `application/application.go`, `application/application_new.go` — application context in constructor; `New(ctx context.Context, ...)` takes a caller-supplied context used for the full application lifecycle
 - `application/contract/service_module.go` — `ServiceModule` simplification; single `Register(container)` method replacing split register/configure lifecycle
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.12...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v3.14.13...HEAD
+
+[v3.14.13]: https://github.com/precision-soft/melody/compare/v3.14.12...v3.14.13
 
 [v3.14.12]: https://github.com/precision-soft/melody/compare/v3.14.11...v3.14.12
 

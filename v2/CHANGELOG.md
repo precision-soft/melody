@@ -10,10 +10,12 @@ The example application inside this major keeps no changelog: it is not a projec
 
 ## [Unreleased]
 
+## [v2.13.8] - 2027-01-02 - A HEAD Is Answered by the Route of Its GET
+
 ### Fixed
 
-- **Behavioural change:** http: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
-- **Behavioural change:** http: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
+- http: **Behavioural change**: a deliberate 4xx a handler or a middleware panics with is logged at the warning level and without a `panicStack`, as one a handler returns is; it was an `unhandled http error` at the error level.
+- http: **Behavioural change**: a `HEAD` is answered by the route a `GET` would take unless the route it matches names `HEAD` itself: a catch-all open to every method answered it in place of a `GET` route of a higher priority, with another status and other headers than the `GET`.
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
 - logging: a context nested past 9,990 levels, where it was 10,000, is cut with the depth marker: built with Go 1.27, the encoder refused the whole context at its own 10,000 levels.
@@ -1321,7 +1323,9 @@ The example application inside this major keeps no changelog: it is not a projec
 
 - `go.mod` — introduce Melody v2 module (`github.com/precision-soft/melody/v2`)
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.7...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/v2.13.8...HEAD
+
+[v2.13.8]: https://github.com/precision-soft/melody/compare/v2.13.7...v2.13.8
 
 [v2.13.7]: https://github.com/precision-soft/melody/compare/v2.13.6...v2.13.7
 

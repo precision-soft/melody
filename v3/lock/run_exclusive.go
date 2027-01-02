@@ -492,7 +492,7 @@ func releaseDetached(runtimeInstance runtimecontract.Runtime, lock lockcontract.
 
     releaseRuntime := runtime.New(releaseContext, runtimeInstance.Scope(), runtimeInstance.Container())
 
-    releaseErr := lock.Release(releaseRuntime)
+    releaseErr := nilUnlessError(lock.Release(releaseRuntime))
     if nil == releaseErr {
         return
     }

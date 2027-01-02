@@ -781,6 +781,22 @@ func TestRunExclusive_FailedReleaseIsLogged(t *testing.T) {
     }
 }
 
+func TestRunExclusive_ATypedNilReleaseErrorIsNotLogged(t *testing.T) {
+    var typedNil *typedNilError
+    runtimeInstance, logger := runtimeWithRecordingLogger(context.Background())
+
+    ran, runErr := RunExclusive(runtimeInstance, &answeringLocker{releaseErr: typedNil}, "typed-nil", time.Minute, func(childRuntime runtimecontract.Runtime) error {
+        return nil
+    })
+    if false == ran || nil != runErr {
+        t.Fatalf("expected a clean run, got ran=%v err=%v", ran, runErr)
+    }
+
+    if true == logger.hasMessageContaining("lock release failed") {
+        t.Fatalf("expected a release that answered a typed nil error to be logged as no failure")
+    }
+}
+
 func TestRunExclusive_LostLeaseKeepsTheCallbackErrorInTheChain(t *testing.T) {
     callbackErr := exception.NewError("callback failed for its own reason", nil, nil)
 
@@ -1270,33 +1286,6 @@ func TestRunExclusive_ACallbackThatReturnedBeforeTheInstantIsACleanRunWhateverTh
     if false == ran || nil != runErr {
         t.Fatalf("expected a clean run, got ran=%v err=%v", ran, runErr)
     }
-}
-
-type typedNilError struct{ message string }
-
-func (instance *typedNilError) Error() string { return instance.message }
-
-type answeringLocker struct {
-    acquireErr error
-    refreshErr error
-}
-
-func (instance *answeringLocker) CreateLock(name string, ttl time.Duration) lockcontract.Lock {
-    return &answeringLock{locker: instance}
-}
-
-type answeringLock struct{ locker *answeringLocker }
-
-func (instance *answeringLock) Acquire(runtimeInstance runtimecontract.Runtime) (bool, error) {
-    return true, instance.locker.acquireErr
-}
-
-func (instance *answeringLock) Release(runtimeInstance runtimecontract.Runtime) error {
-    return nil
-}
-
-func (instance *answeringLock) Refresh(runtimeInstance runtimecontract.Runtime, ttl time.Duration) error {
-    return instance.locker.refreshErr
 }
 
 func TestRunExclusive_ATypedNilErrorIsNoError(t *testing.T) {

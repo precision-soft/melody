@@ -4,8 +4,10 @@ import (
     "context"
     "strings"
     "sync"
+    "time"
 
     "github.com/precision-soft/melody/v3/container"
+    lockcontract "github.com/precision-soft/melody/v3/lock/contract"
     "github.com/precision-soft/melody/v3/logging"
     loggingcontract "github.com/precision-soft/melody/v3/logging/contract"
     "github.com/precision-soft/melody/v3/runtime"
@@ -77,4 +79,32 @@ func runtimeWithRecordingLogger(ctx context.Context) (runtimecontract.Runtime, *
     scope.MustOverrideProtectedInstance(logging.ServiceLogger, logger)
 
     return runtime.New(ctx, scope, serviceContainer), logger
+}
+
+type typedNilError struct{ message string }
+
+func (instance *typedNilError) Error() string { return instance.message }
+
+type answeringLocker struct {
+    acquireErr error
+    refreshErr error
+    releaseErr error
+}
+
+func (instance *answeringLocker) CreateLock(name string, ttl time.Duration) lockcontract.Lock {
+    return &answeringLock{locker: instance}
+}
+
+type answeringLock struct{ locker *answeringLocker }
+
+func (instance *answeringLock) Acquire(runtimeInstance runtimecontract.Runtime) (bool, error) {
+    return true, instance.locker.acquireErr
+}
+
+func (instance *answeringLock) Release(runtimeInstance runtimecontract.Runtime) error {
+    return instance.locker.releaseErr
+}
+
+func (instance *answeringLock) Refresh(runtimeInstance runtimecontract.Runtime, ttl time.Duration) error {
+    return instance.locker.refreshErr
 }

@@ -22,6 +22,22 @@ From the move on, that document plays this file's role: it records, per v3 relea
 
 ## Unreleased
 
+### Http: a HEAD is answered by the route a GET would take
+
+**What changed.** The [kernel](../http/kernel.go) answers a `HEAD` by the route a `GET` of the same path would take, unless the route the `HEAD` matches names `HEAD` itself. A catch-all open to every method answered it in place of a `GET` route of a higher priority. Shipped in `v2.13.8`.
+
+**Symptom.** A `HEAD` that a route open to every method used to answer now runs the handler of the `GET` route, with its status and headers.
+
+**Remedy.** None where the `HEAD` is meant to describe the `GET`. A route that answers `HEAD` in its own way names it in its methods.
+
+### Http: a 4xx a handler panics with is logged at warning
+
+**What changed.** An `HttpException` below `500` that a handler or a middleware panics with is logged by the [kernel](../http/kernel.go) as `unhandled http error` at the warning level, without a `panicStack`, as one a handler returns is. It was logged at the error level with the stack. A validation failure caused by a wrong rule stays at the error level. Shipped in `v2.13.8`.
+
+**Symptom.** An alert that counts the error level no longer counts such answers, and their records carry no `panicStack`.
+
+**Remedy.** Count them at the warning level, or panic with an error that is not an `HttpException` where the failure is the application's own.
+
 ### Container: a scope no longer closes a value it did not build
 
 **What changed.** A scope closes only what its providers built. A scoped service whose provider answers a service the container holds by then, or a value installed on the scope with an override, leaves it to its holder, where the end of the scope closed it. A provider's value the container discards, because an override won or the scope or the container closed meanwhile, is left open too when another service holds it. Shipped in `v2.13.7`.
