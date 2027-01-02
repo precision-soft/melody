@@ -219,6 +219,8 @@ func (instance *ProductRepository) All(runtimeInstance containercontract.Runtime
 }
 ```
 
+In a message handler the same mark earns the message the [outage retry](../../../v4/.documentation/package/MESSAGEBUS.md#usage): it is requeued until the database answers, for up to an hour, without spending `RetryPolicy.MaxRetries`. It takes a transport that carries the retry state, the in-memory one or `integrations/amqp/v4` from `v4.1.0`; over another the failure counts against `MaxRetries`.
+
 ### Read/write splitting
 
 ```go

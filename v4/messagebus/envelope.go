@@ -54,6 +54,10 @@ func normalizedStamp(stamp messagebuscontract.Stamp) messagebuscontract.Stamp {
         if nil != typed {
             return *typed
         }
+    case *OutageRetryStamp:
+        if nil != typed {
+            return *typed
+        }
     case *MessageIdStamp:
         if nil != typed {
             return *typed

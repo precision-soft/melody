@@ -244,7 +244,7 @@ func TestEncryptedStringFor_FormatRedactsNumericVerbs(t *testing.T) {
 func TestEncryptedStringFor_ASealWrittenAsDataIsSealedAndReadBackAsTheSeal(t *testing.T) {
     useCompartmentCiphers(t)
 
-    crmCipher, _, cipherErr := referenceColumn[crmCipherReference]()
+    crmCipher, _, cipherErr := referenceColumn[crmCipherReference](processCipherSource{})
     if nil != cipherErr {
         t.Fatalf("cipher: %v", cipherErr)
     }
@@ -291,13 +291,13 @@ func TestEncryptedStringFor_AnInterfaceMarkerIsRefusedWithoutAPanic(t *testing.T
 }
 
 func TestReferenceCipher_RefusalNamesThePointerAndTheInterfaceMarker(t *testing.T) {
-    _, _, interfaceErr := referenceColumn[CipherReference]()
+    _, _, interfaceErr := referenceColumn[CipherReference](processCipherSource{})
     interfaceRefusal, isInterfaceRefusal := interfaceErr.(*exception.Error)
     if false == isInterfaceRefusal || "encrypt.CipherReference" != interfaceRefusal.Context()["cipherReference"] {
         t.Fatalf("expected the interface marker named, got %v", interfaceErr)
     }
 
-    _, _, pointerErr := referenceColumn[*crmCipherReference]()
+    _, _, pointerErr := referenceColumn[*crmCipherReference](processCipherSource{})
     pointerRefusal, isPointerRefusal := pointerErr.(*exception.Error)
     if false == isPointerRefusal || "*encrypt.crmCipherReference" != pointerRefusal.Context()["cipherReference"] {
         t.Fatalf("expected the pointer marker named, got %v", pointerErr)
@@ -504,7 +504,7 @@ func TestDefaultCipherReference_SelectsTheDefaultCipher(t *testing.T) {
         t.Fatalf("expected a gcm2 seal under the default cipher, got %q (%v)", stored, valueErr)
     }
 
-    if _, _, resolveErr := referenceColumn[emptyNameRef](); nil == resolveErr || false == strings.Contains(resolveErr.Error(), "name is empty") {
+    if _, _, resolveErr := referenceColumn[emptyNameRef](processCipherSource{}); nil == resolveErr || false == strings.Contains(resolveErr.Error(), "name is empty") {
         t.Fatalf("expected the empty name refused without DefaultCipherReference, got %v", resolveErr)
     }
 }

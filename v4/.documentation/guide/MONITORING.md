@@ -212,7 +212,7 @@ func (instance *Module) RegisterSecurity(builder *melodysecurityconfig.Builder) 
 }
 ```
 
-- `NewMetricsMiddleware` measures every request. The module of the traces adds its own middleware.
+- `NewMetricsMiddleware` measures every request that reaches a handler; one the firewall refuses is not counted. The module of the traces adds its own middleware.
 - `/metrics` tells every route and its traffic, so it asks for a token. Without `APP_METRICS_TOKEN` the page does not exist.
 - The first firewall that matches a path decides. If you also use the [Sign in and permissions](SECURITY.md) guide, register this module before `account`.
 - `Insecure` sends the traces without TLS. It is for a collector on the same machine; leave it out for any other.
@@ -277,7 +277,7 @@ func healthHandler(
 }
 ```
 
-Put the settings in `.env.local`. The token has at least 32 characters; `openssl rand -hex 32` makes one:
+Put the settings in `.env.local`, and list `.env*.local` in `.gitignore`. The token has at least 32 characters; `openssl rand -hex 32` makes one:
 
 ```dotenv
 APP_METRICS_TOKEN=0123456789abcdef0123456789abcdef

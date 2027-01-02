@@ -132,6 +132,28 @@ type Customer struct {
 
 The marker parameterizes the generic column types `EncryptedStringFor[R]` and `EncryptedDeterministicStringFor[R]`, so the binding lives in the Go type — the only channel available, because `database/sql` gives `Value()`/`Scan()` no context. Compartments are isolated only as far as their keys are: the name selects the registry entry and is not bound into the ciphertext, so two compartments whose providers hold the same key under the same id decrypt each other's ciphertext. Give each compartment keys of its own. Key rotation inside one compartment keeps working through the key id embedded in each ciphertext. The plain `EncryptedString` keeps using the default cipher.
 
+## Several applications with their own keys in one process
+
+The columns read one table for the whole process, so two applications with different keys cannot be open together: the second is refused at boot. A process that hosts several gives each its own encrypt module under `BoundDialectsOnly` and opens each database over that module's dialect:
+
+```go
+secrets := encrypt.NewModule(encrypt.ModuleConfig{Cipher: cipher, BoundDialectsOnly: true})
+
+provider := pgsql.NewProvider(pgsql.ProviderConfig{Dialect: secrets.BindDialect})
+
+app.RegisterModule(secrets)
+```
+
+[`(*Module).BindDialect`](./cipher_dialect.go) wraps a bun dialect. An encrypted column in a model, embedded and related ones included, and an encrypted value in a query argument (`Where`, `Set`, `bun.In`) are then sealed and opened under the module's ciphers and seal bindings, on the database, its connections and its transactions. The SQL is the one written without the wrapper, so existing rows are read as before. The module is read when a query runs, so the provider may be built before the application registers the module. A database opened by hand takes `bun.NewDB(sqlDatabase, secrets.BindDialect(pgdialect.New()))`.
+
+- `BoundDialectsOnly` keeps the process-wide table empty. What carries no dialect reads that table and is refused, naming the missing cipher: a database opened without the wrapper, a value scanned outside a model (`Scan(ctx, &column)`), a PostgreSQL array of encrypted values, `database/sql` without bun. Scan into a model instead.
+- A lookup across a key rotation takes `LookupCandidatesFor[R]`, resolved when the query runs, `Where("iban IN (?)", encrypt.LookupCandidatesFor[CustomerIban](iban))`; `CiphertextCandidatesFor[R]` reads the process-wide table and is refused. A column of the default cipher names `encrypt.DefaultCipherReference`.
+- Over a bound dialect, an encrypted column under bun's `msgpack` option is refused: bun encodes the plaintext itself. Without the wrapper bun writes it in clear, so do not combine the two.
+- `encrypttest.Install` fills the process-wide table, so it refuses the option; a test registers the module and opens its database over `BindDialect`.
+- Outside development, an application with the option and one without it are not open together: the second is refused, naming `ModuleConfig.BoundDialectsOnly`.
+- One module serves one application at a time; build a module per application.
+- Without the option, `BindDialect` works too, and the module still installs the process-wide table.
+
 ## Binding a seal to its column
 
 A marker that also implements `SealBinding()` binds its columns' seals to a label, `<table>.<column>` with each part `[A-Za-z0-9_]{1,64}`. Its `EncryptedStringFor[R]` and `EncryptedDeterministicStringFor[R]` write the format `gcm2`: the label, the key id and the format are authenticated as associated data, and the deterministic nonce is taken over them too, so the seal opens through a column of that marker alone and equal values of two bound columns are not equal seals. A seal without a binding, `gcm1`, is what every unbound column and the third major write, and still opens. Embed `DefaultCipherReference` to bind a column of the default cipher; any other marker naming the empty compartment is refused.
@@ -200,7 +222,7 @@ candidates, _ := cipher.CiphertextCandidates("user@example.com")
 db.NewSelect().Model(&user).Where("email IN (?)", bun.In(candidates)).Scan(ctx)
 ```
 
-For an `EncryptedDeterministicStringFor[R]` column, `encrypt.CiphertextCandidatesFor[R]("user@example.com")` reads the cipher, the binding and its switch from where the column reads them: a bound marker answers a `gcm2` candidate per active key, followed by the `gcm1` ones while its binding admits unbound values. `Cipher.CiphertextCandidates` answers `gcm1` alone and finds no row a bound column wrote. The current key comes first, and the `gcm1` candidates of the same keys let a row not yet re-sealed under the binding still match; a marker without a binding answers what its cipher's `CiphertextCandidates` answers.
+For an `EncryptedDeterministicStringFor[R]` column, `encrypt.CiphertextCandidatesFor[R]("user@example.com")` reads the cipher, the binding and its switch from the process-wide table, as the column does without a bound dialect (`LookupCandidatesFor[R]` under one): a bound marker answers a `gcm2` candidate per active key, followed by the `gcm1` ones while its binding admits unbound values. `Cipher.CiphertextCandidates` answers `gcm1` alone and finds no row a bound column wrote. The current key comes first, and the `gcm1` candidates of the same keys let a row not yet re-sealed under the binding still match; a marker without a binding answers what its cipher's `CiphertextCandidates` answers.
 
 `CiphertextCandidates` returns `[][]byte` (not `[]string`) on purpose: the ciphertext marker carries `\0` glue bytes, and bun inlines a `string` argument into the SQL text through a formatter that drops embedded NUL bytes — which would corrupt the right-hand side and break the match. As `[][]byte` each candidate is emitted as an `X'…'` binary literal, so every byte survives and the lookup compares equal to the stored `EncryptedDeterministicString` column (whose `Value()` is likewise a binary `[]byte`).
 
@@ -353,3 +375,15 @@ The column types redact their plaintext when `fmt` calls their `Format` method, 
 the plaintext as well, its binding and `UnboundAdmitted` meaning nothing, since there is no format to read.
 
 `encrypttest.Install(t, encrypt.ModuleConfig{…})` installs the ciphers and seal bindings a config names for a test that runs no application, as `RegisterServices` does, a config the module refuses panicking as the module does, and restores the tables it replaced when the test ends. A `CipherFactory` is refused: only a boot calls it, so the test builds its cipher and hands it as `Cipher`. The tables are process-wide, so a test that installs them does not run in parallel with another that reads them.
+
+`encrypttest.InstallForPackage(encrypt.ModuleConfig{…})` does the same for every test of a package, from a `TestMain`, which holds no `testing.TB`, and answers the restore:
+
+```go
+func TestMain(m *testing.M) {
+    restore := encrypttest.InstallForPackage(encrypt.ModuleConfig{Cipher: encrypttest.NewFakeCipher()})
+    exitCode := m.Run()
+    restore()
+
+    os.Exit(exitCode)
+}
+```

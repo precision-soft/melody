@@ -374,7 +374,7 @@ func TestApiUpdateDoor_RefusesABodyThatIsNotOneJsonDocument(t *testing.T) {
         {"text/plain", `{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
         {"", `{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusUnsupportedMediaType, "unsupported media type"},
         {"application/json", `{"username":"renamed"}{"roles":["` + entity.RoleAdmin + `"]}`, nethttp.StatusBadRequest, "invalid json"},
-        {"application/json", `{"username":"renamed","roles":"` + entity.RoleAdmin + `"}`, nethttp.StatusBadRequest, "invalid json"},
+        {"application/json", `{"username":"renamed","roles":"` + entity.RoleAdmin + `"}`, nethttp.StatusBadRequest, "roles: this field must be a list"},
     }
 
     for _, testCase := range cases {

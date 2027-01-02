@@ -5,6 +5,8 @@ import (
     "encoding/base64"
     "encoding/json"
     "maps"
+    "math"
+    "math/big"
     neturl "net/url"
     "os"
     "os/exec"
@@ -12,6 +14,7 @@ import (
     "regexp"
     "slices"
     "sort"
+    "strconv"
     "strings"
     "testing"
     "time"
@@ -4501,4 +4504,68 @@ func describedProperties(t *testing.T, targetType reflect.Type) map[string]*Sche
     }
 
     return nil
+}
+
+func TestBoundsPastTheExactFloatRange_ArePublishedOnTheSideTheValidatorAccepts(t *testing.T) {
+    if 64 != strconv.IntSize {
+        t.Skip("an int holds no such bound on this platform")
+    }
+
+    published := func(number *float64) *big.Int {
+        encoded, encodeErr := json.Marshal(number)
+        if nil != encodeErr {
+            t.Fatal(encodeErr)
+        }
+        exact, isInteger := new(big.Int).SetString(string(encoded), 10)
+        if false == isInteger {
+            t.Fatalf("expected an integer bound, got %s", encoded)
+        }
+
+        return exact
+    }
+
+    bounds := []int64{0, 5, -5, math.MaxInt64, math.MinInt64}
+    for shift := 53; 63 > shift; shift++ {
+        for offset := int64(-70); 70 > offset; offset++ {
+            bounds = append(bounds, int64(1)<<shift+offset, -(int64(1) << shift)-offset)
+        }
+    }
+
+    for _, bound := range bounds {
+        text := strconv.FormatInt(bound, 10)
+
+        floored := &Schema{Type: "integer"}
+        applyValidation(floored, "greaterThan="+text, nil)
+        if side := published(floored.Minimum).Cmp(big.NewInt(bound)); 0 > side || (0 == side) != *floored.ExclusiveMinimum {
+            t.Fatalf("greaterThan=%d: got %s, exclusive %v", bound, published(floored.Minimum), *floored.ExclusiveMinimum)
+        }
+
+        capped := &Schema{Type: "integer"}
+        applyValidation(capped, "lessThan="+text, nil)
+        if side := published(capped.Maximum).Cmp(big.NewInt(bound)); 0 < side || (0 == side) != *capped.ExclusiveMaximum {
+            t.Fatalf("lessThan=%d: got %s, exclusive %v", bound, published(capped.Maximum), *capped.ExclusiveMaximum)
+        }
+    }
+
+    window := &Schema{Type: "integer"}
+    applyValidation(window, "greaterThan=9007199254740993,lessThan=9007199254740995", nil)
+    if true == scalarSchemaRejectsAll(window) || 9007199254740994 != *window.Minimum || 9007199254740994 != *window.Maximum || true == *window.ExclusiveMinimum || true == *window.ExclusiveMaximum {
+        t.Fatalf("expected the one value between the bounds admitted, got %+v", window)
+    }
+
+    for _, tag := range []string{"greaterThan=9007199254740993,greaterThan=9007199254740994", "greaterThan=9007199254740994,greaterThan=9007199254740993"} {
+        raised := &Schema{Type: "integer"}
+        applyValidation(raised, tag, nil)
+        if 9007199254740994 != *raised.Minimum || false == *raised.ExclusiveMinimum {
+            t.Fatalf("%s: expected the exclusive bound kept, got %+v", tag, raised)
+        }
+    }
+
+    for _, tag := range []string{"greaterThan=9007199254740993,lessThan=9007199254740993", "greaterThan=9007199254740993,lessThan=9007199254740994", "greaterThan=9007199254740992,lessThan=9007199254740993"} {
+        empty := &Schema{Type: "integer"}
+        applyValidation(empty, tag, nil)
+        if false == scalarSchemaRejectsAll(empty) {
+            t.Fatalf("%s: expected an empty window read as one, got %+v", tag, empty)
+        }
+    }
 }

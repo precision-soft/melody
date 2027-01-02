@@ -23,6 +23,8 @@ func newEnvironmentSource(
     return config.NewEnvironmentSource(fileSystem, config.EnvironmentSourceConfig{BaseDirectory: ".", MaxLineBytes: maxLineBytes})
 }
 
+const environmentFilesEmbedded = false
+
 /* missingEnvironmentFileHint returns a remedy when the project directory holds no environment file the source would load, and the empty string otherwise. Boot appends it to a configuration-resolution failure, so "undefined environment key" names the real cause; a missing file is never a failure in itself. */
 func missingEnvironmentFileHint(projectDirectory string) string {
     if "" == projectDirectory || true == workingDirectoryHasEnvironmentFile(projectDirectory) {

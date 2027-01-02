@@ -1051,6 +1051,20 @@ func deleteHeadersTestQueues(t *testing.T, connection *amqp091.Connection, queue
     }
 }
 
+func deleteTestExchange(t *testing.T, connection *amqp091.Connection, exchangeName string) {
+    t.Helper()
+
+    channel, channelErr := connection.Channel()
+    if nil != channelErr {
+        t.Fatalf("open cleanup channel: %v", channelErr)
+    }
+    defer channel.Close()
+
+    if deleteErr := channel.ExchangeDelete(exchangeName, false, false); nil != deleteErr {
+        t.Fatalf("delete exchange %s: %v", exchangeName, deleteErr)
+    }
+}
+
 var defaultComponentParent = componentParent{
     namespace:    melodyconfig.DefaultNamespace,
     reconnect:    defaultReconnect,

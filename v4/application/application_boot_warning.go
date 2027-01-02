@@ -9,6 +9,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal"
+    "github.com/precision-soft/melody/v4/internal/openapiseam"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     securitycontract "github.com/precision-soft/melody/v4/security/contract"
 )
@@ -378,5 +379,14 @@ func teardownCollaboratorFiledAfterBootWarning(closingServiceName string, holder
         Name:    internal.BootWarningNameTeardownCollaboratorFiledAfterBoot,
         Message: "a service built during the boot holds a service filed only after it, and a service the teardown closes is that holder or reaches it: the teardown cannot order the closing service after the collaborator, so it may close after what it uses; declare the collaborator in the closing service's RegisterOptions.TeardownDependencyNames",
         Context: loggingcontract.Context{"serviceName": closingServiceName, "holder": holderServiceName, "collaborator": collaboratorServiceName},
+    }
+}
+
+/* the application may only write the type, or only read it, so it is a warning, not a refusal */
+func unreadableStringOptionWarning(option openapiseam.UnreadableStringOption) internal.BootWarning {
+    return internal.BootWarning{
+        Name:    internal.BootWarningNameOpenApiUnreadableStringOption,
+        Message: "a field under the json string option cannot read what it writes: its type declares UnmarshalText and no codec that writes, so encoding/json writes the scalar in a string, \"5\", and refuses it back, asking for a json string inside the string; declare MarshalText beside UnmarshalText and drop the string option, or silence the code where the field travels one way",
+        Context: loggingcontract.Context{"route": option.Route, "type": option.TypeName, "field": option.FieldName},
     }
 }

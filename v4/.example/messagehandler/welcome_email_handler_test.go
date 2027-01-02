@@ -161,14 +161,18 @@ func TestHandleWelcomeEmail_AnAccountDeletedBeforeTheRelayIsAcknowledgedWithOneJ
     }
 }
 
-func TestHandleWelcomeEmail_AFailedAccountLookupFailsTheMessageAsAnOutageBeforeSending(t *testing.T) {
-    transport := &recordingTransport{}
-    fixture := newWelcomeFixture(transport, nil)
-    fixture.directory.findErr = errors.New("database unreachable")
+func TestHandleWelcomeEmail_AFailedAccountLookupFailsTheMessageAsTheRepositoryAnsweredItBeforeSending(t *testing.T) {
+    lookupErr := errors.New("the account does not decode")
 
-    handleErr := HandleWelcomeEmail(fixture.runtime(t), message.WelcomeEmail{UserId: "user-7"}, nil)
-    if false == melodyexception.IsInfrastructureFailure(handleErr) || 0 != len(transport.sent) {
-        t.Fatalf("expected an outage and no mail, got %v and %d mails", handleErr, len(transport.sent))
+    for _, findErr := range []error{lookupErr, melodyexception.MarkInfrastructureFailure(lookupErr)} {
+        transport := &recordingTransport{}
+        fixture := newWelcomeFixture(transport, nil)
+        fixture.directory.findErr = findErr
+
+        handleErr := HandleWelcomeEmail(fixture.runtime(t), message.WelcomeEmail{UserId: "user-7"}, nil)
+        if false == errors.Is(handleErr, lookupErr) || melodyexception.IsInfrastructureFailure(findErr) != melodyexception.IsInfrastructureFailure(handleErr) || 0 != len(transport.sent) {
+            t.Fatalf("expected %v answered as it came and no mail, got %v and %d mails", findErr, handleErr, len(transport.sent))
+        }
     }
 }
 
@@ -188,9 +192,9 @@ func TestHandleWelcomeEmail_AFailedSendFailsTheMessageAndReleasesItsClaimForTheR
     }
 }
 
-func TestHandleWelcomeEmail_AMissingMailerFailsTheMessageAsAnOutage(t *testing.T) {
-    if handleErr := HandleWelcomeEmail(newWelcomeFixture(nil, nil).runtime(t), message.WelcomeEmail{UserId: "user-7"}, nil); false == melodyexception.IsInfrastructureFailure(handleErr) {
-        t.Fatalf("expected an outage, got %v", handleErr)
+func TestHandleWelcomeEmail_AMissingMailerFailsTheMessageAndIsNotAnOutage(t *testing.T) {
+    if handleErr := HandleWelcomeEmail(newWelcomeFixture(nil, nil).runtime(t), message.WelcomeEmail{UserId: "user-7"}, nil); nil == handleErr || true == melodyexception.IsInfrastructureFailure(handleErr) {
+        t.Fatalf("expected a failure that is not an outage, got %v", handleErr)
     }
 }
 
@@ -229,13 +233,13 @@ func TestHandleWelcomeEmail_AMessageIdAnotherConsumerIsSendingFailsInFlightWitho
     }
 }
 
-func TestHandleWelcomeEmail_AnUnreachableSentRecordFailsTheMessageAsAnOutageBeforeSending(t *testing.T) {
+func TestHandleWelcomeEmail_AMissingSentRecordFailsTheMessageBeforeSendingAndIsNotAnOutage(t *testing.T) {
     transport := &recordingTransport{}
     welcome := message.WelcomeEmail{UserId: "user-7"}
 
     handleErr := HandleWelcomeEmail(newWelcomeFixture(transport, nil).runtime(t), welcome, envelopeWithMessageId(welcome, "melody-outbox-41"))
-    if false == melodyexception.IsInfrastructureFailure(handleErr) || 0 != len(transport.sent) {
-        t.Fatalf("expected an outage and no mail, got %v and %d mails", handleErr, len(transport.sent))
+    if nil == handleErr || true == melodyexception.IsInfrastructureFailure(handleErr) || 0 != len(transport.sent) {
+        t.Fatalf("expected a failure that is not an outage and no mail, got %v and %d mails", handleErr, len(transport.sent))
     }
 }
 

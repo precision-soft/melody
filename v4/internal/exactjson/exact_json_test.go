@@ -2,6 +2,7 @@ package exactjson
 
 import (
     "encoding/json"
+    "reflect"
     "strings"
     "testing"
     "time"
@@ -539,26 +540,25 @@ func TestDecode_AnUnnamedTargetWhosePointerDecodesItselfReceivesItsOriginalBytes
     }
 }
 
-func TestDecode_AFieldUnderTheEmbedOptionIsRefusedWhereItIsHonoured(t *testing.T) {
+func TestDecode_AFieldUnderTheEmbedOptionIsReadAsTheEncodingJsonOfTheBuildReadsIt(t *testing.T) {
     type holder struct {
         Name  string `json:"name"`
         Inner struct {
             Member int `json:"member"`
         } `json:",embed"`
+        Extra map[string]int `json:",embed"`
     }
 
-    var target holder
-    decodeErr := Decode([]byte(`{"name":"a","member":1}`), &target)
-    if true == embedOptionHonoured() {
-        if nil == decodeErr || false == strings.Contains(decodeErr.Error(), "embed option") {
-            t.Fatalf("expected the target refused, got %+v %v", target, decodeErr)
+    for _, payload := range []string{
+        `{"name":"a","member":1,"other":2}`,
+        `{"name":"a","Inner":{"member":1},"Extra":{"other":2}}`,
+    } {
+        var exact, plain holder
+        exactErr := Decode([]byte(payload), &exact)
+        plainErr := json.Unmarshal([]byte(payload), &plain)
+        if (nil == exactErr) != (nil == plainErr) || false == reflect.DeepEqual(plain, exact) {
+            t.Fatalf("%s: expected %+v %v as encoding/json answers, got %+v %v", payload, plain, plainErr, exact, exactErr)
         }
-
-        return
-    }
-
-    if nil != decodeErr || "a" != target.Name {
-        t.Fatalf("expected the option ignored as encoding/json ignores it, got %+v %v", target, decodeErr)
     }
 }
 

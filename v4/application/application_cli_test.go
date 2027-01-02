@@ -21,6 +21,7 @@ import (
     "github.com/precision-soft/melody/v4/cli/output"
     "github.com/precision-soft/melody/v4/clock"
     "github.com/precision-soft/melody/v4/config"
+    "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -759,5 +760,123 @@ func TestSuggestCliCommand_WritesTheEnvelopeAloneInTheFormatTheArgumentsAsk(t *t
         if false == strings.Contains(buffer.String(), "[command not found]") {
             t.Fatalf("%v: expected the table under its header, got %q", arguments, buffer.String())
         }
+    }
+}
+
+type heldScopeCloseService struct {
+    entered chan struct{}
+    release chan struct{}
+    failure error
+}
+
+func (instance *heldScopeCloseService) Close() error {
+    return instance.CloseWithContext(context.Background())
+}
+
+func (instance *heldScopeCloseService) CloseWithContext(_ context.Context) error {
+    close(instance.entered)
+    <-instance.release
+
+    return instance.failure
+}
+
+func TestCloseRunScope_DoesNotWaitForACloseAlreadyRunning(t *testing.T) {
+    scope := container.NewContainer(container.ContainerConfig{ScopeTeardownTimeout: bound.UnlimitedDuration()}).NewScope()
+    service := &heldScopeCloseService{entered: make(chan struct{}), release: make(chan struct{}), failure: errors.New("close refused")}
+    scope.MustOverrideInstance("app.held", service, containercontract.OverrideOptions{ClosedWithScope: true})
+
+    firstClose := make(chan error, 1)
+    go func() { firstClose <- scope.CloseWithContext(context.Background()) }()
+    <-service.entered
+
+    secondClose := make(chan error, 1)
+    go func() { secondClose <- closeRunScope(scope) }()
+
+    select {
+    case closeErr := <-secondClose:
+        if nil == closeErr {
+            t.Error("expected the close still running reported")
+        }
+    case <-time.After(5 * time.Second):
+        t.Error("expected no wait for the close already running")
+    }
+
+    close(service.release)
+    firstCloseErr := <-firstClose
+    if nil == firstCloseErr {
+        t.Fatal("expected the first close to answer the service's failure")
+    }
+
+    if closeErr := closeRunScope(scope); firstCloseErr != closeErr {
+        t.Fatalf("expected the answer of the finished close, got %v", closeErr)
+    }
+}
+
+func TestCloseRunScope_ClosesAScopeNothingClosed(t *testing.T) {
+    scope := container.NewContainer(container.ContainerConfig{}).NewScope()
+    service := &heldScopeCloseService{entered: make(chan struct{}), release: make(chan struct{})}
+    close(service.release)
+    scope.MustOverrideInstance("app.held", service, containercontract.OverrideOptions{ClosedWithScope: true})
+
+    if closeErr := closeRunScope(scope); nil != closeErr {
+        t.Fatal(closeErr)
+    }
+
+    select {
+    case <-service.entered:
+    default:
+        t.Fatal("expected the scope's service closed")
+    }
+}
+
+type panickedOverHeldCloseCliCommand struct {
+    service *heldScopeCloseService
+}
+
+func (instance *panickedOverHeldCloseCliCommand) Name() string {
+    return "probe:held-close"
+}
+
+func (instance *panickedOverHeldCloseCliCommand) Description() string {
+    return "panics over a scope whose service never closes"
+}
+
+func (instance *panickedOverHeldCloseCliCommand) Flags() []clicontract.Flag {
+    return nil
+}
+
+func (instance *panickedOverHeldCloseCliCommand) Run(runtimeInstance containercontract.Runtime, _ *clicontract.CommandContext) error {
+    runtimeInstance.Scope().MustOverrideInstance("app.held", instance.service, containercontract.OverrideOptions{ClosedWithScope: true})
+
+    panic("the command panicked")
+}
+
+func TestRunCli_APanickedCommandWaitsOnceForAScopeThatNeverCloses(t *testing.T) {
+    command := &panickedOverHeldCloseCliCommand{service: &heldScopeCloseService{entered: make(chan struct{}), release: make(chan struct{})}}
+    t.Cleanup(func() { close(command.service.release) })
+
+    applicationInstance := NewApplication(context.Background(), ApplicationConfig{
+        EnvironmentFiles:     testhelper.NewEmbeddedEnvironmentFs(),
+        PublicFiles:          testhelper.NewEmbeddedStaticFs(),
+        Arguments:            []string{"probe", "probe:held-close"},
+        ScopeTeardownTimeout: bound.UnlimitedDuration(),
+    })
+    applicationInstance.RegisterCliCommand(command)
+    applicationInstance.Boot()
+
+    recovered := make(chan any, 1)
+    go func() {
+        defer func() { recovered <- recover() }()
+
+        _ = applicationInstance.runCli()
+    }()
+
+    select {
+    case recoveredValue := <-recovered:
+        if "the command panicked" != recoveredValue {
+            t.Fatalf("expected the command's panic, got %v", recoveredValue)
+        }
+    case <-time.After(20 * time.Second):
+        t.Fatal("expected the panic to leave the run, the abandoned close was waited for")
     }
 }

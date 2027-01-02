@@ -6,6 +6,71 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+#### application
+
+- `ApplicationConfig.EnvironmentFiles` set in a binary built without the `melody_env_embedded` tag writes the `application.environment.filesIgnored` boot warning (`applicationcontract.BootWarningNameEnvironmentFilesIgnored`): it was ignored without a word, and the application read the `.env` of the project directory.
+- an application that serves http through `Run` under a context nothing cancels, `context.Background()` for one, writes the `http.contextNeverCancelled` boot warning (`applicationcontract.BootWarningNameHttpContextNeverCancelled`): a stop signal the application does not handle itself ends such a process at once, cutting the requests in progress, with no shutdown hook run and no service closed. Build it with the context `application.NewSignalContext()` answers.
+- `BuildApplication(ctx, ApplicationConfig)` builds what `NewApplication` does and answers a refused configuration as an error instead of ending the process, for a process that hosts several applications.
+
+#### config
+
+- `MELODY_HTTP_SESSION_COOKIE_DOMAIN` (`kernel.http.session_cookie_domain`, `config.HttpSessionCookieDomainKey`) sets the domain of the session cookie and wins over `ApplicationConfig.HttpKernel.SessionCookiePolicy.Domain`, its default; a value a cookie cannot carry refuses the boot, naming the key.
+
+#### http
+
+- a json body whose field holds another type than the handler reads, a text where a number is expected or a number out of range, answers its `400 invalid json` with the field under `validationErrors`, the code `jsonTypeMismatch` (`validation.ErrorJsonTypeMismatch`): the answer named no field, and the client had to guess. A body that does not parse, and a type that reads its own json, answer as before.
+- `http.JsonErrorResponseFor(request, statusCode, message)` writes the error envelope with the id of the request, and `ErrorResponsePayload` carries `requestId`. The `401` and `403` of a json firewall and the `429` of the rate limiter answer through it: they carried no `requestId`, the id a client quotes to the operator, who had it in the `X-Request-Id` header alone.
+
+#### messagebus
+
+- a message whose handling fails on an infrastructure outage, what `exception.AnswersUnavailable` answers true for, is retried outside `RetryPolicy.MaxRetries`. `RetryPolicy.Outage` (`OutageRetryPolicy{Disabled, Window, Backoff}`) sets it: on by default, for 1h after the message's first outage failure, 5s doubling to 1m between retries.
+- `OutageRetryStamp` with `StampNameOutageRetry`, `OutageRetryCount` and `OutageRetrySince` carry and read the state, and `messagebuscontract.OutageRetryCarrier` is what a transport implements to say it hands the stamp to the next delivery; `InMemoryTransport` does.
+
+#### openapi
+
+- `Descriptor.RequestSchemaName` names the component of the request type's request form where it differs from the response form, on every route that takes the type; empty derives the name. `Generate` and, at boot, `VerifyDescriptors` refuse a name no component key admits, a name another component holds or, among types sharing a bare name, could be numbered to, two names of one type, one name of two types and a name with no effect.
+- in a program built with Go 1.26, the boot warning `openapi.unreadableStringOption` (`applicationcontract.BootWarningNameOpenApiUnreadableStringOption`) names, once per type and field, a documented number or boolean under the json string option whose type declares `UnmarshalText` and no codec that writes: it is written as `"5"` and refuses `"5"`. Built with Go 1.27 it reads `"5"`, and nothing is warned of.
+
+#### serializer
+
+- built with Go 1.27, `DecodeExactJson` and `JsonSerializer.Deserialize` decode a target with a field under the `embed` option of a json tag, which they refused: the fields of an embedded struct are read by their exact keys, and an embedded map with string keys or raw value takes every key no field is named after, a field's name in another case included.
+
+### Changed
+
+#### messagebus
+
+- **Behavioural change**: a failure carrying the infrastructure mark no longer spends `RetryPolicy.MaxRetries` over a transport that carries the outage retry state, and reaches the failure transport up to an hour later; with `MaxRetries` 0 a handler that ran once may run again on an outage. `RetryPolicy.Outage.Disabled` keeps the former count. A failure without the mark is retried as before.
+
+#### openapi
+
+- **Behavioural change**: built with Go 1.27, a field under the `embed` option of a json tag is described as `encoding/json` reads and writes it, the properties of an embedded struct as the parent's own and an embedded map as its `additionalProperties`, where it was a property under its Go name.
+- **Behavioural change**: a type with a codec of its own under the json string option is described per direction, the response as the codec writes it and the request as `encoding/json` reads it: a quoted scalar without a reading codec, any non-empty string under `UnmarshalJSON`, a string inside a string under `UnmarshalText`, any value and a plain string when built with Go 1.27. A type whose two forms differ, itself or through a type it holds, is published as two components, the response under the name it had and the request under `Descriptor.RequestSchemaName` or the same name with the suffix `Request`, so a client generated for such a request gets another type name; a type of requests alone keeps its name, and a document with no such type is unchanged. See `OPENAPI.md`.
+
+#### validation
+
+- **Behavioural change**: built with Go 1.27, a field under the `embed` option of a json tag is validated as `encoding/json` reads it: a fault inside it is named as the payload spells the member, `city` where it was `Address.city`.
+
+### Fixed
+
+#### application
+
+- a command of `Run` that panicked no longer waits, up to `ScopeTeardownTimeout`, for a scope close already abandoned after 5 seconds: the record of the panic and the exit code came that much later, and under an unlimited timeout a service that never returned held them back for good.
+
+#### http
+
+- a listener's response replaced or refused after a failure, of an application's own type held by value with a slice or a map in it, no longer panics the kernel's bookkeeping; its body is closed once.
+- `JsonHandler` closes the body of a response its `ErrorResponder` answers beside an error, which leaked whatever it held open.
+
+#### mailer
+
+- a header whose value ends in a tab at the fold column no longer leaves a line of white space only, obsolete syntax.
+
+#### openapi
+
+- a `greaterThan` or `lessThan` bound past 2^53 that a json number cannot hold exactly is published as a nearby number past it, not exclusive, so the document may refuse a few integers the validator accepts: rounded to the nearest, it could admit an integer the validator refuses.
+
 ## [v4.0.0-rc.2] - 2027-01-06 - Second Release Candidate of the Fourth Major
 
 The second release candidate of the fourth major: the defects found in `v4.0.0-rc.1` and the freeze exceptions marked `rc.2` below, which add and take nothing away. A session signed out on one instance can no longer be carried onto a fresh id by a request in flight on another, a scoped service that answers one of the container's own no longer closes it at the first request's end, nor one the container came to hold later, a session value that could not be read back is refused where it is saved, a module hook the boot would have passed over is refused by name, a store or a database that cannot answer is reported as an outage, and a validate rule no value of its field can pass refuses the boot, as a route or a firewall door no request can reach does. `GenerateUrl` answers an error for a route the public url does not serve, and a `HEAD` is answered by the route a `GET` would take. An application on `v4.0.0-rc.1` finds what it may have to act on in the `v4.0.0-rc.2` section of [`UPGRADE.md`](.documentation/UPGRADE.md); one moving from the third major starts at the `v4.0.0-rc.1` section. Thirteen [guides](.documentation/guide/README.md), from installation to deployment, come with it.
@@ -83,7 +148,7 @@ The second release candidate of the fourth major: the defects found in `v4.0.0-r
 - **Behavioural change:** `Root.Run` and `DispatchCommand` refuse a line in which an empty argument, a lone `-`, or an argument such as `-5` hides what follows it. The engine read such a line in part and reported nothing, so `--dry-run` after an empty quoted variable was lost and the command ran for real.
 - the error of a rendered envelope shows no password of a url or a dsn, in its message, its details and its cause, on the output as on the `[error]` line; a detail that has no JSON form, or that holds itself, is named instead of losing the document or ending the process, one nested too deep or repeating a large value too often is cut with `<depth limit>` or `<size limit>`, and an error in a detail, in a list or in a map is written as its message.
 - a flag of the application's own type that declares neither `TakesValue` nor `IsBoolFlag` keeps a `-v` that follows it as its value, where it was rewritten to `--verbosity=1`.
-- a command that panics under a `Root` the application did not build has its scope closed, as one that fails has: a service of the scope with work left to write lost it. `Run` already closed the scope of its own commands. The panic stays the run's verdict, and in both cases a close that has not returned after 5 seconds is abandoned, whatever a longer `ScopeTeardownTimeout` says, named on the error output.
+- a command that panics under a `Root` the application did not build has its scope closed, as one that fails has: a service of the scope with work left to write lost it. `Application.Run` already closed the scope of its own commands. The panic stays the run's verdict. A close that has not returned after 5 seconds is abandoned and named on the error output, whatever a longer `ScopeTeardownTimeout` says; `Application.Run` then waits for that close once more, for at most `ScopeTeardownTimeout`, before it records the panic.
 - `debug:container`: an error held in another error's context is shown as its message, not as an empty object.
 - the table format prints a warning's detail that contains itself with the cycle as `<cycle>`, where the process ended with a stack overflow.
 

@@ -43,7 +43,7 @@ func TestKeyAsWrittenKernelParameters_AreTheKernelParametersOfTheirConstants(t *
         KernelNamespace, KernelHttpPublicUrl, KernelHttpShutdownTimeout, KernelTeardownTimeout, KernelScopeTeardownTimeout,
         KernelContainerCreationWaiters, KernelContainerTeardownSequential, KernelHttpReadTimeout, KernelHttpReadHeaderTimeout,
         KernelHttpWriteTimeout, KernelHttpIdleTimeout, KernelHttpMaxHeaderBytes, KernelHttpUnavailableRetryAfter,
-        KernelHttpSessionEmptyOnOutage, KernelHttpSessionCookieSecure, KernelHttpTrustedProxies, KernelHttpSessionTouchInterval,
+        KernelHttpSessionEmptyOnOutage, KernelHttpSessionCookieSecure, KernelHttpSessionCookieDomain, KernelHttpTrustedProxies, KernelHttpSessionTouchInterval,
         KernelHttpSessionMaxTtl, KernelSecret,
     }
 

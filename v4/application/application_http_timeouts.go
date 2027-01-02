@@ -105,6 +105,15 @@ func resolveSessionCookieSecure(configuration configcontract.Configuration, appl
     return applicationConfig.HttpKernel.SessionCookiePolicy.Secure
 }
 
+/* resolveSessionCookieDomain answers the domain the key names when the deployment set it and the application's field otherwise */
+func resolveSessionCookieDomain(configuration configcontract.Configuration, applicationConfig ApplicationConfig) string {
+    if domain, isString := configuration.MustGet(config.KernelHttpSessionCookieDomain).Value().(string); true == isString && "" != domain {
+        return domain
+    }
+
+    return applicationConfig.HttpKernel.SessionCookiePolicy.Domain
+}
+
 /* resolveForwardedHeadersPolicy answers the trusted proxies the key lists when the deployment set it and the application's field otherwise; a key set on a kernel that does not believe forwarded headers is refused naming the key, since it would trust no proxy in silence */
 func resolveForwardedHeadersPolicy(configuration configcontract.Configuration, applicationConfig ApplicationConfig) (httpcontract.ForwardedHeadersPolicy, error) {
     policy := applicationConfig.HttpKernel.ForwardedHeadersPolicy

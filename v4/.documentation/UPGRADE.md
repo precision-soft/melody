@@ -44,6 +44,26 @@ It is a companion to [`CHANGELOG.md`](../CHANGELOG.md), not a replacement: the c
 
 An upgrader who needs the old behaviour of any entry below pins the previous patch release; the remedies here are the supported path forward.
 
+## v4.1.0
+
+A minor release: no exported name was removed and no signature changed. The two entries below change what a running application or its published document shows.
+
+### v4.1.0: an infrastructure outage no longer consumes a message's retries
+
+**What changed.** A message whose handler fails with an error `exception.AnswersUnavailable` answers true for, a database marked by `registry.MarkOutage` say, is retried outside `RetryPolicy.MaxRetries`: after 5s, doubling to 1m between attempts, for 1h after its first such failure. It applies over a transport that carries the state, the in-memory one and `integrations/amqp/v4` from `v4.1.0`; over another the failure counts against `MaxRetries` as before, and the consumer warns once.
+
+**Symptom.** During an outage a message reaches the failure transport up to an hour later than it did, and a handler under `MaxRetries` 0 runs again after an outage.
+
+**Remedy.** Nothing, for a handler that is idempotent, as at-least-once delivery already asks. `RetryPolicy.Outage` sets the window and the backoff, and its `Disabled` keeps the earlier count. While replicas of `v4.0` and `v4.1` share a queue, a `v4.0` consumer drops the state of a message it retries and counts that retry against its own.
+
+### v4.1.0: a type whose json forms differ has two openapi components
+
+**What changed.** A type with a codec of its own under the json `,string` option is described as it is written in a response and as it is read in a request. Where the two differ, the request form is a component of its own, named after the response one with the suffix `Request`, `OrderRequest` say.
+
+**Symptom.** The published document gains a component and a request body refers to it, so a generated client gains a type. Built with Go 1.26, the boot may warn `openapi.unreadableStringOption` for a field that is written as `"5"` and refuses `"5"`.
+
+**Remedy.** Generate the client again, or keep a name of your own with `Descriptor.RequestSchemaName`. A field under the warning needs a codec that writes what its `UnmarshalText` reads, or no `,string`.
+
 ## v4.0.0-rc.2
 
 This section is for an application already on `v4.0.0-rc.1`; one moving from the third major reads the next section first, then this one, whose rules `v3.14.11` already holds to where it says so. No exported name was removed and no signature changed.
@@ -320,7 +340,7 @@ The sections below are grouped by the change they describe, not by the order an 
     - a token enricher of the application's own answers claims that carry the `UserIdentifier` it was handed, or every bearer token is answered 401;
     - [redis lock and limiter names carry the namespace](#application-one-namespace-names-what-the-stores-share), so a replica of each major does not exclude the other.
 5. **Prepare what the majors share before the deploy.** On MySQL, where the third major did not run in UTC, [correct every `DATETIME` it wrote](#bunorm-mysql-every-time-is-written-in-utc), the application's own columns, the audit tables and the outbox alike, with the third major stopped. An amqp queue declared without `DeadLetter: true` is refused with `PRECONDITION_FAILED` until its `TransportConfig` sets `DeadLetterDisabled: true`. On a large audit table, [build the two indexes in a migration](#bunorm-audit-the-trail-is-indexed-and-a-file-line-drops-the-constant-id). Alter the outbox table, with [one statement per dialect](#outbox-the-third-majors-table-altered-in-one-pass), and on MySQL, where the third major did not run in UTC, move the times of its rows as that section says. The [migration guide](guide/MIGRATION.md#7-know-the-way-back-to-v3) says how to go back.
-6. **When replicas of both majors run at once**, keep a client on one of them for the length of the deploy: each major refuses the other's opaque tokens and holds its own sessions. Give each major a session file of its own: a process of the third major that starts on a file the fourth has opened fails with `failed to decode session storage file` and answers `500` to every request that reads a session. A redis lock and a [mysql lock](#bunorm-mysql-a-lock-name-carries-a-namespace-the-schema-by-default) of one name do not exclude each other across the majors, a pgsql lock does, and a consumer of the third major [drops a message's headers when it retries it](#messagebus-amqp-envelope-headers-cross-the-broker). Once the last relay of the third major has stopped, run the outbox table's `UPDATE` that sets `sent_at` again, never the one that moves the times.
+6. **When replicas of both majors run at once**, keep a client on one of them for the length of the deploy: each major refuses the other's opaque tokens and holds its own sessions. Give each major a session file of its own: a process of the third major that starts on a file the fourth has opened fails with `failed to decode session storage file` and answers `500` to every request that reads a session. A redis lock and a [mysql lock](#bunorm-mysql-a-lock-name-carries-a-namespace-the-schema-by-default) of one name do not exclude each other across the majors, a pgsql lock does, and a consumer of the third major [drops a message's headers when it retries it](#messagebus-amqp-envelope-headers-cross-the-broker). From v4.1.0 a message that met an infrastructure outage carries its outage retry state as two amqp headers; a consumer of the third major, or of v4.0, ignores them and drops them when it retries the message, which it counts against its own retries. Once the last relay of the third major has stopped, run the outbox table's `UPDATE` that sets `sent_at` again, never the one that moves the times.
 
 A limit or a timeout is a [`bound`](../bound/doc.go) value, and a field left out is what asks for the default. Where the third major read a written `0` as the default, leave the field out: `bound.Of(0)` is the value zero, refused at construction by a field whose minimum is higher, the refusal naming the field.
 

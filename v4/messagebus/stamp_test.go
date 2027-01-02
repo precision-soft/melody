@@ -19,6 +19,7 @@ func TestStampNames_AreTheWireNames(t *testing.T) {
         {stamp: RedeliveryStamp{}, expected: "redelivery"},
         {stamp: DelayStamp{}, expected: "delay"},
         {stamp: DeadLetterAttemptStamp{}, expected: "dead_letter_attempt"},
+        {stamp: OutageRetryStamp{}, expected: "outage_retry"},
         {stamp: MessageIdStamp{}, expected: "message_id"},
         {stamp: HeadersStamp{}, expected: "headers"},
     } {

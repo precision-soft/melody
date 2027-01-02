@@ -22,6 +22,7 @@ import (
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/uptrace/bun"
     "github.com/uptrace/bun/dialect/mysqldialect"
+    "github.com/uptrace/bun/schema"
 )
 
 /* NewProvider resolves the configuration once and keeps it: a limit outside its rule panics naming the field, before any database is opened. */
@@ -45,6 +46,7 @@ func NewProvider(config ProviderConfig) *Provider {
         timeout:                    resolved.timeout,
         retry:                      resolved.retry,
         postBuildHook:              config.PostBuildHook,
+        dialect:                    config.Dialect,
         insecure:                   config.Insecure,
         tlsConfig:                  config.TlsConfig,
         tlsConfigSkipsVerification: sessionSkipsVerification(config.TlsConfig),
@@ -57,10 +59,24 @@ type Provider struct {
     timeout                    resolvedTimeout
     retry                      resolvedRetry
     postBuildHook              PostBuildHook
+    dialect                    func(dialect schema.Dialect) schema.Dialect
     insecure                   bool
     tlsConfig                  *tls.Config
     tlsConfigSkipsVerification bool
     probeConnectors            *bunorm.ProbeConnectors
+}
+
+func (instance *Provider) wrappedDialect(dialect schema.Dialect) (schema.Dialect, error) {
+    if nil == instance.dialect {
+        return dialect, nil
+    }
+
+    wrapped := instance.dialect(dialect)
+    if true == exception.IsNil(wrapped) {
+        return nil, exception.NewError("the provider's dialect wrapper answered no dialect", map[string]any{"field": "ProviderConfig.Dialect"}, nil)
+    }
+
+    return wrapped, nil
 }
 
 /* Open opens under the runtime's context, a nil runtime or one carrying no context refused; a nil logger reads as the emergency logger and a typed nil is refused naming the argument. */
@@ -385,7 +401,14 @@ func (instance *Provider) open(runtimeInstance containercontract.Runtime, parame
     }
 
     /* bun writes in the zone the driver reads a DATETIME back in, UTC unless the hook set another */
-    database := bun.NewDB(sqlDatabase, mysqldialect.New(mysqldialect.WithTimeLocation(timeLocation)))
+    dialect, dialectErr := instance.wrappedDialect(mysqldialect.New(mysqldialect.WithTimeLocation(timeLocation)))
+    if nil != dialectErr {
+        _ = sqlDatabase.Close()
+
+        return nil, dialectErr
+    }
+
+    database := bun.NewDB(sqlDatabase, dialect)
 
     sqlDatabase.SetMaxIdleConns(instance.pool.idleConnectionCount())
 

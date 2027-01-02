@@ -61,3 +61,48 @@ func TestAuditSchema_OnMysqlAChangeSetAndTransactionExtrasPastSixtyFourKibibytes
         t.Fatalf("expected the extras stored whole, got %d bytes %v", len(storedExtras), selectErr)
     }
 }
+
+func TestAuditSchema_TheTimeIndexIsAddedOverTablesBuiltWithoutItOnMySql(t *testing.T) {
+    dsn := os.Getenv("MYSQL_DSN")
+    if "" == dsn {
+        t.Skip("MYSQL_DSN not set; skipping the mysql audit schema test")
+    }
+
+    sqldb, openErr := sql.Open("mysql", dsn)
+    if nil != openErr {
+        t.Fatalf("open: %v", openErr)
+    }
+    t.Cleanup(func() { _ = sqldb.Close() })
+
+    database := bun.NewDB(sqldb, mysqldialect.New())
+    ctx := context.Background()
+
+    tables := "my_audit_time_probe, my_audit_time_probe_transaction"
+    t.Cleanup(func() { _, _ = database.NewRaw("DROP TABLE IF EXISTS " + tables).Exec(context.Background()) })
+    if _, dropErr := database.NewRaw("DROP TABLE IF EXISTS " + tables).Exec(ctx); nil != dropErr {
+        t.Fatalf("drop: %v", dropErr)
+    }
+
+    /* the option is turned on over tables an earlier boot built without it, then booted again */
+    for _, timeIndexed := range []bool{false, true, true} {
+        registry := melodyaudit.NewRegistry(melodyaudit.RegistryConfig{DefaultTable: "my_audit_time_probe", TransactionTable: "my_audit_time_probe_transaction", TimeIndexed: timeIndexed})
+        if schemaErr := registry.EnsureSchema(newLockRuntime(), database); nil != schemaErr {
+            t.Fatalf("ensure schema: %v", schemaErr)
+        }
+
+        for table, columns := range map[string]string{"my_audit_time_probe": "created_at,id", "my_audit_time_probe_transaction": "created_at"} {
+            var found string
+            if scanErr := database.NewRaw("SELECT COALESCE(GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX), '') FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?", table, melodyaudit.TimeIndexName(table)).Scan(ctx, &found); nil != scanErr {
+                t.Fatalf("read the index of %s: %v", table, scanErr)
+            }
+
+            expected := ""
+            if true == timeIndexed {
+                expected = columns
+            }
+            if expected != found {
+                t.Fatalf("%s: expected the time index over %q, got %q", table, expected, found)
+            }
+        }
+    }
+}

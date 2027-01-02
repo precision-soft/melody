@@ -323,7 +323,7 @@ func TestTransport_ReplayDeadLetters_RepublishesToItsOwnQueueAloneOnAnExchangeSh
         _, _ = fixture.channel.QueueDelete(otherQueue, false, false, false)
     })
 
-    if _, declareErr := fixture.channel.QueueDeclare(otherQueue, false, false, false, false, nil); nil != declareErr {
+    if _, declareErr := fixture.channel.QueueDeclare(otherQueue, true, false, false, false, nil); nil != declareErr {
         t.Fatalf("declare the other queue: %v", declareErr)
     }
 
@@ -566,5 +566,15 @@ func TestReplayedPublishing_DropsTheSenderSelectedDistributionHeaders(t *testing
 
     if _, hasBcc := publishing.Headers["BCC"]; true == hasBcc || "kept" != publishing.Headers["x-trace"] {
         t.Fatalf("expected the BCC header dropped and the others kept, got %v", publishing.Headers)
+    }
+}
+
+func TestReplayedPublishing_DropsTheOutageRetryState(t *testing.T) {
+    publishing := replayedPublishing(amqp091.Delivery{Headers: amqp091.Table{HeaderOutageRetryCount: int64(63), HeaderOutageRetrySince: int64(1), "x-trace": "kept"}})
+
+    _, hasCount := publishing.Headers[HeaderOutageRetryCount]
+    _, hasSince := publishing.Headers[HeaderOutageRetrySince]
+    if true == hasCount || true == hasSince || "kept" != publishing.Headers["x-trace"] {
+        t.Fatalf("expected the outage headers dropped and the others kept, got %v", publishing.Headers)
     }
 }

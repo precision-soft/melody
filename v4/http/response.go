@@ -96,11 +96,12 @@ type ErrorResponsePayloadDetail struct {
     Parameters map[string]any `json:"parameters,omitempty"`
 }
 
-/* ErrorResponsePayload is the envelope of every framework error body: the status, the moment and the error object. The renderer adds requestId and the validation detail where it knows them. */
+/* ErrorResponsePayload is the envelope of every framework error body: the status, the moment and the error object. The request id is left out where the request is not known; the renderer adds the validation detail. */
 type ErrorResponsePayload struct {
-    Status int                        `json:"status"`
-    Time   string                     `json:"time"`
-    Error  ErrorResponsePayloadDetail `json:"error"`
+    Status    int                        `json:"status"`
+    Time      string                     `json:"time"`
+    RequestId string                     `json:"requestId,omitempty"`
+    Error     ErrorResponsePayloadDetail `json:"error"`
 }
 
 func newErrorResponsePayload(statusCode int, message string, timeString string) *ErrorResponsePayload {
@@ -216,7 +217,15 @@ func JsonResponse(statusCode int, payload any) (*Response, error) {
 
 /* JsonErrorResponse answers the error envelope under the status, unnegotiated; a status and two strings always marshal, so the text answer is the one a failure of the encoder would get. */
 func JsonErrorResponse(statusCode int, message string) *Response {
-    response, jsonResponseErr := JsonResponse(statusCode, newErrorResponsePayload(statusCode, message, time.Now().Format(time.RFC3339)))
+    return JsonErrorResponseFor(nil, statusCode, message)
+}
+
+/* JsonErrorResponseFor is JsonErrorResponse carrying the id of the request it answers, as the errors the framework renders do; a nil request, or one without a context, leaves it out. */
+func JsonErrorResponseFor(request httpcontract.Request, statusCode int, message string) *Response {
+    payload := newErrorResponsePayload(statusCode, message, time.Now().Format(time.RFC3339))
+    payload.RequestId = requestIdFromRequest(request)
+
+    response, jsonResponseErr := JsonResponse(statusCode, payload)
     if nil != jsonResponseErr {
         return TextResponse(statusCode, "internal server error")
     }

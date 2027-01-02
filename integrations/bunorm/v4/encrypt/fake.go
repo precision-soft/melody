@@ -23,8 +23,16 @@ func init() {
         moduleConfig := config.(ModuleConfig)
         if nil != moduleConfig.CipherFactory {
             exception.Panic(exception.NewError(
-                "encrypttest.Install takes the cipher the test builds; a CipherFactory is called by the boot alone",
+                "encrypttest installs the cipher the test builds; a CipherFactory is called by the boot alone",
                 map[string]any{"field": "ModuleConfig.CipherFactory"},
+                nil,
+            ))
+        }
+
+        if true == moduleConfig.BoundDialectsOnly {
+            exception.Panic(exception.NewError(
+                "encrypttest installs the process-wide tables, which a module under BoundDialectsOnly leaves empty; register the module in the test and open its database over BindDialect",
+                map[string]any{"field": "ModuleConfig.BoundDialectsOnly"},
                 nil,
             ))
         }

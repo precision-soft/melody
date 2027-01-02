@@ -49,9 +49,6 @@ func Generate(options GenerateOptions) (*Document, error) {
         Paths:    make(map[string]PathItem),
     }
 
-    components := make(map[string]*Schema)
-    componentNames := make(map[reflect.Type]string)
-
     if refusal := refuseDescriptionsOfNoRoute(routeDefinitions, registry); nil != refusal {
         return nil, refusal
     }
@@ -66,13 +63,15 @@ func Generate(options GenerateOptions) (*Document, error) {
         return nil, refusal
     }
 
+    plan, refusal := planSchemas(routeDefinitions, registry, slotOwners)
+    if nil != refusal {
+        return nil, refusal
+    }
+
+    builder := plan.newBuilder()
+
     for routeIndex, routeDefinition := range routeDefinitions {
         descriptor, hasDescriptor := describedRoute(routeDefinition, registry)
-
-        requestType, refusal := resolveRequestType(routeDefinition, descriptor)
-        if nil != refusal {
-            return nil, refusal
-        }
 
         methods := routeMethods(routeDefinition)
 
@@ -101,7 +100,7 @@ func Generate(options GenerateOptions) (*Document, error) {
 
                 operationId := expandedOperationIdFor(routeDefinition.Name(), method, len(methods), expansion)
 
-                operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, requestType, components, componentNames)
+                operation := buildOperation(operationId, method, pathParameters, descriptor, hasDescriptor, plan.requestTypes[routeIndex], builder)
                 assignOperation(&pathItem, method, operation)
             }
 
@@ -110,10 +109,10 @@ func Generate(options GenerateOptions) (*Document, error) {
     }
 
     securitySchemes := registrySecuritySchemes(registry)
-    if 0 < len(components) || 0 < len(securitySchemes) {
+    if 0 < len(builder.components) || 0 < len(securitySchemes) {
         document.Components = &Components{}
-        if 0 < len(components) {
-            document.Components.Schemas = components
+        if 0 < len(builder.components) {
+            document.Components.Schemas = builder.components
         }
         if 0 < len(securitySchemes) {
             document.Components.SecuritySchemes = securitySchemes
@@ -133,16 +132,14 @@ func VerifyDescriptors(routeDefinitions []httpcontract.RouteDefinition, registry
         return refusal
     }
 
-    if refusal := refuseSharedOperationIds(routeDefinitions, slotOwnersOf(routeDefinitions)); nil != refusal {
+    slotOwners := slotOwnersOf(routeDefinitions)
+
+    if refusal := refuseSharedOperationIds(routeDefinitions, slotOwners); nil != refusal {
         return refusal
     }
 
-    for _, routeDefinition := range routeDefinitions {
-        descriptor, _ := describedRoute(routeDefinition, registry)
-
-        if _, refusal := resolveRequestType(routeDefinition, descriptor); nil != refusal {
-            return refusal
-        }
+    if _, refusal := planSchemas(routeDefinitions, registry, slotOwners); nil != refusal {
+        return refusal
     }
 
     return nil
@@ -492,8 +489,7 @@ func buildOperation(
     descriptor Descriptor,
     hasDescriptor bool,
     requestType reflect.Type,
-    components map[string]*Schema,
-    names map[reflect.Type]string,
+    builder *schemaBuilder,
 ) *Operation {
     /* the path parameters are copied per operation, so a post-processor writing into one method's parameter does not rewrite its sibling's */
     operation := &Operation{
@@ -506,7 +502,7 @@ func buildOperation(
         operation.RequestBody = &RequestBody{
             Required: true,
             Content: map[string]MediaType{
-                "application/json": {Schema: schemaFromType(requestType, components, names)},
+                "application/json": {Schema: builder.inDirection(directionRequest).rootSchema(requestType)},
             },
         }
     }
@@ -529,13 +525,7 @@ func buildOperation(
             operation.Tags = append([]string(nil), descriptor.Tags...)
         }
 
-        /* the statuses are visited in sorted order: the first touch names a colliding component, so the order a descriptor lists its responses in never decides which type takes the bare name */
-        responses := append([]ResponseDescription(nil), descriptor.Responses...)
-        sort.SliceStable(responses, func(left int, right int) bool {
-            return responses[left].Status < responses[right].Status
-        })
-
-        for _, response := range responses {
+        for _, response := range sortedResponses(descriptor) {
             status := response.Status
 
             /* the response description is required by the format, and a code outside the table answers an empty status text */
@@ -547,7 +537,7 @@ func buildOperation(
             operation.Responses[strconv.Itoa(status)] = ResponseObject{
                 Description: description,
                 Content: map[string]MediaType{
-                    "application/json": {Schema: schemaFromType(response.Type, components, names)},
+                    "application/json": {Schema: builder.inDirection(directionResponse).rootSchema(response.Type)},
                 },
             }
         }
@@ -558,6 +548,16 @@ func buildOperation(
     }
 
     return operation
+}
+
+/* sortedResponses visits the statuses in order: the first touch names a colliding component, so the order a descriptor lists its responses in never decides which type takes the bare name */
+func sortedResponses(descriptor Descriptor) []ResponseDescription {
+    responses := append([]ResponseDescription(nil), descriptor.Responses...)
+    sort.SliceStable(responses, func(left int, right int) bool {
+        return responses[left].Status < responses[right].Status
+    })
+
+    return responses
 }
 
 type patternExpansion struct {

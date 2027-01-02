@@ -860,7 +860,7 @@ func RateLimitMiddleware(limiter httpcontract.RateLimiter, config RateLimitConfi
 
                 /* a limit handler that answered neither response nor error still refused the request, as the listener door reads it */
                 if true == exception.IsNil(response) {
-                    response = http.JsonErrorResponse(nethttp.StatusTooManyRequests, "too many requests")
+                    response = http.JsonErrorResponseFor(request, nethttp.StatusTooManyRequests, "too many requests")
                 }
 
                 return withDecisionRetryAfter(response, decision), nil

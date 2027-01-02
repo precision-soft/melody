@@ -2,6 +2,7 @@ package amqp
 
 import (
     "fmt"
+    "slices"
     "strings"
     "sync"
     "testing"
@@ -132,5 +133,26 @@ func TestRegisterMessage_RefusesANilRegistryAnEmptyNameAndAnInterfaceTypeNamingT
 
             probe.register()
         }()
+    }
+}
+
+func TestMessageRegistry_NamesAnswersASortedCopy(t *testing.T) {
+    registry := NewMessageRegistry()
+    if names := registry.Names(); nil == names || 0 != len(names) {
+        t.Fatalf("expected an empty slice for an empty registry, got %#v", names)
+    }
+
+    RegisterMessage[registryProbeMessage](registry, "probe")
+    RegisterMessage[int](registry, "count")
+    RegisterMessage[registryProbeMessage](registry, "probe")
+
+    names := registry.Names()
+    if false == slices.Equal([]string{"count", "probe"}, names) {
+        t.Fatalf("expected the names once each and sorted, got %q", names)
+    }
+
+    names[0] = "changed"
+    if false == slices.Equal([]string{"count", "probe"}, registry.Names()) {
+        t.Fatalf("expected the registry untouched by the caller's slice, got %q", registry.Names())
     }
 }

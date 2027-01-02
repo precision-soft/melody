@@ -957,6 +957,10 @@ func (instance *Configuration) buildHttpConfiguration() error {
         return serverLimitErr
     }
 
+    if serverLimitErr = checkedSessionCookieDomain(instance.MustGet(KernelHttpSessionCookieDomain)); nil != serverLimitErr {
+        return serverLimitErr
+    }
+
     if serverLimitErr = checkedTrustedProxies(instance.MustGet(KernelHttpTrustedProxies)); nil != serverLimitErr {
         return serverLimitErr
     }

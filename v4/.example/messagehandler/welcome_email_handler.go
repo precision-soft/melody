@@ -8,7 +8,6 @@ import (
     "github.com/precision-soft/melody/v4/.example/repository"
     melodycontainercontract "github.com/precision-soft/melody/v4/container/contract"
     melodyruntime "github.com/precision-soft/melody/v4/container/runtime"
-    melodyexception "github.com/precision-soft/melody/v4/exception"
     melodylogging "github.com/precision-soft/melody/v4/logging"
     loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     melodymailer "github.com/precision-soft/melody/v4/mailer"
@@ -22,11 +21,11 @@ const WelcomeEmailSubject = "Welcome to the Melody shop"
 /* ErrWelcomeEmailInFlight fails a delivery whose message id another consumer is sending at that moment, so the consumer's policy redelivers it until the send is recorded or its claim is released */
 var ErrWelcomeEmailInFlight = repository.ErrWelcomeEmailInFlight
 
-/* HandleWelcomeEmail fails the message when the mailer refuses it, so the consumer's policy decides. */
+/* HandleWelcomeEmail returns each failure as it came: the repositories mark a store that does not answer, and a service that does not resolve is not an outage the consumer waits out */
 func HandleWelcomeEmail(runtimeInstance melodycontainercontract.Runtime, messageInstance message.WelcomeEmail, envelope melodymessagebuscontract.Envelope) error {
     mailer, resolveErr := melodyruntime.FromRuntime[melodymailercontract.Mailer](runtimeInstance, melodymailer.ServiceMailer)
     if nil != resolveErr {
-        return melodyexception.MarkInfrastructureFailure(resolveErr)
+        return resolveErr
     }
 
     messageId := ""
@@ -40,7 +39,7 @@ func HandleWelcomeEmail(runtimeInstance melodycontainercontract.Runtime, message
     if "" != messageId {
         resolvedDeliveries, deliveriesErr := melodyruntime.FromRuntime[repository.WelcomeEmailDeliveryRepository](runtimeInstance, repository.ServiceWelcomeEmailDeliveryRepository)
         if nil != deliveriesErr {
-            return melodyexception.MarkInfrastructureFailure(deliveriesErr)
+            return deliveriesErr
         }
 
         deliveries = resolvedDeliveries
@@ -50,12 +49,12 @@ func HandleWelcomeEmail(runtimeInstance melodycontainercontract.Runtime, message
 
     userRepository, repositoryErr := melodyruntime.FromRuntime[repository.UserRepository](runtimeInstance, repository.ServiceUserRepository)
     if nil != repositoryErr {
-        return melodyexception.MarkInfrastructureFailure(repositoryErr)
+        return repositoryErr
     }
 
     user, found, findErr := userRepository.FindById(runtimeInstance, messageInstance.UserId)
     if nil != findErr {
-        return melodyexception.MarkInfrastructureFailure(findErr)
+        return findErr
     }
 
     if false == found {

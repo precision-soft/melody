@@ -6,6 +6,7 @@ import (
     "fmt"
     "math"
     "reflect"
+    "slices"
     "sort"
     "strconv"
     "strings"
@@ -36,10 +37,15 @@ const HeaderNameMaximumLength = 255 - len(ApplicationHeaderPrefix)
 
 const transportHeadersField = "TransportConfig.Headers"
 
+const sharedDelayQueuesField = "TransportConfig.SharedDelayQueues"
+
 const (
     HeaderMessageType            = "x-message-type"
     HeaderRedeliveryCount        = "x-redelivery-count"
     HeaderDeadLetterAttemptCount = "x-dead-letter-attempt-count"
+    /* HeaderOutageRetryCount and HeaderOutageRetrySince are written only on a message that met an infrastructure outage: the retries it had, and the time of the first in Unix milliseconds. */
+    HeaderOutageRetryCount       = "x-outage-retry-count"
+    HeaderOutageRetrySince       = "x-outage-retry-since"
 
     defaultPrefetch = 10
 
@@ -219,6 +225,10 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         exception.Panic(exception.FromError(queueSuffixesErr))
     }
 
+    if sharedDelayErr := refuseSharedDelayQueues(queue, config, queueSuffixes, delayBuckets); nil != sharedDelayErr {
+        exception.Panic(exception.FromError(sharedDelayErr))
+    }
+
     republishAttempts, republishAttemptsErr := bound.Resolve(config.RepublishAttempts, transportRepublishAttemptsRule)
     if nil != republishAttemptsErr {
         exception.Panic(exception.FromError(republishAttemptsErr))
@@ -233,10 +243,12 @@ func newTransport(queue string, registry *MessageRegistry, source ConnectionSour
         connection:          source.connection.Raw(),
         connectedOnce:       nil != source.connection,
         dialer:              source.dialer,
+        shared:              source.shared,
         queue:               queue,
         exchange:            config.Exchange,
         exchangeKind:        exchangeKind,
         queueSuffixes:       queueSuffixes,
+        sharedDelayQueues:   config.SharedDelayQueues,
         republishAttempts:   republishAttempts.Value,
         routingKey:          config.RoutingKey,
         prefetch:            prefetch.Value,
@@ -345,6 +357,57 @@ func resolveQueueSuffixes(config QueueSuffixConfig, delayBuckets []time.Duration
     return resolved, nil
 }
 
+/* refuseSharedDelayQueues refuses the names the broker would refuse at every declare, and the ones it would accept and misroute: a tier's exchange is a fanout, as the dead-letter exchange is */
+func refuseSharedDelayQueues(queue string, config TransportConfig, suffixes QueueSuffixConfig, delayBuckets []time.Duration) error {
+    if "" == config.SharedDelayQueues {
+        return nil
+    }
+
+    if "" != config.QueueSuffixes.Delay {
+        return exception.NewError(
+            "amqp transport delay suffix names queues a transport with shared delay queues does not declare",
+            exceptioncontract.Context{"field": "TransportConfig.QueueSuffixes.Delay", "value": config.QueueSuffixes.Delay, "door": sharedDelayQueuesField},
+            nil,
+        )
+    }
+
+    /* the transport's own delay queues of an earlier deployment hold these names under other arguments */
+    if queue+suffixes.Delay == config.SharedDelayQueues {
+        return exception.NewError(
+            "amqp transport shared delay queues are named as the transport's own delay queues",
+            exceptioncontract.Context{"field": sharedDelayQueuesField, "value": config.SharedDelayQueues, "queue": queue},
+            nil,
+        )
+    }
+
+    taken := []string{queue}
+    if false == config.DeadLetterDisabled {
+        taken = append(taken, queue+suffixes.DeadLetterQueue, queue+suffixes.DeadLetterExchange)
+    }
+    if "" != config.Exchange {
+        taken = append(taken, config.Exchange)
+    }
+
+    names := []string{sharedPreciseDelayName(config.SharedDelayQueues, delayBuckets[0])}
+    for _, bucket := range delayBuckets {
+        names = append(names, delayBucketQueueName(config.SharedDelayQueues, bucket))
+    }
+
+    for _, name := range names {
+        if false == slices.Contains(taken, name) {
+            continue
+        }
+
+        return exception.NewError(
+            "amqp transport shared delay queues take a name the transport already uses",
+            exceptioncontract.Context{"field": sharedDelayQueuesField, "value": config.SharedDelayQueues, "queue": queue, "name": name},
+            nil,
+        )
+    }
+
+    return nil
+}
+
 type TransportConfig struct {
     Exchange string
     /* ExchangeKind is the kind Exchange is declared with: DefaultExchangeKind, direct, when left out; one of direct, fanout, topic and headers, refused beside no Exchange. */
@@ -369,6 +432,8 @@ type TransportConfig struct {
     PublishReturnBuffer bound.Count
     /* DelayBuckets are the ascending queue-level-ttl delay tiers, from 1ms to the 32-bit millisecond limit. */
     DelayBuckets []time.Duration
+    /* SharedDelayQueues names one set of delay queues, <name>.<milliseconds>ms, for every transport of the virtual host that sets the same name; left out, the transport declares its own. QueueSuffixes.Delay is refused beside it; see the README. */
+    SharedDelayQueues string
     /* CallTimeout bounds each of a send's turn wait and write, its confirmation when ConfirmationTimeout is left out, and the publish join of a close; a connection's close is CloseTimeout's. */
     CallTimeout bound.Duration
     /* ConfirmationTimeout bounds the confirmation wait after the write: CallTimeout when left out, at least 1ms and at most CallTimeout; running out fails the send as an infrastructure failure, the broker holding the message or not. */
@@ -385,10 +450,12 @@ type Transport struct {
     connection        *amqp091.Connection
     connectedOnce     bool
     dialer            Dialer
+    shared            *SharedConnection
     queue             string
     exchange          string
     exchangeKind      string
     queueSuffixes     QueueSuffixConfig
+    sharedDelayQueues string
     republishAttempts int
     routingKey        string
     prefetch          int
@@ -421,6 +488,8 @@ type Transport struct {
     /* the connection publishChannel rides, so an abandon cuts the one the wedged write is on */
     publishConnection *amqp091.Connection
     consumeChannel    *amqp091.Channel
+    /* the connection consumeChannel was opened on, which a neighbour on a shared one may have cut since */
+    consumeConnection *amqp091.Connection
     consumeGeneration uint64
     consumerSequence  atomic.Uint64
     closing           bool
@@ -606,6 +675,7 @@ func (instance *Transport) CloseWithContext(closeContext context.Context) error 
     instance.mutex.Lock()
     consumeChannel := instance.consumeChannel
     publishChannel := instance.publishChannel
+    publishConnection := instance.publishConnection
     ownsConnection := instance.ownsConnection
     connection := instance.connection
     instance.consumeChannel = nil
@@ -631,6 +701,8 @@ func (instance *Transport) CloseWithContext(closeContext context.Context) error 
     }
 
     switch {
+    case nil != instance.shared && true == join.wedgedWrite():
+        closeErrs = append(closeErrs, instance.shared.cutBehindWedgedWrite(closeContext, instance.joinBound, publishConnection))
     case false == ownsConnection && true == join.wedgedWrite():
         /* a caller-owned connection cannot be cut here, and a channel close would block behind the wedged write */
         closeErrs = append(closeErrs, exception.NewError(
@@ -806,7 +878,7 @@ func (instance *Transport) connectOrJoin(ctx context.Context) (*amqp091.Connecti
     }
 
     existing := instance.connection
-    if nil != existing && false == existing.IsClosed() {
+    if true == instance.shared.carries(existing) {
         instance.mutex.Unlock()
 
         return existing, nil, nil
@@ -902,15 +974,17 @@ func (instance *Transport) installDialed(result dialOutcome) dialOutcome {
     }
 
     if true == instance.closing || true == closeSignalled {
-        /* a late dial is closed on its own goroutine: under instance.mutex the close would hold CloseWithContext */
-        closeAbandonedConnection(result.connection, time.Now().Add(instance.joinBound))
+        if nil == instance.shared {
+            /* a late dial is closed on its own goroutine: under instance.mutex the close would hold CloseWithContext */
+            closeAbandonedConnection(result.connection, time.Now().Add(instance.joinBound))
+        }
 
         return dialOutcome{err: exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)}
     }
 
     instance.connection = result.connection
     instance.connectedOnce = true
-    instance.ownsConnection = true
+    instance.ownsConnection = nil == instance.shared
     instance.publishChannel = nil
     instance.publishReturns = nil
     instance.publishConnection = nil
@@ -1019,6 +1093,13 @@ func (instance *Transport) buildPublishing(
         HeaderDeadLetterAttemptCount: int64(melodymessagebus.DeadLetterAttemptCount(envelopeInstance)),
     }
 
+    if count := melodymessagebus.OutageRetryCount(envelopeInstance); 0 < count {
+        headers[HeaderOutageRetryCount] = int64(count)
+        if since, carried := melodymessagebus.OutageRetrySince(envelopeInstance); true == carried {
+            headers[HeaderOutageRetrySince] = since.UnixMilli()
+        }
+    }
+
     for name, value := range applicationHeaders {
         headers[ApplicationHeaderPrefix+name] = value
     }
@@ -1118,9 +1199,9 @@ func (instance *Transport) publish(
     return instance.markTransportUnavailable(ctx, publishErr)
 }
 
-/* markTransportUnavailable marks every failure an outage but a broker verdict, the caller's context and a closing transport. */
+/* markTransportUnavailable marks every failure an outage but a broker verdict, the caller's context and a closing transport or shared connection. */
 func (instance *Transport) markTransportUnavailable(ctx context.Context, publishErr error) error {
-    if nil == publishErr || nil != ctx.Err() || true == instance.isClosing() || true == exception.ChainIs(publishErr, errBrokerVerdict) {
+    if nil == publishErr || nil != ctx.Err() || true == instance.isClosing() || true == exception.ChainIs(publishErr, errBrokerVerdict) || true == exception.ChainIs(publishErr, melodymessagebus.ErrTransportClosing) {
         return publishErr
     }
 
@@ -1304,8 +1385,10 @@ func (instance *Transport) resolveExpiredWrite(
 
 func (instance *Transport) abandonWedgedPublish(exchange string, routingKey string, channelConnection *amqp091.Connection, written <-chan struct{}) (publishDisposition, error) {
     verdict := instance.abandonWedgedWrite(&instance.mutex, func() publishOwnerState {
-        return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
+        return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection || nil != instance.shared, connection: instance.connection}
     }, func() {
+        instance.shared.letGo(instance.connection)
+
         /* let go of so the retry dials; closing the channels would park on the wedged write's mutex */
         instance.connection = nil
         instance.publishChannel = nil
@@ -1319,6 +1402,10 @@ func (instance *Transport) abandonWedgedPublish(exchange string, routingKey stri
         "exchange":    exchange,
         "routingKey":  routingKey,
         "callTimeout": instance.callTimeout.String(),
+    }
+
+    if nil != instance.shared {
+        errorContext["connection"] = "shared"
     }
 
     switch verdict {
@@ -1524,11 +1611,16 @@ func (instance *Transport) consumeLoop(
 
         if false == instance.subscribeRetryable() {
             if nil == runtimeInstance.Context().Err() && false == instance.isClosing() {
-                endErr = exception.NewError("amqp deliveries channel closed and the connection is gone with no dialer", map[string]any{"queue": instance.queue}, nil)
+                reason := "the connection is gone with no dialer"
+                if nil != instance.shared {
+                    reason = "the shared connection is closed"
+                }
+
+                endErr = exception.NewError("amqp deliveries channel closed and "+reason, map[string]any{"queue": instance.queue}, nil)
 
                 instance.logError(
                     runtimeInstance,
-                    "amqp deliveries channel closed and the connection is gone with no dialer, consumer is stopping",
+                    "amqp deliveries channel closed and "+reason+", consumer is stopping",
                     exception.NewError("amqp deliveries channel closed", map[string]any{"queue": instance.queue}, nil),
                 )
             }
@@ -1723,6 +1815,37 @@ func delayBucketQueueName(delayQueue string, bucket time.Duration) string {
     return delayQueue + "." + strconv.FormatInt(bucket.Milliseconds(), 10) + "ms"
 }
 
+/* sharedPreciseDelayName carries the smallest bucket, the longest expiration the queue holds: under one name, a transport with a longer smallest bucket would stall the short delays of the others. The dash keeps it apart from every bucket queue of any set. */
+func sharedPreciseDelayName(sharedDelayQueues string, smallestBucket time.Duration) string {
+    return sharedDelayQueues + ".below-" + strconv.FormatInt(smallestBucket.Milliseconds(), 10) + "ms"
+}
+
+/* delayTarget answers the exchange, the routing key and the per-message expiration that park a message for a delay; a bucket queue carries a queue-level ttl, so its message takes no expiration. */
+func (instance *Transport) delayTarget(delay time.Duration) (string, string, string) {
+    bucket, hasBucket := delayBucketFor(instance.delayBuckets, delay)
+
+    expiration := ""
+    if false == hasBucket {
+        expiration = strconv.FormatInt(delayExpirationMilliseconds(delay), 10)
+    }
+
+    if "" != instance.sharedDelayQueues {
+        /* the routing key is the way back: the tier's queue dead-letters to the default exchange under the key the message was published with */
+        if true == hasBucket {
+            return delayBucketQueueName(instance.sharedDelayQueues, bucket), instance.queue, expiration
+        }
+
+        return sharedPreciseDelayName(instance.sharedDelayQueues, instance.delayBuckets[0]), instance.queue, expiration
+    }
+
+    delayQueue := instance.queue + instance.queueSuffixes.Delay
+    if true == hasBucket {
+        return "", delayBucketQueueName(delayQueue, bucket), expiration
+    }
+
+    return "", delayQueue, expiration
+}
+
 func delayExpirationMilliseconds(delay time.Duration) int64 {
     milliseconds := delay.Milliseconds()
     if 0 >= milliseconds {
@@ -1803,13 +1926,7 @@ func (instance *Transport) republish(
     exchange, routingKey := "", instance.queue
 
     if delayStamp, hasDelay := melodymessagebus.LastStampOfType[melodymessagebus.DelayStamp](envelopeInstance); true == hasDelay && 0 < delayStamp.Delay {
-        if bucket, hasBucket := delayBucketFor(instance.delayBuckets, delayStamp.Delay); true == hasBucket {
-            /* no per-message expiration: the bucket queue carries a queue-level ttl */
-            routingKey = delayBucketQueueName(instance.queue+instance.queueSuffixes.Delay, bucket)
-        } else {
-            expiration = strconv.FormatInt(delayExpirationMilliseconds(delayStamp.Delay), 10)
-            routingKey = instance.queue + instance.queueSuffixes.Delay
-        }
+        exchange, routingKey, expiration = instance.delayTarget(delayStamp.Delay)
     }
 
     instance.warnDroppedRequeueHeaders(runtimeInstance, envelopeInstance)
@@ -1937,9 +2054,18 @@ func (instance *Transport) connectionAlive() bool {
     return nil != instance.connection && false == instance.connection.IsClosed()
 }
 
+/* rides answers whether a cached channel's connection may take another write; only a neighbour's cut of a shared connection ends one before the client closes the channel */
+func (instance *Transport) rides(connection *amqp091.Connection) bool {
+    return nil == instance.shared || true == instance.shared.carries(connection)
+}
+
 func (instance *Transport) publishRetryable() bool {
     if true == instance.isClosing() {
         return false
+    }
+
+    if nil != instance.shared {
+        return false == instance.shared.isClosed()
     }
 
     if nil != instance.dialer {
@@ -1953,6 +2079,10 @@ func (instance *Transport) publishRetryable() bool {
 func (instance *Transport) subscribeRetryable() bool {
     if true == instance.isClosing() {
         return false
+    }
+
+    if nil != instance.shared {
+        return false == instance.shared.isClosed()
     }
 
     if nil != instance.dialer {
@@ -2097,6 +2227,10 @@ func (instance *Transport) decode(delivery amqp091.Delivery, generation uint64) 
         stamps = append(stamps, melodymessagebus.DeadLetterAttemptStamp{Count: count})
     }
 
+    if count := intFromHeader(delivery.Headers, HeaderOutageRetryCount); 0 < count {
+        stamps = append(stamps, melodymessagebus.OutageRetryStamp{Count: count, Since: outageRetrySinceFromHeader(delivery.Headers)})
+    }
+
     if "" != delivery.MessageId {
         stamps = append(stamps, melodymessagebus.MessageIdStamp{MessageId: delivery.MessageId})
     }
@@ -2163,6 +2297,16 @@ func redeliveryCountFromHeader(headers amqp091.Table) int {
 
 func deadLetterAttemptCountFromHeader(headers amqp091.Table) int {
     return intFromHeader(headers, HeaderDeadLetterAttemptCount)
+}
+
+/* outageRetrySinceFromHeader answers the zero time for a value the transport does not write, which the consumer anchors at its own clock. */
+func outageRetrySinceFromHeader(headers amqp091.Table) time.Time {
+    milliseconds, isInteger := headers[HeaderOutageRetrySince].(int64)
+    if false == isInteger || 0 >= milliseconds {
+        return time.Time{}
+    }
+
+    return time.UnixMilli(milliseconds).UTC()
 }
 
 /* intFromHeader clamps rather than converts: a wrapped foreign count would read as zero and reset the retry accounting. */
@@ -2278,7 +2422,7 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
         )
     }
 
-    if nil != existing && false == existing.IsClosed() {
+    if nil != existing && false == existing.IsClosed() && true == instance.rides(existingConnection) {
         return existing, existingReturns, existingConnection, nil
     }
 
@@ -2313,7 +2457,7 @@ func (instance *Transport) ensurePublishChannel(ctx context.Context) (*amqp091.C
         return nil, nil, nil, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
-    if nil != instance.publishChannel && false == instance.publishChannel.IsClosed() {
+    if nil != instance.publishChannel && false == instance.publishChannel.IsClosed() && true == instance.rides(instance.publishConnection) {
         cached := instance.publishChannel
         cachedReturns := instance.publishReturns
         cachedConnection := instance.publishConnection
@@ -2378,6 +2522,7 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
     instance.mutex.Lock()
     closing := instance.closing
     existing := instance.consumeChannel
+    existingConnection := instance.consumeConnection
     existingGeneration := instance.consumeGeneration
     instance.mutex.Unlock()
 
@@ -2385,7 +2530,7 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
         return nil, 0, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
-    if nil != existing && false == existing.IsClosed() {
+    if nil != existing && false == existing.IsClosed() && true == instance.rides(existingConnection) {
         return existing, existingGeneration, nil
     }
 
@@ -2418,7 +2563,7 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
         return nil, 0, exception.NewError("amqp transport is closing", nil, melodymessagebus.ErrTransportClosing)
     }
 
-    if nil != instance.consumeChannel && false == instance.consumeChannel.IsClosed() {
+    if nil != instance.consumeChannel && false == instance.consumeChannel.IsClosed() && true == instance.rides(instance.consumeConnection) {
         cached := instance.consumeChannel
         cachedGeneration := instance.consumeGeneration
         instance.mutex.Unlock()
@@ -2429,6 +2574,7 @@ func (instance *Transport) ensureConsumeChannel(ctx context.Context) (*amqp091.C
     }
 
     instance.consumeChannel = channel
+    instance.consumeConnection = connection
     instance.consumeGeneration++
     generation := instance.consumeGeneration
     instance.mutex.Unlock()
@@ -2488,6 +2634,25 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
         return exception.NewError("amqp queue declare failed", queueContext, queueErr)
     }
 
+    if delayErr := instance.declareDelayTopology(channel); nil != delayErr {
+        return delayErr
+    }
+
+    if "" != instance.exchange {
+        bindErr := channel.QueueBind(instance.queue, instance.routingKey, instance.exchange, false, nil)
+        if nil != bindErr {
+            return exception.NewError("amqp queue bind failed", map[string]any{"queue": instance.queue, "exchange": instance.exchange, "routingKey": instance.routingKey}, bindErr)
+        }
+    }
+
+    return nil
+}
+
+func (instance *Transport) declareDelayTopology(channel *amqp091.Channel) error {
+    if "" != instance.sharedDelayQueues {
+        return instance.declareSharedDelayTopology(channel)
+    }
+
     delayQueue := instance.queue + instance.queueSuffixes.Delay
     _, delayQueueErr := channel.QueueDeclare(delayQueue, true, false, false, false, amqp091.Table{
         "x-dead-letter-exchange":    "",
@@ -2513,11 +2678,43 @@ func (instance *Transport) declareTopology(channel *amqp091.Channel) error {
         }
     }
 
-    if "" != instance.exchange {
-        bindErr := channel.QueueBind(instance.queue, instance.routingKey, instance.exchange, false, nil)
-        if nil != bindErr {
-            return exception.NewError("amqp queue bind failed", map[string]any{"queue": instance.queue, "exchange": instance.exchange, "routingKey": instance.routingKey}, bindErr)
+    return nil
+}
+
+/* every name carries the ttl its queue is declared with, so transports with different buckets add tiers to one set and never declare one queue two ways */
+func (instance *Transport) declareSharedDelayTopology(channel *amqp091.Channel) error {
+    declareErr := declareSharedDelayTier(channel, sharedPreciseDelayName(instance.sharedDelayQueues, instance.delayBuckets[0]), amqp091.Table{
+        "x-dead-letter-exchange": "",
+    })
+    if nil != declareErr {
+        return declareErr
+    }
+
+    for _, bucket := range instance.delayBuckets {
+        bucketErr := declareSharedDelayTier(channel, delayBucketQueueName(instance.sharedDelayQueues, bucket), amqp091.Table{
+            "x-message-ttl":          delayExpirationMilliseconds(bucket),
+            "x-dead-letter-exchange": "",
+        })
+        if nil != bucketErr {
+            return bucketErr
         }
+    }
+
+    return nil
+}
+
+/* the exchange is a fanout of the queue's own name: a publish straight to the queue would carry the tier's name as its routing key, and the way back would be lost */
+func declareSharedDelayTier(channel *amqp091.Channel, name string, arguments amqp091.Table) error {
+    if exchangeErr := channel.ExchangeDeclare(name, amqp091.ExchangeFanout, true, false, false, false, nil); nil != exchangeErr {
+        return exception.NewError("amqp shared delay exchange declare failed", map[string]any{"exchange": name, "field": sharedDelayQueuesField}, exchangeErr)
+    }
+
+    if _, queueErr := channel.QueueDeclare(name, true, false, false, false, arguments); nil != queueErr {
+        return exception.NewError("amqp shared delay queue declare failed", map[string]any{"queue": name, "field": sharedDelayQueuesField}, queueErr)
+    }
+
+    if bindErr := channel.QueueBind(name, "", name, false, nil); nil != bindErr {
+        return exception.NewError("amqp shared delay queue bind failed", map[string]any{"queue": name, "exchange": name, "field": sharedDelayQueuesField}, bindErr)
     }
 
     return nil
@@ -2567,7 +2764,15 @@ func teardownStretchWithin(closeContext context.Context, packageBound time.Durat
     return min(remaining, packageBound)
 }
 
-var _ messagebuscontract.Transport = (*Transport)(nil)
+/* CarriesOutageRetry answers true: a requeue writes the outage retry state as headers. */
+func (instance *Transport) CarriesOutageRetry() bool {
+    return true
+}
+
+var (
+    _ messagebuscontract.Transport          = (*Transport)(nil)
+    _ messagebuscontract.OutageRetryCarrier = (*Transport)(nil)
+)
 
 func (instance *Transport) dialAttempt() string {
     if true == instance.connectedOnce {

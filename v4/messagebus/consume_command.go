@@ -3,6 +3,7 @@ package messagebus
 import (
     "context"
     "errors"
+    "math"
     "os"
     "os/signal"
     "reflect"
@@ -16,6 +17,8 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/cli/output"
+    "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -42,6 +45,21 @@ type RetryPolicy struct {
 
     /* MaxDeadLetterAttempts is the failed routing to the failure transport at which the message is nacked without requeue. */
     MaxDeadLetterAttempts bound.Count
+
+    /* Outage is how a message whose handling failed on an infrastructure outage is retried, outside MaxRetries. */
+    Outage OutageRetryPolicy
+}
+
+/* OutageRetryPolicy is the retry of a failure answered as unavailable (exception.AnswersUnavailable): requeued without consuming RetryPolicy.MaxRetries, until the window that opened at the message's first such failure ends. */
+type OutageRetryPolicy struct {
+    /* Disabled counts an outage failure against MaxRetries, as any other failure. */
+    Disabled bool
+
+    /* Window is how long after its first outage failure a message is still requeued; 1h when left out, at least 1ms, unlimited refused. */
+    Window bound.Duration
+
+    /* Backoff is the delay before each outage retry: 5s before the first, doubled for every one after it, capped at 1m, each field taking that default when left out. */
+    Backoff bound.Backoff
 }
 
 /* ConsumeCommandConfig is the configuration of the consume command; the zero value is the framework's. */
@@ -79,6 +97,19 @@ var retryMaxDeadLetterAttemptsRule = bound.Rule[int]{
     UnlimitedAdmitted: true,
 }
 
+var outageRetryWindowRule = bound.Rule[time.Duration]{
+    Name:    "RetryPolicy.Outage.Window",
+    Default: time.Hour,
+    Minimum: bound.TimeoutMinimum,
+}
+
+var outageRetryBackoffRule = bound.BackoffRule{
+    Name:           "RetryPolicy.Outage.Backoff",
+    InitialDefault: 5 * time.Second,
+    MaxDefault:     time.Minute,
+    FactorDefault:  2,
+}
+
 var consumeCommandShutdownTimeoutRule = bound.Rule[time.Duration]{
     Name:    "ConsumeCommandConfig.ShutdownTimeout",
     Default: 30 * time.Second,
@@ -110,6 +141,9 @@ type resolvedRetryPolicy struct {
     FailureRequeueDelay            time.Duration
     MaxDeadLetterAttempts          int
     MaxDeadLetterAttemptsUnlimited bool
+    OutageDisabled                 bool
+    OutageWindow                   time.Duration
+    OutageBackoff                  bound.ResolvedBackoff
 }
 
 func resolveRetryPolicy(retryPolicy RetryPolicy) (resolvedRetryPolicy, error) {
@@ -144,6 +178,17 @@ func resolveRetryPolicy(retryPolicy RetryPolicy) (resolvedRetryPolicy, error) {
         return resolvedRetryPolicy{}, maxDeadLetterAttemptsErr
     }
 
+    /* both are resolved for a disabled outage retry too, so a wrong value is refused in either state */
+    outageWindow, outageWindowErr := bound.Resolve(retryPolicy.Outage.Window, outageRetryWindowRule)
+    if nil != outageWindowErr {
+        return resolvedRetryPolicy{}, outageWindowErr
+    }
+
+    outageBackoff, outageBackoffErr := bound.ResolveBackoff(retryPolicy.Outage.Backoff, outageRetryBackoffRule)
+    if nil != outageBackoffErr {
+        return resolvedRetryPolicy{}, outageBackoffErr
+    }
+
     return resolvedRetryPolicy{
         MaxRetries:                     maxRetries.Value,
         Backoff:                        backoff,
@@ -151,6 +196,9 @@ func resolveRetryPolicy(retryPolicy RetryPolicy) (resolvedRetryPolicy, error) {
         FailureRequeueDelay:            failureRequeueDelay.Value,
         MaxDeadLetterAttempts:          maxDeadLetterAttempts.Value,
         MaxDeadLetterAttemptsUnlimited: maxDeadLetterAttempts.Unlimited,
+        OutageDisabled:                 retryPolicy.Outage.Disabled,
+        OutageWindow:                   outageWindow.Value,
+        OutageBackoff:                  outageBackoff,
     }, nil
 }
 
@@ -250,6 +298,8 @@ type consumeSession struct {
     consumedTransportName string
     retryPolicy           resolvedRetryPolicy
     shutdownTimeout       time.Duration
+    clock                 clockcontract.Clock
+    outageCarrierWarning  sync.Once
 }
 
 func (instance *ConsumeCommand) newConsumeSession(runtimeInstance containercontract.Runtime) (*consumeSession, error) {
@@ -265,10 +315,11 @@ func (instance *ConsumeCommand) newConsumeSession(runtimeInstance containercontr
         return nil, transportsErr
     }
 
-    return instance.sessionOver(consumeBus, transports)
+    return instance.sessionOver(runtimeInstance, consumeBus, transports)
 }
 
 func (instance *ConsumeCommand) sessionOver(
+    runtimeInstance containercontract.Runtime,
     bus messagebuscontract.Bus,
     transports map[string]messagebuscontract.Transport,
 ) (*consumeSession, error) {
@@ -277,12 +328,18 @@ func (instance *ConsumeCommand) sessionOver(
         return nil, failureTransportErr
     }
 
+    sessionClock, clockErr := clock.ClockFromRuntime(runtimeInstance)
+    if nil != clockErr || true == exception.IsNil(sessionClock) {
+        sessionClock = clock.NewSystemClock()
+    }
+
     return &consumeSession{
         bus:              bus,
         transports:       transports,
         failureTransport: failureTransport,
         retryPolicy:      instance.retryPolicy,
         shutdownTimeout:  instance.shutdownTimeout,
+        clock:            sessionClock,
     }, nil
 }
 
@@ -548,6 +605,12 @@ func (instance *consumeSession) failDelivery(
     dispatchErr error,
     settlement *deliverySettlement,
 ) {
+    if true == instance.failsOnAnOutage(runtimeInstance, transport, dispatchErr) {
+        instance.failOutageDelivery(runtimeInstance, transport, envelopeInstance, dispatchErr, settlement)
+
+        return
+    }
+
     attempts := RedeliveryCount(envelopeInstance)
     if attempts < instance.retryPolicy.MaxRetries {
         instance.logError(runtimeInstance, "message handling failed, requeueing", dispatchErr)
@@ -569,6 +632,96 @@ func (instance *consumeSession) failDelivery(
 
     settlement.attempted = true
     instance.deadLetter(runtimeInstance, transport, envelopeInstance)
+}
+
+/* failsOnAnOutage answers whether the failure is retried outside MaxRetries; a transport that drops the state would make every outage failure look like the first, so its failures stay counted. */
+func (instance *consumeSession) failsOnAnOutage(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    dispatchErr error,
+) bool {
+    if true == instance.retryPolicy.OutageDisabled || false == exception.AnswersUnavailable(dispatchErr) {
+        return false
+    }
+
+    if carrier, isCarrier := transport.(messagebuscontract.OutageRetryCarrier); true == isCarrier && true == carrier.CarriesOutageRetry() {
+        return true
+    }
+
+    instance.outageCarrierWarning.Do(func() {
+        logger := logging.LoggerFromRuntime(runtimeInstance)
+        logger.Warning(
+            "the consumed transport does not carry the outage retry state; an outage failure counts against RetryPolicy.MaxRetries",
+            loggingcontract.Context{"transport": instance.consumedTransportName},
+        )
+    })
+
+    return false
+}
+
+func (instance *consumeSession) failOutageDelivery(
+    runtimeInstance containercontract.Runtime,
+    transport messagebuscontract.Transport,
+    envelopeInstance messagebuscontract.Envelope,
+    dispatchErr error,
+    settlement *deliverySettlement,
+) {
+    now := instance.clock.Now().UTC().Truncate(time.Millisecond)
+    count := OutageRetryCount(envelopeInstance)
+
+    /* a time ahead of this consumer's clock is another replica's: anchored here, so the window cannot be pushed out without end */
+    since, carried := OutageRetrySince(envelopeInstance)
+    if false == carried || true == since.After(now) {
+        since = now
+    }
+
+    if 0 < count && instance.retryPolicy.OutageWindow <= now.Sub(since) {
+        instance.logError(runtimeInstance, "message handling exhausted the outage retry window", dispatchErr)
+
+        settlement.attempted = true
+        instance.deadLetter(runtimeInstance, transport, envelopeInstance)
+
+        return
+    }
+
+    /* a count a foreign publisher set at the integer's limit stays there: wrapped, it would read as none and reopen the window */
+    retry := count
+    if math.MaxInt > count {
+        retry = count + 1
+    }
+
+    delay := instance.retryPolicy.OutageBackoff.Delay(retry)
+
+    logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
+    if nil != loggerErr || true == exception.IsNil(logger) {
+        logger = logging.EmergencyLogger()
+    }
+
+    /* the first at error, the rest at warning: an outage is one error per message, not one per retry */
+    level := loggingcontract.LevelError
+    if 0 < count {
+        level = loggingcontract.LevelWarning
+    }
+
+    logger.Log(
+        level,
+        "message handling failed on an infrastructure outage, requeueing outside the retry count",
+        exception.LogContext(dispatchErr, exception.LogContextOptions{
+            Extra: exceptioncontract.Context{
+                "outageRetry": retry,
+                "outageSince": since.Format(time.RFC3339Nano),
+                "delay":       delay.String(),
+            },
+        }),
+    )
+
+    retried := withReplacedStamp(envelopeInstance, OutageRetryStamp{Count: retry, Since: since})
+    retried = withReplacedStamp(retried, DelayStamp{Delay: delay})
+
+    settlement.attempted = true
+    if nackErr := transport.Nack(runtimeInstance, retried, messagebuscontract.NackOptions{Requeue: true}); nil != nackErr {
+        instance.logError(runtimeInstance, "message requeue failed", nackErr)
+    }
 }
 
 /* deadLetter routes an exhausted message to the failure transport, or nacks it without requeue where there is none to route it to; a refused routing requeues it with its dead-letter attempt counted, until MaxDeadLetterAttempts */
@@ -594,7 +747,7 @@ func (instance *consumeSession) deadLetter(
 
     if false == exception.IsNil(instance.failureTransport) {
         /* the replay from the failure transport starts a fresh retry budget, not the one this transport spent, and is dispatched */
-        routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay, StampNameDeadLetterAttempt)
+        routed := withoutStamps(envelopeInstance, StampNameRedelivery, StampNameDelay, StampNameDeadLetterAttempt, StampNameOutageRetry)
         if sendErr := instance.failureTransport.Send(runtimeInstance, routed); false == exception.IsNil(sendErr) {
             instance.logError(runtimeInstance, "could not route the exhausted message to the failure transport", sendErr)
 

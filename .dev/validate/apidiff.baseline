@@ -6,3 +6,42 @@ v4 ~ compatible ~ ./config.HttpTrustedProxiesKey ~ added ~ keep ~ freeze excepti
 v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exception, rc.2: the parameter MELODY_HTTP_TRUSTED_PROXIES feeds, as every framework key has one
 v4 ~ compatible ~ ./container/contract.RegisterOptions.LeftOpenByScope ~ added ~ keep ~ freeze exception, rc.2: a scoped provider that captured a shared value no container holds by the scope's close had no way to keep the scope from closing it; the field declares it at the registration
 v4 ~ compatible ~ ./validation.ErrorRuleTypeMismatch ~ added ~ keep ~ freeze exception, rc.2: the boot reads declared request types only, so a rule the field's type cannot pass needs a code of its own at request time, and an application names it by the constant
+v4 ~ compatible ~ ./application/contract.BootWarningNameEnvironmentFilesIgnored ~ added ~ keep ~ 4.1: every boot warning of the framework is an exported constant
+v4 ~ compatible ~ ./application/contract.BootWarningNameHttpContextNeverCancelled ~ added ~ keep ~ 4.1: every boot warning of the framework is an exported constant
+v4 ~ compatible ~ ./http.JsonErrorResponseFor ~ added ~ keep ~ 4.1: the json entry point, the access-denied handler and the rate limiter answered without the request id every rendered error carries
+v4 ~ compatible ~ ./http.ErrorResponsePayload.RequestId ~ added ~ keep ~ 4.1: the envelope JsonErrorResponseFor writes
+v4 ~ compatible ~ ./validation.ErrorJsonTypeMismatch ~ added ~ keep ~ 4.1: the code of a json field of another type, which the binding answers beside the validator's own
+v4 ~ compatible ~ ./config.HttpSessionCookieDomainKey ~ added ~ keep ~ 4.1: a session shared by the subdomains of a deployment needed its cookie domain in Go, built before the configuration exists; the key replaces the field's value
+v4 ~ compatible ~ ./config.KernelHttpSessionCookieDomain ~ added ~ keep ~ 4.1: the parameter MELODY_HTTP_SESSION_COOKIE_DOMAIN feeds, as every framework key has one
+v4 ~ compatible ~ ./application.BuildApplication ~ added ~ keep ~ 4.1: NewApplication panics on a refused configuration, so a program that hosts several applications had to recover; this one answers the error
+v4 ~ compatible ~ ./application/contract.BootWarningNameOpenApiUnreadableStringOption ~ added ~ keep ~ 4.1: every boot warning of the framework is an exported constant
+v4 ~ compatible ~ ./openapi.Descriptor.RequestSchemaName ~ added ~ keep ~ 4.1: a type whose request form differs from its response form is published twice, and the application chooses the name of the second
+v4 ~ compatible ~ ./messagebus/contract.OutageRetryCarrier ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; a transport declares by it that it hands the state to the next delivery
+v4 ~ compatible ~ ./messagebus.(*InMemoryTransport).CarriesOutageRetry ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the in-memory transport carries the state
+v4 ~ compatible ~ ./messagebus.OutageRetryCount ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the count a middleware or a failure handler reads
+v4 ~ compatible ~ ./messagebus.OutageRetryPolicy ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; its bounds are the application's to set
+v4 ~ compatible ~ ./messagebus.OutageRetrySince ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the start of the window a handler reads
+v4 ~ compatible ~ ./messagebus.OutageRetryStamp ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the stamp a transport of the application's own carries
+v4 ~ compatible ~ ./messagebus.RetryPolicy.Outage ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the policy field that holds its bounds
+v4 ~ compatible ~ ./messagebus.StampNameOutageRetry ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; every stamp name is an exported constant
+integrations/amqp/v4 ~ compatible ~ (*Transport).CarriesOutageRetry ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the transport says it hands the state to the next delivery
+integrations/amqp/v4 ~ compatible ~ HeaderOutageRetryCount ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the header that carries the count is named, as the redelivery header is
+integrations/amqp/v4 ~ compatible ~ HeaderOutageRetrySince ~ added ~ keep ~ 4.1: an infrastructure outage is retried outside RetryPolicy.MaxRetries; the header that carries the window start is named, as the redelivery header is
+integrations/amqp/v4 ~ compatible ~ (*MessageRegistry).Names ~ added ~ keep ~ 4.1: an application that checks its handlers against its registered messages had to keep a second list
+integrations/amqp/v4 ~ compatible ~ (*Provider).NewSharedConnection ~ added ~ keep ~ 4.1: each transport opened a connection of its own, and a process with many queues reached the broker's connection limit
+integrations/amqp/v4 ~ compatible ~ FromShared ~ added ~ keep ~ 4.1: builds a transport on a shared connection
+integrations/amqp/v4 ~ compatible ~ SharedConnection ~ added ~ keep ~ 4.1: the connection several transports ride
+integrations/amqp/v4 ~ compatible ~ SharedConnectionConfig ~ added ~ keep ~ 4.1: the bounds of a shared connection, as TransportConfig holds those of an own one
+integrations/amqp/v4 ~ compatible ~ TransportConfig.SharedDelayQueues ~ added ~ keep ~ 4.1: each queue declared a delay queue per retry tier; queues that share one prefix share them
+integrations/bunorm/v4 ~ compatible ~ ./encrypt/encrypttest.InstallForPackage ~ added ~ keep ~ 4.1: a package whose tests all need the cipher installed it from TestMain by hand
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.(*Module).BindDialect ~ added ~ keep ~ 4.1: several applications with keys of their own in one process shared one cipher; a dialect carries the module's own
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.ModuleConfig.BoundDialectsOnly ~ added ~ keep ~ 4.1: refuses an encrypted value whose database carries no bound dialect, where it would meet another application's key
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.EncryptedString.AppendQuery ~ added ~ keep ~ 4.1: reads the cipher the dialect carries when the value is written
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.EncryptedDeterministicString.AppendQuery ~ added ~ keep ~ 4.1: reads the cipher the dialect carries when the value is written
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.EncryptedStringFor[R].AppendQuery ~ added ~ keep ~ 4.1: reads the cipher the dialect carries when the value is written
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.EncryptedDeterministicStringFor[R].AppendQuery ~ added ~ keep ~ 4.1: reads the cipher the dialect carries when the value is written
+integrations/bunorm/v4 ~ compatible ~ ./audit.RegistryConfig.TimeIndexed ~ added ~ keep ~ 4.1: a reader by time scanned the whole audit table; off by default, since an index costs every write
+integrations/bunorm/v4 ~ compatible ~ ./audit.TimeIndexName ~ added ~ keep ~ 4.1: an application that writes its own migration names the index as the registry looks for it
+integrations/bunorm/pgsql/v4 ~ compatible ~ ProviderConfig.Dialect ~ added ~ keep ~ 4.1: the door by which a provider takes the dialect encrypt.Module.BindDialect answers
+integrations/bunorm/mysql/v4 ~ compatible ~ ProviderConfig.Dialect ~ added ~ keep ~ 4.1: the door by which a provider takes the dialect encrypt.Module.BindDialect answers
+integrations/bunorm/v4 ~ compatible ~ ./encrypt.LookupCandidatesFor ~ added ~ keep ~ 4.1: a lookup across a key rotation read the process-wide cipher alone; this one reads the cipher of the database the query runs over

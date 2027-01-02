@@ -14,7 +14,7 @@ import (
     melodyhttp "github.com/precision-soft/melody/v4/http"
 )
 
-func TestConnectionSource_TheZeroValueIsRefusedNamingBothDoors(t *testing.T) {
+func TestConnectionSource_TheZeroValueIsRefusedNamingEveryDoor(t *testing.T) {
     for name, build := range map[string]func(){
         "transport": func() { newTestTransport("orders", NewMessageRegistry(), ConnectionSource{}, TransportConfig{}) },
         "transport through provider": func() {
@@ -35,8 +35,8 @@ func TestConnectionSource_TheZeroValueIsRefusedNamingBothDoors(t *testing.T) {
                 }
 
                 context := exception.LogContext(recoveredErr, exception.LogContextOptions{})
-                if "source" != context["argument"] || "amqp.FromConnection, amqp.FromDialer" != context["doors"] {
-                    t.Fatalf("expected the refusal to name the argument and both doors, got %v", context)
+                if "source" != context["argument"] || "amqp.FromConnection, amqp.FromDialer, amqp.FromShared" != context["doors"] {
+                    t.Fatalf("expected the refusal to name the argument and every door, got %v", context)
                 }
             }()
 
@@ -166,6 +166,7 @@ func TestConnectionSource_ANilConnectionAndANilDialerAreRefusedAtTheDoor(t *test
         "amqp.FromConnection":                    func() { FromConnection(nil) },
         "amqp.FromConnection with no connection": func() { FromConnection(&Connection{}) },
         "amqp.FromDialer":                        func() { FromDialer(nil) },
+        "amqp.FromShared":                        func() { FromShared(nil) },
     } {
         t.Run(door, func(t *testing.T) {
             defer func() {

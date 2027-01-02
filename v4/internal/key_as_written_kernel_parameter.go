@@ -17,6 +17,7 @@ var KeyAsWrittenKernelParameters = map[string]string{
     "kernel.http.unavailable_retry_after":  "ApplicationConfig.HttpKernel.UnavailableRetryAfter, which the key overrides",
     "kernel.http.session_empty_on_outage":  "ApplicationConfig.HttpKernel.SessionPolicy.EmptyOnOutage, which the key overrides",
     "kernel.http.session_cookie_secure":    "ApplicationConfig.HttpKernel.SessionCookiePolicy.Secure, which the key overrides",
+    "kernel.http.session_cookie_domain":    "ApplicationConfig.HttpKernel.SessionCookiePolicy.Domain, which the key overrides",
     "kernel.http.trusted_proxies":          "http.RequestForwardedHeadersPolicy(request)",
     "kernel.http.session_touch_interval":   "Http().SessionTouchInterval()",
     "kernel.http.session_max_ttl":          "Http().SessionMaxTtl()",

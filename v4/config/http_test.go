@@ -646,6 +646,19 @@ func TestConfigurationHttp_SessionCookieSecure_RefusesAnyOtherValueNamingTheKey(
     }
 }
 
+func TestConfigurationHttp_SessionCookieDomain_AdmitsWhatACookieCarriesAndRefusesTheRestNamingTheKey(t *testing.T) {
+    for _, value := range []string{"", "example.com", ".example.com", "shop.example.com"} {
+        if _, err := newConfigurationFromValues(map[string]string{HttpSessionCookieDomainKey: value}); nil != err {
+            t.Fatalf("%q: expected the domain admitted, got %v", value, err)
+        }
+    }
+
+    for _, value := range []string{" ", "https://example.com", "example.com:8080", "example.com; Secure", "a b"} {
+        _, err := newConfigurationFromValues(map[string]string{HttpSessionCookieDomainKey: value})
+        assertLimitRefusal(t, err, HttpSessionCookieDomainKey, "")
+    }
+}
+
 func TestConfigurationHttp_TrustedProxies_AdmitsPrefixesAddressesAndBlankEntries(t *testing.T) {
     for _, value := range []string{"", "  ", "10.0.0.0/8", "10.0.0.0/8, 192.0.2.1", "fd00::/8,, ::1 ,", ", 10.0.0.1"} {
         if _, err := newConfigurationFromValues(map[string]string{HttpTrustedProxiesKey: value}); nil != err {

@@ -57,6 +57,7 @@ var errServerSentEventBackplanePublishCallerDone = errors.New("amqp sse backplan
 type ServerSentEventBackplane struct {
     connection *amqp091.Connection
     dialer     Dialer
+    shared     *SharedConnection
     /* names a dial refusal the first dial or a reconnect */
     connectedOnce           bool
     hub                     *melodyhttp.ServerSentEventHub
@@ -152,6 +153,7 @@ func newServerSentEventBackplane(hub *melodyhttp.ServerSentEventHub, source Conn
     backplane := &ServerSentEventBackplane{
         connection:              source.connection.Raw(),
         dialer:                  source.dialer,
+        shared:                  source.shared,
         connectedOnce:           nil != source.connection,
         hub:                     hub,
         exchange:                exchange,
@@ -247,6 +249,7 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
     instance.closing = true
     consumeChannel := instance.consumeChannel
     publishChannel := instance.publishChannel
+    publishConnection := instance.publishConnection
     instance.consumeChannel = nil
     instance.publishChannel = nil
     instance.publishConnection = nil
@@ -274,6 +277,8 @@ func (instance *ServerSentEventBackplane) CloseWithContext(closeContext context.
     }
 
     switch {
+    case nil != instance.shared && true == join.wedgedWrite():
+        closeErrs = append(closeErrs, instance.shared.cutBehindWedgedWrite(closeContext, instance.joinBound, publishConnection))
     case false == ownsConnection && true == join.wedgedWrite():
         /* a caller-owned wedged connection cannot be cut here; its channels die with it */
         closeErrs = append(closeErrs, exception.NewError(
@@ -391,9 +396,11 @@ func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection
     verdict := instance.abandonWedgedWrite(
         &instance.mutex,
         func() publishOwnerState {
-            return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection, connection: instance.connection}
+            return publishOwnerState{closing: instance.closing, ownsConnection: instance.ownsConnection || nil != instance.shared, connection: instance.connection}
         },
         func() {
+            instance.shared.letGo(instance.connection)
+
             /* closing the channels would park on the mutex the wedged write holds */
             instance.connection = nil
             instance.publishChannel = nil
@@ -405,6 +412,9 @@ func (instance *ServerSentEventBackplane) abandonWedgedPublish(channelConnection
     )
 
     errorContext := map[string]any{"exchange": instance.exchange, "callTimeout": instance.callTimeout.String()}
+    if nil != instance.shared {
+        errorContext["connection"] = "shared"
+    }
 
     switch verdict {
     case wedgedWriteWhileClosing:
@@ -448,7 +458,12 @@ func (instance *ServerSentEventBackplane) listen() {
         if nil != subscribeErr {
             /* without a dialer re-subscribing never recovers */
             if true == exception.ChainIs(subscribeErr, errServerSentEventBackplaneConnectionGone) {
-                instance.logError("amqp sse backplane connection lost and no dialer is configured, stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
+                reason := "connection lost and no dialer is configured"
+                if nil != instance.shared {
+                    reason = "shared connection is closed"
+                }
+
+                instance.logError("amqp sse backplane "+reason+", stopping: this node permanently stops receiving remote server-sent events", subscribeErr)
 
                 return
             }
@@ -586,7 +601,7 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel(waitContext conte
         )
     }
 
-    if nil != existing && false == existing.IsClosed() {
+    if nil != existing && false == existing.IsClosed() && true == instance.rides(existingConnection) {
         return existing, existingConnection, nil
     }
 
@@ -609,7 +624,7 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel(waitContext conte
         return nil, nil, exception.NewError("amqp sse backplane is closing", nil, nil)
     }
 
-    if nil != instance.publishChannel && false == instance.publishChannel.IsClosed() {
+    if nil != instance.publishChannel && false == instance.publishChannel.IsClosed() && true == instance.rides(instance.publishConnection) {
         cached := instance.publishChannel
         cachedConnection := instance.publishConnection
         instance.mutex.Unlock()
@@ -624,6 +639,11 @@ func (instance *ServerSentEventBackplane) ensurePublishChannel(waitContext conte
     instance.mutex.Unlock()
 
     return channel, connection, nil
+}
+
+/* rides answers whether a cached channel's connection may take another write; only a neighbour's cut of a shared connection ends one before the client closes the channel */
+func (instance *ServerSentEventBackplane) rides(connection *amqp091.Connection) bool {
+    return nil == instance.shared || true == instance.shared.carries(connection)
 }
 
 /* the client's channel calls take no context */
@@ -684,8 +704,10 @@ func (instance *ServerSentEventBackplane) awaitDial(dialContext context.Context,
         }
 
         if false == taken {
-            /* a late dial is closed by the drain goroutine under its own close timeout */
-            drainAbandonedDial(outcome, instance.joinBound)
+            if nil == instance.shared {
+                /* a late dial is closed by the drain goroutine under its own close timeout */
+                drainAbandonedDial(outcome, instance.joinBound)
+            }
 
             if nil == instance.ctx.Err() {
                 return nil, instance.dialBoundEnded(dialContext.Err())
@@ -716,10 +738,20 @@ func (instance *ServerSentEventBackplane) liveConnection(waitContext context.Con
     }
 
     existing := instance.connection
-    if nil != existing && false == existing.IsClosed() {
+    if true == instance.shared.carries(existing) {
         instance.mutex.Unlock()
 
         return existing, nil
+    }
+
+    if nil != instance.shared && true == instance.shared.isClosed() {
+        instance.mutex.Unlock()
+
+        return nil, exception.NewError(
+            "amqp sse backplane shared connection is closed",
+            map[string]any{"exchange": instance.exchange},
+            errServerSentEventBackplaneConnectionGone,
+        )
     }
 
     if nil == instance.dialer {
@@ -802,8 +834,10 @@ func (instance *ServerSentEventBackplane) runDial(dial *serverSentEventBackplane
     }
 
     if true == instance.closing {
-        /* a dial landing after CloseWithContext began belongs to nobody */
-        closeAbandonedConnection(connection, time.Now().Add(instance.joinBound))
+        if nil == instance.shared {
+            /* a dial landing after CloseWithContext began belongs to nobody */
+            closeAbandonedConnection(connection, time.Now().Add(instance.joinBound))
+        }
 
         dial.err = exception.NewError("amqp sse backplane is closing", nil, nil)
 
@@ -815,7 +849,7 @@ func (instance *ServerSentEventBackplane) runDial(dial *serverSentEventBackplane
 
     instance.connection = connection
     instance.connectedOnce = true
-    instance.ownsConnection = true
+    instance.ownsConnection = nil == instance.shared
     instance.publishChannel = nil
     instance.publishConnection = nil
     instance.consumeChannel = nil

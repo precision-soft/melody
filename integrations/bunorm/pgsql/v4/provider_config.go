@@ -3,6 +3,8 @@ package pgsql
 import (
     "crypto/tls"
     "errors"
+
+    "github.com/uptrace/bun/schema"
 )
 
 /* ErrPostBuildHookDroppedTls heads the refusal of an open whose PostBuildHook dropped the checked TLS session. */
@@ -24,6 +26,9 @@ type ProviderConfig struct {
 
     /* TlsConfig is an explicit TLS session, to pin a server certificate or present a client one; set beside Insecure, NewProvider refuses both. */
     TlsConfig *tls.Config
+
+    /* Dialect wraps the bun dialect every database of the provider is opened over, nil for bun's own; the BindDialect of an encrypt module gives the encrypted columns of these databases that module's ciphers. A wrapper answering nil fails the open. */
+    Dialect func(dialect schema.Dialect) schema.Dialect
 }
 
 type resolvedProvider struct {

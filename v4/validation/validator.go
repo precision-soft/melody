@@ -733,6 +733,8 @@ type structFieldStep struct {
     route    []int
     jsonName string
     embed    bool
+    /* the embedded map or raw value that holds the members no field is named after */
+    fallback bool
 }
 
 /* structValidationPlanCache memoizes structValidationPlan: the fields a payload populates are a property of the type alone. */
@@ -772,9 +774,12 @@ func buildStructValidationPlan(structType reflect.Type) []structFieldStep {
         {itemType: structType, count: 1},
     }
 
+    fallbackSettled := false
+
     for 0 < len(level) {
         candidatesByName := make(map[string][]visibleFieldCandidate)
         var order []string
+        var fallbacks []structFieldStep
 
         nextByType := make(map[reflect.Type]*embeddedLevelItem)
         var nextLevel []*embeddedLevelItem
@@ -819,6 +824,14 @@ func buildStructValidationPlan(structType reflect.Type) []structFieldStep {
                     continue
                 }
 
+                if exactjson.EmbedFallback == exactjson.EmbedOptionOf(field) {
+                    for copyIndex := 0; copyIndex < item.count; copyIndex++ {
+                        fallbacks = append(fallbacks, structFieldStep{field: field, route: route, fallback: true})
+                    }
+
+                    continue
+                }
+
                 jsonName, omit := validationJsonFieldName(field)
                 if true == omit {
                     continue
@@ -855,6 +868,14 @@ func buildStructValidationPlan(structType reflect.Type) []structFieldStep {
             }
 
             plan = append(plan, structFieldStep{field: winner.field, route: winner.route, jsonName: jsonName})
+        }
+
+        /* encoding/json fills the one fallback of the shallowest level that holds any; two there cancel */
+        if false == fallbackSettled && 0 < len(fallbacks) {
+            fallbackSettled = true
+            if 1 == len(fallbacks) {
+                plan = append(plan, fallbacks[0])
+            }
         }
 
         for _, nextItem := range nextLevel {
@@ -895,10 +916,32 @@ func (instance *Validator) validateStruct(value reflect.Value, path *validationP
             return errors
         }
 
+        if true == step.fallback {
+            errors = append(errors, instance.applyFieldRules(step.field, fieldValue, embeddedFieldPath(step.field, path), owner, walk)...)
+            errors = append(errors, instance.validateEmbeddedFallback(fieldValue, path, depth, walk)...)
+
+            continue
+        }
+
         errors = append(errors, instance.validateVisibleField(step.field, fieldValue, step.jsonName, path, depth, owner, walk)...)
     }
 
     return errors
+}
+
+/* validateEmbeddedFallback validates the members an embedded map holds as members of the object itself, as the payload spells them; an embedded raw value holds nothing to validate. */
+func (instance *Validator) validateEmbeddedFallback(value reflect.Value, path *validationPath, depth int, walk *validationWalk) ValidationErrors {
+    if reflect.Ptr == value.Kind() {
+        value = value.Elem()
+    }
+
+    if reflect.Map != value.Kind() {
+        return nil
+    }
+
+    return instance.validateMapEntries(value, path, depth, walk, func(key reflect.Value) *validationPath {
+        return path.member(renderedMapKey(key, walk.limits.maxRenderedMapKeyLength))
+    })
 }
 
 /* validateVisibleField applies the field's own tag and recurses into its value, under the json name of the field — the promoted fields of an embed keep the parent's path prefix, exactly as the payload spells them. */
@@ -1062,8 +1105,12 @@ func (instance *Validator) verifyTypeMembers(targetType reflect.Type, path *vali
         instance.verifyTypeMembers(targetType.Elem(), path.bracketed(""), seen, faults)
     case reflect.Struct:
         for _, step := range structValidationPlan(targetType) {
-            if true == step.embed {
+            if true == step.embed || true == step.fallback {
                 *faults = append(*faults, instance.declarationFaults(step.field, embeddedFieldPath(step.field, path))...)
+
+                if true == step.fallback {
+                    instance.verifyTypeMembers(step.field.Type, path, seen, faults)
+                }
 
                 continue
             }
@@ -1178,7 +1225,7 @@ func hasExplicitValidationJsonName(field reflect.StructField) bool {
 /* mirrors encoding/json's flattening and the openapi mirror's isPromotedEmbed */
 func isPromotedValidationEmbed(field reflect.StructField) bool {
     if false == field.Anonymous {
-        return false
+        return exactjson.EmbedStruct == exactjson.EmbedOptionOf(field)
     }
 
     tag := field.Tag.Get("json")
@@ -1379,6 +1426,18 @@ func sequenceElementCanCarryValidation(elementType reflect.Type) bool {
 }
 
 func (instance *Validator) validateMap(value reflect.Value, path *validationPath, depth int, walk *validationWalk) ValidationErrors {
+    return instance.validateMapEntries(value, path, depth, walk, func(key reflect.Value) *validationPath {
+        return path.entry(key, walk.limits.maxRenderedMapKeyLength)
+    })
+}
+
+func (instance *Validator) validateMapEntries(
+    value reflect.Value,
+    path *validationPath,
+    depth int,
+    walk *validationWalk,
+    entryPath func(key reflect.Value) *validationPath,
+) ValidationErrors {
     var errors ValidationErrors
 
     if true == value.IsNil() {
@@ -1417,9 +1476,7 @@ func (instance *Validator) validateMap(value reflect.Value, path *validationPath
             continue
         }
 
-        elementPath := path.entry(key, walk.limits.maxRenderedMapKeyLength)
-
-        errors = append(errors, instance.validateReflected(entryValue, elementPath, depth+1, walk)...)
+        errors = append(errors, instance.validateReflected(entryValue, entryPath(key), depth+1, walk)...)
     }
 
     return errors

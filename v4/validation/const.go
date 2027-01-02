@@ -7,4 +7,5 @@ const (
     ErrorUnknownRule          = "unknownRule"
     ErrorNestingDepthExceeded = "nestingDepthExceeded"
     ErrorRuleTypeMismatch     = "ruleTypeMismatch"
+    ErrorJsonTypeMismatch     = "jsonTypeMismatch"
 )

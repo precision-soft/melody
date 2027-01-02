@@ -1,6 +1,7 @@
 package http
 
 import (
+    "reflect"
     "slices"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -176,7 +177,7 @@ func warnAfterFailureWrites(logger loggingcontract.Logger, writes []afterFailure
         }
 
         for _, discarded := range discardedList {
-            if true == exception.IsNil(discarded) || true == slices.Contains(verdict.held, discarded) || true == slices.Contains(closedResponses, discarded) {
+            if true == exception.IsNil(discarded) || true == holdsResponse(verdict.held, discarded) || true == holdsResponse(closedResponses, discarded) {
                 continue
             }
 
@@ -186,6 +187,27 @@ func warnAfterFailureWrites(logger loggingcontract.Logger, writes []afterFailure
     }
 
     return closedResponses
+}
+
+/* holdsResponse judges an application's own response type too: one held by value may hold a slice or a map, which == panics on, and is known by its body, the only thing a close touches */
+func holdsResponse(responses []httpcontract.Response, wanted httpcontract.Response) bool {
+    return slices.ContainsFunc(responses, func(response httpcontract.Response) bool {
+        if true == isComparableInterface(response) && true == isComparableInterface(wanted) {
+            return response == wanted
+        }
+
+        if true == exception.IsNil(response) || true == exception.IsNil(wanted) || reflect.TypeOf(response) != reflect.TypeOf(wanted) {
+            return false
+        }
+
+        body := wanted.BodyReader()
+
+        return nil != body && true == isComparableInterface(body) && true == isComparableInterface(response.BodyReader()) && response.BodyReader() == body
+    })
+}
+
+func isComparableInterface(value any) bool {
+    return nil == value || true == reflect.ValueOf(value).Comparable()
 }
 
 /* afterFailureStatusOf answers the status of a response, nilResponseStatus for none */

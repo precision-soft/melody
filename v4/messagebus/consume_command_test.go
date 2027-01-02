@@ -2,8 +2,10 @@ package messagebus
 
 import (
     "context"
+    "database/sql/driver"
     "errors"
     "io"
+    "math"
     "strings"
     "sync"
     "sync/atomic"
@@ -13,6 +15,8 @@ import (
     "github.com/precision-soft/melody/v4/bound"
     clicontract "github.com/precision-soft/melody/v4/cli/contract"
 
+    "github.com/precision-soft/melody/v4/clock"
+    clockcontract "github.com/precision-soft/melody/v4/clock/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -1974,5 +1978,443 @@ func TestConsume_AnExhaustedMessageIsSettledOnceUnderABrokenLoggerOrATypedNilFai
 
     if 1 != failure.sends {
         t.Fatalf("expected the message routed once, got %d", failure.sends)
+    }
+}
+
+/* outageCarryingTransport records its nacks and carries the outage retry state. */
+type outageCarryingTransport struct {
+    recordingNackTransport
+}
+
+func (instance *outageCarryingTransport) CarriesOutageRetry() bool {
+    return true
+}
+
+/* decliningOutageTransport declares the door and answers that it carries nothing. */
+type decliningOutageTransport struct {
+    recordingNackTransport
+}
+
+func (instance *decliningOutageTransport) CarriesOutageRetry() bool {
+    return false
+}
+
+type panickingNackTransport struct {
+    outageCarryingTransport
+    nackCalls int
+}
+
+func (instance *panickingNackTransport) Nack(containercontract.Runtime, messagebuscontract.Envelope, messagebuscontract.NackOptions) error {
+    instance.nackCalls++
+    panic("the channel is gone")
+}
+
+type levelledRecord struct {
+    level   loggingcontract.Level
+    message string
+    context loggingcontract.Context
+}
+
+type levelRecordingLogger struct {
+    messageRecordingLogger
+    records []levelledRecord
+}
+
+func (instance *levelRecordingLogger) Log(level loggingcontract.Level, message string, context loggingcontract.Context) {
+    instance.records = append(instance.records, levelledRecord{level: level, message: message, context: context})
+}
+
+func (instance *levelRecordingLogger) Warning(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelWarning, message, context)
+}
+
+func (instance *levelRecordingLogger) Error(message string, context loggingcontract.Context) {
+    instance.Log(loggingcontract.LevelError, message, context)
+}
+
+func (instance *levelRecordingLogger) count(level loggingcontract.Level, fragment string) int {
+    found := 0
+    for _, record := range instance.records {
+        if level == record.level && true == strings.Contains(record.message, fragment) {
+            found++
+        }
+    }
+
+    return found
+}
+
+const outageRequeueMessage = "message handling failed on an infrastructure outage, requeueing outside the retry count"
+
+var outageFixtureStart = time.Date(2027, time.January, 5, 10, 0, 0, 123_000_000, time.UTC)
+
+/* outageFixture is a session whose handler answers handle, over a frozen clock. */
+type outageFixture struct {
+    runtimeInstance containercontract.Runtime
+    session         *consumeSession
+    clock           *clock.FrozenClock
+    logger          *levelRecordingLogger
+    failed          *InMemoryTransport
+    handle          func() error
+}
+
+func newOutageFixture(t *testing.T, policy RetryPolicy) *outageFixture {
+    t.Helper()
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    fixture := &outageFixture{
+        clock:  clock.NewFrozenClock(outageFixtureStart),
+        logger: &levelRecordingLogger{},
+        failed: NewInMemoryTransport(InMemoryTransportConfig{}),
+    }
+    serviceContainer.MustRegister(clock.ServiceClock, func(resolver containercontract.Resolver) (clockcontract.Clock, error) {
+        return fixture.clock, nil
+    }, containercontract.RegisterOptions{})
+
+    scope := serviceContainer.NewScope()
+    scope.MustOverrideProtectedInstance(logging.ServiceLogger, fixture.logger, container.OverrideOptions{})
+    fixture.runtimeInstance = runtime.NewRun(context.Background(), scope)
+
+    locator := NewHandlerLocator()
+    RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message consumeTestMessage, envelope messagebuscontract.Envelope) error {
+        return fixture.handle()
+    })
+
+    bus := NewManager("default", []messagebuscontract.Middleware{NewHandleMessageMiddleware(locator, HandleMiddlewareConfig{})}, ManagerConfig{})
+    command := newConsumeCommandOverTransports(bus, ConsumeCommandConfig{Retry: policy}, map[string]messagebuscontract.Transport{"failed": fixture.failed})
+    fixture.session = mustConsumeSession(command, fixture.runtimeInstance)
+
+    return fixture
+}
+
+func (instance *outageFixture) fail(transport messagebuscontract.Transport, envelopeInstance messagebuscontract.Envelope, handleErr error) {
+    instance.handle = func() error { return handleErr }
+    instance.session.consumeRecovered(instance.runtimeInstance, transport, envelopeInstance)
+}
+
+func outageError() error {
+    return exception.MarkInfrastructureFailure(errors.New("the database does not answer"))
+}
+
+func expectOutageState(t *testing.T, transport *recordingNackTransport, nackCount int, expected OutageRetryStamp, delay time.Duration, redeliveries int) {
+    t.Helper()
+
+    if nackCount != transport.nackCount || false == transport.nackRequeue {
+        t.Fatalf("expected nack %d with a requeue, got nack %d requeue %v", nackCount, transport.nackCount, transport.nackRequeue)
+    }
+
+    stamp, _ := LastStampOfType[OutageRetryStamp](transport.nackEnvelope)
+    if expected.Count != stamp.Count || false == expected.Since.Equal(stamp.Since) {
+        t.Fatalf("expected the outage state %+v, got %+v", expected, stamp)
+    }
+
+    if delayStamp, _ := LastStampOfType[DelayStamp](transport.nackEnvelope); delay != delayStamp.Delay {
+        t.Fatalf("expected the delay %s, got %s", delay, delayStamp.Delay)
+    }
+
+    if redeliveries != RedeliveryCount(transport.nackEnvelope) {
+        t.Fatalf("expected %d redeliveries counted, got %d", redeliveries, RedeliveryCount(transport.nackEnvelope))
+    }
+}
+
+func TestConsume_AnOutageFailureIsRequeuedOutsideMaxRetriesOnItsOwnBackoff(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(7 * time.Second)}})
+    transport := &outageCarryingTransport{}
+
+    envelopeInstance := NewEnvelope(consumeTestMessage{Value: 1}, nil)
+    for index, delay := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute} {
+        fixture.fail(transport, envelopeInstance, outageError())
+        expectOutageState(t, &transport.recordingNackTransport, index+1, OutageRetryStamp{Count: index + 1, Since: outageFixtureStart}, delay, 0)
+
+        envelopeInstance = transport.nackEnvelope
+        fixture.clock.Advance(delay)
+    }
+
+    if 1 != countStampsNamed(envelopeInstance, StampNameOutageRetry) || 0 != countStampsNamed(envelopeInstance, StampNameRedelivery) {
+        t.Fatalf("expected one outage stamp and no redelivery stamp, got %v", envelopeInstance.Stamps())
+    }
+
+    if errorCount, warningCount := fixture.logger.count(loggingcontract.LevelError, outageRequeueMessage), fixture.logger.count(loggingcontract.LevelWarning, outageRequeueMessage); 1 != errorCount || 5 != warningCount {
+        t.Fatalf("expected the first retry at error and five at warning, got %d and %d", errorCount, warningCount)
+    }
+}
+
+func TestConsume_AnOutageRetryIsExhaustedAtTheEndOfItsWindow(t *testing.T) {
+    stamped := NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{
+        OutageRetryStamp{Count: 9, Since: outageFixtureStart},
+        RedeliveryStamp{Count: 2},
+        DelayStamp{Delay: time.Minute},
+    })
+
+    fixture := newOutageFixture(t, RetryPolicy{FailureTransportName: "failed"})
+    transport := &outageCarryingTransport{}
+
+    fixture.clock.Advance(59*time.Minute + 59*time.Second)
+    fixture.fail(transport, stamped, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 1, OutageRetryStamp{Count: 10, Since: outageFixtureStart}, time.Minute, 2)
+
+    fixture.clock.Advance(time.Second)
+    fixture.fail(transport, stamped, outageError())
+    if 1 != transport.nackCount || 1 != fixture.logger.count(loggingcontract.LevelError, "message handling exhausted the outage retry window") {
+        t.Fatalf("expected the message exhausted at the window's end, got %d nacks and %v", transport.nackCount, fixture.logger.records)
+    }
+
+    subscription, receiveErr := fixture.failed.Receive(fixture.runtimeInstance)
+    if nil != receiveErr {
+        t.Fatalf("receive: %v", receiveErr)
+    }
+
+    select {
+    case deadLettered := <-subscription.Envelopes():
+        for _, stampName := range []string{StampNameOutageRetry, StampNameRedelivery, StampNameDelay, StampNameDeadLetterAttempt} {
+            if 0 != countStampsNamed(deadLettered, stampName) {
+                t.Fatalf("expected no %s stamp on the dead-lettered message, got %v", stampName, deadLettered.Stamps())
+            }
+        }
+    case <-time.After(2 * time.Second):
+        t.Fatalf("expected the exhausted message on the failure transport")
+    }
+
+    withoutFailureTransport := newOutageFixture(t, RetryPolicy{})
+    withoutFailureTransport.clock.Advance(time.Hour)
+    refused := &outageCarryingTransport{}
+    withoutFailureTransport.fail(refused, stamped, outageError())
+    if 1 != refused.nackCount || true == refused.nackRequeue {
+        t.Fatalf("expected a nack without requeue, got %d requeue %v", refused.nackCount, refused.nackRequeue)
+    }
+}
+
+func TestConsume_ADisabledOutageRetryCountsAgainstMaxRetriesAndMaxRetriesZeroDoesNotDisableIt(t *testing.T) {
+    envelopeInstance := NewEnvelope(consumeTestMessage{Value: 1}, nil)
+
+    enabled := newOutageFixture(t, RetryPolicy{MaxRetries: bound.Of(0)})
+    requeued := &outageCarryingTransport{}
+    enabled.fail(requeued, envelopeInstance, outageError())
+    expectOutageState(t, &requeued.recordingNackTransport, 1, OutageRetryStamp{Count: 1, Since: outageFixtureStart}, 5*time.Second, 0)
+
+    disabled := newOutageFixture(t, RetryPolicy{MaxRetries: bound.Of(0), Outage: OutageRetryPolicy{Disabled: true}})
+    refused := &outageCarryingTransport{}
+    disabled.fail(refused, envelopeInstance, outageError())
+    if 1 != refused.nackCount || true == refused.nackRequeue {
+        t.Fatalf("expected the disabled outage retry dead-lettered at once, got %d requeue %v", refused.nackCount, refused.nackRequeue)
+    }
+
+    if 0 != disabled.logger.count(loggingcontract.LevelWarning, "does not carry the outage retry state") {
+        t.Fatalf("expected no carrier warning with the outage retry disabled, got %v", disabled.logger.records)
+    }
+}
+
+func TestConsume_TheOutageAndTheApplicationCountsLiveSideBySide(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &outageCarryingTransport{}
+    applicationErr := errors.New("the order is invalid")
+
+    fixture.fail(transport, NewEnvelope(consumeTestMessage{Value: 1}, nil), outageError())
+    fixture.clock.Advance(time.Minute)
+    fixture.fail(transport, transport.nackEnvelope, outageError())
+    fixture.fail(transport, transport.nackEnvelope, applicationErr)
+    expectOutageState(t, &transport.recordingNackTransport, 3, OutageRetryStamp{Count: 2, Since: outageFixtureStart}, time.Second, 1)
+
+    fixture.fail(transport, transport.nackEnvelope, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 4, OutageRetryStamp{Count: 3, Since: outageFixtureStart}, 20*time.Second, 1)
+
+    fixture.fail(transport, transport.nackEnvelope, applicationErr)
+    fixture.fail(transport, transport.nackEnvelope, applicationErr)
+    expectOutageState(t, &transport.recordingNackTransport, 6, OutageRetryStamp{Count: 3, Since: outageFixtureStart}, 4*time.Second, 3)
+
+    fixture.fail(transport, transport.nackEnvelope, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 7, OutageRetryStamp{Count: 4, Since: outageFixtureStart}, 40*time.Second, 3)
+
+    fixture.fail(transport, transport.nackEnvelope, applicationErr)
+    if 8 != transport.nackCount || true == transport.nackRequeue {
+        t.Fatalf("expected the fourth application failure dead-lettered, got %d requeue %v", transport.nackCount, transport.nackRequeue)
+    }
+}
+
+func TestConsume_OnlyAFailureAnsweredAsUnavailableIsAnOutage(t *testing.T) {
+    for name, testCase := range map[string]struct {
+        err    error
+        outage bool
+    }{
+        "an unmarked driver error":              {driver.ErrBadConn, false},
+        "a mark under the application's answer": {exception.NewHttpError(409, exception.HttpErrorConfig{Message: "conflict", Cause: outageError()}), false},
+        "an unmarked 503":                       {exception.ServiceUnavailable("closed for maintenance"), false},
+        "a mark wrapped by a framework error":   {exception.NewError("could not save the order", nil, outageError()), true},
+    } {
+        t.Run(name, func(t *testing.T) {
+            fixture := newOutageFixture(t, RetryPolicy{})
+            transport := &outageCarryingTransport{}
+            fixture.fail(transport, NewEnvelope(consumeTestMessage{Value: 1}, nil), testCase.err)
+
+            if isOutage := 1 == OutageRetryCount(transport.nackEnvelope); testCase.outage != isOutage || testCase.outage == (1 == RedeliveryCount(transport.nackEnvelope)) {
+                t.Fatalf("expected outage %v, got outage retries %d and redeliveries %d", testCase.outage, OutageRetryCount(transport.nackEnvelope), RedeliveryCount(transport.nackEnvelope))
+            }
+        })
+    }
+}
+
+func TestConsume_AHandlerPanicIsClassifiedByItsCause(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &outageCarryingTransport{}
+
+    fixture.handle = func() error { panic(outageError()) }
+    fixture.session.consumeRecovered(fixture.runtimeInstance, transport, NewEnvelope(consumeTestMessage{Value: 1}, nil))
+    expectOutageState(t, &transport.recordingNackTransport, 1, OutageRetryStamp{Count: 1, Since: outageFixtureStart}, 5*time.Second, 0)
+
+    fixture.handle = func() error { panic("a poison message") }
+    fixture.session.consumeRecovered(fixture.runtimeInstance, transport, NewEnvelope(consumeTestMessage{Value: 1}, nil))
+    expectOutageState(t, &transport.recordingNackTransport, 2, OutageRetryStamp{}, time.Second, 1)
+}
+
+func TestConsume_ATransportThatDoesNotCarryTheOutageStateCountsAgainstMaxRetriesAndWarnsOnce(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &recordingNackTransport{}
+
+    envelopeInstance := NewEnvelope(consumeTestMessage{Value: 1}, nil)
+    for attempt := 1; attempt <= 3; attempt++ {
+        fixture.fail(transport, envelopeInstance, outageError())
+        if attempt != RedeliveryCount(transport.nackEnvelope) || 0 != OutageRetryCount(transport.nackEnvelope) {
+            t.Fatalf("expected redelivery %d and no outage retry, got %d and %d", attempt, RedeliveryCount(transport.nackEnvelope), OutageRetryCount(transport.nackEnvelope))
+        }
+        envelopeInstance = transport.nackEnvelope
+    }
+
+    if warnings := fixture.logger.count(loggingcontract.LevelWarning, "does not carry the outage retry state"); 1 != warnings {
+        t.Fatalf("expected one warning over the run, got %d", warnings)
+    }
+}
+
+func TestConsume_ATransportThatDeclinesTheOutageStateCountsAgainstMaxRetries(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &decliningOutageTransport{}
+
+    fixture.fail(transport, NewEnvelope(consumeTestMessage{Value: 1}, nil), outageError())
+    if 1 != RedeliveryCount(transport.nackEnvelope) || 0 != OutageRetryCount(transport.nackEnvelope) {
+        t.Fatalf("expected one redelivery and no outage retry, got %d and %d", RedeliveryCount(transport.nackEnvelope), OutageRetryCount(transport.nackEnvelope))
+    }
+}
+
+func TestConsume_AnOutageSettlementThatPanicsIsNotSettledAgain(t *testing.T) {
+    for name, stamps := range map[string][]messagebuscontract.Stamp{
+        "the requeue":    nil,
+        "the exhaustion": {OutageRetryStamp{Count: 1, Since: outageFixtureStart.Add(-2 * time.Hour)}},
+    } {
+        t.Run(name, func(t *testing.T) {
+            fixture := newOutageFixture(t, RetryPolicy{})
+            transport := &panickingNackTransport{}
+
+            fixture.fail(transport, NewEnvelope(consumeTestMessage{Value: 1}, stamps), outageError())
+            if 1 != transport.nackCalls {
+                t.Fatalf("expected the delivery settled once, got %d", transport.nackCalls)
+            }
+        })
+    }
+}
+
+func TestConsume_AnOutageWithoutAClockServiceIsTimedByTheSystem(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    fixture.handle = outageError
+
+    runtimeInstance := runtime.NewRun(context.Background(), container.NewContainer(container.ContainerConfig{}).NewScope())
+    command := newConsumeCommandOverTransports(fixture.session.bus, ConsumeCommandConfig{}, nil)
+    transport := &outageCarryingTransport{}
+
+    before := time.Now()
+    mustConsumeSession(command, runtimeInstance).consumeRecovered(runtimeInstance, transport, NewEnvelope(consumeTestMessage{Value: 1}, nil))
+
+    since, _ := OutageRetrySince(transport.nackEnvelope)
+    if 1 != OutageRetryCount(transport.nackEnvelope) || time.Minute < since.Sub(before).Abs() {
+        t.Fatalf("expected one outage retry started now, got %d since %s", OutageRetryCount(transport.nackEnvelope), since)
+    }
+}
+
+func TestConsume_TheOutageWindowIsAnchoredAtTheConsumersClockWhenItsStartCannotBeRead(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &outageCarryingTransport{}
+
+    ahead := NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{OutageRetryStamp{Count: 1, Since: outageFixtureStart.Add(time.Minute)}})
+    fixture.fail(transport, ahead, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 1, OutageRetryStamp{Count: 2, Since: outageFixtureStart}, 10*time.Second, 0)
+
+    missing := NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{&OutageRetryStamp{Count: 3}})
+    fixture.fail(transport, missing, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 2, OutageRetryStamp{Count: 4, Since: outageFixtureStart}, 40*time.Second, 0)
+
+    foreign := NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{OutageRetryStamp{Count: math.MaxInt, Since: outageFixtureStart}})
+    fixture.fail(transport, foreign, outageError())
+    expectOutageState(t, &transport.recordingNackTransport, 3, OutageRetryStamp{Count: math.MaxInt, Since: outageFixtureStart}, time.Minute, 0)
+
+    short := newOutageFixture(t, RetryPolicy{Outage: OutageRetryPolicy{Window: bound.Of(time.Second)}})
+    retried := &outageCarryingTransport{}
+    short.fail(retried, NewEnvelope(consumeTestMessage{Value: 1}, nil), outageError())
+    expectOutageState(t, &retried.recordingNackTransport, 1, OutageRetryStamp{Count: 1, Since: outageFixtureStart}, 5*time.Second, 0)
+
+    short.clock.Advance(5 * time.Second)
+    short.fail(retried, retried.nackEnvelope, outageError())
+    if 2 != retried.nackCount || true == retried.nackRequeue {
+        t.Fatalf("expected one retry, then the message exhausted, got %d requeue %v", retried.nackCount, retried.nackRequeue)
+    }
+}
+
+func TestConsume_AFirstOutageFailureIsRetriedWhateverTheStaleStart(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{})
+    transport := &outageCarryingTransport{}
+
+    uncounted := NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{OutageRetryStamp{Count: 0, Since: outageFixtureStart.Add(-2 * time.Hour)}})
+    fixture.fail(transport, uncounted, outageError())
+    if 1 != transport.nackCount || false == transport.nackRequeue || 1 != OutageRetryCount(transport.nackEnvelope) {
+        t.Fatalf("expected a first outage retry, got %d requeue %v", transport.nackCount, transport.nackRequeue)
+    }
+}
+
+func TestConsume_AnOutageExhaustedOnTheFailureTransportItselfIsNackedWithoutRequeue(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{FailureTransportName: "failed"})
+    fixture.session.consumedTransportName = "failed"
+    fixture.clock.Advance(time.Hour)
+    transport := &outageCarryingTransport{}
+
+    fixture.fail(transport, NewEnvelope(consumeTestMessage{Value: 1}, []messagebuscontract.Stamp{OutageRetryStamp{Count: 1, Since: outageFixtureStart}}), outageError())
+    if 1 != transport.nackCount || true == transport.nackRequeue || 1 != fixture.logger.count(loggingcontract.LevelWarning, "dead-lettered on the failure transport it was consumed from") {
+        t.Fatalf("expected a warning and a nack without requeue, got %d requeue %v", transport.nackCount, transport.nackRequeue)
+    }
+}
+
+func TestConsume_AnOutageRequeueComesBackOverTheInMemoryTransport(t *testing.T) {
+    fixture := newOutageFixture(t, RetryPolicy{Outage: OutageRetryPolicy{Backoff: bound.Backoff{Initial: bound.Of(time.Millisecond)}}})
+    source := NewInMemoryTransport(InMemoryTransportConfig{})
+    if sendErr := source.Send(fixture.runtimeInstance, NewEnvelope(consumeTestMessage{Value: 1}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    fixture.handle = outageError
+    if consumeErr := fixture.session.consumeFrom(fixture.runtimeInstance, source, 5, 1); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    if warnings := fixture.logger.count(loggingcontract.LevelWarning, outageRequeueMessage); 4 != warnings {
+        t.Fatalf("expected five outage retries of the one message, past MaxRetries, got %d warnings", warnings)
+    }
+}
+
+func TestResolveRetryPolicy_ResolvesTheOutageRetryInEitherState(t *testing.T) {
+    resolved, resolveErr := resolveRetryPolicy(RetryPolicy{})
+    if nil != resolveErr {
+        t.Fatalf("unexpected error: %v", resolveErr)
+    }
+
+    if true == resolved.OutageDisabled || time.Hour != resolved.OutageWindow || (bound.ResolvedBackoff{Initial: 5 * time.Second, Max: time.Minute, Factor: 2}) != resolved.OutageBackoff {
+        t.Fatalf("expected the outage retry on, 1h, 5s doubling to 1m, got %+v", resolved)
+    }
+
+    for _, disabled := range []bool{false, true} {
+        for field, outage := range map[string]OutageRetryPolicy{
+            "RetryPolicy.Outage.Window":          {Disabled: disabled, Window: bound.UnlimitedDuration()},
+            "RetryPolicy.Outage.Backoff.Initial": {Disabled: disabled, Backoff: bound.Backoff{Max: bound.Of(time.Second)}},
+        } {
+            _, refusedErr := resolveRetryPolicy(RetryPolicy{Outage: outage})
+            var refused *exception.Error
+            if false == errors.As(refusedErr, &refused) || field != refused.Context()["field"] {
+                t.Fatalf("expected a refusal naming %s with disabled %v, got %v", field, disabled, refusedErr)
+            }
+        }
     }
 }

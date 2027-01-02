@@ -55,6 +55,7 @@ type Registry struct {
 
     encryptedColumnsUnmasked bool
     indexesUnmanaged         bool
+    timeIndexed              bool
 }
 
 /* RegistryConfig declares the registry's default table, transaction table and globally ignored fields; see the README. */
@@ -68,6 +69,9 @@ type RegistryConfig struct {
 
     /* IndexesUnmanaged leaves the audit tables' indexes to the application's migrations. */
     IndexesUnmanaged bool
+
+    /* TimeIndexed has EnsureSchema index every audit table on (created_at, id) and the transaction table on created_at, for a trail listed or purged by date; refused beside IndexesUnmanaged. See the README before turning it on over a large trail. */
+    TimeIndexed bool
 }
 
 func NewRegistry(config RegistryConfig) *Registry {
@@ -86,6 +90,14 @@ func NewRegistry(config RegistryConfig) *Registry {
     validateAuditTableName(transactionTable, "RegistryConfig.TransactionTable")
     refuseTheTransactionTable(defaultTable, transactionTable, "RegistryConfig.DefaultTable")
 
+    if true == config.TimeIndexed && true == config.IndexesUnmanaged {
+        exception.Panic(exception.NewError(
+            "audit registry is asked to build the time indexes and to leave every index to the application",
+            map[string]any{"fields": []string{"RegistryConfig.TimeIndexed", "RegistryConfig.IndexesUnmanaged"}},
+            nil,
+        ))
+    }
+
     return &Registry{
         defaultTable:     defaultTable,
         transactionTable: transactionTable,
@@ -95,6 +107,7 @@ func NewRegistry(config RegistryConfig) *Registry {
 
         encryptedColumnsUnmasked: config.EncryptedColumnsUnmasked,
         indexesUnmanaged:         config.IndexesUnmanaged,
+        timeIndexed:              config.TimeIndexed,
     }
 }
 
@@ -153,6 +166,13 @@ func (instance *Registry) ensureSchemaOn(ctx context.Context, database bun.IDB, 
         return exception.NewError("could not create the audit transaction table", map[string]any{"table": instance.transactionTable}, transactionErr)
     }
 
+    if true == instance.timeIndexed {
+        indexName := TimeIndexName(instance.transactionTable)
+        if indexErr := ensureAuditIndex(ctx, database, dialectName, instance.transactionTable, indexName, "created_at"); nil != indexErr {
+            return exception.NewError("could not create an audit index", map[string]any{"table": instance.transactionTable, "index": indexName}, indexErr)
+        }
+    }
+
     var entrySchema any = (*Entry)(nil)
     if dialect.MySQL == dialectName {
         entrySchema = (*mysqlEntrySchema)(nil)
@@ -170,13 +190,22 @@ func (instance *Registry) ensureSchemaOn(ctx context.Context, database bun.IDB, 
         entityIndex, transactionIndex := IndexNames(table)
 
         /* a trail is read by the row it audits and by the transaction that wrote it */
-        for _, index := range []struct {
+        indexes := []struct {
             name    string
             columns string
         }{
             {name: entityIndex, columns: "entity, entity_id"},
             {name: transactionIndex, columns: "transaction_id"},
-        } {
+        }
+
+        if true == instance.timeIndexed {
+            indexes = append(indexes, struct {
+                name    string
+                columns string
+            }{name: TimeIndexName(table), columns: "created_at, id"})
+        }
+
+        for _, index := range indexes {
             if indexErr := ensureAuditIndex(ctx, database, dialectName, table, index.name, index.columns); nil != indexErr {
                 return exception.NewError("could not create an audit index", map[string]any{"table": table, "index": index.name}, indexErr)
             }
@@ -192,6 +221,11 @@ const auditIndexMaximumLength = 63
 /* IndexNames answers the names EnsureSchema gives an audit table's two indexes. */
 func IndexNames(table string) (string, string) {
     return auditIndexName(table, "entity_idx"), auditIndexName(table, "transaction_idx")
+}
+
+/* TimeIndexName answers the name EnsureSchema gives the time index of an audit table, or of the transaction table, under RegistryConfig.TimeIndexed. */
+func TimeIndexName(table string) string {
+    return auditIndexName(table, "created_idx")
 }
 
 func auditIndexName(table string, suffix string) string {

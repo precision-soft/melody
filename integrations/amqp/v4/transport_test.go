@@ -17,6 +17,7 @@ import (
     "time"
 
     "github.com/precision-soft/melody/v4/bound"
+    clicontract "github.com/precision-soft/melody/v4/cli/contract"
     "github.com/precision-soft/melody/v4/container"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -253,7 +254,7 @@ func TestTransport_AnUndelayedRequeueReachesTheTransportsOwnQueueAloneOnASharedE
         t.Fatalf("open the transport's channel: %v", channelErr)
     }
 
-    if _, declareErr := channel.QueueDeclare(otherQueue, false, false, false, false, nil); nil != declareErr {
+    if _, declareErr := channel.QueueDeclare(otherQueue, true, false, false, false, nil); nil != declareErr {
         t.Fatalf("declare the other queue: %v", declareErr)
     }
 
@@ -3987,7 +3988,7 @@ func TestTransport_ARequeueRepublishKeepsTryingThroughANack(t *testing.T) {
     defer declareChannel.Close()
 
     _, _ = declareChannel.QueueDelete(fullQueue, false, false, false)
-    if _, declareErr := declareChannel.QueueDeclare(fullQueue, false, true, false, false, amqp091.Table{"x-max-length": int32(1), "x-overflow": "reject-publish"}); nil != declareErr {
+    if _, declareErr := declareChannel.QueueDeclare(fullQueue, true, false, false, false, amqp091.Table{"x-queue-type": "classic", "x-max-length": int32(1), "x-overflow": "reject-publish"}); nil != declareErr {
         t.Fatalf("declare the full queue: %v", declareErr)
     }
     defer func() { _, _ = declareChannel.QueueDelete(fullQueue, false, false, false) }()
@@ -5873,5 +5874,145 @@ func deleteKilledWorkerQueues(connection *amqp091.Connection, queueName string) 
 
     for _, suffix := range []string{"", ".dlq", ".delay", ".delay.5000ms", ".delay.60000ms", ".delay.600000ms", ".delay.3600000ms"} {
         _, _ = channel.QueueDelete(queueName+suffix, false, false, false)
+    }
+}
+
+func TestTransport_TheOutageRetryStateCrossesTheBroker(t *testing.T) {
+    registry := NewMessageRegistry()
+    RegisterMessage[reconnectMessage](registry, "amqp.test.outage.roundtrip")
+    instance := &Transport{queue: "orders", registry: registry, serializer: melodyserializer.NewJsonSerializer()}
+
+    if false == instance.CarriesOutageRetry() {
+        t.Fatalf("expected the transport to declare that it carries the outage retry state")
+    }
+
+    untouched, untouchedErr := instance.buildPublishing(melodymessagebus.NewEnvelope(reconnectMessage{Id: 1}, nil), "", false)
+    if nil != untouchedErr {
+        t.Fatalf("build publishing: %v", untouchedErr)
+    }
+
+    if 3 != len(untouched.Headers) {
+        t.Fatalf("expected a message that met no outage to carry the three headers it always did, got %v", untouched.Headers)
+    }
+
+    since := time.Date(2027, time.January, 5, 10, 0, 0, 123_000_000, time.UTC)
+    published, buildErr := instance.buildPublishing(
+        melodymessagebus.NewEnvelope(reconnectMessage{Id: 1}, []messagebuscontract.Stamp{melodymessagebus.OutageRetryStamp{Count: 2, Since: since}}),
+        "",
+        false,
+    )
+    if nil != buildErr {
+        t.Fatalf("build publishing: %v", buildErr)
+    }
+
+    if int64(2) != published.Headers[HeaderOutageRetryCount] || since.UnixMilli() != published.Headers[HeaderOutageRetrySince] || int64(0) != published.Headers[HeaderRedeliveryCount] {
+        t.Fatalf("expected the outage state on the wire and no redelivery, got %v", published.Headers)
+    }
+
+    for name, testCase := range map[string]struct {
+        count         any
+        since         any
+        expectedCount int
+        expectedSince time.Time
+    }{
+        "as written":              {int64(2), since.UnixMilli(), 2, since},
+        "a start of another type": {int64(2), "yesterday", 2, time.Time{}},
+        "a negative start":        {int64(2), int64(-5), 2, time.Time{}},
+        "a foreign count":         {uint64(math.MaxUint64), since.UnixMilli(), math.MaxInt, since},
+        "a zero count":            {int64(0), since.UnixMilli(), 0, time.Time{}},
+    } {
+        t.Run(name, func(t *testing.T) {
+            decoded, decodeErr := instance.decode(amqp091.Delivery{
+                Headers: amqp091.Table{HeaderMessageType: "amqp.test.outage.roundtrip", HeaderOutageRetryCount: testCase.count, HeaderOutageRetrySince: testCase.since},
+                Body:    published.Body,
+            }, 1)
+            if nil != decodeErr {
+                t.Fatalf("decode: %v", decodeErr)
+            }
+
+            decodedSince, _ := melodymessagebus.OutageRetrySince(decoded)
+            if testCase.expectedCount != melodymessagebus.OutageRetryCount(decoded) || false == testCase.expectedSince.Equal(decodedSince) {
+                t.Fatalf("expected %d since %s, got %d since %s", testCase.expectedCount, testCase.expectedSince, melodymessagebus.OutageRetryCount(decoded), decodedSince)
+            }
+        })
+    }
+}
+
+func TestTransport_AnOutageRetryComesBackFromItsDelayTierWithItsRedeliveriesUntouched(t *testing.T) {
+    dsn := os.Getenv("AMQP_DSN")
+    if "" == dsn {
+        t.Skip("AMQP_DSN not set; skipping amqp integration test")
+    }
+
+    provider := NewProvider("melody", ProviderConfig{})
+    connectionOwner, openErr := provider.Open(newReconnectRuntime(t.Context()), dsn)
+    if nil != openErr {
+        t.Fatalf("open connection: %v", openErr)
+    }
+    defer connectionOwner.CloseWithContext(context.Background())
+
+    registry := NewMessageRegistry()
+    RegisterMessage[testMessage](registry, "amqp.test.outage")
+
+    queueName := "melody.amqp.v4.test.outage." + strconv.FormatInt(time.Now().UnixNano(), 10)
+    transport := newTestTransport(queueName, registry, borrowedSource(connectionOwner.Raw()), TransportConfig{})
+    defer func() {
+        _ = transport.CloseWithContext(context.Background())
+
+        for _, bucket := range transport.delayBuckets {
+            deleteQueue(t, connectionOwner.Raw(), delayBucketQueueName(queueName+DefaultDelaySuffix, bucket))
+        }
+        deleteHeadersTestQueues(t, connectionOwner.Raw(), queueName)
+        deleteTestExchange(t, connectionOwner.Raw(), queueName+DefaultDeadLetterExchangeSuffix)
+    }()
+
+    if sendErr := transport.Send(newReconnectRuntime(t.Context()), melodymessagebus.NewEnvelope(testMessage{Id: 1, Name: "outage"}, nil)); nil != sendErr {
+        t.Fatalf("send: %v", sendErr)
+    }
+
+    locator := melodymessagebus.NewHandlerLocator()
+    var deliveries []messagebuscontract.Envelope
+    var handledAt []time.Time
+    melodymessagebus.RegisterHandler(locator, func(runtimeInstance containercontract.Runtime, message testMessage, envelope messagebuscontract.Envelope) error {
+        deliveries = append(deliveries, envelope)
+        handledAt = append(handledAt, time.Now())
+        if 1 == len(deliveries) {
+            return exception.MarkInfrastructureFailure(errors.New("the database does not answer"))
+        }
+
+        return nil
+    })
+
+    serviceContainer := container.NewContainer(container.ContainerConfig{})
+    serviceContainer.MustRegister(melodymessagebus.ServiceBus, func(resolver containercontract.Resolver) (messagebuscontract.Bus, error) {
+        return melodymessagebus.NewManager("default", []messagebuscontract.Middleware{melodymessagebus.NewHandleMessageMiddleware(locator, melodymessagebus.HandleMiddlewareConfig{})}, melodymessagebus.ManagerConfig{}), nil
+    }, containercontract.RegisterOptions{})
+    melodymessagebus.RegisterTransports(&containerRegistrar{serviceContainer: serviceContainer}, map[string]messagebuscontract.Transport{"async": transport})
+
+    consumeContext, cancelConsume := context.WithTimeout(t.Context(), 30*time.Second)
+    defer cancelConsume()
+
+    consumeCommand := melodymessagebus.NewConsumeCommand(melodymessagebus.ConsumeCommandConfig{})
+    commandContext := &clicontract.CommandContext{
+        Name:  consumeCommand.Name(),
+        Flags: consumeCommand.Flags(),
+        Action: func(ctx context.Context, parsed *clicontract.CommandContext) error {
+            return consumeCommand.Run(runtime.NewRun(ctx, serviceContainer.NewScope()), parsed)
+        },
+    }
+    if consumeErr := commandContext.Run(consumeContext, []string{consumeCommand.Name(), "--transport=async", "--limit=2"}); nil != consumeErr {
+        t.Fatalf("consume: %v", consumeErr)
+    }
+
+    if 2 != len(deliveries) || 0 != melodymessagebus.RedeliveryCount(deliveries[1]) || 1 != melodymessagebus.OutageRetryCount(deliveries[1]) {
+        t.Fatalf("expected the message back once with one outage retry and no redelivery, got %d deliveries", len(deliveries))
+    }
+
+    if waited := handledAt[1].Sub(handledAt[0]); 4500*time.Millisecond > waited {
+        t.Fatalf("expected the retry after the 5s tier, got it after %s", waited)
+    }
+
+    if since, carried := melodymessagebus.OutageRetrySince(deliveries[1]); false == carried || time.Minute < time.Since(since) {
+        t.Fatalf("expected the first failure's time carried, got %s", since)
     }
 }

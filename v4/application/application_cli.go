@@ -211,9 +211,9 @@ func (instance *Application) runCli() error {
 
     scope := serviceContainer.NewScope()
 
-    /* a last-resort net for a panic between the scope's creation and the action dispatch; a run that reaches the action has its scope closed there, so this second close answers nil */
+    /* a last-resort net for a panic between the scope's creation and the action dispatch; a run that reaches the action has its scope closed there */
     defer func() {
-        scopeCloseErr := scope.CloseWithContext(context.Background())
+        scopeCloseErr := closeRunScope(scope)
         if nil != scopeCloseErr {
             logging.EmergencyLogger().Error("failed to close service container scope", exception.LogContext(scopeCloseErr, exception.LogContextOptions{}))
         }
@@ -267,6 +267,20 @@ func (instance *Application) runCli() error {
     }
 
     return rootCli.Run(instance.ctx, normalizedArguments)
+}
+
+/* closeRunScope closes a scope nothing closed yet; over one already closing it answers what that close answered and waits for none, since a panicked command's close may have been abandoned */
+func closeRunScope(scope containercontract.Scope) error {
+    closeContext := context.Background()
+
+    if closer, isCloser := scope.(interface{ Closed() bool }); true == isCloser && true == closer.Closed() {
+        spentContext, cancel := context.WithCancel(closeContext)
+        cancel()
+
+        closeContext = spentContext
+    }
+
+    return scope.CloseWithContext(closeContext)
 }
 
 /* CliSuggestCommandName is the command the envelope of an unknown command's suggestions names */

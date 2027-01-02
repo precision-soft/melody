@@ -1,7 +1,9 @@
 package amqp
 
 import (
+    "maps"
     "reflect"
+    "slices"
     "sync"
 
     "github.com/precision-soft/melody/v4/exception"
@@ -77,4 +79,15 @@ func (instance *MessageRegistry) New(name string) (any, bool) {
     }
 
     return reflect.New(messageType).Interface(), true
+}
+
+/* Names answers the registered message names, sorted; an empty registry answers an empty slice, and the slice is the caller's. */
+func (instance *MessageRegistry) Names() []string {
+    instance.mutex.RLock()
+    defer instance.mutex.RUnlock()
+
+    names := slices.AppendSeq(make([]string, 0, len(instance.typeByName)), maps.Keys(instance.typeByName))
+    slices.Sort(names)
+
+    return names
 }

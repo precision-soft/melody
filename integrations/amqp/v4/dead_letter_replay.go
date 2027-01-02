@@ -448,6 +448,11 @@ func replayedPublishing(delivery amqp091.Delivery) amqp091.Publishing {
             continue
         }
 
+        /* the replay gets a fresh outage window, as it gets a fresh retry budget */
+        if HeaderOutageRetryCount == name || HeaderOutageRetrySince == name {
+            continue
+        }
+
         headers[name] = value
     }
 

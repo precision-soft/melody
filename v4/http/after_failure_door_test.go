@@ -3,6 +3,7 @@ package http
 import (
     "errors"
     "fmt"
+    "io"
     nethttp "net/http"
     "net/http/httptest"
     "strings"
@@ -566,5 +567,44 @@ func TestKernel_AnExitClosesTheResponseTheFailureLeft(t *testing.T) {
         if 1 != standingBody.closed {
             t.Fatalf("%s: expected the abandoned response closed once on the exit, closed %d", eventName, standingBody.closed)
         }
+    }
+}
+
+type closeCountingBody struct {
+    io.Reader
+    closes int
+}
+
+func (instance *closeCountingBody) Close() error {
+    instance.closes++
+
+    return nil
+}
+
+/* sliceHoldingResponse is an application's response held by value, which == panics on */
+type sliceHoldingResponse struct {
+    *Response
+    tags []string
+}
+
+func TestWarnAfterFailureWrites_AResponseThatCannotBeComparedIsClosedOnceAndAHeldOneIsLeftOpen(t *testing.T) {
+    held := &closeCountingBody{Reader: strings.NewReader("held")}
+    lost := &closeCountingBody{Reader: strings.NewReader("lost")}
+    response := func(body *closeCountingBody) sliceHoldingResponse {
+        answered := sliceHoldingResponse{Response: EmptyResponse(nethttp.StatusOK), tags: []string{"tag"}}
+        answered.SetBodyReader(body)
+
+        return answered
+    }
+    heldResponse, lostResponse := response(held), response(lost)
+
+    warnAfterFailureWrites(logging.NewNopLogger(), []afterFailureWrite{
+        {write: afterFailureWriteResponse, written: heldResponse},
+        {write: afterFailureWriteResponse, written: lostResponse},
+        {write: afterFailureWriteResponse, written: lostResponse},
+    }, afterFailureVerdict{held: []httpcontract.Response{heldResponse}})
+
+    if 0 != held.closes || 1 != lost.closes {
+        t.Fatalf("expected the held body open and the lost one closed once, got %d and %d", held.closes, lost.closes)
     }
 }

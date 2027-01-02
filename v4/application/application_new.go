@@ -22,9 +22,11 @@ import (
     "github.com/precision-soft/melody/v4/http"
     "github.com/precision-soft/melody/v4/http/middleware"
     "github.com/precision-soft/melody/v4/http/static"
+    "github.com/precision-soft/melody/v4/internal"
     "github.com/precision-soft/melody/v4/internal/kernelseam"
     "github.com/precision-soft/melody/v4/kernel"
     "github.com/precision-soft/melody/v4/logging"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     "github.com/precision-soft/melody/v4/messagebus"
     serializercontract "github.com/precision-soft/melody/v4/serializer/contract"
 )
@@ -144,6 +146,32 @@ func NewApplication(
         logging.LogOnRecoverAndExit(logging.EmergencyLogger(), recover(), 1, logging.ExitOptions{})
     }()
 
+    return constructApplication(ctx, applicationConfig)
+}
+
+/* BuildApplication builds what NewApplication does and answers a refused configuration as an error, for a process that hosts several applications and must outlive one it cannot build. The application's modules are registered on what it answers, and a refusal of theirs still panics. */
+func BuildApplication(ctx context.Context, applicationConfig ApplicationConfig) (application *Application, buildErr error) {
+    defer func() {
+        recovered := recover()
+        if nil == recovered {
+            return
+        }
+
+        /* a panic that is not an error carries no cause, so its value is kept in the context */
+        var errorContext exceptioncontract.Context
+        cause := exception.PanicCause(recovered)
+        if nil == cause {
+            errorContext = exceptioncontract.Context{"panicValue": internal.DescribeRecoveredValue(recovered)}
+        }
+
+        application = nil
+        buildErr = exception.NewError("the application could not be built", errorContext, cause)
+    }()
+
+    return constructApplication(ctx, applicationConfig), nil
+}
+
+func constructApplication(ctx context.Context, applicationConfig ApplicationConfig) *Application {
     if nil == ctx {
         ctx = context.Background()
     }
@@ -243,6 +271,7 @@ func NewApplication(
     httpKernelConfig.UnavailableRetryAfter = bound.Of(unavailableRetryAfter)
     httpKernelConfig.SessionPolicy.EmptyOnOutage = resolveSessionEmptyOnOutage(configuration, applicationConfig)
     httpKernelConfig.SessionCookiePolicy.Secure = resolveSessionCookieSecure(configuration, applicationConfig)
+    httpKernelConfig.SessionCookiePolicy.Domain = resolveSessionCookieDomain(configuration, applicationConfig)
     httpKernelConfig.ForwardedHeadersPolicy = forwardedHeadersPolicy
 
     routeRegistry := http.NewRouteRegistry()
@@ -313,6 +342,18 @@ func NewApplication(
         httpMiddlewares:      httpMiddleware,
         routeRegistry:        routeRegistry,
         moduleConfigurations: make(map[string]any),
+    }
+
+    if false == environmentFilesEmbedded && false == exception.IsNil(embeddedEnvironmentFiles) {
+        application.bootWarnings = append(application.bootWarnings, internal.BootWarning{
+            Name:    internal.BootWarningNameEnvironmentFilesIgnored,
+            Message: "ApplicationConfig.EnvironmentFiles is set in a binary built without the melody_env_embedded tag, so it is ignored: the .env files are read from the project directory",
+            Context: loggingcontract.Context{
+                "field":            "ApplicationConfig.EnvironmentFiles",
+                "buildTag":         "melody_env_embedded",
+                "projectDirectory": projectDirectory,
+            },
+        })
     }
 
     return application

@@ -1,9 +1,11 @@
 package audit
 
 import (
+    "encoding"
     "encoding/json"
     "reflect"
     "slices"
+    "sync"
     "time"
 
     "github.com/uptrace/bun"
@@ -16,6 +18,9 @@ const redactedValue = "<redacted>"
 /* the encrypted column types are recognised through the marker interface, since each compartment-bound generic instantiation is a distinct reflect.Type an identity list cannot enumerate */
 var encryptedColumnType = reflect.TypeOf((*encrypt.EncryptedColumn)(nil)).Elem()
 var baseModelType = reflect.TypeOf(bun.BaseModel{})
+
+var jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+var textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 
 func isEncryptedColumnType(fieldType reflect.Type) bool {
     return fieldType.Implements(encryptedColumnType)
@@ -400,7 +405,7 @@ func isRedactedField(field reflect.StructField) bool {
         return true
     }
 
-    return typeContainsRedactTag(field.Type, map[reflect.Type]struct{}{})
+    return typeContainsRedactTag(field.Type, false, map[redactTypeKey]struct{}{})
 }
 
 func valueContainsRedactTag(value any) bool {
@@ -408,23 +413,24 @@ func valueContainsRedactTag(value any) bool {
         return false
     }
 
-    return valueContainsRedactTagReflect(reflect.ValueOf(value), map[redactVisitKey]struct{}{})
+    return valueContainsRedactTagReflect(reflect.ValueOf(value), false, map[redactVisitKey]struct{}{})
 }
 
 /* the visit key pairs the pointer with the slice length plus one, so two re-slices sharing a backing-array start are both walked and a redact-tagged element past the shorter one is not skipped, while a self-referential slice is still a cycle; a pointer or a map keeps length 0; the type tells a struct from its own first field, which share an address */
 type redactVisitKey struct {
-    pointer   uintptr
-    length    uintptr
-    valueType reflect.Type
+    pointer       uintptr
+    length        uintptr
+    valueType     reflect.Type
+    withinOwnForm bool
 }
 
-func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]struct{}) bool {
+func valueContainsRedactTagReflect(value reflect.Value, withinOwnForm bool, seen map[redactVisitKey]struct{}) bool {
     for reflect.Pointer == value.Kind() || reflect.Interface == value.Kind() {
         if true == value.IsNil() {
             return false
         }
         if reflect.Pointer == value.Kind() {
-            key := redactVisitKey{pointer: value.Pointer(), valueType: value.Type()}
+            key := redactVisitKey{pointer: value.Pointer(), valueType: value.Type(), withinOwnForm: withinOwnForm}
             if _, visited := seen[key]; true == visited {
                 return false
             }
@@ -442,19 +448,25 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
         return true
     }
 
+    /* an own form may write what the walk over exported fields does not reach; it is judged by type alone, since the owner of an unexported value may be writing it under a lock */
+    withinOwnForm = withinOwnForm || ownFormByType.answer(valueType)
+    if true == withinOwnForm && true == redactTagWithinOwnFormByType.answer(valueType) {
+        return true
+    }
+
     switch value.Kind() {
     case reflect.Slice:
         /* guard self-referential slices reached through an interface element (slice -> any -> same slice), which carry no pointer node for the deref loop to catch and would otherwise recurse until the stack overflows. */
         pointer := value.Pointer()
         if 0 != pointer {
-            key := redactVisitKey{pointer: pointer, length: uintptr(value.Len()) + 1, valueType: value.Type()}
+            key := redactVisitKey{pointer: pointer, length: uintptr(value.Len()) + 1, valueType: value.Type(), withinOwnForm: withinOwnForm}
             if _, visited := seen[key]; true == visited {
                 return false
             }
             seen[key] = struct{}{}
         }
         for index := 0; index < value.Len(); index++ {
-            if true == valueContainsRedactTagReflect(value.Index(index), seen) {
+            if true == valueContainsRedactTagReflect(value.Index(index), withinOwnForm, seen) {
                 return true
             }
         }
@@ -462,23 +474,23 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
 
     case reflect.Array:
         for index := 0; index < value.Len(); index++ {
-            if true == valueContainsRedactTagReflect(value.Index(index), seen) {
+            if true == valueContainsRedactTagReflect(value.Index(index), withinOwnForm, seen) {
                 return true
             }
         }
         return false
 
     case reflect.Map:
-        mapKey := redactVisitKey{pointer: value.Pointer(), valueType: value.Type()}
+        mapKey := redactVisitKey{pointer: value.Pointer(), valueType: value.Type(), withinOwnForm: withinOwnForm}
         if _, visited := seen[mapKey]; true == visited {
             return false
         }
         seen[mapKey] = struct{}{}
         for _, key := range value.MapKeys() {
-            if true == valueContainsRedactTagReflect(key, seen) {
+            if true == valueContainsRedactTagReflect(key, withinOwnForm, seen) {
                 return true
             }
-            if true == valueContainsRedactTagReflect(value.MapIndex(key), seen) {
+            if true == valueContainsRedactTagReflect(value.MapIndex(key), withinOwnForm, seen) {
                 return true
             }
         }
@@ -499,7 +511,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
                 return true
             }
 
-            if true == valueContainsRedactTagReflect(value.Field(index), seen) {
+            if true == valueContainsRedactTagReflect(value.Field(index), withinOwnForm, seen) {
                 return true
             }
         }
@@ -510,27 +522,58 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
     }
 }
 
+/* typeAnswerCache keeps what a walk answered for a type, since every audited value asks again; only a walk's whole answer is kept, as an inner one may be cut by the visited set */
+type typeAnswerCache struct {
+    answers sync.Map
+    resolve func(reflect.Type) bool
+}
+
+func (instance *typeAnswerCache) answer(valueType reflect.Type) bool {
+    if cached, isCached := instance.answers.Load(valueType); true == isCached {
+        return cached.(bool)
+    }
+
+    resolved := instance.resolve(valueType)
+    instance.answers.Store(valueType, resolved)
+
+    return resolved
+}
+
+var ownFormByType = &typeAnswerCache{resolve: typeWritesOwnForm}
+
+var redactTagWithinOwnFormByType = &typeAnswerCache{resolve: func(valueType reflect.Type) bool {
+    return typeContainsRedactTag(valueType, true, map[redactTypeKey]struct{}{})
+}}
+
+/* a type is walked apart inside an own form, where its unexported fields count */
+type redactTypeKey struct {
+    valueType     reflect.Type
+    withinOwnForm bool
+}
+
 /* a type met a second time answers false, which is exact: the frame still exploring it reports any tag it finds */
-func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{}) bool {
+func typeContainsRedactTag(fieldType reflect.Type, withinOwnForm bool, seen map[redactTypeKey]struct{}) bool {
+    withinOwnForm = withinOwnForm || typeWritesOwnForm(fieldType)
     for reflect.Pointer == fieldType.Kind() || reflect.Slice == fieldType.Kind() || reflect.Array == fieldType.Kind() {
-        if _, visited := seen[fieldType]; true == visited {
+        if _, visited := seen[redactTypeKey{valueType: fieldType, withinOwnForm: withinOwnForm}]; true == visited {
             return false
         }
-        seen[fieldType] = struct{}{}
+        seen[redactTypeKey{valueType: fieldType, withinOwnForm: withinOwnForm}] = struct{}{}
 
         fieldType = fieldType.Elem()
+        withinOwnForm = withinOwnForm || typeWritesOwnForm(fieldType)
     }
 
-    if _, visited := seen[fieldType]; true == visited {
+    if _, visited := seen[redactTypeKey{valueType: fieldType, withinOwnForm: withinOwnForm}]; true == visited {
         return false
     }
-    seen[fieldType] = struct{}{}
+    seen[redactTypeKey{valueType: fieldType, withinOwnForm: withinOwnForm}] = struct{}{}
 
     if reflect.Map == fieldType.Kind() {
-        if true == typeContainsRedactTag(fieldType.Key(), seen) {
+        if true == typeContainsRedactTag(fieldType.Key(), withinOwnForm, seen) {
             return true
         }
-        return typeContainsRedactTag(fieldType.Elem(), seen)
+        return typeContainsRedactTag(fieldType.Elem(), withinOwnForm, seen)
     }
 
     if reflect.Struct != fieldType.Kind() {
@@ -539,7 +582,7 @@ func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{
 
     for index := 0; index < fieldType.NumField(); index++ {
         subField := fieldType.Field(index)
-        if false == subField.IsExported() && false == isStructEmbed(subField) {
+        if false == subField.IsExported() && false == isStructEmbed(subField) && false == withinOwnForm {
             continue
         }
 
@@ -552,12 +595,32 @@ func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{
             return true
         }
 
-        if true == typeContainsRedactTag(subField.Type, seen) {
+        if true == typeContainsRedactTag(subField.Type, withinOwnForm, seen) {
             return true
         }
     }
 
     return false
+}
+
+/* typeWritesOwnForm reports a type that may write its unexported fields, which encoding/json leaves out of every other type; a pointer receiver counts, since the trail may hold the pointer */
+func typeWritesOwnForm(writtenType reflect.Type) bool {
+    if reflect.Pointer != writtenType.Kind() && reflect.Interface != writtenType.Kind() {
+        writtenType = reflect.PointerTo(writtenType)
+    }
+
+    return true == writtenType.Implements(jsonMarshalerType) || true == writtenType.Implements(textMarshalerType) || true == writesItselfToEncoder(writtenType)
+}
+
+/* writesItselfToEncoder answers whether the type is a MarshalerTo of the encoding/json/v2 of Go 1.27, read by its method since Go 1.26 has no such package */
+func writesItselfToEncoder(writtenType reflect.Type) bool {
+    method, found := writtenType.MethodByName("MarshalJSONTo")
+    if false == found || reflect.Interface == writtenType.Kind() {
+        return false
+    }
+
+    /* the first parameter of a method read off a concrete type is its receiver */
+    return 2 == method.Type.NumIn() && "*jsontext.Encoder" == method.Type.In(1).String() && 1 == method.Type.NumOut() && reflect.TypeFor[error]() == method.Type.Out(0)
 }
 
 /* encoding/json writes the exported fields an unexported embedded struct promotes, and nothing of an unexported embed of another kind */

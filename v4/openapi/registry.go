@@ -34,6 +34,9 @@ type Descriptor struct {
     Tags        []string
     RequestType reflect.Type
 
+    /* RequestSchemaName names the component of RequestType's request form, where it differs from the response form; empty derives it, the type's component name plus Request beside a response, and a name with no effect is refused at boot. */
+    RequestSchemaName string
+
     /* RequestBody describes a body no Go type derives, a multipart upload's; it is refused beside a request type, so the body keeps one source. */
     RequestBody *RequestBody
 

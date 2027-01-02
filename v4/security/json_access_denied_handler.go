@@ -21,7 +21,7 @@ func (instance *JsonAccessDeniedHandler) Handle(
     request httpcontract.Request,
     decisionErr error,
 ) (httpcontract.Response, error) {
-    return http.JsonErrorResponse(nethttp.StatusForbidden, "forbidden"), nil
+    return http.JsonErrorResponseFor(request, nethttp.StatusForbidden, "forbidden"), nil
 }
 
 var _ securitycontract.AccessDeniedHandler = (*JsonAccessDeniedHandler)(nil)

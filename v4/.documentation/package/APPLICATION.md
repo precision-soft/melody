@@ -182,14 +182,14 @@ import (
     "github.com/precision-soft/melody/v4/config"
 )
 
-/* newApplication is the composition root main builds and configures its application through; nil flags read os.Args, and the .env files are read from the working directory */
-func newApplication(runtimeFlags *application.RuntimeFlags) *application.Application {
-    return application.NewApplication(context.Background(), application.ApplicationConfig{EnvironmentFiles: os.DirFS("."), RuntimeFlags: runtimeFlags})
+/* newApplication is the composition root main builds and configures its application through; ctx is what a stop signal cancels, nil flags read os.Args, and the .env files are read from the working directory */
+func newApplication(ctx context.Context, runtimeFlags *application.RuntimeFlags) *application.Application {
+    return application.NewApplication(ctx, application.ApplicationConfig{EnvironmentFiles: os.DirFS("."), RuntimeFlags: runtimeFlags})
 }
 
 func TestHealth(t *testing.T) {
     /* the test binary's own flags would read as a cli command, which HttpHandler refuses */
-    app := newApplication(application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}))
+    app := newApplication(context.Background(), application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}))
 
     handler, handlerErr := app.HttpHandler()
     if nil != handlerErr {
@@ -446,6 +446,7 @@ func run(ctx context.Context, embeddedEnvironmentFiles fs.FS, embeddedPublicFile
 - [`(*Application).BeginHttpShutdown(shutdownContext context.Context) error`](../../application/application_http.go) — starts the shutdown hooks of a handed-out handler, once, without waiting
 - [`(*Application).CloseWithContext(closeContext context.Context) error`](../../application/application_close.go)
 - [`(*Application).ProcessRole()`](../../application/application.go) — the role this process resolved to, the same string `ServiceProcessRole` answers
+- [`BuildApplication(ctx, ApplicationConfig)`](../../application/application_new.go) — what `NewApplication` builds, with a refused configuration answered as an error where `NewApplication` logs it and ends the process: for a process that hosts several applications and must outlive one it cannot build. A refusal while a module is registered still panics, and `Boot` and `Run` keep their own exit.
 - [`(*Application).Mode()`](../../application/application.go) — the mode this process resolved to, `config.ModeHttp` or `config.ModeCli`, the same before `Boot` as after it, since `NewApplication` parses the flags
 
 ### Registration APIs
@@ -515,14 +516,15 @@ Three container limits have no key, set in Go only: `ContainerTeardownWalk`, a `
 
 ### Http kernel
 
-[`ApplicationConfig.HttpKernel`](../../application/application_new.go), an [`http.KernelConfig`](../../http/kernel.go), is what the http kernel is built with, once, at `NewApplication`: it is the kernel's one source, and nothing configures the kernel after it. Its policies without a key, `MethodPolicy`, `ForwardedHeadersPolicy.TrustForwardedHeaders`, `SessionCookiePolicy.Path`, `.Domain` and `.SameSite`, `JsonMediaTypeUnchecked` and `NotFoundHandler`, are read from the field alone. Four values have a key that wins over the field, which is their default:
+[`ApplicationConfig.HttpKernel`](../../application/application_new.go), an [`http.KernelConfig`](../../http/kernel.go), is what the http kernel is built with, once, at `NewApplication`: it is the kernel's one source, and nothing configures the kernel after it. Its policies without a key, `MethodPolicy`, `ForwardedHeadersPolicy.TrustForwardedHeaders`, `SessionCookiePolicy.Path` and `.SameSite`, `JsonMediaTypeUnchecked` and `NotFoundHandler`, are read from the field alone. Five values have a key that wins over the field, which is their default:
 
 | Field                                              | Key                                   | Admitted                                |
 |----------------------------------------------------|---------------------------------------|-----------------------------------------|
 | `HttpKernel.UnavailableRetryAfter`                 | `MELODY_HTTP_UNAVAILABLE_RETRY_AFTER` | 1s to 1h in whole seconds               |
 | `HttpKernel.SessionPolicy.EmptyOnOutage`           | `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE` | `false`                                 |
 | `HttpKernel.SessionCookiePolicy.Secure`            | `MELODY_HTTP_SESSION_COOKIE_SECURE`   | `always`                                |
+| `HttpKernel.SessionCookiePolicy.Domain`            | `MELODY_HTTP_SESSION_COOKIE_DOMAIN`   | a domain a cookie carries               |
 | `HttpKernel.ForwardedHeadersPolicy.TrustedProxies` | `MELODY_HTTP_TRUSTED_PROXIES`         | prefixes and addresses, comma-separated |
 
-The two session keys only harden: `SessionCookieSecureFromScheme` and `SessionCookieSecureNever` have no key spelling, and neither has `EmptyOnOutage` on, since a key that wins over the field would let a deployment lower the `always` or turn on the empty session the composition root left off, so only the application's Go loosens either policy. `MELODY_HTTP_TRUSTED_PROXIES` replaces the list only on a kernel whose `TrustForwardedHeaders` is on, and refuses `NewApplication` naming the key on one that leaves it off. `HttpKernel.Middlewares` is refused at `NewApplication`, naming the field and the count: the application's middlewares go through `RegisterHttpMiddlewares` or a module's registrar, which order them by priority, and the pipeline is installed on the kernel at Boot through a framework-only door. A `SameSite=None` cookie policy with `Secure` never and an unparsable trusted-proxy entry are refused at `NewApplication` too. A module cannot set a kernel policy: the composition root
+`MELODY_HTTP_SESSION_COOKIE_SECURE` and `MELODY_HTTP_SESSION_EMPTY_ON_OUTAGE` only harden: `SessionCookieSecureFromScheme` and `SessionCookieSecureNever` have no key spelling, and neither has `EmptyOnOutage` on, since a key that wins over the field would let a deployment lower the `always` or turn on the empty session the composition root left off, so only the application's Go loosens either policy. `MELODY_HTTP_TRUSTED_PROXIES` replaces the list only on a kernel whose `TrustForwardedHeaders` is on, and refuses `NewApplication` naming the key on one that leaves it off. `HttpKernel.Middlewares` is refused at `NewApplication`, naming the field and the count: the application's middlewares go through `RegisterHttpMiddlewares` or a module's registrar, which order them by priority, and the pipeline is installed on the kernel at Boot through a framework-only door. A `SameSite=None` cookie policy with `Secure` never and an unparsable trusted-proxy entry are refused at `NewApplication` too. A module cannot set a kernel policy: the composition root
 owns the kernel. The application keeps the kernel it built; `kernelcontract.Kernel` hands no http kernel out, and [`HttpHandler`](#serving-under-another-server) is the one door to the handler it serves.
