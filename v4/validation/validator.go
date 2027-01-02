@@ -1211,27 +1211,15 @@ func validationJsonFieldName(field reflect.StructField) (string, bool) {
         return "", true
     }
 
-    if "" == tag {
-        return field.Name, false
+    if name := exactjson.TagName(field); "" != name {
+        return name, false
     }
 
-    parts := strings.Split(tag, ",")
-    if "" == parts[0] {
-        return field.Name, false
-    }
-
-    return parts[0], false
+    return field.Name, false
 }
 
 func hasExplicitValidationJsonName(field reflect.StructField) bool {
-    tag := field.Tag.Get("json")
-    if "" == tag {
-        return false
-    }
-
-    parts := strings.Split(tag, ",")
-
-    return "" != parts[0] && "-" != parts[0]
+    return "-" != field.Tag.Get("json") && "" != exactjson.TagName(field)
 }
 
 /* mirrors encoding/json's flattening and the openapi mirror's isPromotedEmbed */
@@ -1245,7 +1233,7 @@ func isPromotedValidationEmbed(field reflect.StructField) bool {
         return false
     }
 
-    if "" != tag && "" != strings.Split(tag, ",")[0] {
+    if "" != exactjson.TagName(field) {
         return false
     }
 

@@ -505,9 +505,11 @@ func refuseUnavailableAtLoginDoor(
     cause error,
 ) error {
     if false == exception.IsAlreadyLogged(cause) {
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        logger.Error(
-            "security login door authenticator could not verify the credential: its platform is unavailable",
+        fileUnavailable(
+            runtimeInstance,
+            cause,
+            "security login door authenticator could not verify the credential",
+            "its platform is unavailable",
             resolutionLogContext(
                 cause,
                 requestEvent,
@@ -604,21 +606,20 @@ func refuseSessionOperationErrorAtFirewallDoor(
     }
 
     if false == exception.IsAlreadyLogged(sessionErr) {
-        logger := logging.LoggerFromRuntime(runtimeInstance)
-        logContext := resolutionLogContext(
+        fileUnavailable(
+            runtimeInstance,
             sessionErr,
-            requestEvent,
-            exceptioncontract.Context{
-                "firewallName": firewall.Name(),
-                "doorName":     doorName,
-            },
+            "security firewall door could not "+operation+" the session",
+            "its storage is unavailable",
+            resolutionLogContext(
+                sessionErr,
+                requestEvent,
+                exceptioncontract.Context{
+                    "firewallName": firewall.Name(),
+                    "doorName":     doorName,
+                },
+            ),
         )
-
-        if false == exception.IsNil(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), sessionErr) {
-            logger.Warning("security firewall door could not "+operation+" the session: the client hung up", logContext)
-        } else {
-            logger.Error("security firewall door could not "+operation+" the session: its storage is unavailable", logContext)
-        }
     }
 
     return newSessionUnavailableRefusal(firewall, sessionErr)

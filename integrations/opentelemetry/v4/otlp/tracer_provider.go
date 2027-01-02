@@ -2,6 +2,7 @@ package otlp
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "fmt"
     "net/url"
@@ -66,6 +67,27 @@ func (instance Config) String() string {
 
 func (instance Config) Format(state fmt.State, verb rune) {
     _, _ = state.Write([]byte(instance.String()))
+}
+
+/* MarshalJSON writes the fields under their names with Headers reduced to its count, as String does, so a Config logged or dumped as json carries no credential */
+func (instance Config) MarshalJSON() ([]byte, error) {
+    return json.Marshal(struct {
+        Protocol       string
+        ServiceName    string
+        ServiceVersion string
+        Sampling       Sampling
+        Headers        string
+        Insecure       bool
+        BatchTimeout   bound.Duration
+    }{
+        Protocol:       instance.Protocol,
+        ServiceName:    instance.ServiceName,
+        ServiceVersion: instance.ServiceVersion,
+        Sampling:       instance.Sampling,
+        Headers:        fmt.Sprintf("[redacted %d]", len(instance.Headers)),
+        Insecure:       instance.Insecure,
+        BatchTimeout:   instance.BatchTimeout,
+    })
 }
 
 /* NewTracerProvider builds a batching TracerProvider wired to an OTLP exporter of endpoint; the caller owns its Shutdown. */

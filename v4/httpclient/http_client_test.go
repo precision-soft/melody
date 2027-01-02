@@ -1073,6 +1073,10 @@ func TestHttpClient_RequestStreamIsBoundedByTheResponseBodyCap(t *testing.T) {
     if capBytes < len(read) {
         t.Fatalf("expected at most %d bytes before the cap, read %d", capBytes, len(read))
     }
+
+    if again, againErr := io.ReadAll(stream.Body()); nil == againErr || 0 != len(again) {
+        t.Fatalf("expected the refusal to stand for a later read, got %d bytes and %v", len(again), againErr)
+    }
 }
 
 func TestHttpClient_StreamHonoursAnExplicitResponseBodyCap(t *testing.T) {
@@ -3967,5 +3971,30 @@ func TestWithoutQuotedUrl_ARelativeUrlIsRedactedInTheTextOfTheErrorsAroundIt(t *
         if true == strings.Contains(redacted.Error(), "secret") || false == errors.Is(redacted, io.EOF) {
             t.Fatalf("expected the relative url redacted and the cause kept, got %v", redacted)
         }
+    }
+}
+
+type typedNilErrorRequestSigner struct{}
+
+func (instance *typedNilErrorRequestSigner) SignRequest(runtimeInstance containercontract.Runtime, request httpclientcontract.SignableRequest) (httpclientcontract.SignedRequest, error) {
+    var signErr *exception.Error
+
+    return signedRequestOf(testSignedHeader{Name: "X-Signature", Value: "signed"}), signErr
+}
+
+func TestHttpClient_ASignerAnsweringATypedNilErrorSignedTheRequest(t *testing.T) {
+    hits := atomic.Int64{}
+    headers := make(chan http.Header, 1)
+    server := newSignatureCountingServer(t, &hits, headers)
+
+    client := newTestHttpClient(t, HttpClientConfig{BaseUrl: server.URL})
+
+    _, err := client.Get(testRuntime(), "/", RequestOptions{Signer: &typedNilErrorRequestSigner{}})
+    if nil != err || 1 != hits.Load() {
+        t.Fatalf("expected the signed request sent, got %d requests and %v", hits.Load(), err)
+    }
+
+    if signature := (<-headers).Get("X-Signature"); "signed" != signature {
+        t.Fatalf("expected the signature sent, got %q", signature)
     }
 }

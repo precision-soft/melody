@@ -21,6 +21,7 @@ import (
     "github.com/precision-soft/melody/v4/exception"
     exceptioncontract "github.com/precision-soft/melody/v4/exception/contract"
     "github.com/precision-soft/melody/v4/internal/testhelper"
+    loggingcontract "github.com/precision-soft/melody/v4/logging/contract"
     kernelcontract "github.com/precision-soft/melody/v4/kernel/contract"
     "github.com/precision-soft/melody/v4/logging"
     "github.com/precision-soft/melody/v4/session"
@@ -1191,6 +1192,26 @@ func TestExceptionListener_A401WithoutOneWritesNone(t *testing.T) {
         response := RenderExceptionResponse(runtimeInstance, testhelper.NewHttpTestRequestFromHttpRequest(request), err, ExceptionRenderOptions{})
         if _, exists := response.Headers()["Www-Authenticate"]; true == exists {
             t.Fatalf("expected no challenge for %v, got %q", err, response.Headers().Get("WWW-Authenticate"))
+        }
+    }
+}
+
+func TestExceptionListener_ADeliberateRefusalBesideACancellationKeepsItsOwnMessage(t *testing.T) {
+    requestContext, hangup := context.WithCancel(context.Background())
+    hangup()
+
+    for name, row := range map[string]struct {
+        err     error
+        message string
+    }{
+        "a refusal":      {exception.NewHttpError(403, exception.HttpErrorConfig{Message: "forbidden", Cause: context.Canceled}), "unhandled exception"},
+        "a cancellation": {exception.NewError("the read was cut", nil, context.Canceled), "request cancelled by client"},
+    } {
+        logger := &recordsCaptureLogger{}
+        recordExceptionOccurrence(logger, testhelper.NewHttpTestRequestFromHttpRequest(httptest.NewRequest("GET", "/", nil).WithContext(requestContext)), row.err)
+
+        if 1 != len(logger.records) || row.message != logger.records[0].message || loggingcontract.LevelWarning != logger.records[0].level {
+            t.Fatalf("expected %s filed at warning as %q, got %+v", name, row.message, logger.records)
         }
     }
 }

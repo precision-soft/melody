@@ -274,7 +274,7 @@ runErr := melodybunorm.RunInTransaction(runtimeInstance, database, melodybunorm.
 })
 ```
 
-- The unit's nil commits; an error rolls back and is answered as the unit gave it, a failed rollback joined to it; a panic rolls back and is raised again with its own value.
+- The unit's nil commits, a typed nil read as one and answered as a plain nil; an error rolls back and is answered as the unit gave it, a failed rollback joined to it; a panic rolls back and is raised again with its own value.
 - A call under a runtime that already carries a transaction of the same database joins it: no begin and no commit, the outermost unit decides, so an inner unit answering nil commits nothing on its own. There is no savepoint: an inner failure the outer unit swallows still commits the inner unit's writes.
 - A transaction of another database is not joined: the call begins its own, and the first database's transaction stays reachable through `Executor` inside it. The two commit one after the other, not atomically.
 - `TransactionOptions{Isolation, ReadOnly}` is handed to the driver; the zero value is the driver's default. A joined call asking another isolation, or read-only of a writable transaction, is refused naming the field; a transaction bound by hand through `audit.WithDatabase` states no options, so a call joining it is not judged on them and its binder decides.

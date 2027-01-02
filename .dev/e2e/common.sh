@@ -203,6 +203,54 @@ e2e_pgsql_scalar() {
         </dev/null 2>/dev/null | tr -d '\r\n' || true
 }
 
+e2e_advisory_lock_key() {
+    local LC_ALL=C
+    local NAME_STRING="${1:?}"
+    local HASH_INTEGER=$((0xcbf29ce484222325))
+    local INDEX_INTEGER
+    local BYTE_INTEGER
+    local HIGH_INTEGER
+    local LOW_INTEGER
+
+    for ((INDEX_INTEGER = 0; INDEX_INTEGER < ${#NAME_STRING}; INDEX_INTEGER++)); do
+        printf -v BYTE_INTEGER '%d' "'${NAME_STRING:INDEX_INTEGER:1}"
+        HASH_INTEGER=$(((HASH_INTEGER ^ BYTE_INTEGER) * 0x100000001b3))
+    done
+
+    HIGH_INTEGER=$((HASH_INTEGER >> 32))
+    LOW_INTEGER=$((((HASH_INTEGER & 0xffffffff) ^ 0x80000000) - 0x80000000))
+    printf '%s, %s' "${HIGH_INTEGER}" "${LOW_INTEGER}"
+}
+
+e2e_pgsql_advisory_lock_hold() {
+    local DATABASE_STRING="${1:?}"
+    local NAME_STRING="${2:?}"
+    local ATTEMPT_INTEGER
+
+    # a run killed while it held the lock leaves its session behind
+    e2e_pgsql_advisory_lock_release "${DATABASE_STRING}"
+
+    docker_compose_no_log --profile all exec -T -e PGAPPNAME="e2e-lock-holder ${DATABASE_STRING}" "${E2E_POSTGRES_SERVICE_NAME_STRING}" \
+        psql -U melody -d "${DATABASE_STRING}" -c "SELECT pg_advisory_lock($(e2e_advisory_lock_key "${NAME_STRING}"))" -c "SELECT pg_sleep(300)" \
+        </dev/null >/dev/null 2>&1 8>&- &
+
+    for ATTEMPT_INTEGER in $(seq 1 50); do
+        if [[ "1" = "$(e2e_pgsql_scalar "${DATABASE_STRING}" "SELECT COUNT(*) FROM pg_locks JOIN pg_stat_activity USING (pid) WHERE locktype = 'advisory' AND granted AND application_name = 'e2e-lock-holder ${DATABASE_STRING}'")" ]]; then
+            return 0
+        fi
+
+        sleep 0.2
+    done
+
+    return 1
+}
+
+e2e_pgsql_advisory_lock_release() {
+    local DATABASE_STRING="${1:?}"
+
+    e2e_pgsql_scalar "${DATABASE_STRING}" "SELECT COUNT(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = 'e2e-lock-holder ${DATABASE_STRING}'" >/dev/null
+}
+
 e2e_dev_command() {
     local DIRECTORY_STRING="${1:?}"
     local COMMAND_STRING="${2:?}"

@@ -336,7 +336,7 @@ func (instance *Migrator) decryptTransform() func(string) (string, error) {
             return "", errUnboundRunOverABoundSeal(decryptErr)
         }
 
-        if true == carriesMarkerFamily(plaintext) {
+        if true == readsAsASeal(plaintext) {
             return "", errDecryptedValueIsASeal()
         }
 
@@ -354,6 +354,11 @@ func errUnboundRunOverABoundSeal(cause error) error {
         nil,
         cause,
     )
+}
+
+/* Scan and a later run read the bytea hex form as the seal it spells, so it is refused as the seal itself is */
+func readsAsASeal(plaintext string) bool {
+    return true == carriesMarkerFamily(plaintext) || true == strings.HasPrefix(plaintext, byteaHexSealPrefix)
 }
 
 func errDecryptedValueIsASeal() error {
@@ -452,7 +457,7 @@ func (instance *Migrator) decryptBoundTransform() func(sealBinding, string) (str
             return "", openErr
         }
 
-        if true == carriesMarkerFamily(opened.plaintext) {
+        if true == readsAsASeal(opened.plaintext) {
             return "", errDecryptedValueIsASeal()
         }
 

@@ -51,7 +51,11 @@ func RunInTransaction(
             }
         }
 
-        return unitOfWork(runtimeInstance)
+        if unitErr := unitOfWork(runtimeInstance); false == exception.IsNil(unitErr) {
+            return unitErr
+        }
+
+        return nil
     }
 
     transactionOptions := sql.TxOptions{Isolation: options.Isolation, ReadOnly: options.ReadOnly}
@@ -85,7 +89,7 @@ func RunInTransaction(
         }
     }()
 
-    if unitErr := unitOfWork(transactionRuntime); nil != unitErr {
+    if unitErr := unitOfWork(transactionRuntime); false == exception.IsNil(unitErr) {
         return unitErr
     }
 

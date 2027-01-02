@@ -1,6 +1,7 @@
 package awss3
 
 import (
+    "bytes"
     "context"
     "errors"
     "io"
@@ -2262,4 +2263,23 @@ func TestStorage_PutOfADeclaredSizeReturnsOnACyclicBodyError(t *testing.T) {
             t.Error("expected the body's failure")
         }
     })
+}
+
+func TestStorage_PutRefusesANilAndATypedNilReaderBeforeAnyRequest(t *testing.T) {
+    var typedNil *bytes.Reader
+
+    for _, reader := range []io.Reader{nil, typedNil} {
+        for _, size := range []int64{3, 0, -1} {
+            server := newScriptedObjectServer(t, http.StatusOK, http.StatusOK, "")
+
+            putErr := server.newStorage(t).Put(newRuntime(), "a.bin", reader, size, storagecontract.PutOptions{})
+            if nil == putErr || "object storage put reader is nil" != putErr.Error() || "a.bin" != exception.LogContext(putErr, exception.LogContextOptions{})["key"] {
+                t.Fatalf("size %d: expected the reader refused naming the key, got %v", size, putErr)
+            }
+
+            if 0 != len(server.requestList) {
+                t.Fatalf("size %d: expected no request, got %d", size, len(server.requestList))
+            }
+        }
+    }
 }

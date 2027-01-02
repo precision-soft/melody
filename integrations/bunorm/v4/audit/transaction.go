@@ -5,6 +5,7 @@ import (
     "encoding/json"
     "time"
 
+    "github.com/precision-soft/melody/integrations/bunorm/v4/internal/transactioncontext"
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
     "github.com/precision-soft/melody/v4/exception"
@@ -72,6 +73,22 @@ func (instance *Registry) BeginTransaction(runtimeInstance containercontract.Run
     return beginTransaction(runtimeInstance, database, instance.transactionTable, options)
 }
 
+/* a handle bound by hand that is not a transaction is written through without reading the database */
+func resolvesWithoutADatabase(ctx context.Context) bool {
+    bound, isBound := transactioncontext.From(ctx)
+    if false == isBound {
+        return false
+    }
+
+    for ; nil != bound; bound = bound.Outer {
+        if nil != bound.Pool {
+            return false
+        }
+    }
+
+    return true
+}
+
 func beginTransaction(runtimeInstance containercontract.Runtime, database *bun.DB, table string, options TransactionOptions) (TransactionResult, error) {
     ctx := runtimeInstance.Context()
 
@@ -82,6 +99,10 @@ func beginTransaction(runtimeInstance containercontract.Runtime, database *bun.D
             return TransactionResult{Runtime: runtimeInstance}, exception.NewError("could not encode audit transaction extras", nil, marshalErr)
         }
         encodedExtras = string(payload)
+    }
+
+    if nil == database && false == resolvesWithoutADatabase(ctx) {
+        return TransactionResult{Runtime: runtimeInstance}, exception.NewError("audit transaction database is nil", map[string]any{"argument": "database"}, nil)
     }
 
     transaction := Transaction{

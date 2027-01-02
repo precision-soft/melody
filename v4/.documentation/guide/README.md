@@ -15,5 +15,8 @@ Read them in this order. Each guide starts from the application of the first one
 11. [Outbox](OUTBOX.md)
 12. [Tests](TESTING.md)
 13. [Deployment](DEPLOYMENT.md)
+14. [Cache and sessions](CACHE.md)
+15. [Files](FILES.md)
+16. [Logs, metrics and traces](MONITORING.md)
 
 The [package documentation](../package/) describes every option of each package, and the [example application](../../.example/README.md) uses them together.

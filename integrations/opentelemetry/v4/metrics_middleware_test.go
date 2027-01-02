@@ -7,12 +7,14 @@ import (
     nethttp "net/http"
     "net/http/httptest"
     "reflect"
+    "strconv"
     "strings"
     "testing"
     "time"
 
     "github.com/prometheus/client_golang/prometheus"
     "go.opentelemetry.io/otel/attribute"
+    "go.opentelemetry.io/otel/codes"
     sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
     "github.com/precision-soft/melody/v4/bound"
@@ -632,5 +634,95 @@ func TestMetricsMiddleware_ATypedNilErrorIsASuccess(t *testing.T) {
 
     if false == gatheredStatusLabels(t, registry)["204"] {
         t.Fatalf("expected the 204 the kernel answers, got %v", gatheredStatusLabels(t, registry))
+    }
+}
+
+func TestMiddlewares_APanicBeforeAnyHeaderCarriesTheStatusTheKernelAnswers(t *testing.T) {
+    for _, testCase := range []struct {
+        name           string
+        recovered      any
+        expectedStatus int
+        expectedCode   codes.Code
+    }{
+        {"an http exception", exception.NotFound("no order"), nethttp.StatusNotFound, codes.Unset},
+        {"a wrapped http exception", exception.NewError("lookup failed", nil, exception.Conflict("taken")), nethttp.StatusConflict, codes.Unset},
+        {"a server http exception", exception.NewHttpException(nethttp.StatusBadGateway, "upstream"), nethttp.StatusBadGateway, codes.Error},
+        {"a marked outage", exception.MarkInfrastructureFailure(errors.New("store down")), nethttp.StatusServiceUnavailable, codes.Error},
+        {"a body past its limit", &nethttp.MaxBytesError{Limit: 1}, nethttp.StatusInternalServerError, codes.Error},
+        {"a plain error", errors.New("broken"), nethttp.StatusInternalServerError, codes.Error},
+        {"a string", "broken", nethttp.StatusInternalServerError, codes.Error},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            reader := sdkmetric.NewManualReader()
+            metricsMiddleware, metricsErr := NewMetricsMiddleware(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("panic"), MetricsMiddlewareConfig{})
+            if nil != metricsErr {
+                t.Fatalf("metrics: %v", metricsErr)
+            }
+
+            tracer, spanRecorder := newDecoratorTestTracer(t)
+
+            router := melodyhttp.NewRouter()
+            router.Handle("/panics", func(containercontract.Runtime, nethttp.ResponseWriter, httpcontract.Request) (httpcontract.Response, error) {
+                panic(testCase.recovered)
+            }, melodyhttp.RouteOptions{Methods: []string{nethttp.MethodGet}})
+
+            recorder := httptest.NewRecorder()
+            melodyhttp.NewKernel(router, melodyhttp.KernelConfig{Middlewares: []httpcontract.Middleware{metricsMiddleware, mustTracingMiddleware(tracer)}}).
+                ServeHttp(newKernelTestContainer()).
+                ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodGet, "/panics", nil))
+
+            if testCase.expectedStatus != recorder.Code {
+                t.Fatalf("expected the client answered %d, got %d", testCase.expectedStatus, recorder.Code)
+            }
+
+            _, point := collectHistogram(t, reader, RequestDurationMetricName)
+            if status, _ := point.Attributes.Value("http.response.status_code"); int64(testCase.expectedStatus) != status.AsInt64() {
+                t.Fatalf("expected the metric to carry %d, got %d", testCase.expectedStatus, status.AsInt64())
+            }
+
+            span := spanRecorder.Ended()[0]
+            if status, _ := spanAttributeValue(span.Attributes(), "http.response.status_code"); strconv.Itoa(testCase.expectedStatus) != status {
+                t.Fatalf("expected the span to carry %d, got %q", testCase.expectedStatus, status)
+            }
+
+            if testCase.expectedCode != span.Status().Code {
+                t.Fatalf("expected the span status %v, got %v", testCase.expectedCode, span.Status())
+            }
+        })
+    }
+}
+
+func TestMiddlewares_APanicAfterACommittedHeaderIsAServerFailure(t *testing.T) {
+    reader := sdkmetric.NewManualReader()
+    metricsMiddleware, metricsErr := NewMetricsMiddleware(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("late-panic"), MetricsMiddlewareConfig{})
+    if nil != metricsErr {
+        t.Fatalf("metrics: %v", metricsErr)
+    }
+
+    tracer, spanRecorder := newDecoratorTestTracer(t)
+    request, runtimeInstance := testRequestAndRuntime()
+
+    handler := metricsMiddleware(mustTracingMiddleware(tracer)(func(_ containercontract.Runtime, writer nethttp.ResponseWriter, _ httpcontract.Request) (httpcontract.Response, error) {
+        writer.WriteHeader(nethttp.StatusOK)
+        panic(exception.NotFound("late"))
+    }))
+
+    func() {
+        defer func() {
+            if nil == recover() {
+                t.Fatalf("expected the panic to travel on")
+            }
+        }()
+
+        _, _ = handler(runtimeInstance, httptest.NewRecorder(), request)
+    }()
+
+    _, point := collectHistogram(t, reader, RequestDurationMetricName)
+    if status, _ := point.Attributes.Value("http.response.status_code"); int64(nethttp.StatusInternalServerError) != status.AsInt64() {
+        t.Fatalf("expected the cut answer counted as 500, got %d", status.AsInt64())
+    }
+
+    if span := spanRecorder.Ended()[0]; codes.Error != span.Status().Code {
+        t.Fatalf("expected the span in error, got %v", span.Status())
     }
 }

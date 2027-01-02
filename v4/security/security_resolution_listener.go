@@ -4,6 +4,7 @@ import (
     "fmt"
     nethttp "net/http"
     "runtime/debug"
+    "time"
 
     containercontract "github.com/precision-soft/melody/v4/container/contract"
     "github.com/precision-soft/melody/v4/container/runtime"
@@ -88,12 +89,12 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
                 /* resolved directly: the error is marked logged only once a registered logger wrote it, otherwise the kernel files it */
                 logger, loggerErr := runtime.FromRuntime[loggingcontract.Logger](runtimeInstance, logging.ServiceLogger)
                 if nil == loggerErr && false == exception.IsNil(logger) {
-                    /* a token the client got wrong surfaces as a sub-500 HttpException and is recorded at warning, like its api-key sibling; a backend that is down, or any error that is not a deliberate 4xx, keeps the error level. The switch calls the named level methods, so a logger that overrides only one of them is honoured. */
+                    /* a token the client got wrong surfaces as a sub-500 HttpException and is recorded at warning, like its api-key sibling; a backend that is down, or any error that is neither a deliberate 4xx nor the hangup of the client, keeps the error level. The switch calls the named level methods, so a logger that overrides only one of them is honoured. */
                     resolutionMessage := "security token source resolution failed"
                     resolutionContext := resolutionLogContext(resolveErr, requestEvent, nil)
 
                     httpException := exception.AsHttpException(resolveErr)
-                    if nil != httpException && nethttp.StatusInternalServerError > httpException.StatusCode() {
+                    if (nil != httpException && nethttp.StatusInternalServerError > httpException.StatusCode()) || true == internal.IsClientHangup(runtimeInstance.Context(), resolveErr) {
                         logger.Warning(resolutionMessage, resolutionContext)
                     } else {
                         logger.Error(resolutionMessage, resolutionContext)
@@ -114,9 +115,11 @@ func RegisterKernelSecurityResolutionListener(kernelInstance kernelcontract.Kern
 
             /* the one record of a credential nobody could check, for framework and custom sources alike, unless its producer filed the cause; the refusal access control raises for it is marked logged */
             if cause, unavailable := AuthenticationUnavailableCause(token); true == unavailable && false == exception.IsAlreadyLogged(cause) {
-                logger := logging.LoggerFromRuntime(runtimeInstance)
-                logger.Error(
-                    "security token source could not verify the credential: its platform is unavailable",
+                fileUnavailable(
+                    runtimeInstance,
+                    cause,
+                    "security token source could not verify the credential",
+                    "its platform is unavailable",
                     resolutionLogContext(
                         cause,
                         requestEvent,
@@ -199,6 +202,25 @@ func resolveTokenSourceSafely(
     return token, resolveErr, false
 }
 
+/* at warning when the client left and its cancellation is what cut the store, at error otherwise */
+func fileUnavailable(
+    runtimeInstance containercontract.Runtime,
+    cause error,
+    failure string,
+    reason string,
+    logContext exceptioncontract.Context,
+) {
+    logger := logging.LoggerFromRuntime(runtimeInstance)
+
+    if false == exception.IsNil(runtimeInstance) && true == internal.IsClientHangup(runtimeInstance.Context(), cause) {
+        logger.Warning(failure+": the client hung up", logContext)
+
+        return
+    }
+
+    logger.Error(failure+": "+reason, logContext)
+}
+
 func resolutionLogContext(
     err error,
     requestEvent *http.KernelRequestEvent,
@@ -216,6 +238,10 @@ func resolutionLogContext(
     context := exceptioncontract.Context{
         "method": internal.BoundDiagnosticText(method),
         "path":   internal.BoundDiagnosticText(path),
+    }
+    /* tells a client that left at once from a platform that hung until its clients gave up */
+    if requestContext := requestEvent.Request().RequestContext(); false == exception.IsNil(requestContext) {
+        context["durationMs"] = time.Since(requestContext.StartedAt()).Milliseconds()
     }
     for key, value := range extra {
         context[key] = value

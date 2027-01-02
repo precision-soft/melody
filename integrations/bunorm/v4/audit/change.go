@@ -411,10 +411,11 @@ func valueContainsRedactTag(value any) bool {
     return valueContainsRedactTagReflect(reflect.ValueOf(value), map[redactVisitKey]struct{}{})
 }
 
-/* the visit key pairs the pointer with the slice length plus one, so two re-slices sharing a backing-array start are both walked and a redact-tagged element past the shorter one is not skipped, while a self-referential slice is still a cycle; a pointer or a map keeps length 0 */
+/* the visit key pairs the pointer with the slice length plus one, so two re-slices sharing a backing-array start are both walked and a redact-tagged element past the shorter one is not skipped, while a self-referential slice is still a cycle; a pointer or a map keeps length 0; the type tells a struct from its own first field, which share an address */
 type redactVisitKey struct {
-    pointer uintptr
-    length  uintptr
+    pointer   uintptr
+    length    uintptr
+    valueType reflect.Type
 }
 
 func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]struct{}) bool {
@@ -423,7 +424,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
             return false
         }
         if reflect.Pointer == value.Kind() {
-            key := redactVisitKey{pointer: value.Pointer()}
+            key := redactVisitKey{pointer: value.Pointer(), valueType: value.Type()}
             if _, visited := seen[key]; true == visited {
                 return false
             }
@@ -446,7 +447,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
         /* guard self-referential slices reached through an interface element (slice -> any -> same slice), which carry no pointer node for the deref loop to catch and would otherwise recurse until the stack overflows. */
         pointer := value.Pointer()
         if 0 != pointer {
-            key := redactVisitKey{pointer: pointer, length: uintptr(value.Len()) + 1}
+            key := redactVisitKey{pointer: pointer, length: uintptr(value.Len()) + 1, valueType: value.Type()}
             if _, visited := seen[key]; true == visited {
                 return false
             }
@@ -468,7 +469,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
         return false
 
     case reflect.Map:
-        mapKey := redactVisitKey{pointer: value.Pointer()}
+        mapKey := redactVisitKey{pointer: value.Pointer(), valueType: value.Type()}
         if _, visited := seen[mapKey]; true == visited {
             return false
         }
@@ -486,7 +487,7 @@ func valueContainsRedactTagReflect(value reflect.Value, seen map[redactVisitKey]
     case reflect.Struct:
         for index := 0; index < valueType.NumField(); index++ {
             subField := valueType.Field(index)
-            if false == subField.IsExported() {
+            if false == subField.IsExported() && false == isStructEmbed(subField) {
                 continue
             }
 
@@ -538,7 +539,7 @@ func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{
 
     for index := 0; index < fieldType.NumField(); index++ {
         subField := fieldType.Field(index)
-        if false == subField.IsExported() {
+        if false == subField.IsExported() && false == isStructEmbed(subField) {
             continue
         }
 
@@ -557,6 +558,11 @@ func typeContainsRedactTag(fieldType reflect.Type, seen map[reflect.Type]struct{
     }
 
     return false
+}
+
+/* encoding/json writes the exported fields an unexported embedded struct promotes, and nothing of an unexported embed of another kind */
+func isStructEmbed(field reflect.StructField) bool {
+    return true == field.Anonymous && reflect.Struct == dereferencePointerType(field.Type).Kind()
 }
 
 func auditFieldName(field reflect.StructField) (string, bool) {

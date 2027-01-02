@@ -182,6 +182,10 @@ func (instance *Storage) Put(
         return keyErr
     }
 
+    if true == exception.IsNil(reader) {
+        return exception.NewError("object storage put reader is nil", map[string]any{"key": key}, nil)
+    }
+
     /* a body longer than its declared size must never complete: minio would store it truncated and report success, replacing the object */
     body, streaming, bodyErr := validatedPutBody(runtimeInstance.Context(), key, reader, size, instance.config.putSpoolLimit)
     if nil != bodyErr {

@@ -12,12 +12,14 @@ The second release candidate of this integration's fourth major, built against `
 
 ### Fixed
 
+- `runner_command.go`: a minute caught up inside the hour a fall back repeats is the occurrence that was missed: it took the other one's instant, so a replica let go after a stall ran an hourly or a daily job another replica had already run, the hourly one twice, and the report named the minute an hour off.
 - `tick_dedup.go`: **Behavioural change**: a tick under a `TickDedup.Window` below five minutes is held five minutes, and one of an entry that pins a minute and an hour at least as long where `Window` and `ClockJumpResetThreshold` add up to less, where a process let go almost five minutes late could run it a second time.
 - `runner_command.go`: a process held five minutes or more past the minute it had armed is judged by the minute it is let go in, as the README says of a stall: the armed minute ran however late, and where another replica had already run it and its tick had lapsed, the job ran twice. An hourly entry due in that minute now waits for its next hour, and after a stall of `ClockJumpResetThreshold` or more, 3h by default, a daily one due in it waits for its next day, on a single replica too.
 - `runner_command.go`, `tick_dedup.go`: **Behavioural change**: when it is let go less than five minutes after the minute it had armed, or after a forward clock step of at most four, the runner evaluates every entry for each minute it missed, as vixie crond does, unless the span reaches `ClockJumpResetThreshold`; it does so as soon as it is let go, so a second stall right after the first does not run again a minute another replica ran. Only the entries that pin a minute and an hour were caught up, so an hourly or an every-ten-minutes entry due in the stall was lost without a line in the journal. An every-minute entry now runs once for each minute missed, and its tick marker is held at least five minutes, as at the default window before. A locker that keeps a database connection for each lease holds up to six for such an entry, where a `Window` of a minute held up to two.
 
 ### Documentation
 
+- `README.md`: Kubernetes expands `$(NAME)` in a token of the `k8s` template and writes `$$` as one `$`; a wildcard entry due in a stall through the repeated hour, or in one that touches a daylight saving change, is not caught up, and a replica held across the fall back can run a fixed-time entry a second time.
 - `README.md`: Kubernetes runs a failed job of the `k8s` template again, and `--prune` over one directory for two templates empties the files of the other.
 - `README.md`: `RunnerConfig.ClockJumpResetThreshold` of an hour or less re-anchors on a daylight saving change, so the fixed-time entries of the repeated hour run a second time on the fall back and those of the skipped hour are not caught up on the spring forward; the default, 3h, keeps the crond behaviour across both.
 

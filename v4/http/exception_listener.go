@@ -3,6 +3,7 @@ package http
 import (
     "math"
     nethttp "net/http"
+    "time"
 
     "github.com/precision-soft/melody/v4/bound"
     "github.com/precision-soft/melody/v4/config"
@@ -65,13 +66,18 @@ func builtInExceptionListener(runtimeInstance containercontract.Runtime, eventVa
     return nil
 }
 
-/* recordExceptionOccurrence files the one record of an error and answers the error to carry on: an error already logged is not filed again, the request coordinates are attached to its occurrence instead, and a new one is marked on a carrier of this occurrence, never on the error value, which another request can share. A deliberate 4xx is a warning. Through the kernel every producer logs before it dispatches; the built-in listener files what a dispatch made by hand left unfiled. */
+/* recordExceptionOccurrence files the one record of an error and answers the error to carry on: an error already logged is not filed again, the request coordinates are attached to its occurrence instead, and a new one is marked on a carrier of this occurrence, never on the error value, which another request can share. A deliberate 4xx is a warning, and so is a refusal cut because the client left. Through the kernel every producer logs before it dispatches; the built-in listener files what a dispatch made by hand left unfiled. */
 func recordExceptionOccurrence(loggerInstance loggingcontract.Logger, request httpcontract.Request, err error) error {
-    return recordErrorOccurrence(loggerInstance, request, err, "unhandled exception")
-}
+    if false == isDeliberateClientFault(err) && false == exception.IsNil(request) && nil != request.HttpRequest() && true == internal.IsClientHangup(request.HttpRequest().Context(), err) {
+        recordConfig := occurrenceRecordConfig{Warning: true}
+        if false == exception.IsNil(request.RequestContext()) {
+            recordConfig.Extra = exceptioncontract.Context{"durationMs": time.Since(request.RequestContext().StartedAt()).Milliseconds()}
+        }
 
-func recordErrorOccurrence(loggerInstance loggingcontract.Logger, request httpcontract.Request, err error, message string) error {
-    return recordOccurrence(loggerInstance, request, err, message, occurrenceRecordConfig{})
+        return recordOccurrence(loggerInstance, request, err, clientCancellationMessage, recordConfig)
+    }
+
+    return recordOccurrence(loggerInstance, request, err, "unhandled exception", occurrenceRecordConfig{})
 }
 
 /* occurrenceRecordConfig carries what a record adds to the default: Warning files it at Warning whatever the error, Extra adds context */

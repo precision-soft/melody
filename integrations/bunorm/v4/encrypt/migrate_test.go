@@ -4,6 +4,7 @@ import (
     "context"
     "database/sql"
     "database/sql/driver"
+    "encoding/hex"
     "errors"
     "fmt"
     "io"
@@ -1879,6 +1880,37 @@ func TestMigrateDecrypt_StopsOnAPlaintextOfTheMarkerFamily(t *testing.T) {
         if true == strings.HasPrefix(recorded, "UPDATE ") {
             t.Fatalf("expected no update, saw: %s", recorded)
         }
+    }
+}
+
+func TestMigrateDecrypt_StopsOnARowWhoseDecryptedValueIsASealInItsByteaHexForm(t *testing.T) {
+    cipherInstance := newRotationCipher(t)
+    foreignSeal, _ := cipherInstance.Encrypt("another account's iban", EncryptOptions{})
+    hexForm := byteaHexPrefix + hex.EncodeToString([]byte(foreignSeal))
+    unboundSeal, _ := cipherInstance.Encrypt(hexForm, EncryptOptions{})
+    boundSeal, _ := cipherInstance.(*aes256Cipher).sealBoundValueWithKeyId(hexForm, "v1", accountsNotesSealBinding, false)
+
+    unboundSpecification := boundNotesSpec(false, false)
+    unboundSpecification.SealBindings = nil
+
+    for name, testCase := range map[string]struct {
+        stored        string
+        specification TableSpecification
+    }{
+        "unbound": {stored: unboundSeal, specification: unboundSpecification},
+        "bound":   {stored: boundSeal, specification: boundNotesSpec(false, false)},
+    } {
+        t.Run(name, func(t *testing.T) {
+            migrator, stub := newScriptedMigrator(t, scriptedNotesTable([][]driver.Value{{"1", testCase.stored}}))
+            migrator.cipher = cipherInstance
+
+            _, runErr := migrator.MigrateDecrypt(testRuntime(), testCase.specification)
+            if nil == runErr || false == strings.Contains(fmt.Sprint(errors.Unwrap(runErr)), "itself an encrypted value") {
+                t.Fatalf("expected the run to stop on the row, got %v", runErr)
+            }
+
+            assertNoUpdate(t, stub)
+        })
     }
 }
 

@@ -1,15 +1,16 @@
 package openapi
 
 import (
-    "slices"
     "encoding"
     "encoding/base64"
     "encoding/json"
+    "maps"
     neturl "net/url"
     "os"
     "os/exec"
     "reflect"
     "regexp"
+    "slices"
     "sort"
     "strings"
     "testing"
@@ -4367,4 +4368,137 @@ func TestSchema_ARequiredStructOfARecursiveTypeDoesNotDependOnTheTypeBuiltFirst(
             t.Fatalf("from %s: expected inner, pair and city required, got %v and %v", root, outer.Required, inner.Required)
         }
     }
+}
+
+type wireFormTextLevel uint8
+
+func (instance wireFormTextLevel) MarshalText() ([]byte, error) { return []byte("level"), nil }
+
+type wireFormJsonLevel uint8
+
+func (instance *wireFormJsonLevel) MarshalJSON() ([]byte, error) { return []byte("true"), nil }
+
+type wireFormPlainLevel uint8
+
+type WireFormRefusedNameEmbed struct {
+    Promoted string `json:"promoted"`
+}
+
+type wireFormPayload struct {
+    WireFormRefusedNameEmbed `json:"it's"`
+    Texts                    []wireFormTextLevel  `json:"texts"`
+    Jsons                    []wireFormJsonLevel  `json:"jsons"`
+    Plains                   []wireFormPlainLevel `json:"plains"`
+    Bytes                    []byte               `json:"bytes"`
+    Quoted                   string               `json:"it\\s"`
+    Dash                     string               `json:"-,"`
+}
+
+func TestSchemaFromType_NamesAndShapesAFieldAsEncodingJsonWritesIt(t *testing.T) {
+    encoded, encodeErr := json.Marshal(wireFormPayload{
+        Texts: []wireFormTextLevel{1}, Jsons: []wireFormJsonLevel{1}, Plains: []wireFormPlainLevel{1}, Bytes: []byte{1},
+    })
+    if nil != encodeErr {
+        t.Fatalf("unexpected error: %v", encodeErr)
+    }
+
+    written := map[string]any{}
+    if decodeErr := json.Unmarshal(encoded, &written); nil != decodeErr {
+        t.Fatalf("unexpected error: %v", decodeErr)
+    }
+
+    components := map[string]*Schema{}
+    schemaFromType(TypeOf[wireFormPayload](), components, map[reflect.Type]string{})
+
+    var properties map[string]*Schema
+    for _, component := range components {
+        if _, exists := component.Properties["texts"]; true == exists {
+            properties = component.Properties
+        }
+    }
+
+    if len(written) != len(properties) {
+        t.Fatalf("expected the properties of %s, got %v", encoded, slices.Sorted(maps.Keys(properties)))
+    }
+
+    for name, value := range written {
+        property, exists := properties[name]
+        if false == exists {
+            t.Fatalf("expected the property %q encoding/json writes, got %v", name, slices.Sorted(maps.Keys(properties)))
+        }
+
+        expectedType := "string"
+        if _, isList := value.([]any); true == isList {
+            expectedType = "array"
+        }
+
+        if expectedType != property.Type {
+            t.Fatalf("expected %q described as %s, got %q", name, expectedType, property.Type)
+        }
+    }
+}
+
+type refusedTagNamePayload struct {
+    Quote string `json:"it's" validate:"notBlank"`
+}
+
+/* where encoding/json refuses the first tag, as it does before go 1.27, the tagged twin wins the name and the first field is neither written nor read */
+type refusedTagNameTwinPayload struct {
+    Text  string `json:"it's" validate:"notBlank"`
+    Other string `json:"Text"`
+}
+
+func TestValidator_NamesAFieldAsTheDocumentDoes(t *testing.T) {
+    validatorInstance := validation.NewValidator(validation.ValidatorConfig{})
+
+    for _, payload := range []any{refusedTagNamePayload{}, refusedTagNameTwinPayload{}} {
+        encoded, encodeErr := json.Marshal(payload)
+        if nil != encodeErr {
+            t.Fatalf("unexpected error: %v", encodeErr)
+        }
+
+        written := map[string]any{}
+        if decodeErr := json.Unmarshal(encoded, &written); nil != decodeErr {
+            t.Fatalf("unexpected error: %v", decodeErr)
+        }
+
+        validationErr := validatorInstance.Validate(testValidationRuntime(), payload, validation.ValidateOptions{})
+        isRefusedByTheDocument := false
+
+        for name := range written {
+            property, exists := describedProperties(t, reflect.TypeOf(payload))[name]
+            if false == exists {
+                t.Fatalf("expected the property %q encoding/json writes for %T", name, payload)
+            }
+
+            if nil == property.MinLength && "" == property.Pattern {
+                continue
+            }
+
+            isRefusedByTheDocument = true
+            if nil == validationErr || false == strings.HasPrefix(validationErr.Error(), name+":") {
+                t.Fatalf("expected %T refused under %q, got %v", payload, name, validationErr)
+            }
+        }
+
+        if false == isRefusedByTheDocument && nil != validationErr {
+            t.Fatalf("expected %T accepted as the document says, got %v", payload, validationErr)
+        }
+    }
+}
+
+func describedProperties(t *testing.T, targetType reflect.Type) map[string]*Schema {
+    t.Helper()
+
+    components := map[string]*Schema{}
+    schemaFromType(targetType, components, map[reflect.Type]string{})
+    if 1 != len(components) {
+        t.Fatalf("expected one component, got %d", len(components))
+    }
+
+    for _, component := range components {
+        return component.Properties
+    }
+
+    return nil
 }

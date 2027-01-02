@@ -130,10 +130,14 @@ them, an entry naming a command absent from the list, or a value outside its rul
 
 The `k8s` template writes no `backoffLimit` and no `concurrencyPolicy`, so Kubernetes starts a run that failed again, up to six times by its own default, `--restart-policy=Never` included, and lets two runs overlap, where the crontab and the runner run an entry once a tick. A command that may not run twice is made safe to repeat, or rendered through a template of your own that names both fields.
 
+In a token of the `k8s` template Kubernetes expands `$(NAME)` from the container's environment and writes `$$` as one `$`, which the crontab and the runner do not: write a literal `$(NAME)` as `$$(NAME)`.
+
 The builtin templates share one ownership line. With `--prune`, a crontab and Kubernetes manifests generated into one directory empty each other: give each its own directory.
 
 `RunnerConfig.ClockJumpResetThreshold` bounds the runner's wall-clock reconciliation, the vixie crond algorithm: a stall of at most five minutes, a machine that slept or a process that was held, or a clock step of at most four, runs every entry for each minute it skipped where it stays below the threshold. Those runs start together, so an every-minute entry overlaps itself, and under `lock.NewExclusiveCommand` the runs that find the lock held are skipped; a longer one below the threshold catches the fixed-time entries up minute by minute, and an hourly entry due in it waits for its next hour; a backward one evaluates the wildcard entries only, and a jump of at least the threshold in either direction re-anchors the minute chain on the current minute without catch-up. Its minimum is 2m, since at one minute every ordinary tick would re-anchor, counted in whole minutes, the unit the algorithm counts in; unlimited is refused, since a chain that never re-anchors catches up every minute of
 any jump. A daylight saving change moves the wall clock by an hour, so a threshold of an hour or less re-anchors on it: on the fall back the fixed-time entries of the repeated hour run a second time, and on the spring forward those of the skipped hour are not caught up. The default, 3h, keeps the crond behaviour across both. Under `--once` there is no chain to reconcile, since every run sees its own minute alone: an entry pinned inside the skipped hour does not run that night and one inside the repeated hour runs twice, so run the loop, or name a zone without daylight saving.
+
+The catch-up of a short stall has one exception: through the repeated hour, and where the stall touches either change, a wildcard entry due in it is not caught up and waits for its next time. A replica held across the fall back itself can run a fixed-time entry of the repeated hour that another replica already ran, since it meets that minute only in its second occurrence; make such an entry safe to repeat, or name a zone without daylight saving.
 
 ## Doors
 

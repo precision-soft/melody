@@ -70,8 +70,14 @@ func NewTracingMiddleware(tracer trace.Tracer, config TracingMiddlewareConfig) (
                 if nethttp.ErrAbortHandler == recovered && true == recorder.wroteHeader {
                     span.SetAttributes(attribute.Int("http.response.status_code", recorder.observedStatusCode()))
                     span.SetStatus(codes.Error, "handler aborted the response")
-                } else {
+                } else if true == recorder.wroteHeader || nethttp.ErrAbortHandler == recovered {
                     span.SetStatus(codes.Error, "handler panicked")
+                } else {
+                    statusCode := statusCodeForPanic(recovered)
+                    span.SetAttributes(attribute.Int("http.response.status_code", statusCode))
+                    if nethttp.StatusInternalServerError <= statusCode {
+                        span.SetStatus(codes.Error, "handler panicked")
+                    }
                 }
                 panic(recovered)
             }()

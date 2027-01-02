@@ -915,6 +915,16 @@ func wallMinuteTime(index int64, location *time.Location) time.Time {
     return utc
 }
 
+/* counted from the anchor, since a wall minute of the repeated hour names two instants and the replicas must key the same one */
+func caughtUpMinuteTime(previousTarget time.Time, index int64, location *time.Location) time.Time {
+    reached := previousTarget.Add(time.Duration(index-wallMinuteIndex(previousTarget)) * time.Minute).In(location)
+    if wallMinuteIndex(reached) == index {
+        return reached
+    }
+
+    return wallMinuteTime(index, location)
+}
+
 /* shortStallMinutes is vixie crond's: a forward jump of at most this many minutes is a late wake-up, whose every minute runs every entry */
 const shortStallMinutes = 5
 
@@ -951,7 +961,7 @@ func reconcileWallClock(previousTarget time.Time, current time.Time, resetThresh
         evaluations := make([]minuteEvaluation, 0, difference)
 
         for index := previousIndex + 1; index < currentIndex; index++ {
-            evaluations = append(evaluations, minuteEvaluation{at: wallMinuteTime(index, current.Location()), runFixedTime: true, runWildcard: shortStallMinutes >= difference})
+            evaluations = append(evaluations, minuteEvaluation{at: caughtUpMinuteTime(previousTarget, index, current.Location()), runFixedTime: true, runWildcard: shortStallMinutes >= difference})
         }
 
         evaluations = append(evaluations, minuteEvaluation{at: currentMinute, runFixedTime: true, runWildcard: true})

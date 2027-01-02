@@ -641,6 +641,39 @@ func TestScan_RefusesADirectiveDetachedFromItsConstructor(t *testing.T) {
     }
 }
 
+func TestScan_RefusesAMisspelledDirectiveNoConstructorHolds(t *testing.T) {
+    constructor := "\nfunc NewNamed() *Named {\n    return &Named{}\n}\n\ntype Named struct {\n}\n"
+    helper := "\nfunc Newnamed() *Named {\n    return &Named{}\n}\n"
+
+    for source, expected := range map[string]string{
+        "// melody:scoped\n" + constructor:          "no blank after the slashes",
+        "// melody:scoped" + helper + constructor:   "no blank after the slashes",
+        "/* melody:scoped */" + helper + constructor: "written as a block comment",
+        "/* melody:scoped */\n" + constructor:        "written as a block comment",
+    } {
+        projectDirectory := t.TempDir()
+
+        writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\n"+source)
+
+        _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")})
+
+        var directiveErr *exception.Error
+        if false == errors.As(errors.Unwrap(scanErr), &directiveErr) || false == strings.Contains(directiveErr.Error(), expected) || 3 != directiveErr.Context()["line"] {
+            t.Errorf("expected %q refused with %q at line 3, got %v", source, expected, scanErr)
+        }
+    }
+}
+
+func TestScan_ABlockCommentNamingACommandIsProse(t *testing.T) {
+    projectDirectory := t.TempDir()
+
+    writeFixtureFile(t, projectDirectory, "domain/service.go", "package domain\n\ntype Named struct {\n}\n\n/* melody:messagebus:consume calls it for each message */\nfunc (instance *Named) Handle() {\n}\n")
+
+    if _, scanErr := scanBinding(scanRequest{ProjectDirectory: projectDirectory, PackageBinding: NewBindSet().Package("github.com/acme/app/domain", "domain")}); nil != scanErr {
+        t.Fatalf("expected the comment read as prose, got %v", scanErr)
+    }
+}
+
 func TestScan_SkipsANestedModule(t *testing.T) {
     projectDirectory := t.TempDir()
 
