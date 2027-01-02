@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.6.11] - 2027-01-02 - A Redacted Field of an Embedded Struct Stays Out of the Trail
+
 ### Fixed
 
 - `audit`: **Behavioural change**: a typed nil error answered by the `Storage` is an entry stored, as the asynchronous storage reads it, where the entry was dead-lettered and the tracker rolled the audited write back.
@@ -16,7 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
-- the encrypt README says that `UseCipher` replaces the default cipher of the whole process, so of every application open in it.
+- `encrypt/README.md`: `UseCipher` replaces the default cipher of the whole process, so of every application open in it.
 
 ## [v3.6.10] - 2026-12-28 - A Bulk Decrypt Keeps Every Rune and the Audit Trail Its Lines
 
@@ -299,7 +301,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dependencies pinned to `github.com/precision-soft/melody/v3` and other v3 module paths
 - README relative path links updated to reflect v3 directory structure
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.10...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.11...HEAD
+
+[v3.6.11]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.10...integrations/bunorm/v3.6.11
 
 [v3.6.10]: https://github.com/precision-soft/melody/compare/integrations/bunorm/v3.6.9...integrations/bunorm/v3.6.10
 

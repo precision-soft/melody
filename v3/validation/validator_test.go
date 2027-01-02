@@ -3213,7 +3213,7 @@ type refusedTagNameEmbedPayload struct {
     RefusedTagNameEmbed `json:"it's"`
 }
 
-/* where encoding/json refuses the first tag, as it does before go 1.27, the tagged twin wins the name and the first field is neither written nor read */
+/* before Go 1.27 encoding/json refuses the first tag, so the tagged twin takes the name */
 type refusedTagNameTwinPayload struct {
     Text  string `json:"it's" validate:"notBlank"`
     Other string `json:"Text"`

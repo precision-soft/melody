@@ -47,7 +47,6 @@ func NewMetricsMiddleware(meter metric.Meter) (httpcontract.Middleware, error) {
             completed := false
 
             defer func() {
-                /* recovered only to read the status, and raised again below */
                 recovered := recover()
 
                 statusCode := nethttp.StatusInternalServerError

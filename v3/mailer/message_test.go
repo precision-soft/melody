@@ -1058,7 +1058,7 @@ func TestRenderMessage_StripsTheLineEndsOfAHeaderBeforeItIsEncoded(t *testing.T)
     unsubscribe := "<https://example.com/unsubscribe?token=abc>"
 
     payload, renderErr := RenderMessage(mailercontract.Message{
-        From:    mailercontract.Address{Email: "shop@example.com"},
+        From:    mailercontract.Address{Name: "The Shop\n", Email: "shop@example.com"},
         To:      []mailercontract.Address{{Email: "ada@example.com"}},
         Subject: "Hello\r\nBcc: victim@example.com",
         Text:    "body",
@@ -1068,7 +1068,7 @@ func TestRenderMessage_StripsTheLineEndsOfAHeaderBeforeItIsEncoded(t *testing.T)
         t.Fatalf("render: %v", renderErr)
     }
 
-    for _, expected := range []string{"\r\nSubject: HelloBcc: victim@example.com\r\n", "\r\nList-Unsubscribe: " + unsubscribe + "\r\n"} {
+    for _, expected := range []string{"From: \"The Shop\" <shop@example.com>\r\n", "\r\nSubject: HelloBcc: victim@example.com\r\n", "\r\nList-Unsubscribe: " + unsubscribe + "\r\n"} {
         if false == strings.Contains(string(payload), expected) {
             t.Errorf("expected %q in:\n%s", expected, payload)
         }

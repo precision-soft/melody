@@ -298,7 +298,7 @@ func TestInMemoryTransport_ADelayedNackOnARuntimeWithoutALoggerWritesNoEmergency
         t.Fatalf("unexpected close error: %v", closeErr)
     }
 
-    /* the requeue's goroutine writes its drop into this capture before the next test takes os.Stderr; a line the Nack wrote stands before it */
+    /* the requeue's goroutine writes its drop to os.Stderr, which the next test captures */
     deadline := time.Now().Add(2 * time.Second)
     for time.Now().Before(deadline) && false == strings.Contains(capture.text(), "the transport was closed before its delay ran out") {
         time.Sleep(5 * time.Millisecond)

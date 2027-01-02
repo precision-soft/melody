@@ -16,9 +16,57 @@ An upgrader who needs the old behaviour of any entry below pins the previous pat
 
 ## Unreleased
 
-This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.12]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
+This section covers the changes that shipped in the `[v3.14.0]` block of [`CHANGELOG.md`](../CHANGELOG.md), a MINOR release, those of the patch releases after it (`[v3.14.1]` to `[v3.14.13]`), and those that land in its `[Unreleased]` block. Each entry the changelog marks **Behavioural change** or **Breaking** has its section here, and the sections that answer no marked entry are notes beside them — an opt-in API, a contract repair the changelog already describes, an addition worth knowing before an upgrade — which ask nothing of an application that does not use what they name. The integration sections apply to an application that upgrades that integration module too; each module's own `CHANGELOG.md` records its entries and its release.
 
 Every entry below is the consequence of fixing a defect, not a preference: each one describes behaviour that was wrong, and the changelog entry for it names the failure it produced. Two of them lost data — both in the `awss3` object storage integration, where a wrongly declared size could replace a stored object with a truncated one and then delete what was left.
+
+### Http: a HEAD is answered by the route a GET would take
+
+**What changed.** The [kernel](../http/kernel.go) answers a `HEAD` by the route a `GET` of the same path would take, unless the route the `HEAD` matches names `HEAD` itself. A catch-all open to every method answered it in place of a `GET` route of a higher priority. Shipped in `v3.14.13`.
+
+**Symptom.** A `HEAD` that a route open to every method used to answer now runs the handler of the `GET` route, with its status and headers.
+
+**Remedy.** None where the `HEAD` is meant to describe the `GET`. A route that answers `HEAD` in its own way names it in its methods.
+
+### Http: a 4xx a handler panics with is logged at warning
+
+**What changed.** An `HttpException` below `500` that a handler or a middleware panics with is logged by the [kernel](../http/kernel.go) as `unhandled http error` at the warning level, without a `panicStack`, as one a handler returns is. It was logged at the error level with the stack. A validation failure caused by a wrong rule stays at the error level. Shipped in `v3.14.13`.
+
+**Symptom.** An alert that counts the error level no longer counts such answers, and their records carry no `panicStack`.
+
+**Remedy.** Count them at the warning level, or panic with an error that is not an `HttpException` where the failure is the application's own.
+
+### Mailer: a line break in a subject, a custom header or a name is stripped
+
+**What changed.** The [message builder](../mailer/message.go) strips `CR` and `LF` from `Subject`, from the value of a custom header and from the `Name` of an address before it writes them. They were kept inside an encoded word. Shipped in `v3.14.13`.
+
+**Symptom.** A subject or a header built with a line break arrives without it, the text on both sides joined, and an ascii value that ended in a newline is written as plain text.
+
+**Remedy.** Put a space where the two lines must stay apart.
+
+### Integrations: a config written as JSON keeps its secrets out
+
+**What changed.** The `Config` of [`integrations/awss3/v3`](../../integrations/awss3/v3/provider.go) writes `AccessKey` and `SecretKey` as `"[redacted set=true]"` when it is marshalled as JSON, and the `Config` of [`integrations/opentelemetry/v3/otlp`](../../integrations/opentelemetry/v3/otlp/tracer_provider.go) writes `Headers` as `"[redacted N]"`. Both wrote the secrets in clear. Shipped in `integrations/awss3/v3` `v3.1.5` and `integrations/opentelemetry/v3` `v3.2.5`.
+
+**Symptom.** An application that stores such a config as JSON and decodes it back gets, for awss3, a config whose two keys are the redacted text, decoded without an error and refused only by the store, and, for otlp, an error from the decoder.
+
+**Remedy.** Store the fields in a type of the application's own, or read the secrets from the environment.
+
+### Bunorm: a typed nil error of an audit storage is an entry stored
+
+**What changed.** The recorder of [`integrations/bunorm/v3/audit`](../../integrations/bunorm/v3/audit/recorder.go) reads a typed nil error answered by its `Storage` as success, as the asynchronous storage does. The entry was dead-lettered and the tracker rolled the audited write back. Shipped in `integrations/bunorm/v3` `v3.6.11`.
+
+**Symptom.** An audited write whose storage answers a typed nil pointer commits, where it failed.
+
+**Remedy.** None. A storage that means a failure answers an error that is not nil.
+
+### OpenTelemetry: a panicked request carries the status the client gets
+
+**What changed.** The [metrics](../../integrations/opentelemetry/v3/metrics_middleware.go) and [tracing](../../integrations/opentelemetry/v3/tracing_middleware.go) middlewares record a panic raised before any header was written under the status the kernel answers it with: an `HttpException`'s own, else `500`. The span is in error from `500` up. The metric always said `500`, and the span carried no status and was always in error. Shipped in `integrations/opentelemetry/v3` `v3.2.5`.
+
+**Symptom.** A dashboard or an alert built on `500` counts or on spans in error no longer counts a handler that panics with a `404`.
+
+**Remedy.** Read the status label. An alert on server failures needs no change.
 
 ### Security: a bearer token that names no user is anonymous
 

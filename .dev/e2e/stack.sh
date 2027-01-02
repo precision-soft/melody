@@ -3455,7 +3455,7 @@ else
     check_fail "the archived row and its payload disagree on the instant (${V3_ARCHIVE_AGREEMENT_STRING:-<no answer>})"
 fi
 
-# the lock is held from a session of its own, so the refresh meets it every time rather than when two starts happen to overlap
+# the lock is held from a session of its own, so the refresh always meets it
 V3_ARCHIVE_HELD_BEFORE_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
 
 if e2e_pgsql_advisory_lock_hold "${V3_ARCHIVE_DATABASE_STRING}" "example.catalog.reading.archive"; then
@@ -3463,6 +3463,7 @@ if e2e_pgsql_advisory_lock_hold "${V3_ARCHIVE_DATABASE_STRING}" "example.catalog
     V3_ARCHIVE_HELD_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 else
     V3_ARCHIVE_HELD_OUTPUT_STRING="the archive lock could not be held from outside"
+    V3_ARCHIVE_HELD_BEFORE_STRING=""
 fi
 e2e_pgsql_advisory_lock_release "${V3_ARCHIVE_DATABASE_STRING}"
 

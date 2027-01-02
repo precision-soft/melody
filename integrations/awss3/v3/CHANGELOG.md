@@ -6,13 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v3.1.5] - 2027-01-02 - Credentials Stay Out of a Marshalled Config
+
 ### Fixed
 
 - `storage.go`: `Put` refuses a nil reader with `object storage put reader is nil`, naming the key, before any request, where it panicked or, of an unknown size, failed at the store.
 
 ### Security
 
-- `provider.go`: `Config` writes `AccessKey` and `SecretKey` as `"[redacted set=true]"` when marshalled as JSON, as `String` does, where the framework's JSON logger wrote both in clear. A document of it no longer decodes back into the credentials.
+- `provider.go`: **Behavioural change**: `Config` writes `AccessKey` and `SecretKey` as `"[redacted set=true]"` when marshalled as JSON, as `String` does, where the framework's JSON logger wrote both in clear. A document of it decodes back without an error, into the redacted text instead of the credentials.
 
 ## [v3.1.4] - 2026-12-14 - Fault Beside the Last Declared Byte
 
@@ -100,7 +102,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `storage.go` — object keys are now normalized the same way the core `LocalStorage` backend normalizes them (backslash to forward slash, clean `.`/`..` segments, strip the leading slash) before every `Put`/`Get`/`Delete`/`Exists`/`PresignedUrl` call. Keys were passed to S3 verbatim while `LocalStorage` cleaned them, so the same key string addressed different objects depending on the backend, and `PresignedUrl("a/../f.txt")` signed a path the browser collapses before sending (yielding `SignatureDoesNotMatch`). An empty or `.`/`..`-only key is now rejected, matching the `LocalStorage` contract.
 
-[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/awss3/v3.1.4...HEAD
+[Unreleased]: https://github.com/precision-soft/melody/compare/integrations/awss3/v3.1.5...HEAD
+
+[v3.1.5]: https://github.com/precision-soft/melody/compare/integrations/awss3/v3.1.4...integrations/awss3/v3.1.5
 
 [v3.1.4]: https://github.com/precision-soft/melody/compare/integrations/awss3/v3.1.3...integrations/awss3/v3.1.4
 
