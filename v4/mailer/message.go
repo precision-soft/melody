@@ -491,9 +491,9 @@ func foldHeaderLine(name string, value string) string {
     lineLength := len(name) + 1
 
     for _, word := range strings.Split(value, " ") {
-        /* an empty word is a space of a run or a trailing one: folding before it could leave a continuation line of white space only, obsolete syntax (RFC 5322 3.2.2), so it stays on the line until the hard limit */
+        /* an empty word is a space of a run or a trailing one, and a word may be tabs alone: folding before it could leave a continuation line of white space only, obsolete syntax (RFC 5322 3.2.2), so it stays on the line until the hard limit */
         foldLimit := maxHeaderLineLength
-        if "" == word {
+        if "" == strings.Trim(word, "\t") {
             foldLimit = maxHardHeaderLineLength
         }
 

@@ -182,14 +182,14 @@ import (
     "github.com/precision-soft/melody/v4/config"
 )
 
-/* newApplication is the composition root main builds and configures its application through; nil flags read os.Args, and the .env files are read from the working directory */
-func newApplication(runtimeFlags *application.RuntimeFlags) *application.Application {
-    return application.NewApplication(context.Background(), application.ApplicationConfig{EnvironmentFiles: os.DirFS("."), RuntimeFlags: runtimeFlags})
+/* newApplication is the composition root main builds and configures its application through; ctx is what a stop signal cancels, nil flags read os.Args, and the .env files are read from the working directory */
+func newApplication(ctx context.Context, runtimeFlags *application.RuntimeFlags) *application.Application {
+    return application.NewApplication(ctx, application.ApplicationConfig{EnvironmentFiles: os.DirFS("."), RuntimeFlags: runtimeFlags})
 }
 
 func TestHealth(t *testing.T) {
     /* the test binary's own flags would read as a cli command, which HttpHandler refuses */
-    app := newApplication(application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}))
+    app := newApplication(context.Background(), application.NewRuntimeFlags(application.RuntimeFlagsConfig{Mode: config.ModeHttp}))
 
     handler, handlerErr := app.HttpHandler()
     if nil != handlerErr {

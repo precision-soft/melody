@@ -2,6 +2,7 @@ package application
 
 import (
     "context"
+    "encoding/json"
     "errors"
     "io"
     nethttp "net/http"
@@ -1442,12 +1443,18 @@ type unreadableStringOptionBody struct {
 }
 
 func TestApplicationBoot_AFieldThatRefusesWhatItWritesIsWarnedOfOnce(t *testing.T) {
+    /* Go 1.27 hands the type's own reader the value as sent, so nothing is refused and nothing is warned of */
+    refused := 0
+    if nil != json.Unmarshal([]byte(`{"level":"5"}`), &unreadableStringOptionBody{}) {
+        refused = 1
+    }
+
     for name, testCase := range map[string]struct {
         ignored  string
         body     reflect.Type
         expected int
     }{
-        "written":            {"", reflect.TypeFor[unreadableStringOptionBody](), 1},
+        "written":            {"", reflect.TypeFor[unreadableStringOptionBody](), refused},
         "ignored by its key": {applicationcontract.BootWarningNameOpenApiUnreadableStringOption, reflect.TypeFor[unreadableStringOptionBody](), 0},
         "a sound body":       {"", reflect.TypeFor[requestTypeSoundBody](), 0},
     } {

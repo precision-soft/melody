@@ -29,6 +29,7 @@ func TestBootWarningNames_EveryFrameworkCodeIsExportedUnderItsName(t *testing.T)
         BootWarningNameTeardownCollaboratorFiledAfterBoot,
         BootWarningNameOpenApiUnreadableStringOption,
         BootWarningNameEnvironmentFilesIgnored,
+        BootWarningNameHttpContextNeverCancelled,
     }
 
     frameworkCodes := internal.NewBootWarningRegistry().Names()

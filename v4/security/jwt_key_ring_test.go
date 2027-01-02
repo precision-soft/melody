@@ -147,6 +147,8 @@ func TestNewJwtKeyRing_RefusesAMalformedAsymmetricKeyNamingItsKeyIdAndField(t *t
     ecKeyWithScalar := func(scalar *big.Int) *ecdsa.PrivateKey {
         return &ecdsa.PrivateKey{PublicKey: ecKey.PublicKey, D: scalar}
     }
+    /* a variable, since the constant does not fit an int on a 32-bit platform */
+    exponentAboveLimit := int64(1)<<31 + 1
 
     for name, testCase := range map[string]struct {
         key      securitycontract.JwtKey
@@ -175,7 +177,7 @@ func TestNewJwtKeyRing_RefusesAMalformedAsymmetricKeyNamingItsKeyIdAndField(t *t
         "an rsa public key with an even modulus":            {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Add(rsaKey.N, big.NewInt(1)), E: 65537}}, "JwtKey.PublicKey"},
         "an rsa public key with a negative modulus":         {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: new(big.Int).Neg(rsaKey.N), E: 65537}}, "JwtKey.PublicKey"},
         "an rsa public key with an even exponent":           {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 65536}}, "JwtKey.PublicKey"},
-        "an rsa public key with an exponent above 2^31-1":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: 1<<31 + 1}}, "JwtKey.PublicKey"},
+        "an rsa public key with an exponent above 2^31-1":   {securitycontract.JwtKey{KeyId: "k", Algorithm: JwtAlgorithmRs256, PublicKey: &rsa.PublicKey{N: rsaKey.N, E: int(exponentAboveLimit)}}, "JwtKey.PublicKey"},
     } {
         t.Run(name, func(t *testing.T) {
             defer func() {

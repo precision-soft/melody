@@ -429,6 +429,10 @@ func (instance *Application) runHttp(
 
     applyHttpServerErrorLog(httpServer, logger)
 
+    if nil == ctx.Done() {
+        instance.bootWarnings = append(instance.bootWarnings, httpContextNeverCancelledWarning())
+    }
+
     instance.writeBootWarnings(logger)
 
     /* net/http runs these on their own goroutines at Shutdown, so each recovers and is counted */
@@ -766,6 +770,14 @@ func (instance *Application) defaultSessionStorageUnboundedTtlWarning() internal
             "configurationKey": config.HttpSessionTtlKey,
             "maxSessions":      instance.configuration.Http().SessionMaxSessions().Value,
         },
+    }
+}
+
+func httpContextNeverCancelledWarning() internal.BootWarning {
+    return internal.BootWarning{
+        Name:    internal.BootWarningNameHttpContextNeverCancelled,
+        Message: "the application serves http under a context nothing cancels, so a stop signal the application does not handle itself ends the process at once: the requests in progress are cut, no shutdown hook runs and no service closes; build it with the context `application.NewSignalContext()` answers",
+        Context: loggingcontract.Context{"door": "NewApplication"},
     }
 }
 

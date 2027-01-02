@@ -26,7 +26,7 @@ func newStorage(configuration melodyconfigcontract.Configuration) (melodystorage
 }
 ```
 
-The folder `var/documents` is made at the first use. Add `var` to `.gitignore`.
+The folder `var/documents` is made at the first use. Add `var` and `.env*.local` to `.gitignore`.
 
 ## Register the storage and the routes
 
@@ -175,7 +175,7 @@ func documentKey(id string) string {
 - The first bytes of the file decide its type. The name and the type the client sends can say anything, so the handler reads neither.
 - The key is random. A name chosen by the client could replace the file of somebody else.
 - `ParseMultipartForm` keeps 1 MiB in memory and the rest in temporary files, which Melody removes at the end of the request.
-- `refuseForm` turns a form the client broke into a `4xx`. A form over the limit is not in the list: Melody answers `413` for it.
+- `refuseForm` turns the usual broken forms into a `4xx`. A form over the limit is not in the list: Melody answers `413` for it.
 
 ## Send it back
 
@@ -288,7 +288,7 @@ Everyone who has an id can download the document. To open it only to its owner, 
 
 ## Move the files to S3
 
-Files on a disk belong to one server. With several instances, or with a container that is replaced at every deployment, keep them in a bucket. MinIO and other services that speak S3 work too.
+Files on a disk belong to one server. With several instances, or with a container that is replaced at every deployment, keep them in a bucket. MinIO and other services that speak S3 work too. The documents already in `var/documents` are not copied: upload them under the same keys, `documents/` followed by the id, with their content type.
 
 ```bash
 go get github.com/precision-soft/melody/integrations/aws/s3/v4@v4.0.0-rc.2
@@ -396,7 +396,7 @@ APP_S3_ACCESS_KEY=
 APP_S3_SECRET_KEY=
 ```
 
-Fill in the two keys, then run `go mod tidy` and `go run .`. The endpoint has no `https://`. Without `APP_S3_ENDPOINT` the files stay on the disk, which is enough for development.
+Fill in the two keys, then run `go mod tidy` and `go run .`. The endpoint has no `https://`, and the connection uses TLS; for a local MinIO over http, set `Insecure: true` in `melodyawss3.Config`. Without `APP_S3_ENDPOINT` the files stay on the disk, which is enough for development.
 
 ## Next
 

@@ -60,7 +60,7 @@ A minor release: no exported name was removed and no signature changed. The two 
 
 **What changed.** A type with a codec of its own under the json `,string` option is described as it is written in a response and as it is read in a request. Where the two differ, the request form is a component of its own, named after the response one with the suffix `Request`, `OrderRequest` say.
 
-**Symptom.** The published document gains a component and a request body refers to it, so a generated client gains a type. The boot may warn `openapi.unreadableStringOption` for a field that is written as `"5"` and refuses `"5"`.
+**Symptom.** The published document gains a component and a request body refers to it, so a generated client gains a type. Built with Go 1.26, the boot may warn `openapi.unreadableStringOption` for a field that is written as `"5"` and refuses `"5"`.
 
 **Remedy.** Generate the client again, or keep a name of your own with `Descriptor.RequestSchemaName`. A field under the warning needs a codec that writes what its `UnmarshalText` reads, or no `,string`.
 

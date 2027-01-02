@@ -1231,7 +1231,7 @@ func TestRenderMessage_AListOfOnlyEmptyAddressesWritesNoHeaderLine(t *testing.T)
 
 func TestRenderMessage_AHeaderEndingInASpaceAtTheFoldColumnWritesNoWhiteSpaceOnlyLine(t *testing.T) {
     /* "Subject: " is 9 columns, so a 69-byte value fills the line to 78 before its trailing space */
-    for _, subject := range []string{strings.Repeat("a", 69) + " ", strings.Repeat("a", 69) + "   ", strings.Repeat("a", 60) + " " + strings.Repeat("b", 8) + " "} {
+    for _, subject := range []string{strings.Repeat("a", 69) + " ", strings.Repeat("a", 69) + "   ", strings.Repeat("a", 60) + " " + strings.Repeat("b", 8) + " ", strings.Repeat("abcd ", 13) + "abcd \t", strings.Repeat("abcd ", 13) + "abcd \t\t "} {
         message := deliverableMessage(subject)
 
         payload, renderErr := RenderMessage(message)

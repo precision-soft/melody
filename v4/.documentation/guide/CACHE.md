@@ -242,7 +242,7 @@ Run `go run .`. In a second terminal, `-w` prints how long the answer takes:
 ```bash
 curl -w '  %{time_total}s\n' http://localhost:8080/products/tea
 curl -w '  %{time_total}s\n' http://localhost:8080/products/tea
-curl -X PUT -H 'Content-Type: application/json' -d '{"price":1400}' http://localhost:8080/products/tea
+curl -w '\n' -X PUT -H 'Content-Type: application/json' -d '{"price":1400}' http://localhost:8080/products/tea
 curl -w '  %{time_total}s\n' http://localhost:8080/products/tea
 ```
 

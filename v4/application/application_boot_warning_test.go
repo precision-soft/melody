@@ -2,6 +2,7 @@ package application
 
 import (
     "context"
+    "net"
     nethttp "net/http"
     "os"
     "os/exec"
@@ -987,5 +988,43 @@ func TestWriteBootWarnings_AMailerLogTransportIsWarnedOfOnlyByTheApplicationWhos
 
     if 1 != len(firstLogger.warningsContaining(logTransportWarningFragment)) || 1 != len(secondLogger.warningsContaining(logTransportWarningFragment)) {
         t.Fatalf("expected a transport built later announced through its own application's logger only, got %v and %v", firstLogger.warningsContaining(logTransportWarningFragment), secondLogger.warningsContaining(logTransportWarningFragment))
+    }
+}
+
+func TestRunHttp_WarnsOfAContextNothingCancels(t *testing.T) {
+    cancellable, cancel := context.WithCancel(context.Background())
+    defer cancel()
+
+    for _, testCase := range []struct {
+        name     string
+        ctx      context.Context
+        values   map[string]string
+        expected int
+    }{
+        {"the background context", context.Background(), nil, 1},
+        {"a context cut from its cancel", context.WithoutCancel(cancellable), nil, 1},
+        {"a cancellable context", cancellable, nil, 0},
+        {"the code ignored", context.Background(), map[string]string{config.BootWarningsIgnoredKey: internal.BootWarningNameHttpContextNeverCancelled}, 0},
+    } {
+        t.Run(testCase.name, func(t *testing.T) {
+            logger := &warningRecordingLogger{}
+            applicationInstance := newCacheWarningTestApplicationOver(t, config.ModeHttp, testCase.values, logger)
+
+            /* a closed listener ends the server at once, since nothing can cancel its context */
+            listener, listenErr := net.Listen("tcp", "127.0.0.1:0")
+            if nil != listenErr {
+                t.Fatalf("unexpected listen error: %v", listenErr)
+            }
+            _ = listener.Close()
+            applicationInstance.httpListener = listener
+
+            if runErr := applicationInstance.runHttp(testCase.ctx); nil == runErr {
+                t.Fatalf("expected the closed listener to end the server")
+            }
+
+            if warnings := logger.warningsContaining("under a context nothing cancels"); testCase.expected != len(warnings) {
+                t.Fatalf("expected the warning written %d times, got %v", testCase.expected, warnings)
+            }
+        })
     }
 }

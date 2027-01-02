@@ -3,17 +3,28 @@ package validation
 import (
     "encoding/json"
     "math"
+    "strconv"
     "strings"
     "testing"
 
     validationcontract "github.com/precision-soft/melody/v4/validation/contract"
 )
 
+func requireSixtyFourBitInt(t *testing.T) {
+    t.Helper()
+
+    if 64 != strconv.IntSize {
+        t.Skip("an int holds no such bound on this platform")
+    }
+}
+
 func TestCompareFloat64ToIntBound_IsExactAtEveryMagnitude(t *testing.T) {
+    requireSixtyFourBitInt(t)
+
     cases := []struct {
         name     string
         actual   float64
-        bound    int
+        bound    int64
         expected int
     }{
         {name: "plain below", actual: 4.5, bound: 5, expected: -1},
@@ -32,7 +43,7 @@ func TestCompareFloat64ToIntBound_IsExactAtEveryMagnitude(t *testing.T) {
 
     for _, testCase := range cases {
         t.Run(testCase.name, func(t *testing.T) {
-            actual := compareFloat64ToIntBound(testCase.actual, testCase.bound)
+            actual := compareFloat64ToIntBound(testCase.actual, int(testCase.bound))
             if testCase.expected != actual {
                 t.Fatalf("expected %d comparing %v to %d, got %d", testCase.expected, testCase.actual, testCase.bound, actual)
             }
@@ -41,7 +52,10 @@ func TestCompareFloat64ToIntBound_IsExactAtEveryMagnitude(t *testing.T) {
 }
 
 func TestGreaterThan_JudgesAFloatAgainstTheDeclaredBoundNotTheRoundedOne(t *testing.T) {
-    constraint := NewGreaterThan(9007199254740995)
+    requireSixtyFourBitInt(t)
+
+    declaredBound := int64(9007199254740995)
+    constraint := NewGreaterThan(int(declaredBound))
 
     validationError := constraint.Validate(validationcontract.ValidationContext{Field: "field"}, 9007199254740996.0)
     if nil != validationError {
@@ -50,7 +64,10 @@ func TestGreaterThan_JudgesAFloatAgainstTheDeclaredBoundNotTheRoundedOne(t *test
 }
 
 func TestLessThan_JudgesAFloatAgainstTheDeclaredBoundNotTheRoundedOne(t *testing.T) {
-    constraint := NewLessThan(9007199254740993)
+    requireSixtyFourBitInt(t)
+
+    declaredBound := int64(9007199254740993)
+    constraint := NewLessThan(int(declaredBound))
 
     validationError := constraint.Validate(validationcontract.ValidationContext{Field: "field"}, 9007199254740992.0)
     if nil != validationError {

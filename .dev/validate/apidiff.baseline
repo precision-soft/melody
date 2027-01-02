@@ -7,6 +7,7 @@ v4 ~ compatible ~ ./config.KernelHttpTrustedProxies ~ added ~ keep ~ freeze exce
 v4 ~ compatible ~ ./container/contract.RegisterOptions.LeftOpenByScope ~ added ~ keep ~ freeze exception, rc.2: a scoped provider that captured a shared value no container holds by the scope's close had no way to keep the scope from closing it; the field declares it at the registration
 v4 ~ compatible ~ ./validation.ErrorRuleTypeMismatch ~ added ~ keep ~ freeze exception, rc.2: the boot reads declared request types only, so a rule the field's type cannot pass needs a code of its own at request time, and an application names it by the constant
 v4 ~ compatible ~ ./application/contract.BootWarningNameEnvironmentFilesIgnored ~ added ~ keep ~ 4.1: every boot warning of the framework is an exported constant
+v4 ~ compatible ~ ./application/contract.BootWarningNameHttpContextNeverCancelled ~ added ~ keep ~ 4.1: every boot warning of the framework is an exported constant
 v4 ~ compatible ~ ./http.JsonErrorResponseFor ~ added ~ keep ~ 4.1: the json entry point, the access-denied handler and the rate limiter answered without the request id every rendered error carries
 v4 ~ compatible ~ ./http.ErrorResponsePayload.RequestId ~ added ~ keep ~ 4.1: the envelope JsonErrorResponseFor writes
 v4 ~ compatible ~ ./validation.ErrorJsonTypeMismatch ~ added ~ keep ~ 4.1: the code of a json field of another type, which the binding answers beside the validator's own

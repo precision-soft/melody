@@ -113,7 +113,7 @@ func (instance *Module) buildOutboxTransport() (melodymessagebuscontract.Transpo
     }, nil
 }
 
-/* outboxRoutingTransport is the relay's one transport: a welcome mail lands on the queue the async bus consumes, every other notice on outbox_notice. It only publishes; the consumers read each queue through their own transports. */
+/* outboxRoutingTransport is the relay's one transport: a welcome mail lands on the queue the async bus consumes, every other notice on outbox_notice. It only publishes; the async bus reads the welcome queue through its own transport, and nothing in the example consumes outbox_notice. */
 type outboxRoutingTransport struct {
     notice  melodymessagebuscontract.Transport
     welcome melodymessagebuscontract.Transport

@@ -4,6 +4,8 @@ import (
     "encoding"
     "encoding/json"
     "maps"
+    "math"
+    "math/big"
     "reflect"
     "regexp"
     "slices"
@@ -924,17 +926,22 @@ func quotedNullAccepted(original *Schema, isPointer bool) bool {
 
 func scalarSchemaRejectsAll(schema *Schema) bool {
     if "integer" == schema.Type || "number" == schema.Type {
-        if nil == schema.Minimum || nil == schema.Maximum ||
-            nil == schema.ExclusiveMinimum || false == *schema.ExclusiveMinimum ||
-            nil == schema.ExclusiveMaximum || false == *schema.ExclusiveMaximum {
+        if nil == schema.Minimum || nil == schema.Maximum {
             return false
         }
 
-        if "integer" == schema.Type {
+        exclusiveMinimum := nil != schema.ExclusiveMinimum && true == *schema.ExclusiveMinimum
+        exclusiveMaximum := nil != schema.ExclusiveMaximum && true == *schema.ExclusiveMaximum
+
+        if *schema.Minimum == *schema.Maximum {
+            return true == exclusiveMinimum || true == exclusiveMaximum
+        }
+
+        if "integer" == schema.Type && true == exclusiveMinimum && true == exclusiveMaximum {
             return *schema.Maximum-*schema.Minimum <= 1
         }
 
-        return *schema.Minimum >= *schema.Maximum
+        return *schema.Minimum > *schema.Maximum
     }
 
     if "boolean" == schema.Type && 2 == len(schema.AllOf) {
@@ -1403,6 +1410,28 @@ func parseBoundStrict(valueString string) (int, bool) {
     return parsed, true
 }
 
+/* publishedBound answers the json number a floor or a ceiling is published as, and whether it excludes itself: past 2^53 the number nearest to the bound may stand on its loose side, and the document would admit a value the validator refuses. It is then moved past the bound, toward direction, and admits itself */
+func publishedBound(parsed int, direction int) (float64, bool) {
+    exact := big.NewInt(int64(parsed))
+
+    for value := float64(parsed); ; value = math.Nextafter(value, math.Inf(direction)) {
+        /* a reader takes either the text, which encoding/json writes with the fewest digits that read back, or the double it reads as */
+        text, _ := new(big.Int).SetString(strconv.FormatFloat(value, 'f', -1, 64), 10)
+        double, _ := big.NewFloat(value).Int(nil)
+
+        textSide := direction * text.Cmp(exact)
+        doubleSide := direction * double.Cmp(exact)
+
+        if 0 == textSide && 0 == doubleSide {
+            return value, true
+        }
+
+        if 0 < textSide && 0 < doubleSide {
+            return value, false
+        }
+    }
+}
+
 /* applyValidation reads a field's validate tag onto its schema and reports whether the rule set rejects every value — the caller's cue to list the field required, since the absent zero value goes through the same rules. */
 func applyValidation(schema *Schema, validateTag string, components map[string]*Schema) bool {
     if true == tagHasInvalidSyntax(validateTag) {
@@ -1673,11 +1702,10 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
             if "integer" == schema.Type || "number" == schema.Type {
                 /* greaterThan rejects a null pointer, so nullable is cleared; only a parseable bound reaches the facet, a negative one being legitimate here */
                 schema.Nullable = false
-                exclusive := true
                 if parsed, parsedOk := parseBoundStrict(parameters["value"]); true == parsedOk {
                     /* the validator enforces every duplicate rule, so the effective floor is the highest bound: raise-only, mirroring the min/max length branches */
-                    value := float64(parsed)
-                    if nil == schema.Minimum || value > *schema.Minimum {
+                    value, exclusive := publishedBound(parsed, 1)
+                    if nil == schema.Minimum || value > *schema.Minimum || (value == *schema.Minimum && true == exclusive) {
                         schema.Minimum = &value
                         schema.ExclusiveMinimum = &exclusive
                     }
@@ -1690,11 +1718,10 @@ func applyValidation(schema *Schema, validateTag string, components map[string]*
             if "integer" == schema.Type || "number" == schema.Type {
                 /* lessThan rejects a null pointer, so nullable is cleared; only a parseable bound reaches the facet, a negative one being legitimate here */
                 schema.Nullable = false
-                exclusive := true
                 if parsed, parsedOk := parseBoundStrict(parameters["value"]); true == parsedOk {
                     /* the validator enforces every duplicate rule, so the effective ceiling is the lowest bound: tighten-only, mirroring the min/max length branches */
-                    value := float64(parsed)
-                    if nil == schema.Maximum || value < *schema.Maximum {
+                    value, exclusive := publishedBound(parsed, -1)
+                    if nil == schema.Maximum || value < *schema.Maximum || (value == *schema.Maximum && true == exclusive) {
                         schema.Maximum = &value
                         schema.ExclusiveMaximum = &exclusive
                     }

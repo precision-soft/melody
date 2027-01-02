@@ -1304,7 +1304,7 @@ func TestRedactTag_HonoredInsideAnUnexportedEmbed(t *testing.T) {
             t.Fatalf("expected the value walk to find the tag in %T", value)
         }
 
-        if false == typeContainsRedactTag(reflect.TypeOf(value), map[reflect.Type]struct{}{}) {
+        if false == typeContainsRedactTag(reflect.TypeOf(value), false, map[redactTypeKey]struct{}{}) {
             t.Fatalf("expected the type walk to find the tag in %T", value)
         }
     }
@@ -1325,7 +1325,7 @@ func TestRedactTag_AnUnexportedEmbedThatIsNoStructIsNotWritten(t *testing.T) {
         t.Fatalf("expected json to leave the embed out, got %s, %v", encoded, encodeErr)
     }
 
-    if true == valueContainsRedactTag(value) || true == typeContainsRedactTag(reflect.TypeOf(value), map[reflect.Type]struct{}{}) {
+    if true == valueContainsRedactTag(value) || true == typeContainsRedactTag(reflect.TypeOf(value), false, map[redactTypeKey]struct{}{}) {
         t.Fatalf("expected the value kept, since json writes no tagged field of it")
     }
 }
@@ -1343,3 +1343,146 @@ func TestRedactTag_HonoredThroughAPointerToTheFirstFieldOfAVisitedStruct(t *test
         t.Fatalf("expected the tag found through the pointer")
     }
 }
+
+type ownFormSecret struct {
+    Label string `json:"label"`
+    Token string `json:"token" audit:"redact"`
+}
+
+type ownFormOption[T any] struct {
+    value T
+    isSet bool
+}
+
+func (instance ownFormOption[T]) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance.value)
+}
+
+type ownFormText struct {
+    token string `audit:"redact"`
+}
+
+func (instance *ownFormText) MarshalText() ([]byte, error) {
+    return []byte(instance.token), nil
+}
+
+type ownFormInner struct {
+    token string `audit:"redact"`
+}
+
+type ownFormHolder struct {
+    inner ownFormInner
+}
+
+func (instance ownFormHolder) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance.inner.token)
+}
+
+type ownFormExportedHolder struct {
+    Inner ownFormInner
+}
+
+func (instance ownFormExportedHolder) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance.Inner.token)
+}
+
+type ownFormEmbedHolder struct {
+    ownFormInner
+}
+
+func (instance ownFormEmbedHolder) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance.token)
+}
+
+type ownFormList []ownFormInner
+
+func (instance ownFormList) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance[0].token)
+}
+
+type ownFormMap map[string]ownFormInner
+
+func (instance ownFormMap) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance["key"].token)
+}
+
+type ownFormAnyHolder struct {
+    Inner any
+}
+
+func (instance ownFormAnyHolder) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance.Inner.(ownFormInner).token)
+}
+
+type ownFormAnyMap map[string]any
+
+func (instance ownFormAnyMap) MarshalJSON() ([]byte, error) {
+    return json.Marshal(instance["key"].(ownFormInner).token)
+}
+
+type ownFormNone struct {
+    Label string `json:"label"`
+    token string `audit:"redact"`
+}
+
+func TestRedactTag_HonoredInTheUnexportedFieldsOfATypeThatWritesItsOwnForm(t *testing.T) {
+    type optionRow struct {
+        Value ownFormOption[ownFormSecret] `bun:"value"`
+    }
+    type pointerRow struct {
+        Value *ownFormText `bun:"value"`
+    }
+    type anyRow struct {
+        Value any `bun:"value"`
+    }
+    type listRow struct {
+        Value ownFormList `bun:"value"`
+    }
+
+    for name, changes := range map[string][]Change{
+        "a generic option":                ChangeSet(optionRow{}, optionRow{Value: ownFormOption[ownFormSecret]{value: ownFormSecret{Token: "plain-secret"}}}),
+        "a text form on a pointer":        ChangeSet(pointerRow{}, pointerRow{Value: &ownFormText{token: "plain-secret"}}),
+        "an option held in an interface":  ChangeSet(anyRow{}, anyRow{Value: ownFormOption[ownFormSecret]{value: ownFormSecret{Token: "plain-secret"}}}),
+        "a plain struct inside":           ChangeSet(anyRow{}, anyRow{Value: ownFormHolder{inner: ownFormInner{token: "plain-secret"}}}),
+        "a plain struct inside, exported": ChangeSet(anyRow{}, anyRow{Value: ownFormExportedHolder{Inner: ownFormInner{token: "plain-secret"}}}),
+        "a plain struct embedded":         ChangeSet(anyRow{}, anyRow{Value: ownFormEmbedHolder{ownFormInner{token: "plain-secret"}}}),
+        "an any inside, exported":         ChangeSet(anyRow{}, anyRow{Value: ownFormAnyHolder{Inner: ownFormInner{token: "plain-secret"}}}),
+        "a map type of any":               ChangeSet(anyRow{}, anyRow{Value: ownFormAnyMap{"key": ownFormInner{token: "plain-secret"}}}),
+        "a list type":                     ChangeSet(anyRow{}, anyRow{Value: ownFormList{{token: "plain-secret"}}}),
+        "a map type":                      ChangeSet(anyRow{}, anyRow{Value: ownFormMap{"key": {token: "plain-secret"}}}),
+        "a list type of a column":         ChangeSet(listRow{}, listRow{Value: ownFormList{{token: "plain-secret"}}}),
+        "options in a list, in interface": ChangeSet(anyRow{}, anyRow{Value: []ownFormOption[*ownFormSecret]{{value: &ownFormSecret{Token: "plain-secret"}}}}),
+    } {
+        encoded, encodeErr := json.Marshal(changes)
+        if nil != encodeErr {
+            t.Fatalf("%s: %v", name, encodeErr)
+        }
+        if 1 != len(changes) || true == strings.Contains(string(encoded), "plain-secret") {
+            t.Fatalf("%s: expected one masked change, got %s", name, encoded)
+        }
+    }
+}
+
+func TestRedactTag_AnUnexportedFieldEncodingJsonLeavesOutMasksNothing(t *testing.T) {
+    type plainRow struct {
+        Value ownFormNone                `bun:"value"`
+        At    time.Time                  `bun:"at"`
+        Name  ownFormOption[ownFormName] `bun:"name"`
+    }
+
+    changes := ChangeSet(plainRow{}, plainRow{
+        Value: ownFormNone{Label: "shown", token: "left out"},
+        At:    time.Unix(1, 0),
+        Name:  ownFormOption[ownFormName]{value: "shown too", isSet: true},
+    })
+    if 3 != len(changes) {
+        t.Fatalf("expected three changes, got %+v", changes)
+    }
+    for _, change := range changes {
+        if redactedValue == change.New {
+            t.Fatalf("expected %s shown, got %+v", change.Field, change)
+        }
+    }
+}
+
+type ownFormName string
