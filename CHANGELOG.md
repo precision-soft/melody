@@ -17,6 +17,10 @@ The example application inside this major keeps no changelog: it is not a projec
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
 
+### Documentation
+
+- `go.mod`: the retraction of `v1.10.0` no longer says that the tag is identical to `v1.9.0`, which it is not.
+
 ## [v1.19.7] - 2026-12-28 - A Scope Leaves Shared Services Open
 
 ### Changed

@@ -3675,3 +3675,31 @@ func TestKernel_ACyclicChainFromTheRequestBodyIsAnsweredWithABadRequest(t *testi
         t.Fatalf("expected 400, got %d", recorder.Code)
     }
 }
+
+func TestKernel_HeadIsAnsweredByTheRouteAGetWouldTake(t *testing.T) {
+    answer := func(name string) httpcontract.Handler {
+        return func(runtimeInstance runtimecontract.Runtime, writer nethttp.ResponseWriter, request httpcontract.Request) (httpcontract.Response, error) {
+            response := TextResponse(nethttp.StatusOK, name)
+            response.Headers().Set("X-Route", name)
+
+            return response, nil
+        }
+    }
+
+    router := NewRouter()
+    router.HandleWithOptions("/*rest...", answer("fallback"), NewRouteOptions("", nil, "", nil, nil, nil, nil, 0, nil))
+    router.HandleWithOptions("/items", answer("items"), NewRouteOptions("", []string{nethttp.MethodGet}, "", nil, nil, nil, nil, 100, nil))
+    router.HandleWithOptions("/probe", answer("probe get"), NewRouteOptions("", []string{nethttp.MethodGet}, "", nil, nil, nil, nil, 200, nil))
+    router.HandleWithOptions("/probe", answer("probe head"), NewRouteOptions("", []string{nethttp.MethodHead}, "", nil, nil, nil, nil, 100, nil))
+    router.HandleWithOptions("/spelled", answer("spelled get"), NewRouteOptions("", []string{nethttp.MethodGet}, "", nil, nil, nil, nil, 100, nil))
+    router.HandleWithOptions("/spelled", answer("spelled head"), NewRouteOptions("", []string{" head"}, "", nil, nil, nil, nil, 200, nil))
+
+    for path, expected := range map[string]string{"/items": "items", "/probe": "probe head", "/spelled": "spelled head", "/other": "fallback"} {
+        recorder := httptest.NewRecorder()
+        NewKernel(router).ServeHttp(newHttpTestContainer()).ServeHTTP(recorder, httptest.NewRequest(nethttp.MethodHead, path, nil))
+
+        if route := recorder.Header().Get("X-Route"); expected != route {
+            t.Fatalf("expected %q to answer HEAD %s, got %q", expected, path, route)
+        }
+    }
+}

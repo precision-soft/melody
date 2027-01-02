@@ -80,7 +80,7 @@ func RegisterKernelExceptionListener(eventDispatcher eventcontract.EventDispatch
                             },
                         )
 
-                        if nil != httpException && nethttp.StatusInternalServerError > httpException.StatusCode() && false == carriesRuleWiringError(httpException) {
+                        if true == isDeliberateClientFault(httpException) {
                             loggerInstance.Warning("unhandled exception", recordContext)
                         } else {
                             loggerInstance.Error("unhandled exception", recordContext)

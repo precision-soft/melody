@@ -4,7 +4,6 @@ import (
     "context"
     nethttp "net/http"
     "runtime/debug"
-    "slices"
     "sort"
     "strings"
     "sync/atomic"
@@ -1030,9 +1029,13 @@ var _ httpcontract.MethodPolicySetter = (*Kernel)(nil)
 /* headIsAnsweredAsGet answers whether a HEAD goes to the route a GET would take: every matched route but one that names HEAD itself, a catch-all open to any method included, which would otherwise hide a GET route of a higher priority */
 func headIsAnsweredAsGet(handler httpcontract.Handler, routeAttributes map[string]any) bool {
     methods, _ := routeAttributes[RouteAttributeMethods].([]string)
-    if nil == handler {
-        return true == slices.Contains(methods, nethttp.MethodGet)
+    if 0 == len(methods) {
+        return nil != handler
     }
 
-    return false == slices.Contains(methods, nethttp.MethodHead)
+    if nil == handler {
+        return matchesMethod(methods, nethttp.MethodGet)
+    }
+
+    return false == matchesMethod(methods, nethttp.MethodHead)
 }

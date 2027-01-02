@@ -16,6 +16,10 @@ The example application inside this major keeps no changelog: it is not a projec
 - container: two services that hold equal text, or another equal value nothing closes, no longer make a false ring of the services between them: every close of such a container answered `container close dependency cycle detected`.
 - application: a binary started with `go run` is recognized when `GOCACHE` names a directory other than `go-build`: the second start looked for `.env` in the build cache instead of the working directory.
 
+### Documentation
+
+- CONFIG.md says that an entry of the build cache counts as `go run` whatever the cache directory is named.
+
 ## [v3.14.12] - 2026-12-29 - A Bearer Token That Names No User Is Anonymous
 
 ### Fixed
