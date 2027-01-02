@@ -4809,3 +4809,60 @@ func (instance *orderedClosingService) Close() error {
 
     return nil
 }
+
+type equalTextMiddle struct{ name string }
+
+func TestContainer_Close_TwoNamesHoldingEqualTextAreNoRing(t *testing.T) {
+    serviceContainer := NewContainer()
+
+    serviceContainer.MustRegister("app.greeting", func(resolver containercontract.Resolver) (string, error) {
+        return "hello", nil
+    }, WithoutTypeRegistration())
+
+    serviceContainer.MustRegister("app.middle", func(resolver containercontract.Resolver) (*equalTextMiddle, error) {
+        _, getErr := resolver.Get("app.greeting")
+
+        return &equalTextMiddle{}, getErr
+    })
+
+    serviceContainer.MustRegister("app.farewell", func(resolver containercontract.Resolver) (string, error) {
+        _, getErr := resolver.Get("app.middle")
+
+        return "hello", getErr
+    }, WithoutTypeRegistration())
+
+    if _, getErr := serviceContainer.Get("app.farewell"); nil != getErr {
+        t.Fatalf("unexpected get error: %v", getErr)
+    }
+
+    if closeErr := serviceContainer.Close(); nil != closeErr {
+        t.Fatalf("expected no ring between two names holding equal text, got %v", closeErr)
+    }
+}
+
+type equalClosingHandle struct{ closed *int }
+
+func (instance equalClosingHandle) Close() error {
+    *instance.closed = *instance.closed + 1
+
+    return nil
+}
+
+func TestContainer_Close_AnEqualClosingValueUnderTwoNamesClosesOnce(t *testing.T) {
+    serviceContainer := NewContainer()
+    closed := 0
+
+    for _, serviceName := range []string{"app.handle", "app.handle.alias"} {
+        serviceContainer.MustRegister(serviceName, func(resolver containercontract.Resolver) (equalClosingHandle, error) {
+            return equalClosingHandle{closed: &closed}, nil
+        }, WithoutTypeRegistration())
+
+        if _, getErr := serviceContainer.Get(serviceName); nil != getErr {
+            t.Fatalf("unexpected get error: %v", getErr)
+        }
+    }
+
+    if closeErr := serviceContainer.Close(); nil != closeErr || 1 != closed {
+        t.Fatalf("expected one close and no error, got %d and %v", closed, closeErr)
+    }
+}

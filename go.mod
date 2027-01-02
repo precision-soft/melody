@@ -8,4 +8,4 @@ require (
 	golang.org/x/sys v0.24.0
 )
 
-retract v1.10.0 // tagged on wrong commit, identical to v1.9.0; use v1.10.1
+retract v1.10.0 // use v1.10.1

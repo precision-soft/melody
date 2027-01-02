@@ -190,7 +190,7 @@ A refusal's context names the supplied parameters under `availableParameters` wi
 
 ## HTTP method semantics
 
-- [`HEAD`](../../http) requests are matched against explicit `HEAD` routes and also against `GET` routes. When a `GET` route handles a `HEAD` request, Melody keeps the same status code and headers as the `GET` handler while suppressing the response body during [`WriteToHttpResponseWriter`](../../http/response_writer.go).
+- [`HEAD`](../../http) requests are matched against explicit `HEAD` routes and also against `GET` routes: unless the route it matches names `HEAD` itself, the route a `GET` would take answers it, so a catch-all open to every method does not hide a `GET` route of a higher priority. When a `GET` route handles a `HEAD` request, Melody keeps the same status code and headers as the `GET` handler while suppressing the response body during [`WriteToHttpResponseWriter`](../../http/response_writer.go).
 - [`OPTIONS`](../../http) responses may be generated automatically by the HTTP kernel when a path matches but the incoming method does not map to a userland handler.
 - The `Allow` header is derived from the methods registered for the matched path. When `GET` is registered, `HEAD` is also advertised in `Allow`.
 

@@ -394,6 +394,39 @@ func (instance *container) teardownPlanLocked() teardownPlan {
         return "", false
     }
 
+    /* equal values are one shared instance only where one of their names closes them: two names holding one string would otherwise make a ring of the services between them */
+    closedValues := make(map[any]struct{})
+
+    collectClosedValue := func(value any, closer *declaredCloser) {
+        if _, hasPointer := pointerKeyOf(value); true == hasPointer || false == isComparableValue(value) {
+            return
+        }
+
+        if _, _, carriesADoor := closeDoorsOfWithCloser(value, closer); true == carriesADoor {
+            closedValues[value] = struct{}{}
+        }
+    }
+
+    for _, nodeKey := range createdNodeKeys {
+        if value, exists := resolveNodeValue(nodeKey); true == exists {
+            collectClosedValue(value, instance.closerOfNodeGroupLocked(nodeKey, nil, value))
+        }
+    }
+
+    for replacedIndex, replacedValue := range instance.replacedBuiltInstances {
+        collectClosedValue(replacedValue, instance.replacedBuiltClosers[replacedIndex])
+    }
+
+    isClosedValue := func(value any) bool {
+        if false == isComparableValue(value) {
+            return false
+        }
+
+        _, closed := closedValues[value]
+
+        return closed
+    }
+
     assignRepresentative := func(nodeKey string, value any) {
         if pointerKey, hasPointer := pointerKeyOf(value); true == hasPointer {
             if existingRepresentative, alreadyGrouped := pointerRepresentative[pointerKey]; true == alreadyGrouped {
@@ -426,7 +459,7 @@ func (instance *container) teardownPlanLocked() teardownPlan {
             return
         }
 
-        if true == isComparableValue(value) {
+        if true == isClosedValue(value) {
             if existingRepresentative, alreadyGrouped := valueRepresentative[value]; true == alreadyGrouped {
                 representativeOf[nodeKey] = existingRepresentative
 

@@ -307,41 +307,18 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
         params := matchResult.Params
         routeAttributes := matchResult.RouteAttributes
 
-        if true == instance.options.MethodPolicy.HeadFallbackToGet && nethttp.MethodHead == request.Method && nil == handler {
-            allowedMethodsValue, exists := routeAttributes[RouteAttributeMethods]
-            if true == exists {
-                allowedMethods, ok := allowedMethodsValue.([]string)
-                if true == ok && 0 < len(allowedMethods) {
-                    hasGet := false
-                    for _, allowedMethod := range allowedMethods {
-                        if nethttp.MethodGet == allowedMethod {
-                            hasGet = true
-                            break
-                        }
-                    }
+        if true == instance.options.MethodPolicy.HeadFallbackToGet && nethttp.MethodHead == request.Method && true == headIsAnsweredAsGet(handler, routeAttributes) {
+            getMatchResult, _ := instance.router.Match(
+                nethttp.MethodGet,
+                matchPath,
+                request.Host,
+                scheme,
+            )
 
-                    if true == hasGet {
-                        getMatchResult, _ := instance.router.Match(
-                            nethttp.MethodGet,
-                            matchPath,
-                            request.Host,
-                            scheme,
-                        )
-
-                        if nil != getMatchResult {
-                            handler = getMatchResult.Handler
-                            params = getMatchResult.Params
-                            routeAttributes = getMatchResult.RouteAttributes
-                        }
-
-                        if nil == params {
-                            params = map[string]string{}
-                        }
-                        if nil == routeAttributes {
-                            routeAttributes = map[string]any{}
-                        }
-                    }
-                }
+            if nil != getMatchResult && nil != getMatchResult.Handler {
+                handler = getMatchResult.Handler
+                params = getMatchResult.Params
+                routeAttributes = getMatchResult.RouteAttributes
             }
         }
 
@@ -485,19 +462,21 @@ func (instance *Kernel) ServeHttp(serviceContainer containercontract.Container) 
 
                 durationMs := time.Since(requestContext.StartedAt()).Milliseconds()
 
-                requestLogger.Error(
-                    "unhandled http error",
-                    exception.LogContext(
-                        recoveredErr,
-                        exceptioncontract.Context{
-                            "method":     internal.BoundDiagnosticText(melodyRequest.HttpRequest().Method),
-                            "path":       internal.BoundDiagnosticText(melodyRequest.HttpRequest().URL.Path),
-                            "routeName":  routeName,
-                            "durationMs": durationMs,
-                            "panicStack": string(debug.Stack()),
-                        },
-                    ),
-                )
+                extra := exceptioncontract.Context{
+                    "method":     internal.BoundDiagnosticText(melodyRequest.HttpRequest().Method),
+                    "path":       internal.BoundDiagnosticText(melodyRequest.HttpRequest().URL.Path),
+                    "routeName":  routeName,
+                    "durationMs": durationMs,
+                }
+
+                if true == isDeliberateClientFault(exception.AsHttpException(recoveredErr)) {
+                    requestLogger.Warning("unhandled http error", exception.LogContext(recoveredErr, extra))
+                } else {
+                    /* captured inside the recovering defer, while the panic frames are live */
+                    extra["panicStack"] = string(debug.Stack())
+
+                    requestLogger.Error("unhandled http error", exception.LogContext(recoveredErr, extra))
+                }
 
                 reportedErr = newLoggedOccurrence(recoveredErr)
             }
@@ -1046,3 +1025,17 @@ func (instance *Kernel) buildHandler(
 var _ httpcontract.Kernel = (*Kernel)(nil)
 
 var _ httpcontract.MethodPolicySetter = (*Kernel)(nil)
+
+/* headIsAnsweredAsGet answers whether a HEAD goes to the route a GET would take: every matched route but one that names HEAD itself, a catch-all open to any method included, which would otherwise hide a GET route of a higher priority */
+func headIsAnsweredAsGet(handler httpcontract.Handler, routeAttributes map[string]any) bool {
+    methods, _ := routeAttributes[RouteAttributeMethods].([]string)
+    if 0 == len(methods) {
+        return nil != handler
+    }
+
+    if nil == handler {
+        return matchesMethod(methods, nethttp.MethodGet)
+    }
+
+    return false == matchesMethod(methods, nethttp.MethodHead)
+}

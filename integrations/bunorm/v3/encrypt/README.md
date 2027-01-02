@@ -86,7 +86,7 @@ Bulk re-encrypt a table after rotating keys with the `melody:encrypt:database` c
 
 ## Multiple key compartments (multi-context binaries)
 
-`UseCipher` installs one process-wide default cipher — fine for one database, but a binary consolidating several apps should keep each context's keys in its own compartment instead of merging the key maps under a single current key. Install one named cipher per compartment and bind columns through a zero-size marker type:
+`UseCipher` installs one process-wide default cipher — fine for one database, but a binary consolidating several apps should keep each context's keys in its own compartment instead of merging the key maps under a single current key. The registry of ciphers belongs to the process, not to the application: when two applications live in one process, the last `UseCipher` decides the key both write under, with no error, and the first one can no longer read its own rows. Install one named cipher per compartment, or run one application per process, and bind columns through a zero-size marker type:
 
 ```go
 encrypt.UseCipherNamed("crm", encrypt.NewCipher(crmProvider))
