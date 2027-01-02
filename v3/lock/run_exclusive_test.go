@@ -1271,3 +1271,76 @@ func TestRunExclusive_ACallbackThatReturnedBeforeTheInstantIsACleanRunWhateverTh
         t.Fatalf("expected a clean run, got ran=%v err=%v", ran, runErr)
     }
 }
+
+type typedNilError struct{ message string }
+
+func (instance *typedNilError) Error() string { return instance.message }
+
+type answeringLocker struct {
+    acquireErr error
+    refreshErr error
+}
+
+func (instance *answeringLocker) CreateLock(name string, ttl time.Duration) lockcontract.Lock {
+    return &answeringLock{locker: instance}
+}
+
+type answeringLock struct{ locker *answeringLocker }
+
+func (instance *answeringLock) Acquire(runtimeInstance runtimecontract.Runtime) (bool, error) {
+    return true, instance.locker.acquireErr
+}
+
+func (instance *answeringLock) Release(runtimeInstance runtimecontract.Runtime) error {
+    return nil
+}
+
+func (instance *answeringLock) Refresh(runtimeInstance runtimecontract.Runtime, ttl time.Duration) error {
+    return instance.locker.refreshErr
+}
+
+func TestRunExclusive_ATypedNilErrorIsNoError(t *testing.T) {
+    var typedNil *typedNilError
+
+    for name, locker := range map[string]*answeringLocker{
+        "callback": {},
+        "acquire":  {acquireErr: typedNil},
+        "refresh":  {refreshErr: typedNil},
+    } {
+        t.Run(name, func(t *testing.T) {
+            ran, runErr := RunExclusive(testRuntimeWithContext(context.Background()), locker, "typed-nil", 400*time.Millisecond, func(childRuntime runtimecontract.Runtime) error {
+                if "refresh" == name {
+                    select {
+                    case <-childRuntime.Context().Done():
+                    case <-time.After(600 * time.Millisecond):
+                    }
+                }
+
+                if "callback" == name {
+                    return typedNil
+                }
+
+                return nil
+            })
+
+            if false == ran || nil != runErr {
+                t.Fatalf("expected a run without an error, got ran %v, error of type %T", ran, runErr)
+            }
+        })
+    }
+}
+
+func TestRunExclusive_ALostLeaseBesideATypedNilErrorIsReported(t *testing.T) {
+    var typedNil *typedNilError
+    lost := errors.New("lease lost")
+
+    ran, runErr := RunExclusive(testRuntimeWithContext(context.Background()), &answeringLocker{refreshErr: lost}, "typed-nil", 40*time.Millisecond, func(childRuntime runtimecontract.Runtime) error {
+        <-childRuntime.Context().Done()
+
+        return typedNil
+    })
+
+    if false == ran || false == errors.Is(runErr, lost) {
+        t.Fatalf("expected the lost lease reported, got ran %v, error %v", ran, runErr)
+    }
+}

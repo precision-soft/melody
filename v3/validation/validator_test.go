@@ -3200,3 +3200,62 @@ func TestValidator_AClientSizedAnswerOfDeepPathsStaysUnderTheByteCeiling(t *test
         t.Fatalf("expected at most %d bytes of path per entry, got %d bytes in all", maxRenderedPathLength+len(truncatedPathMarker), spelled)
     }
 }
+
+type refusedTagNamePayload struct {
+    Quote string `json:"it's" validate:"notBlank"`
+}
+
+type RefusedTagNameEmbed struct {
+    Promoted string `json:"promoted" validate:"notBlank"`
+}
+
+type refusedTagNameEmbedPayload struct {
+    RefusedTagNameEmbed `json:"it's"`
+}
+
+/* where encoding/json refuses the first tag, as it does before go 1.27, the tagged twin wins the name and the first field is neither written nor read */
+type refusedTagNameTwinPayload struct {
+    Text  string `json:"it's" validate:"notBlank"`
+    Other string `json:"Text"`
+}
+
+func TestValidator_NamesAndPicksAFieldAsEncodingJsonDoes(t *testing.T) {
+    for _, payload := range []any{refusedTagNamePayload{}, refusedTagNameEmbedPayload{}, refusedTagNameTwinPayload{}} {
+        encoded, encodeErr := json.Marshal(payload)
+        if nil != encodeErr {
+            t.Fatalf("unexpected error: %v", encodeErr)
+        }
+
+        written := map[string]any{}
+        if decodeErr := json.Unmarshal(encoded, &written); nil != decodeErr {
+            t.Fatalf("unexpected error: %v", decodeErr)
+        }
+
+        /* the versions of encoding/json name the field differently, so the expected path is read from what this one wrote */
+        expectedField := ""
+        for name, value := range written {
+            if "Text" == name {
+                continue
+            }
+
+            expectedField = name
+            if _, isNested := value.(map[string]any); true == isNested {
+                expectedField = name + ".promoted"
+            }
+        }
+
+        validationErr := NewValidator().Validate(payload)
+        if "" == expectedField {
+            if nil != validationErr {
+                t.Errorf("expected the shadowed field of %T left alone, got %v", payload, validationErr)
+            }
+
+            continue
+        }
+
+        validationErrors, isValidationErrors := validationErr.(ValidationErrors)
+        if false == isValidationErrors || 1 != len(validationErrors) || expectedField != validationErrors[0].Field() {
+            t.Errorf("expected %T refused under %q, got %v", payload, expectedField, validationErr)
+        }
+    }
+}

@@ -429,3 +429,25 @@ func TestIsNilInterface_AnswersTheNilInterfaceAndTheTypedNil(t *testing.T) {
         t.Fatalf("expected a live pointer to be read as present")
     }
 }
+
+type typedNilStorageError struct{ message string }
+
+func (instance *typedNilStorageError) Error() string {
+    return instance.message
+}
+
+func TestRecorder_ATypedNilFromTheStorageIsAnEntryStoredAndTheTrackerCommits(t *testing.T) {
+    var typedNil *typedNilStorageError
+    scripted := &scriptedDatabase{}
+    logger := &fakeLogger{}
+    recorder := NewRecorderWithStorage(&fakeStorage{failWith: typedNil}, NewRegistry("")).WithLogger(logger)
+    tracker := NewTracker(bun.NewDB(sql.OpenDB(&scriptedConnector{database: scripted}), mysqldialect.New()), recorder)
+
+    if insertErr := tracker.Insert(context.Background(), "account", "1", &auditedAccount{Id: 1, Name: "a"}); nil != insertErr {
+        t.Fatalf("expected a plain nil, got %T", insertErr)
+    }
+
+    if 1 != scripted.commits || 0 != len(logger.errorMessages) {
+        t.Fatalf("expected the write committed and nothing dead-lettered, got %d commits and %d dead letters", scripted.commits, len(logger.errorMessages))
+    }
+}

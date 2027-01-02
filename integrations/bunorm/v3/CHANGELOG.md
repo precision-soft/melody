@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `audit`: **Behavioural change**: a typed nil error answered by the `Storage` is an entry stored, as the asynchronous storage reads it, where the entry was dead-lettered and the tracker rolled the audited write back.
+
+### Security
+
+- `audit`: a field tagged `audit:"redact"` inside an unexported embedded struct of a column's value redacts that value, where the trail stored it in clear, as `encoding/json` writes the field; so does one reached by a pointer to the first field of a struct already walked.
+
 ### Documentation
 
 - the encrypt README says that `UseCipher` replaces the default cipher of the whole process, so of every application open in it.

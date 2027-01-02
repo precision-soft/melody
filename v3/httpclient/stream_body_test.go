@@ -42,6 +42,10 @@ func TestLimitedStreamBody_ABodyPastTheCapFails(t *testing.T) {
     if 10 < len(read) {
         t.Fatalf("expected at most the cap to be delivered, got %d bytes", len(read))
     }
+
+    if again, againErr := io.ReadAll(body); err != againErr || 0 != len(again) {
+        t.Fatalf("expected the refusal to stand for a later read, got %d bytes and %v", len(again), againErr)
+    }
 }
 
 func TestLimitedStreamBody_ReadIsClampedToTheRemainingAllowance(t *testing.T) {

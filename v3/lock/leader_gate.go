@@ -3,6 +3,7 @@ package lock
 import (
     "context"
     "fmt"
+    "math"
     "runtime/debug"
     "sync"
     "sync/atomic"
@@ -113,8 +114,9 @@ type LeaderGate struct {
     leaseExpiry atomic.Int64
 }
 
+/* saturated, since the ttl has no maximum and a wrapped sum is a lease already lapsed */
 func (instance *LeaderGate) leaseExpiryOffset(issuedAt time.Time, ttl time.Duration) int64 {
-    return int64(issuedAt.Sub(instance.timeAnchor) + ttl)
+    return int64(min(issuedAt.Sub(instance.timeAnchor), math.MaxInt64-ttl) + ttl)
 }
 
 /* IsLeader answers from the lease: the gate leads while it is inside a term and the lease it took or last renewed is still in the future, so a renewal that never answers cannot keep it leading. In session mode (a non-positive ttl) there is no lease, and the term is the whole answer. */
@@ -166,6 +168,7 @@ func (instance *LeaderGate) Run(runtimeInstance runtimecontract.Runtime) error {
 
         acquireIssuedAt := time.Now()
         acquired, acquireErr := lock.Acquire(runtimeInstance)
+        acquireErr = nilUnlessError(acquireErr)
         if nil != acquireErr {
             /* a shutdown cancels the context the backend is called with, so a campaign failing with the cancellation is the stop itself, not a store outage */
             if nil != runContext.Err() {

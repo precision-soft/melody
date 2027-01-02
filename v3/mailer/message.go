@@ -65,7 +65,7 @@ func RenderMessage(message mailercontract.Message) ([]byte, error) {
         writeHeader(&builder, "Reply-To", formatAddress(message.ReplyTo))
     }
 
-    writeHeader(&builder, "Subject", encodeHeaderText(message.Subject))
+    writeHeader(&builder, "Subject", encodeHeaderText(headerSanitizer.Replace(message.Subject)))
     writeHeader(&builder, "Date", time.Now().Format(time.RFC1123Z))
     writeHeader(&builder, "MIME-Version", "1.0")
 
@@ -91,7 +91,8 @@ func RenderMessage(message mailercontract.Message) ([]byte, error) {
             writeHeader(&builder, key, value)
             continue
         }
-        writeHeader(&builder, key, encodeHeaderText(value))
+        /* before the encoding is judged: a trailing newline alone would turn an ascii value into an encoded word */
+        writeHeader(&builder, key, encodeHeaderText(headerSanitizer.Replace(value)))
     }
 
     if 0 == len(message.Attachments) {

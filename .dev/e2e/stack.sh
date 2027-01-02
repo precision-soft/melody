@@ -3455,30 +3455,28 @@ else
     check_fail "the archived row and its payload disagree on the instant (${V3_ARCHIVE_AGREEMENT_STRING:-<no answer>})"
 fi
 
-# two processes running the same schedule record ONE reading between them rather than one each. That is
-# the advisory lock doing the only thing it is there for, and it cannot be proved by mutation (a guard
-# against a race is not), so it is driven here. The assertion is a difference of one over two runs.
-V3_ARCHIVE_CONCURRENT_BEFORE_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
+# the lock is held from a session of its own, so the refresh meets it every time rather than when two starts happen to overlap
+V3_ARCHIVE_HELD_BEFORE_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
 
-run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go build -o melody-example-e2e . && ( ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-a.out 2>&1 & ./melody-example-e2e catalog:report:refresh >/tmp/e2e-refresh-b.out 2>&1 & wait ); rm -f melody-example-e2e; sed 's/\x1b\[[0-9;]*m//g' /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out; rm -f /tmp/e2e-refresh-a.out /tmp/e2e-refresh-b.out"
-V3_ARCHIVE_CONCURRENT_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
-
-V3_ARCHIVE_CONCURRENT_AFTER_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
-V3_ARCHIVE_CONCURRENT_DELTA_INTEGER="$(( ${V3_ARCHIVE_CONCURRENT_AFTER_STRING:-0} - ${V3_ARCHIVE_CONCURRENT_BEFORE_STRING:-0} ))"
-if [[ "1" = "${V3_ARCHIVE_CONCURRENT_DELTA_INTEGER}" ]]; then
-    check_pass "two concurrent refreshes recorded one reading between them, not one each"
+if e2e_pgsql_advisory_lock_hold "${V3_ARCHIVE_DATABASE_STRING}" "example.catalog.reading.archive"; then
+    run_in_dev_capture "${EXAMPLE_DIRECTORY_STRING}" "set -o pipefail; go run . catalog:report:refresh 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; echo \"refresh_status=\$?\""
+    V3_ARCHIVE_HELD_OUTPUT_STRING="${RUN_IN_DEV_OUTPUT_STRING}"
 else
-    check_fail "two concurrent refreshes added ${V3_ARCHIVE_CONCURRENT_DELTA_INTEGER} readings, wanted exactly 1"
+    V3_ARCHIVE_HELD_OUTPUT_STRING="the archive lock could not be held from outside"
+fi
+e2e_pgsql_advisory_lock_release "${V3_ARCHIVE_DATABASE_STRING}"
+
+V3_ARCHIVE_HELD_AFTER_STRING="$(e2e_pgsql_scalar "${V3_ARCHIVE_DATABASE_STRING}" "${V3_ARCHIVE_COUNT_STATEMENT_STRING}")"
+if [[ "" != "${V3_ARCHIVE_HELD_BEFORE_STRING}" && "${V3_ARCHIVE_HELD_BEFORE_STRING}" = "${V3_ARCHIVE_HELD_AFTER_STRING}" ]]; then
+    check_pass "a refresh recorded nothing while another session held the archive lock (${V3_ARCHIVE_HELD_AFTER_STRING})"
+else
+    check_fail "a refresh under a held archive lock took the archive from ${V3_ARCHIVE_HELD_BEFORE_STRING:-<no answer>} to ${V3_ARCHIVE_HELD_AFTER_STRING:-<no answer>}, wanted no change"
 fi
 
-# the one reading is the LOCK's doing, not the second's luck: the lock is taken around the whole run, so
-# the process that could not take it took no reading at all and said so — where the previous form let both
-# take one and left the primary key, on the instant truncated to the second, to fold two readings into one
-# only when both landed inside the same second
-if grep -q 'another process is taking this reading' <<<"${V3_ARCHIVE_CONCURRENT_OUTPUT_STRING}"; then
+if grep -q 'another process is taking this reading' <<<"${V3_ARCHIVE_HELD_OUTPUT_STRING}" && grep -q 'refresh_status=0' <<<"${V3_ARCHIVE_HELD_OUTPUT_STRING}"; then
     check_pass "the refresh that lost the archive lock skipped its run and said another process was taking the reading"
 else
-    check_fail "neither concurrent refresh reported a lost lock (${V3_ARCHIVE_CONCURRENT_OUTPUT_STRING:-<empty>})"
+    check_fail "the refresh under a held archive lock did not report it (${V3_ARCHIVE_HELD_OUTPUT_STRING:-<empty>})"
 fi
 
 # the read half. Only the anonymous arm is driven here: the authenticated flow belongs where the Go

@@ -187,6 +187,7 @@ type scriptedDatabase struct {
     rowValues  []driver.Value
     statements []string
     commitErr  error
+    commits    int
 }
 
 type scriptedConnector struct {
@@ -220,11 +221,11 @@ func (instance *scriptedConnection) Close() error {
 }
 
 func (instance *scriptedConnection) Begin() (driver.Tx, error) {
-    return scriptedTransaction{commitErr: instance.database.commitErr}, nil
+    return scriptedTransaction{database: instance.database}, nil
 }
 
 func (instance *scriptedConnection) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
-    return scriptedTransaction{commitErr: instance.database.commitErr}, nil
+    return scriptedTransaction{database: instance.database}, nil
 }
 
 func (instance *scriptedConnection) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
@@ -268,11 +269,13 @@ func (instance *scriptedConnection) ExecContext(_ context.Context, query string,
 }
 
 type scriptedTransaction struct {
-    commitErr error
+    database *scriptedDatabase
 }
 
 func (instance scriptedTransaction) Commit() error {
-    return instance.commitErr
+    instance.database.commits++
+
+    return instance.database.commitErr
 }
 
 func (instance scriptedTransaction) Rollback() error {

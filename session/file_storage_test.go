@@ -1515,6 +1515,11 @@ func (instance *cyclicChainError) Unwrap() error {
     return instance.next
 }
 
+/* Go 1.27 searches a marshaler's whole chain for this sentinel, endless on a cycle, and replaces an error that answers it, so only a build with Go 1.26 hands melody the cycle */
+func (instance *cyclicChainError) Is(target error) bool {
+    return errors.ErrUnsupported == target
+}
+
 func newCyclicChainError() *cyclicChainError {
     first := &cyclicChainError{}
     first.next = &cyclicChainError{next: first}

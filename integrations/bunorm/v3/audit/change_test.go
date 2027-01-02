@@ -1267,3 +1267,73 @@ func TestChangeSet_AFieldWithoutAColumnTokenIsIgnoredByTheColumnBunDerives(t *te
         t.Fatalf("expected a tagged column not ignored by a derived name, got %+v", changes)
     }
 }
+
+type embeddedCredentials struct {
+    Password string `json:"password" audit:"redact"`
+}
+
+type settingsWithEmbed struct {
+    embeddedCredentials
+    Name string `json:"name"`
+}
+
+type settingsWithPointerEmbed struct {
+    *embeddedCredentials
+    Name string `json:"name"`
+}
+
+func TestRedactTag_HonoredInsideAnUnexportedEmbed(t *testing.T) {
+    credentials := embeddedCredentials{Password: "plain-secret"}
+
+    for _, value := range []any{
+        settingsWithEmbed{embeddedCredentials: credentials},
+        settingsWithPointerEmbed{embeddedCredentials: &credentials},
+    } {
+        encoded, encodeErr := json.Marshal(value)
+        if nil != encodeErr || false == strings.Contains(string(encoded), "plain-secret") {
+            t.Fatalf("expected json to write the promoted field, got %s, %v", encoded, encodeErr)
+        }
+
+        if false == valueContainsRedactTag(value) {
+            t.Fatalf("expected the value walk to find the tag in %T", value)
+        }
+
+        if false == typeContainsRedactTag(reflect.TypeOf(value), map[reflect.Type]struct{}{}) {
+            t.Fatalf("expected the type walk to find the tag in %T", value)
+        }
+    }
+}
+
+type unexportedLines []embeddedCredentials
+
+type settingsWithSliceEmbed struct {
+    unexportedLines
+    Name string `json:"name"`
+}
+
+func TestRedactTag_AnUnexportedEmbedThatIsNoStructIsNotWritten(t *testing.T) {
+    value := settingsWithSliceEmbed{unexportedLines: unexportedLines{{Password: "plain-secret"}}, Name: "shown"}
+
+    encoded, encodeErr := json.Marshal(value)
+    if nil != encodeErr || true == strings.Contains(string(encoded), "plain-secret") {
+        t.Fatalf("expected json to leave the embed out, got %s, %v", encoded, encodeErr)
+    }
+
+    if true == valueContainsRedactTag(value) || true == typeContainsRedactTag(reflect.TypeOf(value), map[reflect.Type]struct{}{}) {
+        t.Fatalf("expected the value kept, since json writes no tagged field of it")
+    }
+}
+
+type ownFirstFieldHolder struct {
+    first embeddedCredentials
+    Ref   *embeddedCredentials
+}
+
+func TestRedactTag_HonoredThroughAPointerToTheFirstFieldOfAVisitedStruct(t *testing.T) {
+    holder := &ownFirstFieldHolder{first: embeddedCredentials{Password: "plain-secret"}}
+    holder.Ref = &holder.first
+
+    if false == valueContainsRedactTag(holder) {
+        t.Fatalf("expected the tag found through the pointer")
+    }
+}

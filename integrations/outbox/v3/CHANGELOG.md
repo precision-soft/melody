@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `store.go`: the module compiles against `github.com/uptrace/bun` `v1.3.0` too, whose `Limit` takes an `int64`; the version it requires is unchanged.
+
 ## [v3.2.4] - 2026-12-28 - A Claim on MySQL Waits for No Other Row
 
 ### Fixed

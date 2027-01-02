@@ -1,13 +1,22 @@
 package otlp
 
 import (
+    "bytes"
     "context"
+    "encoding/json"
     "fmt"
+    "io"
     "math"
+    "net/http"
+    "net/http/httptest"
+    "reflect"
     "strings"
+    "sync"
     "testing"
 
+    "go.opentelemetry.io/otel/attribute"
     sdktrace "go.opentelemetry.io/otel/sdk/trace"
+    "go.opentelemetry.io/otel/trace"
 )
 
 /* a missing endpoint is a configuration error, not a silent no-op exporter. */
@@ -108,5 +117,64 @@ func TestConfig_RedactsHeadersOnEveryFmtVerb(t *testing.T) {
     pointerRendered := fmt.Sprintf("%v", &config)
     if true == strings.Contains(pointerRendered, "super-secret-token") {
         t.Fatalf("a *Config leaked the header credential: %s", pointerRendered)
+    }
+}
+
+func TestNewTracerProvider_AnAttributeThatIsNotUtf8LosesNoSpanOfItsBatch(t *testing.T) {
+    var mutex sync.Mutex
+    var received []byte
+    collector := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+        body, _ := io.ReadAll(request.Body)
+        mutex.Lock()
+        received = append(received, body...)
+        mutex.Unlock()
+    }))
+    defer collector.Close()
+
+    provider, providerErr := NewTracerProvider(context.Background(), Config{Endpoint: strings.TrimPrefix(collector.URL, "http://"), Protocol: ProtocolHttp, SampleRatio: 1, Insecure: true})
+    if nil != providerErr {
+        t.Fatalf("build the provider: %v", providerErr)
+    }
+
+    tracer := provider.Tracer("test")
+    _, malformed := tracer.Start(context.Background(), "malformed", trace.WithAttributes(attribute.String("url.path", "/\xff")))
+    malformed.End()
+    _, neighbour := tracer.Start(context.Background(), "neighbour")
+    neighbour.End()
+
+    if shutdownErr := provider.Shutdown(context.Background()); nil != shutdownErr {
+        t.Fatalf("export the batch: %v", shutdownErr)
+    }
+
+    mutex.Lock()
+    defer mutex.Unlock()
+    for _, name := range []string{"malformed", "neighbour"} {
+        if false == bytes.Contains(received, []byte(name)) {
+            t.Fatalf("expected the span %q in the export", name)
+        }
+    }
+}
+
+func TestConfig_JsonCarriesNoHeader(t *testing.T) {
+    if 8 != reflect.TypeOf(Config{}).NumField() {
+        t.Fatalf("a field was added to Config: add it to MarshalJSON too")
+    }
+
+    config := Config{Endpoint: "collector:4317", Headers: map[string]string{"authorization": "Bearer token-value"}}
+
+    for _, value := range []any{config, &config, map[string]any{"config": config}} {
+        encoded, encodeErr := json.Marshal(value)
+        if nil != encodeErr {
+            t.Fatalf("unexpected error: %v", encodeErr)
+        }
+
+        rendered := string(encoded)
+        if true == strings.Contains(rendered, "token-value") {
+            t.Fatalf("expected no header value in %s", rendered)
+        }
+
+        if false == strings.Contains(rendered, `"Endpoint":"collector:4317"`) || false == strings.Contains(rendered, `"Headers":"[redacted 1]"`) {
+            t.Fatalf("expected the safe fields and the header count, got %s", rendered)
+        }
     }
 }

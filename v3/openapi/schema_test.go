@@ -3985,3 +3985,77 @@ func TestBuildSchema_AKnownRuleLeavesTheDescriptionUntouched(t *testing.T) {
         t.Fatalf("expected no description for known rules, got %+v", property)
     }
 }
+
+type wireFormTextLevel uint8
+
+func (instance wireFormTextLevel) MarshalText() ([]byte, error) { return []byte("level"), nil }
+
+type wireFormJsonLevel uint8
+
+func (instance *wireFormJsonLevel) MarshalJSON() ([]byte, error) { return []byte("true"), nil }
+
+type wireFormPlainLevel uint8
+
+type WireFormRefusedNameEmbed struct {
+    Promoted string `json:"promoted"`
+}
+
+type wireFormPayload struct {
+    WireFormRefusedNameEmbed `json:"it's"`
+    Texts                    []wireFormTextLevel  `json:"texts"`
+    Jsons                    []wireFormJsonLevel  `json:"jsons"`
+    Plains                   []wireFormPlainLevel `json:"plains"`
+    Bytes                    []byte               `json:"bytes"`
+    Quoted                   string               `json:"it\\s"`
+    Dash                     string               `json:"-,"`
+}
+
+func TestSchemaFromType_NamesAndShapesAFieldAsEncodingJsonWritesIt(t *testing.T) {
+    encoded, encodeErr := json.Marshal(wireFormPayload{
+        Texts: []wireFormTextLevel{1}, Jsons: []wireFormJsonLevel{1}, Plains: []wireFormPlainLevel{1}, Bytes: []byte{1},
+    })
+    if nil != encodeErr {
+        t.Fatalf("unexpected error: %v", encodeErr)
+    }
+
+    written := map[string]any{}
+    if decodeErr := json.Unmarshal(encoded, &written); nil != decodeErr {
+        t.Fatalf("unexpected error: %v", decodeErr)
+    }
+
+    components := map[string]*Schema{}
+    schemaFromType(reflect.TypeOf(wireFormPayload{}), components, map[reflect.Type]string{})
+
+    var properties map[string]*Schema
+    for _, component := range components {
+        if _, exists := component.Properties["texts"]; true == exists {
+            properties = component.Properties
+        }
+    }
+
+    if len(written) != len(properties) {
+        t.Errorf("expected the %d properties of %s, got %d", len(written), encoded, len(properties))
+    }
+
+    for name, value := range written {
+        property, exists := properties[name]
+        if false == exists {
+            t.Errorf("expected the property %q encoding/json writes", name)
+
+            continue
+        }
+
+        expectedType := "string"
+        if _, isList := value.([]any); true == isList {
+            expectedType = "array"
+        }
+
+        if expectedType != property.Type {
+            t.Errorf("expected %q described as %s, got %q", name, expectedType, property.Type)
+        }
+
+        if "array" == property.Type && (nil == property.Items || "" != property.Items.Type) {
+            t.Errorf("expected the elements of %q, whose codec reflection cannot read, left undescribed, got %+v", name, property.Items)
+        }
+    }
+}
